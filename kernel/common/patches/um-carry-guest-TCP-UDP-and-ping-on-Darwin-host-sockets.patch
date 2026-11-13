@@ -1,14 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: HuJK <gh@hujk.org>
 Date: Fri, 13 Nov 2026 22:50:55 +0800
-Subject: [PATCH] um: carry guest TCP and UDP on Darwin host sockets
+Subject: [PATCH] um: carry guest TCP, UDP and ping on Darwin host sockets
 
 With darwin_hostsock_kern.enable=1, a userspace AF_INET or AF_INET6
-TCP or UDP socket in the initial network namespace gets a Darwin socket
-as its data path, as WSL1 carries a Linux socket on a Windows one.  A
-guest service listening on a port is then reachable from the host
-directly, and the guest's traffic leaves through the host's own stack
-instead of being segmented by the guest and reassembled by SLiRP.
+TCP, UDP or ping socket in the initial network namespace gets a Darwin
+socket as its data path, as WSL1 carries a Linux socket on a Windows
+one.  A guest service listening on a port is then reachable from the
+host directly, and the guest's traffic leaves through the host's own
+stack instead of being segmented by the guest and reassembled by SLiRP.
 
 The protocol still creates the socket: the LSMs label it, the cgroup
 programs that decide whether the task may use the network run on it,
@@ -19,26 +19,35 @@ forwarded to the host socket.  A socket that addresses the user network,
 a link-local or multicast address, binds a privileged UDP port or a
 device, or joins a multicast group before using its host socket is
 demoted and stays an ordinary guest socket, so DHCP and the guest's DNS
-through the user network keep working.
+through the user network keep working.  A socket that is only bound can
+still be demoted; the shadow then takes the bound address.
+
+A ping socket is an unprivileged Darwin ICMP or ICMPv6 datagram socket
+whose port is its echo identifier.  The host writes the identifier into
+each request, demultiplexes the replies and the ICMP errors Darwin hands
+every ICMP socket, and queues the errors for a socket with IP_RECVERR or
+IPV6_RECVERR; MSG_ERRQUEUE returns them as ip_recv_error() does, so
+ping reports a router's "time to live exceeded" and an ICMP traceroute
+works.
 
 Host sockets never block.  An operation that would wait arms a one-shot
 readiness event on the host and sleeps on the socket's wait queue; the
 host reports events through one descriptor, whose interrupt wakes the
 sockets named.
 
-The bridge gains the darwin_uml_hsock_* entries (ABI 27).
+The bridge gains the darwin_uml_hsock_* entries (ABI 28).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  arch/um/Kconfig                             |   11 +
  arch/um/drivers/Makefile                    |    1 +
- arch/um/drivers/darwin_hostsock_kern.c      | 1060 +++++++++++++++++++
- arch/um/include/shared/darwin_hostsock.h    |  100 ++
+ arch/um/drivers/darwin_hostsock_kern.c      | 1144 +++++++++++++++++++
+ arch/um/include/shared/darwin_hostsock.h    |  117 ++
  arch/um/os-Darwin/uml_darwin_abi_identity.h |    4 +-
- arch/um/os-Darwin/uml_darwin_network.h      |  130 +++
+ arch/um/os-Darwin/uml_darwin_network.h      |  159 +++
  include/net/darwin_hostsock.h               |   22 +
  net/socket.c                                |    2 +
- 8 files changed, 1328 insertions(+), 2 deletions(-)
+ 8 files changed, 1458 insertions(+), 2 deletions(-)
  create mode 100644 arch/um/drivers/darwin_hostsock_kern.c
  create mode 100644 arch/um/include/shared/darwin_hostsock.h
  create mode 100644 include/net/darwin_hostsock.h
@@ -79,14 +88,16 @@ index 91ce72a008dac0ab3e0a6dcab8e7e98bbd616116..370b952360863d51a61d5b3d3f684ca7
  obj-$(CONFIG_MCONSOLE) += mconsole.o
 diff --git a/arch/um/drivers/darwin_hostsock_kern.c b/arch/um/drivers/darwin_hostsock_kern.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb5132f72c
+index 0000000000000000000000000000000000000000..42e01f8387402226dc2b2d1526840353a3146b41
 --- /dev/null
 +++ b/arch/um/drivers/darwin_hostsock_kern.c
-@@ -0,0 +1,1060 @@
+@@ -0,0 +1,1144 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ * Darwin host sockets: a userspace TCP or UDP socket whose data path is a
-+ * socket of the Darwin host, as WSL1 carries a Linux socket on a Windows one.
++ * Darwin host sockets: a userspace TCP, UDP or ping socket whose data path is
++ * a socket of the Darwin host, as WSL1 carries a Linux socket on a Windows
++ * one.  A ping socket's ICMP errors reach its error queue as Linux's do, so
++ * ping and an ICMP traceroute work.
 + *
 + * The protocol still creates its own socket, the shadow: the LSMs label it,
 + * the cgroup programs that decide whether the task may use the network run
@@ -107,6 +118,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 + * the event's interrupt bumps the socket's generation.
 + */
 +
++#include <linux/errqueue.h>
 +#include <linux/file.h>
 +#include <linux/init.h>
 +#include <linux/interrupt.h>
@@ -139,6 +151,8 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 + * datagram. */
 +#define HOSTSOCK_CHUNK (64 * 1024)
 +#define HOSTSOCK_EVENT_BATCH 64
++/* The most of a quoted datagram an ICMP error returns. */
++#define HOSTSOCK_ERROR_QUOTE 2048
 +
 +enum {
 +	/* The host socket has been connected, listened on, read or written:
@@ -159,6 +173,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +	const struct proto_ops *guest_ops;
 +	struct socket *sock;
 +	int id;
++	bool icmp;
 +	unsigned long flags;
 +	atomic_t generation;
 +	/* Serializes demotion against the first use of the host socket. */
@@ -174,6 +189,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +static_assert(sizeof(struct darwin_uml_hsock_address) == 28);
 +static_assert(sizeof(struct darwin_uml_hsock_linger) == 8);
 +static_assert(sizeof(struct darwin_uml_hsock_event) == 8);
++static_assert(sizeof(struct darwin_uml_hsock_error) == 68);
 +
 +static struct darwin_hostsock *hostsock_of(struct socket *sock)
 +{
@@ -298,7 +314,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +		mask |= EPOLLIN | EPOLLRDNORM | EPOLLRDHUP;
 +	if (ready & DARWIN_UML_HSOCK_WRITABLE)
 +		mask |= EPOLLOUT | EPOLLWRNORM;
-+	if (ready & DARWIN_UML_HSOCK_ERROR)
++	if (ready & (DARWIN_UML_HSOCK_ERROR | DARWIN_UML_HSOCK_ERROR_QUEUED))
 +		mask |= EPOLLERR;
 +	if (ready & DARWIN_UML_HSOCK_HANGUP)
 +		mask |= EPOLLHUP;
@@ -445,7 +461,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +	/* An address of the guest's own, or a privileged UDP port: a service
 +	 * of the guest's network, such as the DHCP client on port 68. */
 +	if (hostsock_guest_address(&address) ||
-+	    (privileged && sock->type == SOCK_DGRAM)) {
++	    (privileged && sock->type == SOCK_DGRAM && !hs->icmp)) {
 +		if (hostsock_demote(hs))
 +			return hs->guest_ops->bind(sock, uaddr, length);
 +	}
@@ -460,7 +476,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +		memcpy(&hs->bound, uaddr, length);
 +		hs->bound_length = length;
 +		set_bit(HOSTSOCK_BOUND, &hs->flags);
-+	} else if (privileged && error == -EACCES &&
++	} else if (privileged && !hs->icmp && error == -EACCES &&
 +		   !test_bit(HOSTSOCK_USED, &hs->flags)) {
 +		/* The host keeps the port for itself: serve it in the guest. */
 +		hostsock_demote_locked(hs);
@@ -510,11 +526,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +	error = hostsock_from_linux(sock, uaddr, length, &address);
 +	if (error)
 +		return error;
-+	/* A UDP connect to port 0 only asks for a route (Android's check for
-+	 * an IPv4 or IPv6 path), which BSD refuses and Linux answers. */
-+	if ((hostsock_guest_address(&address) ||
-+	     (sock->type == SOCK_DGRAM && address.port == 0)) &&
-+	    hostsock_demote(hs))
++	if (hostsock_guest_address(&address) && hostsock_demote(hs))
 +		return hs->guest_ops->connect(sock, uaddr, length, flags);
 +	if (!hostsock_use(hs))
 +		return hs->guest_ops->connect(sock, uaddr, length, flags);
@@ -761,6 +773,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +		break;
 +	case SOL_IP:
 +		switch (name) {
++		case IP_RECVERR: return DARWIN_UML_HSOCK_OPT_RECVERR;
 +		case IP_TOS: return DARWIN_UML_HSOCK_OPT_IP_TOS;
 +		case IP_TTL: return DARWIN_UML_HSOCK_OPT_IP_TTL;
 +		case IP_MULTICAST_TTL: return DARWIN_UML_HSOCK_OPT_IP_MULTICAST_TTL;
@@ -769,6 +782,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +		break;
 +	case SOL_IPV6:
 +		switch (name) {
++		case IPV6_RECVERR: return DARWIN_UML_HSOCK_OPT_RECVERR;
 +		case IPV6_V6ONLY: return DARWIN_UML_HSOCK_OPT_IPV6_V6ONLY;
 +		case IPV6_TCLASS: return DARWIN_UML_HSOCK_OPT_IPV6_TCLASS;
 +		case IPV6_UNICAST_HOPS: return DARWIN_UML_HSOCK_OPT_IPV6_UNICAST_HOPS;
@@ -955,6 +969,76 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +	return result;
 +}
 +
++/*
++ * Reads the oldest ICMP error, as ip_recv_error() and ipv6_recv_error() do:
++ * the quoted datagram as data, its destination as the name, and the error
++ * with its offender as IP_RECVERR or IPV6_RECVERR.
++ */
++static int hostsock_recv_error(struct darwin_hostsock *hs, struct msghdr *msg,
++			       size_t length)
++{
++	struct darwin_uml_hsock_error error;
++	struct sock_extended_err ee;
++	size_t copied;
++	long received;
++	u8 *buffer;
++
++	buffer = kmalloc(HOSTSOCK_ERROR_QUOTE, GFP_KERNEL);
++	if (!buffer)
++		return -ENOMEM;
++	received = darwin_uml_hsock_receive_error(hs->id, &error, buffer,
++						  HOSTSOCK_ERROR_QUOTE);
++	if (received < 0) {
++		kfree(buffer);
++		return received;
++	}
++	copied = min_t(size_t, received, length);
++	if (copy_to_iter(buffer, copied, &msg->msg_iter) != copied) {
++		kfree(buffer);
++		return -EFAULT;
++	}
++	kfree(buffer);
++	if (copied < (size_t)received)
++		msg->msg_flags |= MSG_TRUNC;
++	if (msg->msg_name) {
++		error.destination.port = 0;
++		msg->msg_namelen = hostsock_to_linux(&error.destination,
++						     msg->msg_name);
++	}
++	memset(&ee, 0, sizeof(ee));
++	ee.ee_errno = error.error;
++	ee.ee_origin = error.icmp6 ? SO_EE_ORIGIN_ICMP6 : SO_EE_ORIGIN_ICMP;
++	ee.ee_type = error.type;
++	ee.ee_code = error.code;
++	ee.ee_info = error.info;
++	if (hs->sock->sk->sk_family == AF_INET6) {
++		struct {
++			struct sock_extended_err ee;
++			struct sockaddr_in6 offender;
++		} header;
++
++		memset(&header, 0, sizeof(header));
++		header.ee = ee;
++		hostsock_to_linux(&error.offender,
++				  (struct sockaddr *)&header.offender);
++		put_cmsg(msg, SOL_IPV6, IPV6_RECVERR, sizeof(header), &header);
++	} else {
++		struct {
++			struct sock_extended_err ee;
++			struct sockaddr_in offender;
++		} header;
++
++		memset(&header, 0, sizeof(header));
++		header.ee = ee;
++		error.offender.family = DARWIN_UML_HSOCK_INET;
++		hostsock_to_linux(&error.offender,
++				  (struct sockaddr *)&header.offender);
++		put_cmsg(msg, SOL_IP, IP_RECVERR, sizeof(header), &header);
++	}
++	msg->msg_flags |= MSG_ERRQUEUE;
++	return copied;
++}
++
 +static int hostsock_recvmsg(struct socket *sock, struct msghdr *msg,
 +			    size_t length, int flags)
 +{
@@ -970,7 +1054,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +	if (hostsock_demoted(hs))
 +		return hs->guest_ops->recvmsg(sock, msg, length, flags);
 +	if (flags & MSG_ERRQUEUE)
-+		return -EAGAIN;
++		return hs->icmp ? hostsock_recv_error(hs, msg, length) : -EAGAIN;
 +	if (!test_bit(HOSTSOCK_USED, &hs->flags)) {
 +		/* Nothing was ever sent or bound on the host: an unconnected
 +		 * stream reads nothing, a datagram socket waits as Linux's. */
@@ -1092,6 +1176,7 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +void darwin_hostsock_attach(struct socket *sock, int family, int type,
 +			    int protocol, int kern)
 +{
++	struct darwin_hostsock *hs;
 +	int host_type;
 +	int id;
 +
@@ -1107,6 +1192,10 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +	else if (type == SOCK_DGRAM &&
 +		 (protocol == 0 || protocol == IPPROTO_UDP))
 +		host_type = DARWIN_UML_HSOCK_DGRAM;
++	/* A ping socket; the protocol has checked ping_group_range. */
++	else if (type == SOCK_DGRAM &&
++		 protocol == (family == AF_INET6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP))
++		host_type = DARWIN_UML_HSOCK_ICMP;
 +	else
 +		return;
 +	id = darwin_uml_hsock_open(family == AF_INET6 ?
@@ -1114,8 +1203,12 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +				   DARWIN_UML_HSOCK_INET, host_type);
 +	if (id < 0)
 +		return;
-+	if (!hostsock_create(sock, id))
++	hs = hostsock_create(sock, id);
++	if (!hs) {
 +		darwin_uml_hsock_close(id);
++		return;
++	}
++	hs->icmp = host_type == DARWIN_UML_HSOCK_ICMP;
 +}
 +
 +static int __init darwin_hostsock_init(void)
@@ -1139,16 +1232,16 @@ index 0000000000000000000000000000000000000000..04534eb30e12bedadc8c2317975ae5fb
 +		return 0;
 +	}
 +	WRITE_ONCE(darwin_hostsock_ready, true);
-+	pr_info("Darwin host sockets: TCP and UDP use the host's sockets\n");
++	pr_info("Darwin host sockets: TCP, UDP and ping use the host's sockets\n");
 +	return 0;
 +}
 +late_initcall(darwin_hostsock_init);
 diff --git a/arch/um/include/shared/darwin_hostsock.h b/arch/um/include/shared/darwin_hostsock.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f154cce881c537fe14d61e7c7ba49c9692b16034
+index 0000000000000000000000000000000000000000..d1641e8c0f1c2d5b55527e1a48a176a0fa677424
 --- /dev/null
 +++ b/arch/um/include/shared/darwin_hostsock.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,117 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __UML_DARWIN_HOSTSOCK_H
 +#define __UML_DARWIN_HOSTSOCK_H
@@ -1163,12 +1256,14 @@ index 0000000000000000000000000000000000000000..f154cce881c537fe14d61e7c7ba49c96
 +
 +#define DARWIN_UML_HSOCK_STREAM 1
 +#define DARWIN_UML_HSOCK_DGRAM 2
++#define DARWIN_UML_HSOCK_ICMP 3
 +
 +#define DARWIN_UML_HSOCK_READABLE 0x01u
 +#define DARWIN_UML_HSOCK_WRITABLE 0x02u
 +#define DARWIN_UML_HSOCK_ERROR 0x04u
 +#define DARWIN_UML_HSOCK_HANGUP 0x08u
 +#define DARWIN_UML_HSOCK_READ_HANGUP 0x10u
++#define DARWIN_UML_HSOCK_ERROR_QUEUED 0x20u
 +
 +#define DARWIN_UML_HSOCK_MSG_PEEK 0x01u
 +#define DARWIN_UML_HSOCK_MSG_OOB 0x02u
@@ -1184,6 +1279,7 @@ index 0000000000000000000000000000000000000000..f154cce881c537fe14d61e7c7ba49c96
 +#define DARWIN_UML_HSOCK_OPT_SNDBUF 7
 +#define DARWIN_UML_HSOCK_OPT_OOBINLINE 8
 +#define DARWIN_UML_HSOCK_OPT_ERROR 9
++#define DARWIN_UML_HSOCK_OPT_RECVERR 10
 +#define DARWIN_UML_HSOCK_OPT_TCP_NODELAY 20
 +#define DARWIN_UML_HSOCK_OPT_TCP_KEEPIDLE 21
 +#define DARWIN_UML_HSOCK_OPT_TCP_KEEPINTVL 22
@@ -1218,6 +1314,17 @@ index 0000000000000000000000000000000000000000..f154cce881c537fe14d61e7c7ba49c96
 +	u32 ready;
 +};
 +
++struct darwin_uml_hsock_error {
++	s32 error;
++	u8 icmp6;
++	u8 type;
++	u8 code;
++	u8 reserved;
++	u32 info;
++	struct darwin_uml_hsock_address offender;
++	struct darwin_uml_hsock_address destination;
++};
++
 +int darwin_uml_hsock_irq_fd(void);
 +int darwin_uml_hsock_events(struct darwin_uml_hsock_event *events,
 +			    unsigned int capacity);
@@ -1244,13 +1351,16 @@ index 0000000000000000000000000000000000000000..f154cce881c537fe14d61e7c7ba49c96
 +				unsigned int length);
 +int darwin_uml_hsock_get_option(int socket, int option, void *value,
 +				unsigned int *length);
++long darwin_uml_hsock_receive_error(int socket,
++				    struct darwin_uml_hsock_error *error,
++				    void *buffer, unsigned long capacity);
 +int darwin_uml_hsock_pending(int socket);
 +int darwin_uml_hsock_poll(int socket);
 +int darwin_uml_hsock_arm(int socket, unsigned int ready);
 +
 +#endif
 diff --git a/arch/um/os-Darwin/uml_darwin_abi_identity.h b/arch/um/os-Darwin/uml_darwin_abi_identity.h
-index f9e50b7ee00cb39e57bae199a6980c02b45c8ad6..6f20990fce874f7f623d0eaa80eb39c12fd6d241 100644
+index f9e50b7ee00cb39e57bae199a6980c02b45c8ad6..a9018ec20c83db33c744215bb80ae658fb5f7885 100644
 --- a/arch/um/os-Darwin/uml_darwin_abi_identity.h
 +++ b/arch/um/os-Darwin/uml_darwin_abi_identity.h
 @@ -3,7 +3,7 @@
@@ -1259,15 +1369,15 @@ index f9e50b7ee00cb39e57bae199a6980c02b45c8ad6..6f20990fce874f7f623d0eaa80eb39c1
  
 -#define DARWIN_UML_ABI_VERSION 26U
 -#define DARWIN_UML_ABI_FINGERPRINT 0x1d7ce579d497fc37ULL
-+#define DARWIN_UML_ABI_VERSION 27U
-+#define DARWIN_UML_ABI_FINGERPRINT 0x12dee7a9ad789b09ULL
++#define DARWIN_UML_ABI_VERSION 28U
++#define DARWIN_UML_ABI_FINGERPRINT 0xd2efa004831454adULL
  
  #endif
 diff --git a/arch/um/os-Darwin/uml_darwin_network.h b/arch/um/os-Darwin/uml_darwin_network.h
-index 3ff578789960e826d80f543113adf9b013d590ec..55aa9891080d555ebdcf6e52a3ecd587ed1b5ef2 100644
+index 3ff578789960e826d80f543113adf9b013d590ec..18da1dec5e8c89b488d414efeec48bbb9d73c65c 100644
 --- a/arch/um/os-Darwin/uml_darwin_network.h
 +++ b/arch/um/os-Darwin/uml_darwin_network.h
-@@ -2,11 +2,94 @@
+@@ -2,11 +2,117 @@
  #ifndef UML_DARWIN_NETWORK_ABI_H
  #define UML_DARWIN_NETWORK_ABI_H
  
@@ -1294,6 +1404,10 @@ index 3ff578789960e826d80f543113adf9b013d590ec..55aa9891080d555ebdcf6e52a3ecd587
 +
 +#define DARWIN_UML_HSOCK_STREAM 1
 +#define DARWIN_UML_HSOCK_DGRAM 2
++/* Echo datagrams, as Linux's ping sockets: ICMP for INET, ICMPv6 for INET6.
++ * The socket's port is its echo identifier, which the host writes into
++ * every request and matches every reply and error against. */
++#define DARWIN_UML_HSOCK_ICMP 3
 +
 +/* Readiness, for darwin_uml_hsock_poll(), _arm() and events. */
 +#define DARWIN_UML_HSOCK_READABLE 0x01u
@@ -1303,6 +1417,8 @@ index 3ff578789960e826d80f543113adf9b013d590ec..55aa9891080d555ebdcf6e52a3ecd587
 +#define DARWIN_UML_HSOCK_HANGUP 0x08u
 +/* The peer shut down its sending side. */
 +#define DARWIN_UML_HSOCK_READ_HANGUP 0x10u
++/* An ICMP error waits for darwin_uml_hsock_receive_error(). */
++#define DARWIN_UML_HSOCK_ERROR_QUEUED 0x20u
 +
 +/* Message flags passed to send and receive. */
 +#define DARWIN_UML_HSOCK_MSG_PEEK 0x01u
@@ -1322,6 +1438,8 @@ index 3ff578789960e826d80f543113adf9b013d590ec..55aa9891080d555ebdcf6e52a3ecd587
 +#define DARWIN_UML_HSOCK_OPT_SNDBUF 7
 +#define DARWIN_UML_HSOCK_OPT_OOBINLINE 8
 +#define DARWIN_UML_HSOCK_OPT_ERROR 9
++/* Queue the ICMP errors the socket's datagrams provoke (IP_RECVERR). */
++#define DARWIN_UML_HSOCK_OPT_RECVERR 10
 +#define DARWIN_UML_HSOCK_OPT_TCP_NODELAY 20
 +#define DARWIN_UML_HSOCK_OPT_TCP_KEEPIDLE 21
 +#define DARWIN_UML_HSOCK_OPT_TCP_KEEPINTVL 22
@@ -1359,10 +1477,25 @@ index 3ff578789960e826d80f543113adf9b013d590ec..55aa9891080d555ebdcf6e52a3ecd587
 +	uint32_t ready;
 +};
 +
++/* An ICMP error a datagram of the socket provoked. `error` is the Linux
++ * errno it converts to; `info` is the next-hop MTU of a "fragmentation
++ * needed" or "packet too big"; `offender` sent the error and `destination`
++ * is the datagram's own. */
++struct darwin_uml_hsock_error {
++	int32_t error;
++	uint8_t icmp6;
++	uint8_t type;
++	uint8_t code;
++	uint8_t reserved;
++	uint32_t info;
++	struct darwin_uml_hsock_address offender;
++	struct darwin_uml_hsock_address destination;
++};
++
  #ifdef __cplusplus
  extern "C" {
  #endif
-@@ -16,6 +99,53 @@ int darwin_uml_net_irq_fd(void);
+@@ -16,6 +122,59 @@ int darwin_uml_net_irq_fd(void);
  int darwin_uml_net_read(void *buffer, unsigned long capacity);
  int darwin_uml_net_write(const void *buffer, unsigned long length);
  
@@ -1405,6 +1538,12 @@ index 3ff578789960e826d80f543113adf9b013d590ec..55aa9891080d555ebdcf6e52a3ecd587
 +				unsigned int length);
 +int darwin_uml_hsock_get_option(int socket, int option, void *value,
 +				unsigned int *length);
++/* Moves the oldest queued ICMP error into `error` and up to `capacity` bytes
++ * of the datagram it quotes, transport header first, into `buffer`. Returns
++ * the bytes copied, or -EAGAIN when none is queued. */
++long darwin_uml_hsock_receive_error(int socket,
++				    struct darwin_uml_hsock_error *error,
++				    void *buffer, unsigned long capacity);
 +/* The bytes waiting to be read: one datagram's length for UDP. */
 +int darwin_uml_hsock_pending(int socket);
 +/* The socket's present readiness. */

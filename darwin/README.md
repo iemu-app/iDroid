@@ -156,8 +156,9 @@ patches provide the behaviors the `slirp-network-*` tests check.
 ### Host sockets
 
 With `--host-sockets` (the kernel's `darwin_hostsock_kern.enable=1`), a
-userspace TCP or UDP socket of the guest's initial network namespace carries
-its data on a non-blocking Darwin socket that `network/host_sockets` owns, so a
+userspace TCP, UDP or ping socket of the guest's initial network namespace
+carries its data on a non-blocking Darwin socket that `network/host_sockets`
+owns, so a
 guest service listening on a port is reachable at that port on the host, and
 the guest reaches the host's loopback services at 127.0.0.1. The bridge entries
 are `darwin_uml_hsock_*` (`kernel/common/abi/darwin_uml_network.h`); every value
@@ -168,10 +169,21 @@ crossing them is neutral, and every result is a Linux errno.
   there, and the guest's firewall rules apply to nothing the host carries.
 - A socket that, before it has connected, listened or moved data, addresses
   the user network (10.0.2.0/24), a link-local, multicast or broadcast
-  address, connects UDP to port 0, binds a privileged UDP port, binds a device
-  or joins a group stays on the guest stack, so DHCP, the name server at
-  10.0.2.3 and route checks behave as on Linux. The SLiRP user network stays
-  attached for them.
+  address, binds a privileged UDP port, binds a device or joins a group stays
+  on the guest stack, so DHCP and the name server at 10.0.2.3 behave as on
+  Linux. A socket that is only bound can still move; the guest's socket then
+  takes the bound address. The SLiRP user network stays attached for them.
+- A UDP connect to port 0, Linux's route check, succeeds through the host's
+  routes (Darwin refuses port 0, so the host connects to a stand-in port), so
+  the guest sees the host's IPv4 and IPv6 reachability. What such a socket
+  sends without an address is dropped.
+- A ping socket is an unprivileged Darwin ICMP or ICMPv6 datagram socket whose
+  port is its echo identifier. Darwin hands every ICMP socket every message,
+  so the host writes the identifier into each request, demultiplexes replies
+  and errors, and queues a socket's errors when it set `IP_RECVERR` or
+  `IPV6_RECVERR`; `MSG_ERRQUEUE` reads them as Linux's ping sockets do, which
+  is what ping's "time to live exceeded" and an ICMP traceroute read. UDP
+  sockets have no error queue.
 - A listener bound to 0.0.0.0 or :: accepts connections from loopback only;
   `--host-sockets=network` also accepts them from the network.
 - Readiness is one-shot: an operation that would wait arms the host socket's

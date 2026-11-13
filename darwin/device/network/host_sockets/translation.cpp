@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "translation.hpp"
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstring>
 
@@ -13,6 +15,7 @@ namespace uml::network::host_sockets {
 static_assert(sizeof(darwin_uml_hsock_address) == 28);
 static_assert(sizeof(darwin_uml_hsock_linger) == 8);
 static_assert(sizeof(darwin_uml_hsock_event) == 8);
+static_assert(sizeof(darwin_uml_hsock_error) == 68);
 
 int linux_errno_from_darwin(int darwin_errno) noexcept
 {
@@ -166,6 +169,161 @@ bool is_wildcard(const darwin_uml_hsock_address &address) noexcept
 		address.family == DARWIN_UML_HSOCK_INET ? 4 : 16;
 	return std::all_of(address.address, address.address + size,
 			   [](std::uint8_t byte) { return byte == 0; });
+}
+
+std::uint16_t internet_checksum(std::span<const std::uint8_t> bytes) noexcept
+{
+	std::uint32_t sum = 0;
+	std::size_t index = 0;
+	for (; index + 1 < bytes.size(); index += 2)
+		sum += static_cast<std::uint32_t>(bytes[index] << 8 | bytes[index + 1]);
+	if (index < bytes.size())
+		sum += static_cast<std::uint32_t>(bytes[index] << 8);
+	while ((sum >> 16) != 0)
+		sum = (sum & 0xffffU) + (sum >> 16);
+	return htons(static_cast<std::uint16_t>(~sum & 0xffffU));
+}
+
+namespace {
+
+struct Conversion final {
+	int error;
+	bool fatal;
+};
+
+[[nodiscard]] std::uint16_t read16(std::span<const std::uint8_t> bytes,
+				   std::size_t offset) noexcept
+{
+	std::uint16_t value = 0;
+	std::memcpy(&value, bytes.data() + offset, sizeof(value));
+	return value;
+}
+
+/* Linux's icmp_err_convert(). */
+[[nodiscard]] Conversion convert_icmp(std::uint8_t type, std::uint8_t code) noexcept
+{
+	namespace l = linux_errno;
+	if (type == 11)
+		return {l::ehostunreach, false};
+	if (type == 12)
+		return {l::eproto, true};
+	static constexpr std::array<Conversion, 16> unreachable{{
+		{l::enetunreach, false}, {l::ehostunreach, false},
+		{l::enoprotoopt, true}, {l::econnrefused, true},
+		{l::emsgsize, false}, {l::eopnotsupp, false},
+		{l::enetunreach, true}, {l::ehostdown, true},
+		{l::enonet, true}, {l::enetunreach, true},
+		{l::ehostunreach, true}, {l::enetunreach, false},
+		{l::ehostunreach, false}, {l::ehostunreach, true},
+		{l::ehostunreach, true}, {l::ehostunreach, true},
+	}};
+	return code < unreachable.size() ? unreachable[code] :
+		Conversion{l::ehostunreach, false};
+}
+
+/* Linux's icmpv6_err_convert(). */
+[[nodiscard]] Conversion convert_icmp6(std::uint8_t type, std::uint8_t code) noexcept
+{
+	namespace l = linux_errno;
+	switch (type) {
+	case 1: {
+		static constexpr std::array<Conversion, 7> unreachable{{
+			{l::enetunreach, false}, {l::eacces, true},
+			{l::ehostunreach, false}, {l::ehostunreach, false},
+			{l::econnrefused, true}, {l::eacces, true},
+			{l::eacces, true},
+		}};
+		return code < unreachable.size() ? unreachable[code] :
+			Conversion{l::eproto, true};
+	}
+	case 2: return {l::emsgsize, false};
+	case 3: return {l::ehostunreach, false};
+	default: return {l::eproto, true};
+	}
+}
+
+} // namespace
+
+IcmpClassification classify_icmp(std::span<const std::uint8_t> datagram,
+				 bool icmp6, std::uint16_t identifier) noexcept
+{
+	IcmpClassification result;
+	if (!icmp6) {
+		std::size_t offset = 0;
+		if (datagram.size() >= 20 && (datagram[0] >> 4) == 4)
+			offset = static_cast<std::size_t>(datagram[0] & 0x0f) * 4;
+		if (offset > datagram.size() || datagram.size() - offset < 8)
+			return result;
+		const std::uint8_t type = datagram[offset];
+		const std::uint8_t code = datagram[offset + 1];
+		if (type == 0) {
+			if (read16(datagram, offset + 4) == identifier) {
+				result.kind = IcmpClassification::Kind::reply;
+				result.offset = offset;
+			}
+			return result;
+		}
+		if (type != 3 && type != 11 && type != 12)
+			return result;
+		const std::size_t inner = offset + 8;
+		if (datagram.size() < inner + 20 || (datagram[inner] >> 4) != 4)
+			return result;
+		const std::size_t inner_length =
+			static_cast<std::size_t>(datagram[inner] & 0x0f) * 4;
+		const std::size_t quoted = inner + inner_length;
+		if (inner_length < 20 || datagram[inner + 9] != IPPROTO_ICMP ||
+		    datagram.size() < quoted + 8 || datagram[quoted] != 8 ||
+		    read16(datagram, quoted + 4) != identifier)
+			return result;
+		const auto conversion = convert_icmp(type, code);
+		result.kind = IcmpClassification::Kind::error;
+		result.offset = quoted;
+		result.fatal = conversion.fatal;
+		result.error.error = conversion.error;
+		result.error.type = type;
+		result.error.code = code;
+		if (type == 3 && code == 4)
+			result.error.info = ntohs(read16(datagram, offset + 6));
+		result.error.destination.family = DARWIN_UML_HSOCK_INET;
+		std::memcpy(result.error.destination.address,
+			    datagram.data() + inner + 16, 4);
+		return result;
+	}
+
+	if (datagram.size() < 8)
+		return result;
+	const std::uint8_t type = datagram[0];
+	const std::uint8_t code = datagram[1];
+	if (type == 129) {
+		if (read16(datagram, 4) == identifier)
+			result.kind = IcmpClassification::Kind::reply;
+		return result;
+	}
+	if (type < 1 || type > 4)
+		return result;
+	constexpr std::size_t inner = 8;
+	constexpr std::size_t quoted = inner + 40;
+	if (datagram.size() < quoted + 8 || (datagram[inner] >> 4) != 6 ||
+	    datagram[inner + 6] != IPPROTO_ICMPV6 || datagram[quoted] != 128 ||
+	    read16(datagram, quoted + 4) != identifier)
+		return result;
+	const auto conversion = convert_icmp6(type, code);
+	result.kind = IcmpClassification::Kind::error;
+	result.offset = quoted;
+	result.fatal = conversion.fatal;
+	result.error.error = conversion.error;
+	result.error.icmp6 = 1;
+	result.error.type = type;
+	result.error.code = code;
+	if (type == 2) {
+		std::uint32_t mtu = 0;
+		std::memcpy(&mtu, datagram.data() + 4, sizeof(mtu));
+		result.error.info = ntohl(mtu);
+	}
+	result.error.destination.family = DARWIN_UML_HSOCK_INET6;
+	std::memcpy(result.error.destination.address,
+		    datagram.data() + inner + 24, 16);
+	return result;
 }
 
 } // namespace uml::network::host_sockets

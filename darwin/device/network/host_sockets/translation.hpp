@@ -5,8 +5,10 @@
 
 #include <sys/socket.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 /* Conversions between the bridge's neutral values and Darwin's. Pure
  * functions, so a unit test checks them without a socket. */
@@ -28,6 +30,8 @@ inline constexpr int emfile = 24;
 inline constexpr int enfile = 23;
 inline constexpr int epipe = 32;
 inline constexpr int enosys = 38;
+inline constexpr int enonet = 64;
+inline constexpr int eproto = 71;
 inline constexpr int enotsock = 88;
 inline constexpr int edestaddrreq = 89;
 inline constexpr int emsgsize = 90;
@@ -79,5 +83,29 @@ struct DarwinOption final {
 
 /* Whether `address` is a wildcard (0.0.0.0 or ::). */
 [[nodiscard]] bool is_wildcard(const darwin_uml_hsock_address &address) noexcept;
+
+/* The Internet checksum of `bytes` (RFC 1071), in network byte order. */
+[[nodiscard]] std::uint16_t internet_checksum(
+	std::span<const std::uint8_t> bytes) noexcept;
+
+/*
+ * What one datagram a Darwin ICMP socket received is to the guest socket
+ * whose echo identifier is `identifier` (network byte order). Darwin hands
+ * every ICMP socket every ICMP message, an IPv4 one with its IP header, so
+ * the host demultiplexes as Linux's ping sockets do.
+ */
+struct IcmpClassification final {
+	enum class Kind { foreign, reply, error };
+	Kind kind{Kind::foreign};
+	/* A reply's ICMP message, or an error's quoted ICMP header. */
+	std::size_t offset{};
+	/* For an error: everything but the offender, which the caller has. */
+	darwin_uml_hsock_error error{};
+	/* Whether Linux reports the error to a socket without IP_RECVERR. */
+	bool fatal{};
+};
+[[nodiscard]] IcmpClassification classify_icmp(
+	std::span<const std::uint8_t> datagram, bool icmp6,
+	std::uint16_t identifier) noexcept;
 
 } // namespace uml::network::host_sockets

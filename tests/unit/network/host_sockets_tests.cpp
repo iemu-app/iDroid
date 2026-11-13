@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -230,6 +231,159 @@ void datagramsReportTheirWholeLength()
 	require(sockets.open_sockets() == 0, "stop closes every socket");
 }
 
+
+void udpRouteChecksConnectToPortZero()
+{
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	const int socket = sockets.open(DARWIN_UML_HSOCK_INET, DARWIN_UML_HSOCK_DGRAM);
+	require(socket > 0, "open");
+	require(sockets.connect(socket, loopback4(0)) == 0,
+		"a UDP connect to port 0 succeeds, as on Linux");
+	darwin_uml_hsock_address peer{};
+	require(sockets.name(socket, true, peer) == 0 && peer.port == 0,
+		"the peer is reported at port 0");
+	darwin_uml_hsock_address local{};
+	require(sockets.name(socket, false, local) == 0 && local.port != 0,
+		"the route check chose a source");
+	constexpr std::string_view datagram{"x"};
+	require(sockets.send(socket, datagram.data(), datagram.size(), 0,
+			     nullptr) == 1, "a datagram to port 0 is dropped");
+	sockets.stop();
+}
+
+std::array<std::uint8_t, 16> echo_request(std::uint8_t type)
+{
+	std::array<std::uint8_t, 16> request{};
+	request[0] = type;
+	request[4] = 0x12; /* the guest's identifier, which the host replaces */
+	request[5] = 0x34;
+	request[7] = 9; /* sequence */
+	std::memcpy(request.data() + 8, "host-ping", 8);
+	return request;
+}
+
+void echoesReachLoopback(int family)
+{
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	const int socket = sockets.open(family, DARWIN_UML_HSOCK_ICMP);
+	require(socket > 0, "an ICMP echo socket opens without privilege");
+	darwin_uml_hsock_address local{};
+	require(sockets.name(socket, false, local) == 0 && local.port != 0,
+		"the socket's port is its echo identifier");
+	darwin_uml_hsock_address target{};
+	target.family = static_cast<std::uint16_t>(family);
+	if (family == DARWIN_UML_HSOCK_INET) {
+		const std::uint32_t value = htonl(INADDR_LOOPBACK);
+		std::memcpy(target.address, &value, 4);
+	} else {
+		target.address[15] = 1;
+	}
+	const auto request = echo_request(family == DARWIN_UML_HSOCK_INET ? 8 : 128);
+	auto wrong = request;
+	wrong[0] = 13;
+	require(sockets.send(socket, wrong.data(), wrong.size(), 0, &target) ==
+			-l::einval, "only echo requests are sent");
+	require(sockets.arm(socket, DARWIN_UML_HSOCK_READABLE) == 0, "arm");
+	require(sockets.send(socket, request.data(), request.size(), 0, &target) ==
+			static_cast<long>(request.size()), "send the echo");
+	std::array<std::uint8_t, 64> reply{};
+	long received = -l::eagain;
+	const auto end = std::chrono::steady_clock::now() + deadline;
+	while (received == -l::eagain && std::chrono::steady_clock::now() < end) {
+		(void)wait_for(sockets, socket);
+		darwin_uml_hsock_address from{};
+		received = sockets.receive(socket, reply.data(), reply.size(), 0,
+					   &from, nullptr, nullptr);
+		if (received == -l::eagain)
+			require(sockets.arm(socket, DARWIN_UML_HSOCK_READABLE) == 0,
+				"re-arm");
+	}
+	require(received == static_cast<long>(request.size()), "the echo reply");
+	require(reply[0] == (family == DARWIN_UML_HSOCK_INET ? 0 : 129),
+		"a bare ICMP reply, without an IP header");
+	require(std::memcmp(reply.data() + 4, &local.port, 2) == 0,
+		"the reply carries the socket's identifier");
+	require(std::memcmp(reply.data() + 8, "host-ping", 8) == 0, "the payload");
+	sockets.stop();
+}
+
+void icmpErrorsAreDemultiplexed()
+{
+	/* A time-exceeded for an echo whose identifier is 0x1234, as a router
+	 * sends it and Darwin hands it over, IPv4 header first. */
+	std::vector<std::uint8_t> v4(20 + 8 + 20 + 8, 0);
+	v4[0] = 0x45;
+	v4[9] = IPPROTO_ICMP;
+	v4[20] = 11;
+	v4[28] = 0x45;
+	v4[28 + 9] = IPPROTO_ICMP;
+	v4[28 + 16] = 8;
+	v4[28 + 17] = 8;
+	v4[28 + 18] = 8;
+	v4[28 + 19] = 8;
+	v4[48] = 8;
+	v4[52] = 0x12;
+	v4[53] = 0x34;
+	v4[55] = 3;
+	const std::uint16_t identifier = htons(0x1234);
+	auto found = host::classify_icmp(v4, false, identifier);
+	require(found.kind == host::IcmpClassification::Kind::error, "an error");
+	require(found.error.error == l::ehostunreach && found.error.type == 11 &&
+			!found.fatal, "time exceeded converts as Linux does");
+	require(found.offset == 48 && found.error.destination.address[0] == 8,
+		"the quoted echo and its destination");
+	require(host::classify_icmp(v4, false, htons(0x9999)).kind ==
+			host::IcmpClassification::Kind::foreign,
+		"another socket's error is foreign");
+	v4[20] = 3;
+	v4[21] = 3;
+	found = host::classify_icmp(v4, false, identifier);
+	require(found.error.error == l::econnrefused && found.fatal,
+		"port unreachable is fatal");
+
+	std::vector<std::uint8_t> v6(8 + 40 + 8, 0);
+	v6[0] = 2;
+	v6[7] = 0xdc; /* MTU 1500 */
+	v6[6] = 0x05;
+	v6[8] = 0x60;
+	v6[8 + 6] = IPPROTO_ICMPV6;
+	v6[8 + 24] = 0x20;
+	v6[48] = 128;
+	v6[52] = 0x12;
+	v6[53] = 0x34;
+	found = host::classify_icmp(v6, true, identifier);
+	require(found.kind == host::IcmpClassification::Kind::error &&
+			found.error.icmp6 == 1 && found.error.error == l::emsgsize &&
+			found.error.info == 1500 &&
+			found.error.destination.address[0] == 0x20,
+		"packet too big carries its MTU");
+
+	std::array<std::uint8_t, 8> reply{0, 0, 0, 0, 0x12, 0x34, 0, 1};
+	require(host::classify_icmp(reply, false, identifier).kind ==
+			host::IcmpClassification::Kind::reply, "a bare reply");
+	std::array<std::uint8_t, 4> bytes{0x00, 0x01, 0xf2, 0x03};
+	require(ntohs(host::internet_checksum(bytes)) == 0x0dfb,
+		"the RFC 1071 checksum");
+
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	const int socket = sockets.open(DARWIN_UML_HSOCK_INET, DARWIN_UML_HSOCK_ICMP);
+	const std::int32_t on = 1;
+	require(sockets.set_option(socket, DARWIN_UML_HSOCK_OPT_RECVERR, &on,
+				   sizeof(on)) == 0, "IP_RECVERR");
+	std::int32_t value = 0;
+	unsigned int length = sizeof(value);
+	require(sockets.get_option(socket, DARWIN_UML_HSOCK_OPT_RECVERR, &value,
+				   &length) == 0 && value == 1, "IP_RECVERR reads back");
+	darwin_uml_hsock_error error{};
+	std::array<std::uint8_t, 8> quoted{};
+	require(sockets.receive_error(socket, error, quoted.data(), quoted.size()) ==
+			-l::eagain, "an empty error queue");
+	sockets.stop();
+}
+
 } // namespace
 
 int main()
@@ -238,5 +392,9 @@ int main()
 	addressesRoundTrip();
 	streamsConnectAcceptAndCarryData();
 	datagramsReportTheirWholeLength();
+	udpRouteChecksConnectToPortZero();
+	echoesReachLoopback(DARWIN_UML_HSOCK_INET);
+	echoesReachLoopback(DARWIN_UML_HSOCK_INET6);
+	icmpErrorsAreDemultiplexed();
 	return 0;
 }

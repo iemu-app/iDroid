@@ -25,6 +25,10 @@
 
 #define DARWIN_UML_HSOCK_STREAM 1
 #define DARWIN_UML_HSOCK_DGRAM 2
+/* Echo datagrams, as Linux's ping sockets: ICMP for INET, ICMPv6 for INET6.
+ * The socket's port is its echo identifier, which the host writes into
+ * every request and matches every reply and error against. */
+#define DARWIN_UML_HSOCK_ICMP 3
 
 /* Readiness, for darwin_uml_hsock_poll(), _arm() and events. */
 #define DARWIN_UML_HSOCK_READABLE 0x01u
@@ -34,6 +38,8 @@
 #define DARWIN_UML_HSOCK_HANGUP 0x08u
 /* The peer shut down its sending side. */
 #define DARWIN_UML_HSOCK_READ_HANGUP 0x10u
+/* An ICMP error waits for darwin_uml_hsock_receive_error(). */
+#define DARWIN_UML_HSOCK_ERROR_QUEUED 0x20u
 
 /* Message flags passed to send and receive. */
 #define DARWIN_UML_HSOCK_MSG_PEEK 0x01u
@@ -53,6 +59,8 @@
 #define DARWIN_UML_HSOCK_OPT_SNDBUF 7
 #define DARWIN_UML_HSOCK_OPT_OOBINLINE 8
 #define DARWIN_UML_HSOCK_OPT_ERROR 9
+/* Queue the ICMP errors the socket's datagrams provoke (IP_RECVERR). */
+#define DARWIN_UML_HSOCK_OPT_RECVERR 10
 #define DARWIN_UML_HSOCK_OPT_TCP_NODELAY 20
 #define DARWIN_UML_HSOCK_OPT_TCP_KEEPIDLE 21
 #define DARWIN_UML_HSOCK_OPT_TCP_KEEPINTVL 22
@@ -88,6 +96,21 @@ struct darwin_uml_hsock_linger {
 struct darwin_uml_hsock_event {
 	int32_t socket;
 	uint32_t ready;
+};
+
+/* An ICMP error a datagram of the socket provoked. `error` is the Linux
+ * errno it converts to; `info` is the next-hop MTU of a "fragmentation
+ * needed" or "packet too big"; `offender` sent the error and `destination`
+ * is the datagram's own. */
+struct darwin_uml_hsock_error {
+	int32_t error;
+	uint8_t icmp6;
+	uint8_t type;
+	uint8_t code;
+	uint8_t reserved;
+	uint32_t info;
+	struct darwin_uml_hsock_address offender;
+	struct darwin_uml_hsock_address destination;
 };
 
 #ifdef __cplusplus
@@ -138,6 +161,12 @@ int darwin_uml_hsock_set_option(int socket, int option, const void *value,
 				unsigned int length);
 int darwin_uml_hsock_get_option(int socket, int option, void *value,
 				unsigned int *length);
+/* Moves the oldest queued ICMP error into `error` and up to `capacity` bytes
+ * of the datagram it quotes, transport header first, into `buffer`. Returns
+ * the bytes copied, or -EAGAIN when none is queued. */
+long darwin_uml_hsock_receive_error(int socket,
+				    struct darwin_uml_hsock_error *error,
+				    void *buffer, unsigned long capacity);
 /* The bytes waiting to be read: one datagram's length for UDP. */
 int darwin_uml_hsock_pending(int socket);
 /* The socket's present readiness. */

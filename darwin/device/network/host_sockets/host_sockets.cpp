@@ -15,6 +15,8 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <span>
+#include <utility>
 
 namespace uml::network {
 namespace {
@@ -23,6 +25,13 @@ using namespace host_sockets;
 
 /* The stop request's EVFILT_USER identifier. */
 constexpr uintptr_t stop_event = 0;
+
+/* What an ICMP socket keeps for a guest that does not read it. */
+constexpr std::size_t icmp_reply_limit = 256;
+constexpr std::size_t icmp_error_limit = 64;
+constexpr std::size_t icmp_datagram_limit = 65536;
+/* The port a UDP route check to port 0 connects to instead (discard). */
+constexpr std::uint16_t route_check_port = 9;
 
 [[nodiscard]] int failure() noexcept
 {
@@ -286,15 +295,19 @@ std::size_t HostSockets::open_sockets() const noexcept
 int HostSockets::open(int family, int type) noexcept
 {
 	const int domain = darwin_family(family);
-	const int kind = darwin_type(type);
+	const bool icmp = type == DARWIN_UML_HSOCK_ICMP;
+	const int kind = icmp ? SOCK_DGRAM : darwin_type(type);
 	if (domain < 0)
 		return -linux_errno::eafnosupport;
 	if (kind < 0)
 		return -linux_errno::eprotonosupport;
-	uml::platform::UniqueDescriptor descriptor{::socket(domain, kind, 0)};
+	const int protocol = !icmp ? 0 :
+		domain == AF_INET6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP;
+	uml::platform::UniqueDescriptor descriptor{
+		::socket(domain, kind, protocol)};
 	if (descriptor.get() < 0 || !configure(descriptor.get()))
 		return failure();
-	if (domain == AF_INET6) {
+	if (domain == AF_INET6 && !icmp) {
 		/* Linux's default (bindv6only 0): an IPv6 socket also serves
 		 * IPv4 through mapped addresses. */
 		const int off = 0;
@@ -310,7 +323,53 @@ int HostSockets::open(int family, int type) noexcept
 	entry->descriptor = std::move(descriptor);
 	entry->family = domain;
 	entry->type = kind;
-	return insert(std::move(entry));
+	entry->icmp = icmp;
+	if (icmp) {
+		const int identifier = allocate_identifier(0);
+		if (identifier < 0)
+			return identifier;
+		entry->identifier = static_cast<std::uint16_t>(identifier);
+		try {
+			entry->scratch.resize(icmp_datagram_limit);
+		} catch (...) {
+			release_identifier(entry->identifier);
+			return -linux_errno::enomem;
+		}
+	}
+	const std::uint16_t identifier = entry->identifier;
+	const int inserted = insert(std::move(entry));
+	if (inserted < 0 && icmp)
+		release_identifier(identifier);
+	return inserted;
+}
+
+int HostSockets::allocate_identifier(std::uint16_t requested) noexcept
+{
+	const std::lock_guard lock{table_mutex_};
+	try {
+		if (requested != 0) {
+			if (!echo_identifiers_.insert(requested).second)
+				return -linux_errno::eaddrinuse;
+			return requested;
+		}
+		if (next_echo_identifier_ == 0)
+			next_echo_identifier_ = static_cast<std::uint16_t>(
+				(static_cast<std::uint32_t>(::getpid()) * 2654435761U) >> 16);
+		for (unsigned attempt = 0; attempt < 65536U; ++attempt) {
+			const std::uint16_t candidate = htons(next_echo_identifier_++);
+			if (candidate != 0 && echo_identifiers_.insert(candidate).second)
+				return candidate;
+		}
+	} catch (...) {
+		return -linux_errno::enomem;
+	}
+	return -linux_errno::eaddrinuse;
+}
+
+void HostSockets::release_identifier(std::uint16_t identifier) noexcept
+{
+	const std::lock_guard lock{table_mutex_};
+	echo_identifiers_.erase(identifier);
 }
 
 int HostSockets::close(int socket) noexcept
@@ -324,6 +383,8 @@ int HostSockets::close(int socket) noexcept
 		entry = std::move(found->second);
 		table_.erase(found);
 	}
+	if (entry->icmp)
+		release_identifier(entry->identifier);
 	/* The descriptor closes when the last caller using it lets go. */
 	return 0;
 }
@@ -333,9 +394,21 @@ int HostSockets::bind(int socket, const darwin_uml_hsock_address &address) noexc
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	darwin_uml_hsock_address local = address;
+	if (entry->icmp) {
+		/* An ICMP socket's port is its echo identifier. */
+		if (address.port != 0 && address.port != entry->identifier) {
+			const int identifier = allocate_identifier(address.port);
+			if (identifier < 0)
+				return identifier;
+			release_identifier(entry->identifier);
+			entry->identifier = static_cast<std::uint16_t>(identifier);
+		}
+		local.port = 0;
+	}
 	sockaddr_storage storage{};
 	socklen_t length = 0;
-	if (!darwin_address(address, storage, length))
+	if (!darwin_address(local, storage, length))
 		return -linux_errno::eafnosupport;
 	if (::bind(entry->descriptor.get(),
 		   reinterpret_cast<const sockaddr *>(&storage), length) != 0)
@@ -350,13 +423,28 @@ int HostSockets::connect(int socket,
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	darwin_uml_hsock_address peer = address;
+	/* Linux connects UDP to port 0 as a route check, which Darwin refuses:
+	 * the host connects to a stand-in port, which picks the same route and
+	 * source and sends nothing. */
+	const bool route_check = entry->type == SOCK_DGRAM && !entry->icmp &&
+		address.port == 0;
+	if (route_check)
+		peer.port = htons(route_check_port);
+	if (entry->icmp)
+		peer.port = 0;
 	sockaddr_storage storage{};
 	socklen_t length = 0;
-	if (!darwin_address(address, storage, length))
+	if (!darwin_address(peer, storage, length))
 		return -linux_errno::eafnosupport;
 	if (::connect(entry->descriptor.get(),
 		      reinterpret_cast<const sockaddr *>(&storage), length) != 0)
 		return failure();
+	entry->peer_port_zero = route_check;
+	if (entry->icmp) {
+		const std::lock_guard lock{entry->icmp_mutex};
+		entry->connected = true;
+	}
 	return 0;
 }
 
@@ -420,9 +508,47 @@ long HostSockets::send(int socket, const void *buffer, std::size_t length,
 		return -linux_errno::eopnotsupp;
 	sockaddr_storage storage{};
 	socklen_t address_length = 0;
-	if (to != nullptr && to->family != 0 &&
-	    !darwin_address(*to, storage, address_length))
+	const bool addressed = to != nullptr && to->family != 0;
+	if (addressed && !darwin_address(*to, storage, address_length))
 		return -linux_errno::eafnosupport;
+	/* What Linux sends to port 0 reaches no one. */
+	if (!addressed && entry->peer_port_zero)
+		return static_cast<long>(length);
+	if (entry->icmp) {
+		/* As a Linux ping socket: an echo request, which carries the
+		 * socket's identifier and, over IPv4, the host's checksum
+		 * (Darwin computes ICMPv6's itself). */
+		const auto *bytes = static_cast<const std::uint8_t *>(buffer);
+		const std::uint8_t request = entry->family == AF_INET6 ? 128 : 8;
+		if (length < 8 || length > icmp_datagram_limit ||
+		    bytes[0] != request || bytes[1] != 0)
+			return -linux_errno::einval;
+		std::vector<std::uint8_t> message;
+		try {
+			message.assign(bytes, bytes + length);
+		} catch (...) {
+			return -linux_errno::enomem;
+		}
+		std::memcpy(message.data() + 4, &entry->identifier, 2);
+		message[2] = 0;
+		message[3] = 0;
+		if (entry->family == AF_INET) {
+			const std::uint16_t checksum = internet_checksum(message);
+			std::memcpy(message.data() + 2, &checksum, 2);
+		}
+		if (addressed) {
+			auto *port = entry->family == AF_INET6 ?
+				&reinterpret_cast<sockaddr_in6 *>(&storage)->sin6_port :
+				&reinterpret_cast<sockaddr_in *>(&storage)->sin_port;
+			*port = 0;
+		}
+		const ssize_t sent = ::sendto(entry->descriptor.get(),
+			message.data(), message.size(), *darwin_flags,
+			addressed ? reinterpret_cast<const sockaddr *>(&storage) :
+				    nullptr,
+			address_length);
+		return sent < 0 ? failure() : static_cast<long>(sent);
+	}
 	const ssize_t sent = ::sendto(entry->descriptor.get(), buffer, length,
 		*darwin_flags,
 		address_length == 0 ? nullptr :
@@ -442,6 +568,28 @@ long HostSockets::receive(int socket, void *buffer, std::size_t capacity,
 	const auto darwin_flags = darwin_message_flags(flags);
 	if (!darwin_flags)
 		return -linux_errno::eopnotsupp;
+	if (entry->icmp) {
+		const std::lock_guard lock{entry->icmp_mutex};
+		collect_icmp(*entry);
+		if (entry->replies.empty()) {
+			const int error = std::exchange(entry->pending_error, 0);
+			return error != 0 ? -error : -linux_errno::eagain;
+		}
+		const auto &reply = entry->replies.front();
+		const std::size_t size = reply.message.size();
+		const std::size_t taken = std::min(capacity, size);
+		std::copy_n(reply.message.data(), taken,
+			    static_cast<std::uint8_t *>(buffer));
+		if (from != nullptr)
+			*from = reply.from;
+		if (flags_out != nullptr)
+			*flags_out = taken < size ? DARWIN_UML_HSOCK_MSG_TRUNCATED : 0;
+		if (length_out != nullptr)
+			*length_out = size;
+		if ((flags & DARWIN_UML_HSOCK_MSG_PEEK) == 0)
+			entry->replies.pop_front();
+		return static_cast<long>(taken);
+	}
 	unsigned long whole = 0;
 	if (entry->type == SOCK_DGRAM) {
 		/* SO_NREAD is the first datagram's length. */
@@ -500,6 +648,10 @@ int HostSockets::name(int socket, bool peer,
 		return failure();
 	address = neutral_address(reinterpret_cast<const sockaddr *>(&storage),
 				  length);
+	if (!peer && entry->icmp)
+		address.port = entry->identifier;
+	if (peer && (entry->peer_port_zero || entry->icmp))
+		address.port = 0;
 	return 0;
 }
 
@@ -509,11 +661,19 @@ int HostSockets::set_option(int socket, int option, const void *value,
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	if (value == nullptr)
+		return -linux_errno::efault;
+	if (option == DARWIN_UML_HSOCK_OPT_RECVERR) {
+		if (length < sizeof(std::int32_t))
+			return -linux_errno::einval;
+		std::int32_t enabled = 0;
+		std::memcpy(&enabled, value, sizeof(enabled));
+		entry->receive_errors = enabled != 0;
+		return 0;
+	}
 	const auto darwin = darwin_option(option);
 	if (!darwin || option == DARWIN_UML_HSOCK_OPT_ERROR)
 		return -linux_errno::enoprotoopt;
-	if (value == nullptr)
-		return -linux_errno::efault;
 	int result = 0;
 	if (option == DARWIN_UML_HSOCK_OPT_LINGER) {
 		if (length < sizeof(darwin_uml_hsock_linger))
@@ -542,11 +702,19 @@ int HostSockets::get_option(int socket, int option, void *value,
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	if (value == nullptr || length == nullptr)
+		return -linux_errno::efault;
+	if (option == DARWIN_UML_HSOCK_OPT_RECVERR) {
+		if (*length < sizeof(std::int32_t))
+			return -linux_errno::einval;
+		const std::int32_t enabled = entry->receive_errors ? 1 : 0;
+		std::memcpy(value, &enabled, sizeof(enabled));
+		*length = sizeof(enabled);
+		return 0;
+	}
 	const auto darwin = darwin_option(option);
 	if (!darwin)
 		return -linux_errno::enoprotoopt;
-	if (value == nullptr || length == nullptr)
-		return -linux_errno::efault;
 	if (option == DARWIN_UML_HSOCK_OPT_LINGER) {
 		if (*length < sizeof(darwin_uml_hsock_linger))
 			return -linux_errno::einval;
@@ -581,6 +749,12 @@ int HostSockets::pending(int socket) noexcept
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	if (entry->icmp) {
+		const std::lock_guard lock{entry->icmp_mutex};
+		collect_icmp(*entry);
+		return entry->replies.empty() ? 0 :
+			static_cast<int>(entry->replies.front().message.size());
+	}
 	int count = 0;
 	socklen_t size = sizeof(count);
 	if (::getsockopt(entry->descriptor.get(), SOL_SOCKET, SO_NREAD, &count,
@@ -594,8 +768,95 @@ int HostSockets::poll(int socket) noexcept
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
-	return static_cast<int>(readiness(entry->descriptor.get(), entry->type,
-					  entry->listening));
+	std::uint32_t ready = readiness(entry->descriptor.get(), entry->type,
+					entry->listening);
+	if (entry->icmp) {
+		/* Darwin's readability counts every ICMP message the host gets. */
+		ready &= ~(DARWIN_UML_HSOCK_READABLE | DARWIN_UML_HSOCK_ERROR);
+		const std::lock_guard lock{entry->icmp_mutex};
+		collect_icmp(*entry);
+		if (!entry->replies.empty())
+			ready |= DARWIN_UML_HSOCK_READABLE;
+		if (!entry->errors.empty())
+			ready |= DARWIN_UML_HSOCK_ERROR_QUEUED;
+		if (entry->pending_error != 0)
+			ready |= DARWIN_UML_HSOCK_ERROR;
+	}
+	return static_cast<int>(ready);
+}
+
+void HostSockets::collect_icmp(Entry &entry) noexcept
+{
+	if (entry.scratch.empty())
+		return;
+	while (entry.replies.size() < icmp_reply_limit) {
+		sockaddr_storage storage{};
+		socklen_t length = sizeof(storage);
+		const ssize_t received = ::recvfrom(entry.descriptor.get(),
+			entry.scratch.data(), entry.scratch.size(), MSG_DONTWAIT,
+			reinterpret_cast<sockaddr *>(&storage), &length);
+		if (received < 0)
+			return;
+		const std::span<const std::uint8_t> datagram{
+			entry.scratch.data(), static_cast<std::size_t>(received)};
+		const auto found = classify_icmp(datagram,
+			entry.family == AF_INET6, entry.identifier);
+		const auto from = neutral_address(
+			reinterpret_cast<const sockaddr *>(&storage), length);
+		try {
+			if (found.kind == IcmpClassification::Kind::reply) {
+				entry.replies.push_back({
+					.message = {datagram.begin() +
+							static_cast<std::ptrdiff_t>(found.offset),
+						    datagram.end()},
+					.from = from});
+			} else if (found.kind == IcmpClassification::Kind::error) {
+				/* As ping_err(): a socket with IP_RECVERR queues
+				 * every error and reports it through SO_ERROR; one
+				 * without hears only a fatal error once connected. */
+				if (entry.receive_errors) {
+					Entry::QueuedError queued{.error = found.error};
+					queued.error.offender = from;
+					queued.quoted.assign(datagram.begin() +
+						static_cast<std::ptrdiff_t>(found.offset),
+						datagram.end());
+					if (entry.errors.size() == icmp_error_limit)
+						entry.errors.pop_front();
+					entry.errors.push_back(std::move(queued));
+					entry.pending_error = found.error.error;
+				} else if (found.fatal && entry.connected) {
+					entry.pending_error = found.error.error;
+				}
+			}
+		} catch (...) {
+			return;
+		}
+	}
+}
+
+long HostSockets::receive_error(int socket, darwin_uml_hsock_error &error,
+				void *buffer, std::size_t capacity) noexcept
+{
+	const auto entry = find(socket);
+	if (!entry)
+		return -linux_errno::ebadf;
+	if (buffer == nullptr && capacity != 0)
+		return -linux_errno::efault;
+	const std::lock_guard lock{entry->icmp_mutex};
+	if (entry->icmp)
+		collect_icmp(*entry);
+	if (entry->errors.empty())
+		return -linux_errno::eagain;
+	auto queued = std::move(entry->errors.front());
+	entry->errors.pop_front();
+	/* As sock_dequeue_err_skb(): SO_ERROR now reports the next error. */
+	entry->pending_error = entry->errors.empty() ? 0 :
+		entry->errors.front().error.error;
+	error = queued.error;
+	const std::size_t taken = std::min(capacity, queued.quoted.size());
+	std::copy_n(queued.quoted.data(), taken,
+		    static_cast<std::uint8_t *>(buffer));
+	return static_cast<long>(taken);
 }
 
 int HostSockets::arm(int socket, unsigned int ready) noexcept

@@ -7,10 +7,12 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace uml::network {
@@ -66,6 +68,8 @@ public:
 		       unsigned int length) noexcept;
 	int get_option(int socket, int option, void *value,
 		       unsigned int *length) noexcept;
+	long receive_error(int socket, darwin_uml_hsock_error &error,
+			   void *buffer, std::size_t capacity) noexcept;
 	int pending(int socket) noexcept;
 	int poll(int socket) noexcept;
 	int arm(int socket, unsigned int ready) noexcept;
@@ -79,9 +83,44 @@ private:
 		int type{};
 		/* Bound to 0.0.0.0 or ::, which a listener narrows to loopback
 		 * unless the policy says otherwise. */
-		std::atomic<bool> wildcard{};
+		std::atomic<bool> wildcard{true};
 		std::atomic<bool> listening{};
+		/* A UDP socket connected to port 0, which Linux allows as a route
+		 * check: the host connects to a stand-in port and the guest is
+		 * told port 0. */
+		std::atomic<bool> peer_port_zero{};
+
+		/* ICMP echo sockets. */
+		bool icmp{};
+		std::atomic<bool> receive_errors{};
+		std::mutex icmp_mutex;
+		/* The echo identifier, network byte order: the socket's port. */
+		std::uint16_t identifier{};
+		/* Replies for the guest, demultiplexed from everything Darwin
+		 * hands the socket, and the buffer Darwin's datagrams land in:
+		 * the bridge runs on a guest kernel stack, which has no room. */
+		struct Reply final {
+			std::vector<std::uint8_t> message;
+			darwin_uml_hsock_address from{};
+		};
+		std::deque<Reply> replies;
+		std::vector<std::uint8_t> scratch;
+		struct QueuedError final {
+			darwin_uml_hsock_error error{};
+			std::vector<std::uint8_t> quoted;
+		};
+		std::deque<QueuedError> errors;
+		/* A fatal error for a socket without IP_RECVERR, or the error
+		 * the newest queued one reports through SO_ERROR. */
+		int pending_error{};
+		bool connected{};
 	};
+
+	/* Reads what Darwin queued on an ICMP socket into its reply and error
+	 * queue. The caller holds the entry's icmp_mutex. */
+	void collect_icmp(Entry &entry) noexcept;
+	int allocate_identifier(std::uint16_t requested) noexcept;
+	void release_identifier(std::uint16_t identifier) noexcept;
 
 	[[nodiscard]] std::shared_ptr<Entry> find(int socket) const noexcept;
 	int insert(std::shared_ptr<Entry> entry) noexcept;
@@ -92,6 +131,8 @@ private:
 	mutable std::mutex table_mutex_;
 	std::unordered_map<int, std::shared_ptr<Entry>> table_;
 	int next_identifier_{1};
+	std::unordered_set<std::uint16_t> echo_identifiers_;
+	std::uint16_t next_echo_identifier_{};
 
 	uml::platform::UniqueDescriptor queue_;
 	uml::platform::UniqueDescriptor notify_read_;

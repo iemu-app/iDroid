@@ -241,3 +241,14 @@ extern "C" int darwin_uml_hsock_arm(int socket, unsigned int ready)
 		return sockets.arm(socket, ready);
 	});
 }
+
+extern "C" long darwin_uml_hsock_receive_error(
+	int socket, struct darwin_uml_hsock_error *error, void *buffer,
+	unsigned long capacity)
+{
+	if (error == nullptr)
+		return -linux_efault;
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.receive_error(socket, *error, buffer, capacity);
+	});
+}
