@@ -8,4 +8,8 @@
 
 DEVELOPMENT_TEAM =
 
+// The Andarium application's bundle identifier. A signer whose team does not
+// own this identifier sets its own in Signing.local.xcconfig.
+ANDARIUM_BUNDLE_IDENTIFIER = com.imxieyi.andarium
+
 #include? "Signing.local.xcconfig"
