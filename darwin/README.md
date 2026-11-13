@@ -153,6 +153,32 @@ patches provide the behaviors the `slirp-network-*` tests check.
 - The guest network driver has no transmit flow control, so a guest transmit
   into a full ring waits briefly for the SLiRP loop (`guest-slirp-network-transfer`).
 
+### Host sockets
+
+With `--host-sockets` (the kernel's `darwin_hostsock_kern.enable=1`), a
+userspace TCP or UDP socket of the guest's initial network namespace carries
+its data on a non-blocking Darwin socket that `network/host_sockets` owns, so a
+guest service listening on a port is reachable at that port on the host, and
+the guest reaches the host's loopback services at 127.0.0.1. The bridge entries
+are `darwin_uml_hsock_*` (`kernel/common/abi/darwin_uml_network.h`); every value
+crossing them is neutral, and every result is a Linux errno.
+
+- The guest's own socket stays the shadow: LSM labels, the cgroup programs that
+  admit a socket, credentials, mark, cookie and every `SOL_SOCKET` option live
+  there, and the guest's firewall rules apply to nothing the host carries.
+- A socket that, before it has connected, listened or moved data, addresses
+  the user network (10.0.2.0/24), a link-local, multicast or broadcast
+  address, connects UDP to port 0, binds a privileged UDP port, binds a device
+  or joins a group stays on the guest stack, so DHCP, the name server at
+  10.0.2.3 and route checks behave as on Linux. The SLiRP user network stays
+  attached for them.
+- A listener bound to 0.0.0.0 or :: accepts connections from loopback only;
+  `--host-sockets=network` also accepts them from the network.
+- Readiness is one-shot: an operation that would wait arms the host socket's
+  direction, and the host reports events through one descriptor whose
+  interrupt wakes the sockets it names. `network-host-sockets` checks the host
+  side.
+
 ## Guest storage and lifecycle
 
 Sync, quiesce, resume, and the management console are in the

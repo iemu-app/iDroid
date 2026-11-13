@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+#include "uml_darwin_network.h"
+
+#include <sys/socket.h>
+
+#include <cstdint>
+#include <optional>
+
+/* Conversions between the bridge's neutral values and Darwin's. Pure
+ * functions, so a unit test checks them without a socket. */
+namespace uml::network::host_sockets {
+
+/* Linux's errno values, which every bridge result carries. */
+namespace linux_errno {
+inline constexpr int eperm = 1;
+inline constexpr int enoent = 2;
+inline constexpr int eintr = 4;
+inline constexpr int eio = 5;
+inline constexpr int ebadf = 9;
+inline constexpr int eagain = 11;
+inline constexpr int enomem = 12;
+inline constexpr int eacces = 13;
+inline constexpr int efault = 14;
+inline constexpr int einval = 22;
+inline constexpr int emfile = 24;
+inline constexpr int enfile = 23;
+inline constexpr int epipe = 32;
+inline constexpr int enosys = 38;
+inline constexpr int enotsock = 88;
+inline constexpr int edestaddrreq = 89;
+inline constexpr int emsgsize = 90;
+inline constexpr int eprototype = 91;
+inline constexpr int enoprotoopt = 92;
+inline constexpr int eprotonosupport = 93;
+inline constexpr int eopnotsupp = 95;
+inline constexpr int eafnosupport = 97;
+inline constexpr int eaddrinuse = 98;
+inline constexpr int eaddrnotavail = 99;
+inline constexpr int enetdown = 100;
+inline constexpr int enetunreach = 101;
+inline constexpr int enetreset = 102;
+inline constexpr int econnaborted = 103;
+inline constexpr int econnreset = 104;
+inline constexpr int enobufs = 105;
+inline constexpr int eisconn = 106;
+inline constexpr int enotconn = 107;
+inline constexpr int eshutdown = 108;
+inline constexpr int etimedout = 110;
+inline constexpr int econnrefused = 111;
+inline constexpr int ehostdown = 112;
+inline constexpr int ehostunreach = 113;
+inline constexpr int ealready = 114;
+inline constexpr int einprogress = 115;
+} // namespace linux_errno
+
+/* The Linux errno for a Darwin errno; EIO for one with no counterpart. */
+[[nodiscard]] int linux_errno_from_darwin(int darwin_errno) noexcept;
+
+/* A Darwin socket address for a neutral one, or nothing when the family is
+ * unknown. `length` receives the address's size. */
+[[nodiscard]] bool darwin_address(const darwin_uml_hsock_address &address,
+				  sockaddr_storage &storage,
+				  socklen_t &length) noexcept;
+/* The neutral address for a Darwin one; family 0 for anything else. */
+[[nodiscard]] darwin_uml_hsock_address neutral_address(
+	const sockaddr *address, socklen_t length) noexcept;
+
+struct DarwinOption final {
+	int level{};
+	int name{};
+};
+/* The Darwin level and name of a neutral option, or nothing. */
+[[nodiscard]] std::optional<DarwinOption> darwin_option(int option) noexcept;
+
+/* Darwin message flags for neutral ones; unknown bits are refused. */
+[[nodiscard]] std::optional<int> darwin_message_flags(unsigned int flags) noexcept;
+
+/* Whether `address` is a wildcard (0.0.0.0 or ::). */
+[[nodiscard]] bool is_wildcard(const darwin_uml_hsock_address &address) noexcept;
+
+} // namespace uml::network::host_sockets

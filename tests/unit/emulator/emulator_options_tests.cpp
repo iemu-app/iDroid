@@ -368,6 +368,38 @@ void test_session_record_option()
 		"/tmp/rootfs.erofs").valid, "an empty session record was accepted");
 }
 
+void test_host_sockets_option()
+{
+	const char *absent[]{"uml-test"};
+	const auto off = uml::emulator::prepare_emulator_options(1, absent,
+		"/tmp/rootfs.erofs");
+	require(!off.host_sockets &&
+		!contains(off, "darwin_hostsock_kern.enable=1"),
+		"host sockets were on without --host-sockets");
+	const char *on[]{"uml-test", "--host-sockets", "ip=dhcp"};
+	const auto loopback = uml::emulator::prepare_emulator_options(3, on,
+		"/tmp/rootfs.erofs");
+	require(loopback.valid && loopback.host_sockets &&
+		!loopback.host_sockets_reach_network &&
+		!contains(loopback, "--host-sockets") &&
+		contains(loopback, "darwin_hostsock_kern.enable=1") &&
+		contains(loopback, "ip=dhcp"),
+		"--host-sockets was not consumed or did not enable the kernel");
+	const char *network[]{"uml-test", "--host-sockets=network"};
+	const auto reach = uml::emulator::prepare_emulator_options(2, network,
+		"/tmp/rootfs.erofs");
+	require(reach.valid && reach.host_sockets &&
+		reach.host_sockets_reach_network,
+		"--host-sockets=network did not reach the network");
+	const char *explicit_loopback[]{"uml-test", "--host-sockets=loopback"};
+	require(!uml::emulator::prepare_emulator_options(2, explicit_loopback,
+		"/tmp/rootfs.erofs").host_sockets_reach_network,
+		"--host-sockets=loopback reached the network");
+	const char *bad[]{"uml-test", "--host-sockets=everywhere"};
+	require(!uml::emulator::prepare_emulator_options(2, bad,
+		"/tmp/rootfs.erofs").valid, "an unknown host-socket scope was accepted");
+}
+
 void test_jit_tier_option()
 {
 	const char *absent[]{"uml-test"};
@@ -768,6 +800,7 @@ int main()
 		test_guest_memory_budget_matches_kernel_memparse();
 		test_gadget_cache_budget_option();
 		test_memory_limit_option();
+		test_host_sockets_option();
 		test_jit_tier_option();
 		test_guest_hibernation_option();
 		test_session_record_option();

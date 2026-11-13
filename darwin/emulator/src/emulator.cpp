@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "uml/emulator.h"
 #include "device.hpp"
+#include "host_sockets/host_sockets.hpp"
+#include "platform/guest_timer_mask.hpp"
 #include "options.hpp"
 #include "context.hpp"
 #include "guest_sync.hpp"
@@ -519,6 +521,29 @@ public:
 		if (!prepared.informational)
 			virtual_jetsam = ::uml::runtime::start_virtual_jetsam_watch(
 				gadget_cache_budget);
+		/* The run's host sockets live until its route is withdrawn: the
+		 * guard below outlives the route scope declared after it. */
+		std::unique_ptr<uml::network::HostSockets> host_sockets;
+		if (prepared.host_sockets && !prepared.informational) {
+			try {
+				host_sockets = std::make_unique<
+					uml::network::HostSockets>(
+					uml::network::HostSocketPolicy{
+						.wildcard_binds_reach_network =
+							prepared.host_sockets_reach_network});
+				const uml::platform::ScopedGuestTimerBlock
+					timer_block{"host sockets"};
+				if (host_sockets->start() != 0)
+					return -UML_EMULATOR_RUNTIME_ERROR;
+			} catch (...) {
+				return -UML_EMULATOR_RUNTIME_ERROR;
+			}
+		}
+		struct HostSocketsPublication final {
+			uml::network::ProviderContext &context;
+			~HostSocketsPublication() { context.set_host_sockets(nullptr); }
+		} host_sockets_publication{network_context_};
+		network_context_.set_host_sockets(host_sockets.get());
 		/* One opaque route publishes CPU and network endpoints under one lock.
 		 * Its intrusive storage and commit are allocation-free. */
 		::uml::runtime::ActiveRunRouteScope route_scope{

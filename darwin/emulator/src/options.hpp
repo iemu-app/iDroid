@@ -64,6 +64,12 @@ struct EmulatorOptions final {
 	 * guest; --guest-no-top-byte-ignore turns it off, and the accepted
 	 * --guest-top-byte-ignore turns it on, the default. */
 	bool top_byte_ignore{true};
+	/* --host-sockets: the guest's TCP and UDP sockets are host sockets
+	 * (darwin/device/network/host_sockets). */
+	bool host_sockets{};
+	/* --host-sockets=network: a wildcard listener also takes connections
+	 * from the network, not only from this device. */
+	bool host_sockets_reach_network{};
 	bool informational{};
 	/* uml_dir= is the host's own, so the run prepares and removes the
 	 * console's location; a caller's directory is left to the caller. */

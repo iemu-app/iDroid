@@ -9,3 +9,14 @@ if(TARGET uml_network_dns_rules)
         COMMAND uml_dns_rules_tests
         LABELS network;slirp)
 endif()
+
+if(TARGET uml_network_device)
+    add_executable(uml_host_sockets_tests host_sockets_tests.cpp)
+    target_include_directories(uml_host_sockets_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/darwin/device/network)
+    target_link_libraries(uml_host_sockets_tests PRIVATE
+        UML::NetworkDevice UML::RunRouting)
+    uml_add_unit_test(NAME network-host-sockets
+        COMMAND uml_host_sockets_tests
+        LABELS network)
+endif()

@@ -5,6 +5,8 @@
 
 namespace uml::network {
 
+class HostSockets;
+
 struct Provider final {
 	void *context{};
 	int (*open)(void *, unsigned char[6], unsigned int *){};
@@ -21,8 +23,22 @@ public:
 
 	[[nodiscard]] Provider provider() const noexcept { return provider_; }
 
+	/* The run's host sockets, or none. Set before the run publishes its
+	 * route and cleared after it ends. */
+	void set_host_sockets(HostSockets *sockets) noexcept
+	{
+		host_sockets_ = sockets;
+	}
+	[[nodiscard]] HostSockets *host_sockets() const noexcept
+	{
+		return host_sockets_;
+	}
+
 private:
 	Provider provider_;
+	HostSockets *host_sockets_{};
 };
+
+[[nodiscard]] HostSockets *resolve_host_sockets() noexcept;
 
 } // namespace uml::network

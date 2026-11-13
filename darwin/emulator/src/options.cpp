@@ -25,6 +25,10 @@ constexpr std::string_view gadget_cache_budget_prefix{
 constexpr std::string_view guest_hibernation_prefix{"--guest-hibernation="};
 constexpr std::string_view memory_limit_prefix{"--memory-limit="};
 constexpr std::string_view session_record_prefix{"--session-record="};
+constexpr std::string_view host_sockets_option{"--host-sockets"};
+/* The kernel parameter that turns the guest's host sockets on. */
+constexpr std::string_view host_sockets_kernel_argument{
+	"darwin_hostsock_kern.enable=1"};
 namespace {
 
 [[nodiscard]] bool has_argument(
@@ -347,6 +351,23 @@ EmulatorOptions prepare_emulator_options(
 			}
 			continue;
 		}
+		if (argument == host_sockets_option ||
+		    argument.starts_with(std::string{host_sockets_option} + "=")) {
+			/* --host-sockets carries the guest's TCP and UDP on host
+			 * sockets; =network also lets a guest service bound to
+			 * 0.0.0.0 or :: accept connections from the network. */
+			const auto value = argument.substr(
+				std::min(argument.size(),
+					 host_sockets_option.size() + 1U));
+			if (argument.size() > host_sockets_option.size() &&
+			    value != "loopback" && value != "network") {
+				prepared.valid = false;
+				return prepared;
+			}
+			prepared.host_sockets = true;
+			prepared.host_sockets_reach_network = value == "network";
+			continue;
+		}
 		if (argument.starts_with(jit_executor_cache_budget_prefix)) {
 			const std::string quantity{argument.substr(
 				jit_executor_cache_budget_prefix.size())};
@@ -409,6 +430,9 @@ EmulatorOptions prepare_emulator_options(
 	if (!has_prefix(prepared.arguments, "cgroup.memory="))
 		prepared.arguments.emplace_back("cgroup.memory=nokmem");
 #endif
+	if (prepared.host_sockets &&
+	    !has_argument(prepared.arguments, host_sockets_kernel_argument))
+		prepared.arguments.emplace_back(host_sockets_kernel_argument);
 	prepared.guest_cpus = guest_cpu_count(prepared.arguments);
 	prepared.guest_memory_bytes =
 		configured_guest_memory_bytes(prepared.arguments);

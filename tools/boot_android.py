@@ -256,6 +256,17 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         help=f"loopback VNC port for --display=vnc (default: {DEFAULT_VNC_PORT})",
     )
     parser.add_argument(
+        "--host-sockets",
+        choices=("off", "loopback", "network"),
+        default="off",
+        help=(
+            "carry the guest's TCP and UDP on the Mac's own sockets: a guest "
+            "service is then reachable at the same port on the Mac's "
+            "loopback (loopback) or also from the network (network), and "
+            "the guest's ADB listens there itself (default: off)"
+        ),
+    )
+    parser.add_argument(
         "--engine",
         choices=("gadgets", "jit"),
         default="gadgets",
@@ -412,7 +423,10 @@ def emulator_command(
         f"--android-data-disk={data_disk}",
         *([f"--android-data-gib={data_gib}"] if data_gib is not None else []),
         f"--android-boot-mode={options.boot_mode}",
-        f"--net-forward=tcp:127.0.0.1:{options.adb_port}-{GUEST_ADB_PORT}",
+        *([f"--net-forward=tcp:127.0.0.1:{options.adb_port}-{GUEST_ADB_PORT}"]
+          if options.host_sockets == "off" else
+          ["--host-sockets" + ("=network" if options.host_sockets == "network"
+                               else "")]),
         "--gpu",
         f"--gpu-display={options.display}",
         *([f"--gpu-vnc-port={options.vnc_port}"]

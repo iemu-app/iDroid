@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "device.hpp"
 
+#include "host_sockets/host_sockets.hpp"
+
 #include "run_routing.hpp"
 #include "uml_darwin_network.h"
 
 #include <cerrno>
+#include <utility>
 namespace uml::network {
 
 Provider resolve_active_provider() noexcept
@@ -64,4 +67,177 @@ extern "C" int darwin_uml_net_write(const void *buffer, unsigned long length)
 	} catch (...) {
 		return -EIO;
 	}
+}
+
+/* Host sockets. Every result is a non-negative value or a negated Linux
+ * errno, which the kernel hands to the guest unchanged. */
+namespace uml::network {
+
+HostSockets *resolve_host_sockets() noexcept
+{
+	const auto route = ::uml::routing::current_route();
+	const auto *context = static_cast<const ProviderContext *>(route.network);
+	return context == nullptr ? nullptr : context->host_sockets();
+}
+
+} // namespace uml::network
+
+namespace {
+
+constexpr int linux_enosys = 38;
+constexpr int linux_efault = 14;
+
+template <typename Call>
+[[nodiscard]] auto with_host_sockets(Call &&call) noexcept
+	-> decltype(call(std::declval<uml::network::HostSockets &>()))
+{
+	auto *sockets = uml::network::resolve_host_sockets();
+	if (sockets == nullptr)
+		return -linux_enosys;
+	return call(*sockets);
+}
+
+} // namespace
+
+extern "C" int darwin_uml_hsock_irq_fd(void)
+{
+	return with_host_sockets([](auto &sockets) { return sockets.irq_fd(); });
+}
+
+extern "C" int darwin_uml_hsock_events(struct darwin_uml_hsock_event *events,
+				       unsigned int capacity)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.events(events, capacity);
+	});
+}
+
+extern "C" int darwin_uml_hsock_open(int family, int type)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.open(family, type);
+	});
+}
+
+extern "C" int darwin_uml_hsock_close(int socket)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.close(socket);
+	});
+}
+
+extern "C" int darwin_uml_hsock_bind(int socket,
+				     const struct darwin_uml_hsock_address *address)
+{
+	if (address == nullptr)
+		return -linux_efault;
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.bind(socket, *address);
+	});
+}
+
+extern "C" int darwin_uml_hsock_connect(
+	int socket, const struct darwin_uml_hsock_address *address)
+{
+	if (address == nullptr)
+		return -linux_efault;
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.connect(socket, *address);
+	});
+}
+
+extern "C" int darwin_uml_hsock_listen(int socket, int backlog)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.listen(socket, backlog);
+	});
+}
+
+extern "C" int darwin_uml_hsock_accept(int socket,
+				       struct darwin_uml_hsock_address *peer)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.accept(socket, peer);
+	});
+}
+
+extern "C" long darwin_uml_hsock_send(int socket, const void *buffer,
+				      unsigned long length, unsigned int flags,
+				      const struct darwin_uml_hsock_address *to)
+{
+	if (buffer == nullptr && length != 0)
+		return -linux_efault;
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.send(socket, buffer, length, flags, to);
+	});
+}
+
+extern "C" long darwin_uml_hsock_receive(int socket, void *buffer,
+					 unsigned long capacity,
+					 unsigned int flags,
+					 struct darwin_uml_hsock_address *from,
+					 unsigned int *flags_out,
+					 unsigned long *length_out)
+{
+	if (buffer == nullptr && capacity != 0)
+		return -linux_efault;
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.receive(socket, buffer, capacity, flags, from,
+				       flags_out, length_out);
+	});
+}
+
+extern "C" int darwin_uml_hsock_shutdown(int socket, int how)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.shutdown(socket, how);
+	});
+}
+
+extern "C" int darwin_uml_hsock_name(int socket, int peer,
+				     struct darwin_uml_hsock_address *address)
+{
+	if (address == nullptr)
+		return -linux_efault;
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.name(socket, peer != 0, *address);
+	});
+}
+
+extern "C" int darwin_uml_hsock_set_option(int socket, int option,
+					   const void *value,
+					   unsigned int length)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.set_option(socket, option, value, length);
+	});
+}
+
+extern "C" int darwin_uml_hsock_get_option(int socket, int option,
+					   void *value, unsigned int *length)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.get_option(socket, option, value, length);
+	});
+}
+
+extern "C" int darwin_uml_hsock_pending(int socket)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.pending(socket);
+	});
+}
+
+extern "C" int darwin_uml_hsock_poll(int socket)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.poll(socket);
+	});
+}
+
+extern "C" int darwin_uml_hsock_arm(int socket, unsigned int ready)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.arm(socket, ready);
+	});
 }
