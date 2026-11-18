@@ -124,3 +124,4 @@ patch	um-fail-a-user-access-to-a-mapping-of-memory-outside-guest-RAM.patch
 patch	sysrq-report-whether-a-SysRq-operation-ran.patch
 patch	um-end-an-mconsole-console-command-with-a-status-reply.patch
 patch	um-carry-guest-TCP-UDP-and-ping-on-Darwin-host-sockets.patch
+patch	um-mount-directories-the-Darwin-host-shares-through-darwinfs.patch

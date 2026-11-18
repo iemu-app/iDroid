@@ -191,6 +191,31 @@ crossing them is neutral, and every result is a Linux errno.
   interrupt wakes the sockets it names. `network-host-sockets` checks the host
   side.
 
+### Host directories
+
+`--host-directory=TAG=PATH` (or `--host-directory-read-only=TAG=PATH`) shares a
+host directory that the guest mounts with `mount -t darwinfs TAG DIR`
+(options `uid=`, `gid=`, `file_mode=`, `dir_mode=`). Each guest file is a host
+file under `files/host_directories`; the bridge entries are `darwin_uml_hfs_*`
+(`kernel/common/abi/darwin_uml_files.h`), and `files-host-directories` checks
+the host side.
+
+- The guest's type, mode, owner and device number live in the host file's
+  `com.kernarium.guest.stat` attribute, and each guest extended attribute
+  (SELinux labels and POSIX ACLs among them) in a `com.kernarium.guest.x.`
+  attribute, so the host sees plain files and directories, private to its
+  user: a guest symbolic link is a file holding its target, and a device,
+  FIFO or socket an empty file. A host file without guest metadata takes the
+  mount's owner and modes.
+- A path resolves beneath the share without following a host symbolic link,
+  so the guest reaches nothing outside it.
+- The share's volume must be case-sensitive, as Linux names are; APFS keeps
+  only UTF-8 names, so a name that is not UTF-8 is refused (`EILSEQ`), and two
+  names that differ only in Unicode normalization are one file.
+- The guest caches what it has looked up, so a change the host makes to a
+  shared file while the guest has it cached may not show until the cache
+  lets go of it.
+
 ## Guest storage and lifecycle
 
 Sync, quiesce, resume, and the management console are in the

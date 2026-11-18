@@ -18,6 +18,7 @@ namespace uml::network::host_sockets {
 namespace linux_errno {
 inline constexpr int eperm = 1;
 inline constexpr int enoent = 2;
+inline constexpr int e2big = 7;
 inline constexpr int eintr = 4;
 inline constexpr int eio = 5;
 inline constexpr int ebadf = 9;
@@ -25,13 +26,32 @@ inline constexpr int eagain = 11;
 inline constexpr int enomem = 12;
 inline constexpr int eacces = 13;
 inline constexpr int efault = 14;
+inline constexpr int ebusy = 16;
+inline constexpr int eexist = 17;
+inline constexpr int exdev = 18;
+inline constexpr int enodev = 19;
+inline constexpr int enotdir = 20;
+inline constexpr int eisdir = 21;
 inline constexpr int einval = 22;
 inline constexpr int emfile = 24;
 inline constexpr int enfile = 23;
+inline constexpr int etxtbsy = 26;
+inline constexpr int efbig = 27;
+inline constexpr int enospc = 28;
+inline constexpr int espipe = 29;
+inline constexpr int erofs = 30;
+inline constexpr int emlink = 31;
 inline constexpr int epipe = 32;
+inline constexpr int erange = 34;
+inline constexpr int enametoolong = 36;
 inline constexpr int enosys = 38;
+inline constexpr int enotempty = 39;
+inline constexpr int eloop = 40;
+inline constexpr int enodata = 61;
 inline constexpr int enonet = 64;
 inline constexpr int eproto = 71;
+inline constexpr int eoverflow = 75;
+inline constexpr int eilseq = 84;
 inline constexpr int enotsock = 88;
 inline constexpr int edestaddrreq = 89;
 inline constexpr int emsgsize = 90;
@@ -57,6 +77,8 @@ inline constexpr int ehostdown = 112;
 inline constexpr int ehostunreach = 113;
 inline constexpr int ealready = 114;
 inline constexpr int einprogress = 115;
+inline constexpr int estale = 116;
+inline constexpr int edquot = 122;
 } // namespace linux_errno
 
 /* The Linux errno for a Darwin errno; EIO for one with no counterpart. */

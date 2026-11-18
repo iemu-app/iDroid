@@ -26,6 +26,9 @@ constexpr std::string_view guest_hibernation_prefix{"--guest-hibernation="};
 constexpr std::string_view memory_limit_prefix{"--memory-limit="};
 constexpr std::string_view session_record_prefix{"--session-record="};
 constexpr std::string_view host_sockets_option{"--host-sockets"};
+constexpr std::string_view host_directory_prefix{"--host-directory="};
+constexpr std::string_view host_directory_read_only_prefix{
+	"--host-directory-read-only="};
 /* The kernel parameter that turns the guest's host sockets on. */
 constexpr std::string_view host_sockets_kernel_argument{
 	"darwin_hostsock_kern.enable=1"};
@@ -349,6 +352,25 @@ EmulatorOptions prepare_emulator_options(
 				prepared.valid = false;
 				return prepared;
 			}
+			continue;
+		}
+		if (argument.starts_with(host_directory_prefix) ||
+		    argument.starts_with(host_directory_read_only_prefix)) {
+			const bool read_only =
+				argument.starts_with(host_directory_read_only_prefix);
+			const auto value = argument.substr(read_only ?
+				host_directory_read_only_prefix.size() :
+				host_directory_prefix.size());
+			const auto equals = value.find('=');
+			if (equals == std::string::npos || equals == 0 ||
+			    equals + 1 == value.size() || value[equals + 1] != '/') {
+				prepared.valid = false;
+				return prepared;
+			}
+			prepared.host_directories.push_back({
+				.tag = std::string{value.substr(0, equals)},
+				.path = std::string{value.substr(equals + 1)},
+				.read_only = read_only});
 			continue;
 		}
 		if (argument == host_sockets_option ||

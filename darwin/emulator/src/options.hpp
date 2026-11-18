@@ -64,6 +64,14 @@ struct EmulatorOptions final {
 	 * guest; --guest-no-top-byte-ignore turns it off, and the accepted
 	 * --guest-top-byte-ignore turns it on, the default. */
 	bool top_byte_ignore{true};
+	/* --host-directory=TAG=PATH and --host-directory-read-only=TAG=PATH:
+	 * host directories the guest mounts by tag (darwin/device/files). */
+	struct HostDirectory final {
+		std::string tag;
+		std::string path;
+		bool read_only{};
+	};
+	std::vector<HostDirectory> host_directories;
 	/* --host-sockets: the guest's TCP and UDP sockets are host sockets
 	 * (darwin/device/network/host_sockets). */
 	bool host_sockets{};

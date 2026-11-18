@@ -21,6 +21,7 @@ function(_uml_add_emulator_boundary TARGET TESTING)
         ${PROJECT_SOURCE_DIR}/darwin/api/include
         ${PROJECT_SOURCE_DIR}/darwin
         ${PROJECT_SOURCE_DIR}/darwin/device/network
+        ${PROJECT_SOURCE_DIR}/darwin/device/files
         ${PROJECT_SOURCE_DIR}/darwin/memory/mmu
         ${PROJECT_SOURCE_DIR}/darwin/runtime
         ${CMAKE_CURRENT_SOURCE_DIR})
@@ -59,6 +60,7 @@ target_link_libraries(uml_emulator PRIVATE
     UML::DeviceGuestConsole
     UML::GuestPageConfiguration
     UML::NetworkDevice
+    UML::FilesDevice
     UML::RuntimeCore
     UML::RuntimeContract)
 target_include_directories(uml_emulator PUBLIC
@@ -98,6 +100,7 @@ if(_uml_need_emulator_test_variant)
         UML::DeviceGuestConsole
         UML::GuestPageConfiguration
         UML::NetworkDevice
+        UML::FilesDevice
         ${_uml_test_runtime_core}
         UML::RuntimeContract)
     target_include_directories(uml_emulator_test_variant PUBLIC

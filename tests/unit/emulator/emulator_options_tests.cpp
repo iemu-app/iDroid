@@ -400,6 +400,28 @@ void test_host_sockets_option()
 		"/tmp/rootfs.erofs").valid, "an unknown host-socket scope was accepted");
 }
 
+void test_host_directory_option()
+{
+	const char *shared[]{"uml-test", "--host-directory=data=/shares/data",
+		"--host-directory-read-only=media=/shares/media", "ip=dhcp"};
+	const auto options = uml::emulator::prepare_emulator_options(4, shared,
+		"/tmp/rootfs.erofs");
+	require(options.valid && options.host_directories.size() == 2 &&
+		options.host_directories[0].tag == "data" &&
+		options.host_directories[0].path == "/shares/data" &&
+		!options.host_directories[0].read_only &&
+		options.host_directories[1].read_only &&
+		!contains(options, "--host-directory=data=/shares/data") &&
+		contains(options, "ip=dhcp"),
+		"--host-directory was not consumed as a share");
+	for (const char *bad : {"--host-directory=data", "--host-directory==/x",
+				"--host-directory=data=relative"}) {
+		const char *arguments[]{"uml-test", bad};
+		require(!uml::emulator::prepare_emulator_options(2, arguments,
+			"/tmp/rootfs.erofs").valid, "a malformed share was accepted");
+	}
+}
+
 void test_jit_tier_option()
 {
 	const char *absent[]{"uml-test"};
@@ -801,6 +823,7 @@ int main()
 		test_gadget_cache_budget_option();
 		test_memory_limit_option();
 		test_host_sockets_option();
+		test_host_directory_option();
 		test_jit_tier_option();
 		test_guest_hibernation_option();
 		test_session_record_option();

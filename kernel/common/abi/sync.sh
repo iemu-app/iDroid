@@ -144,6 +144,7 @@ sync_file "$ABI_DIR/darwin_uml_cpu.h" "$HOST_DIR/uml_darwin_cpu.h"
 sync_file "$ABI_DIR/darwin_uml_host.h" "$HOST_DIR/uml_darwin_host.h"
 sync_file "$ABI_DIR/darwin_uml_memory.h" "$HOST_DIR/uml_darwin_memory.h"
 sync_file "$ABI_DIR/darwin_uml_network.h" "$HOST_DIR/uml_darwin_network.h"
+sync_file "$ABI_DIR/darwin_uml_files.h" "$HOST_DIR/uml_darwin_files.h"
 sync_file "$ABI_DIR/darwin_uml_bridge.h" "$HOST_DIR/uml_darwin_bridge.h"
 sync_file "$ABI_DIR/uml_tlb_sync_ranges.h" "$HOST_DIR/uml/tlb_sync_ranges.h"
 
@@ -161,6 +162,8 @@ if [ -n "$KERNEL_SOURCE" ]; then
 		"$KERNEL_SOURCE/arch/um/os-Darwin/uml_darwin_memory.h"
 	sync_file "$ABI_DIR/darwin_uml_network.h" \
 		"$KERNEL_SOURCE/arch/um/os-Darwin/uml_darwin_network.h"
+	sync_file "$ABI_DIR/darwin_uml_files.h" \
+		"$KERNEL_SOURCE/arch/um/os-Darwin/uml_darwin_files.h"
 	sync_file "$ABI_DIR/darwin_uml_bridge.h" \
 		"$KERNEL_SOURCE/arch/um/os-Darwin/uml_darwin_bridge.h"
 	sync_file "$ABI_DIR/uml_tlb_sync_ranges.h" \

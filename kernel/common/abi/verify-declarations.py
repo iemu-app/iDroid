@@ -19,6 +19,7 @@ KERNEL_ABI_FILES = (
     "kernel/common/abi/darwin_uml_host.h",
     "kernel/common/abi/darwin_uml_memory.h",
     "kernel/common/abi/darwin_uml_network.h",
+    "kernel/common/abi/darwin_uml_files.h",
     "kernel/common/abi/darwin_uml_bridge.h",
     "kernel/common/abi/uml_tlb_sync_ranges.h",
 )

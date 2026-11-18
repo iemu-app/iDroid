@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * A freestanding arm64 Linux /init (C++20, no library) that checks darwinfs and powers off: it
+ * mounts the share tagged "fstest", exercises it, mounts it again to check
+ * that everything persisted, and logs "fstest: PASS|FAIL ..." lines and a
+ * final "fstest: RESULT pass=N fail=M" to the kernel log.
+ */
+typedef unsigned long u64;
+typedef long s64;
+typedef unsigned int u32;
+typedef int s32;
+typedef unsigned short u16;
+typedef unsigned char u8;
+
+#define AT_FDCWD (-100)
+#define O_RDONLY 0
+#define O_WRONLY 1
+#define O_RDWR 2
+#define O_CREAT 0100
+#define O_EXCL 0200
+#define O_TRUNC 01000
+#define O_DIRECTORY 040000
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_REMOVEDIR 0x200
+#define S_IFMT 0170000
+#define S_IFDIR 0040000
+#define S_IFREG 0100000
+#define S_IFLNK 0120000
+#define S_IFIFO 0010000
+#define S_IFCHR 0020000
+#define ENOENT 2
+#define EEXIST 17
+#define ENOTEMPTY 39
+#define ELOOP 40
+#define ENODATA 61
+
+struct kstat {
+	u64 dev, ino;
+	u32 mode, nlink, uid, gid;
+	u64 rdev, pad1;
+	s64 size;
+	s32 blksize, pad2;
+	s64 blocks;
+	s64 atime, atime_ns, mtime, mtime_ns, ctime, ctime_ns;
+	u32 unused[2];
+};
+
+struct kstatfs {
+	s64 type, bsize;
+	u64 blocks, bfree, bavail, files, ffree;
+	s32 fsid[2];
+	s64 namelen, frsize, flags, spare[4];
+};
+
+static long sys6(long n, long a, long b, long c, long d, long e, long f)
+{
+	register long x8 __asm__("x8") = n;
+	register long x0 __asm__("x0") = a;
+	register long x1 __asm__("x1") = b;
+	register long x2 __asm__("x2") = c;
+	register long x3 __asm__("x3") = d;
+	register long x4 __asm__("x4") = e;
+	register long x5 __asm__("x5") = f;
+	__asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3),
+			 "r"(x4), "r"(x5) : "memory");
+	return x0;
+}
+#define S0(n) sys6(n, 0, 0, 0, 0, 0, 0)
+#define S1(n, a) sys6(n, (long)(a), 0, 0, 0, 0, 0)
+#define S2(n, a, b) sys6(n, (long)(a), (long)(b), 0, 0, 0, 0)
+#define S3(n, a, b, c) sys6(n, (long)(a), (long)(b), (long)(c), 0, 0, 0)
+#define S4(n, a, b, c, d) sys6(n, (long)(a), (long)(b), (long)(c), (long)(d), 0, 0)
+#define S5(n, a, b, c, d, e) sys6(n, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), 0)
+#define S6(n, a, b, c, d, e, f) sys6(n, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), (long)(f))
+
+#define openat_(p, f, m) S4(56, AT_FDCWD, p, f, m)
+#define close_(fd) S1(57, fd)
+#define read_(fd, b, n) S3(63, fd, b, n)
+#define write_(fd, b, n) S3(64, fd, b, n)
+#define pread_(fd, b, n, o) S4(67, fd, b, n, o)
+#define pwrite_(fd, b, n, o) S4(68, fd, b, n, o)
+#define fsync_(fd) S1(82, fd)
+#define ftruncate_(fd, n) S2(46, fd, n)
+#define truncate_(p, n) S2(45, p, n)
+#define fallocate_(fd, m, o, l) S4(47, fd, m, o, l)
+#define mkdir_(p, m) S3(34, AT_FDCWD, p, m)
+#define unlink_(p) S3(35, AT_FDCWD, p, 0)
+#define rmdir_(p) S3(35, AT_FDCWD, p, AT_REMOVEDIR)
+#define symlink_(t, p) S3(36, t, AT_FDCWD, p)
+#define link_(a, b) S5(37, AT_FDCWD, a, AT_FDCWD, b, 0)
+#define rename2_(a, b, f) S5(276, AT_FDCWD, a, AT_FDCWD, b, f)
+#define mknod_(p, m, d) S4(33, AT_FDCWD, p, m, d)
+#define chmod_(p, m) S4(53, AT_FDCWD, p, m, 0)
+#define chown_(p, u, g) S5(54, AT_FDCWD, p, u, g, 0)
+#define stat_(p, s) S4(79, AT_FDCWD, p, s, 0)
+#define lstat_(p, s) S4(79, AT_FDCWD, p, s, AT_SYMLINK_NOFOLLOW)
+#define readlink_(p, b, n) S4(78, AT_FDCWD, p, b, n)
+#define getdents_(fd, b, n) S3(61, fd, b, n)
+#define setxattr_(p, n, v, s, f) S5(5, p, n, v, s, f)
+#define getxattr_(p, n, v, s) S4(8, p, n, v, s)
+#define lgetxattr_(p, n, v, s) S4(9, p, n, v, s)
+#define listxattr_(p, b, s) S3(11, p, b, s)
+#define removexattr_(p, n) S2(14, p, n)
+#define mmap_(a, l, p, f, fd, o) S6(222, a, l, p, f, fd, o)
+#define munmap_(a, l) S2(215, a, l)
+#define msync_(a, l, f) S3(227, a, l, f)
+#define statfs_(p, b) S2(43, p, b)
+#define mount_(s, t, f, fl, d) S5(40, s, t, f, fl, d)
+#define umount_(t) S2(39, t, 0)
+#define sync_() S0(81)
+
+extern "C" {
+
+void *memset(void *d, int c, unsigned long n)
+{
+	u8 *p = static_cast<u8 *>(d);
+	while (n--)
+		*p++ = static_cast<u8>(c);
+	return d;
+}
+
+void *memcpy(void *d, const void *s, unsigned long n)
+{
+	u8 *p = static_cast<u8 *>(d);
+	const u8 *q = static_cast<const u8 *>(s);
+	while (n--)
+		*p++ = *q++;
+	return d;
+}
+
+int memcmp(const void *a, const void *b, unsigned long n)
+{
+	const u8 *p = static_cast<const u8 *>(a);
+	const u8 *q = static_cast<const u8 *>(b);
+	for (; n; n--, p++, q++)
+		if (*p != *q)
+			return *p - *q;
+	return 0;
+}
+
+unsigned long strlen(const char *s)
+{
+	unsigned long n = 0;
+	while (s[n])
+		n++;
+	return n;
+}
+
+}
+
+static int log_fd = -1;
+static int passed, failed;
+static char line[512];
+
+static void put(const char *s)
+{
+	write_(log_fd, s, strlen(s));
+}
+
+static char *append(char *at, const char *s)
+{
+	while (*s && at < line + sizeof(line) - 2)
+		*at++ = *s++;
+	return at;
+}
+
+static char *append_number(char *at, long value)
+{
+	char digits[24];
+	int n = 0;
+	unsigned long v = static_cast<unsigned long>(value < 0 ? -value : value);
+	if (value < 0)
+		*at++ = '-';
+	do {
+		digits[n++] = static_cast<char>('0' + v % 10);
+		v /= 10;
+	} while (v);
+	while (n)
+		*at++ = digits[--n];
+	return at;
+}
+
+static void report(int ok, const char *name, long detail)
+{
+	char *at = append(line, "<5>fstest: ");
+	at = append(at, ok ? "PASS " : "FAIL ");
+	at = append(at, name);
+	if (!ok) {
+		at = append(at, " (");
+		at = append_number(at, detail);
+		at = append(at, ")");
+	}
+	*at = 0;
+	put(line);
+	if (ok)
+		passed++;
+	else
+		failed++;
+}
+
+#define CHECK(cond, name, detail) report(!!(cond), name, (long)(detail))
+
+static int contains(const char *list, long size, const char *name)
+{
+	long at = 0;
+	while (at < size) {
+		if (strlen(list + at) == strlen(name) &&
+		    !memcmp(list + at, name, strlen(name)))
+			return 1;
+		at += strlen(list + at) + 1;
+	}
+	return 0;
+}
+
+static u8 big[65536];
+
+/* An access ACL: user::rw- user:2000:r-- group::r-- mask::r-- other::--- */
+static const u8 acl[] = {
+	2, 0, 0, 0,
+	1, 0, 6, 0, 0xff, 0xff, 0xff, 0xff,
+	2, 0, 4, 0, 0xd0, 0x07, 0, 0,
+	4, 0, 4, 0, 0xff, 0xff, 0xff, 0xff,
+	0x10, 0, 4, 0, 0xff, 0xff, 0xff, 0xff,
+	0x20, 0, 0, 0, 0xff, 0xff, 0xff, 0xff,
+};
+
+static void phase_one(void)
+{
+	struct kstat st;
+	struct kstatfs sf;
+	char buffer[256];
+	long r;
+	int fd;
+
+	r = statfs_("/mnt", &sf);
+	CHECK(r == 0 && sf.type == 0x64617277, "statfs reports darwinfs", r);
+
+	r = stat_("/mnt/hostfile.txt", &st);
+	CHECK(r == 0 && st.mode == (S_IFREG | 0644) && st.uid == 0,
+	      "a host file takes the mount's defaults", st.mode);
+	fd = openat_("/mnt/hostfile.txt", O_RDONLY, 0);
+	r = read_(fd, buffer, sizeof(buffer));
+	CHECK(r == 10 && !memcmp(buffer, "from-host\n", 10), "read a host file", r);
+	close_(fd);
+
+	r = mkdir_("/mnt/d", 0750);
+	CHECK(r == 0, "mkdir", r);
+	r = stat_("/mnt/d", &st);
+	CHECK(r == 0 && st.mode == (S_IFDIR | 0750), "the directory's mode", st.mode);
+
+	fd = openat_("/mnt/d/f", O_RDWR | O_CREAT | O_EXCL, 0640);
+	CHECK(fd >= 0, "create", fd);
+	r = write_(fd, "hello world", 11);
+	CHECK(r == 11, "write", r);
+	r = pwrite_(fd, "X", 1, 100);
+	CHECK(r == 1, "pwrite past the end", r);
+	r = pread_(fd, buffer, 16, 0);
+	CHECK(r == 16 && !memcmp(buffer, "hello world\0\0\0\0\0", 16),
+	      "pread sees the bytes and the hole", r);
+	CHECK(fsync_(fd) == 0, "fsync", 0);
+	close_(fd);
+	r = stat_("/mnt/d/f", &st);
+	CHECK(r == 0 && st.size == 101 && st.mode == (S_IFREG | 0640),
+	      "size and mode", st.size);
+
+	CHECK(chmod_("/mnt/d/f", 0600) == 0, "chmod", 0);
+	CHECK(chown_("/mnt/d/f", 1000, 1001) == 0, "chown", 0);
+	r = stat_("/mnt/d/f", &st);
+	CHECK(r == 0 && st.mode == (S_IFREG | 0600) && st.uid == 1000 &&
+	      st.gid == 1001, "chmod and chown take", st.uid);
+
+	CHECK(symlink_("f", "/mnt/d/link") == 0, "symlink", 0);
+	r = readlink_("/mnt/d/link", buffer, sizeof(buffer));
+	CHECK(r == 1 && buffer[0] == 'f', "readlink", r);
+	r = lstat_("/mnt/d/link", &st);
+	CHECK(r == 0 && (st.mode & S_IFMT) == S_IFLNK, "lstat sees a link",
+	      st.mode);
+	r = stat_("/mnt/d/link", &st);
+	CHECK(r == 0 && (st.mode & S_IFMT) == S_IFREG && st.size == 101,
+	      "stat follows the link inside the guest", st.size);
+
+	CHECK(link_("/mnt/d/f", "/mnt/d/hard") == 0, "link", 0);
+	{
+		struct kstat a, b;
+		stat_("/mnt/d/f", &a);
+		stat_("/mnt/d/hard", &b);
+		CHECK(a.ino == b.ino && b.nlink == 2, "one inode, two names",
+		      b.nlink);
+	}
+
+	CHECK(mknod_("/mnt/d/fifo", S_IFIFO | 0600, 0) == 0, "mkfifo", 0);
+	r = lstat_("/mnt/d/fifo", &st);
+	CHECK(r == 0 && (st.mode & S_IFMT) == S_IFIFO, "a FIFO", st.mode);
+	CHECK(mknod_("/mnt/d/null", S_IFCHR | 0666, 0x103) == 0, "mknod c 1 3", 0);
+	r = stat_("/mnt/d/null", &st);
+	CHECK(r == 0 && (st.mode & S_IFMT) == S_IFCHR && st.rdev == 0x103,
+	      "a device keeps its number", st.rdev);
+	fd = openat_("/mnt/d/null", O_WRONLY, 0);
+	r = write_(fd, "gone!", 5);
+	CHECK(fd >= 0 && r == 5, "the device node opens the guest's null", r);
+	close_(fd);
+
+	fd = openat_("/mnt/d/a", O_RDWR | O_CREAT, 0644);
+	write_(fd, "A", 1);
+	close_(fd);
+	fd = openat_("/mnt/d/b", O_RDWR | O_CREAT, 0644);
+	write_(fd, "BB", 2);
+	close_(fd);
+	r = rename2_("/mnt/d/a", "/mnt/d/b", 1);
+	CHECK(r == -EEXIST, "RENAME_NOREPLACE", r);
+	r = rename2_("/mnt/d/a", "/mnt/d/b", 2);
+	CHECK(r == 0, "RENAME_EXCHANGE", r);
+	stat_("/mnt/d/a", &st);
+	CHECK(st.size == 2, "the names were exchanged", st.size);
+	r = rename2_("/mnt/d/a", "/mnt/d/c", 0);
+	CHECK(r == 0 && stat_("/mnt/d/a", &st) == -ENOENT, "rename", r);
+
+	r = setxattr_("/mnt/d/f", "user.k", "v", 1, 0);
+	CHECK(r == 0, "setxattr user.", r);
+	r = setxattr_("/mnt/d/f", "security.selinux", "u:object_r:test:s0", 19, 0);
+	CHECK(r == 0, "setxattr security.selinux", r);
+	r = getxattr_("/mnt/d/f", "security.selinux", buffer, sizeof(buffer));
+	CHECK(r == 19 && !memcmp(buffer, "u:object_r:test:s0", 19),
+	      "getxattr security.selinux", r);
+	r = listxattr_("/mnt/d/f", buffer, sizeof(buffer));
+	CHECK(r > 0 && contains(buffer, r, "user.k") &&
+	      contains(buffer, r, "security.selinux"), "listxattr", r);
+	CHECK(removexattr_("/mnt/d/f", "user.k") == 0, "removexattr", 0);
+	r = getxattr_("/mnt/d/f", "user.k", buffer, sizeof(buffer));
+	CHECK(r == -ENODATA, "a removed attribute is gone", r);
+	r = lgetxattr_("/mnt/d/link", "security.selinux", buffer, sizeof(buffer));
+	CHECK(r == -ENODATA || r > 0, "lgetxattr on a link", r);
+
+	r = setxattr_("/mnt/d/f", "system.posix_acl_access", acl, sizeof(acl), 0);
+	CHECK(r == 0, "set an access ACL", r);
+	r = getxattr_("/mnt/d/f", "system.posix_acl_access", buffer, sizeof(buffer));
+	CHECK(r == (long)sizeof(acl), "read the ACL back", r);
+	r = stat_("/mnt/d/f", &st);
+	CHECK(r == 0 && (st.mode & 0777) == 0640, "the ACL's mask is the group mode",
+	      st.mode & 0777);
+
+	fd = openat_("/mnt/d/map", O_RDWR | O_CREAT, 0644);
+	CHECK(ftruncate_(fd, 8192) == 0, "ftruncate", 0);
+	{
+		char *p = (char *)mmap_(0, 8192, 3, 1, fd, 0);
+		CHECK((long)p > 0, "mmap MAP_SHARED", (long)p);
+		if ((long)p > 0) {
+			for (int i = 0; i < 8192; i++)
+				p[i] = (char)('a' + i % 26);
+			CHECK(msync_(p, 8192, 4) == 0, "msync", 0);
+			munmap_(p, 8192);
+		}
+	}
+	close_(fd);
+	fd = openat_("/mnt/d/map", O_RDONLY, 0);
+	r = pread_(fd, buffer, 26, 26 * 100);
+	CHECK(r == 26 && !memcmp(buffer, "abcdefghijklmnopqrstuvwxyz", 26),
+	      "mapped writes reach the file", r);
+	close_(fd);
+
+	fd = openat_("/mnt/d/tmp", O_RDWR | O_CREAT, 0600);
+	write_(fd, "abc", 3);
+	CHECK(unlink_("/mnt/d/tmp") == 0, "unlink an open file", 0);
+	r = pread_(fd, buffer, 3, 0);
+	CHECK(r == 3 && !memcmp(buffer, "abc", 3), "it stays readable", r);
+	close_(fd);
+
+	fd = openat_("/mnt/d", O_RDONLY | O_DIRECTORY, 0);
+	{
+		static u8 dents[8192];
+		int found = 0;
+		long n;
+		while ((n = getdents_(fd, dents, sizeof(dents))) > 0) {
+			for (long at = 0; at < n;) {
+				u16 reclen = *(u16 *)(dents + at + 16);
+				const char *name = (const char *)(dents + at + 19);
+				const char *want[] = {"f", "link", "hard", "fifo",
+						      "null", "b", "c", "map"};
+				for (int i = 0; i < 8; i++)
+					if (strlen(name) == strlen(want[i]) &&
+					    !memcmp(name, want[i], strlen(want[i])))
+						found++;
+				at += reclen;
+			}
+		}
+		CHECK(found == 8, "getdents lists every entry", found);
+	}
+	close_(fd);
+
+	fd = openat_("/mnt/d/big", O_RDWR | O_CREAT, 0644);
+	for (int i = 0; i < (int)sizeof(big); i++)
+		big[i] = (u8)(i * 7 + 3);
+	r = 0;
+	for (int i = 0; i < 16; i++)
+		r += write_(fd, big, sizeof(big));
+	CHECK(r == 16 * (long)sizeof(big), "write a megabyte", r);
+	{
+		int same = 1;
+		for (int i = 0; i < 16 && same; i++) {
+			static u8 back[65536];
+			if (pread_(fd, back, sizeof(back), (long)i * sizeof(big)) !=
+			    (long)sizeof(back) || memcmp(back, big, sizeof(big)))
+				same = 0;
+		}
+		CHECK(same, "read the megabyte back", 0);
+	}
+	CHECK(fallocate_(fd, 0, 1 << 20, 4096) == 0, "fallocate extends", 0);
+	CHECK(fallocate_(fd, 3, 0, 4096) == 0, "punch a hole", 0);
+	r = pread_(fd, buffer, 16, 100);
+	CHECK(r == 16 && !memcmp(buffer, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16),
+	      "the hole reads as zeros", r);
+	stat_("/mnt/d/big", &st);
+	CHECK(st.size == (1 << 20) + 4096, "the allocated size", st.size);
+	close_(fd);
+
+	CHECK(truncate_("/mnt/d/c", 1) == 0, "truncate", 0);
+	stat_("/mnt/d/c", &st);
+	CHECK(st.size == 1, "the truncated size", st.size);
+
+	fd = openat_("/mnt/\xe6\xb8\xac\xe8\xa9\xa6.txt", O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0, "a UTF-8 name", fd);
+	close_(fd);
+	fd = openat_("/mnt/\xff\xfe", O_RDWR | O_CREAT, 0644);
+	report(1, fd >= 0 ? "a non-UTF-8 name was accepted" :
+			    "a non-UTF-8 name was refused", fd);
+	if (fd >= 0)
+		close_(fd);
+
+	r = stat_("/mnt/escape/passwd", &st);
+	CHECK(r < 0, "a host symbolic link out of the share is not followed", r);
+
+	CHECK(mkdir_("/mnt/d/sub", 0755) == 0, "mkdir sub", 0);
+	fd = openat_("/mnt/d/sub/x", O_RDWR | O_CREAT, 0644);
+	close_(fd);
+	r = rmdir_("/mnt/d/sub");
+	CHECK(r == -ENOTEMPTY, "rmdir a full directory", r);
+	unlink_("/mnt/d/sub/x");
+	CHECK(rmdir_("/mnt/d/sub") == 0, "rmdir", 0);
+}
+
+static void phase_two(void)
+{
+	struct kstat st;
+	char buffer[256];
+	long r;
+	int fd;
+
+	r = stat_("/mnt/d/f", &st);
+	CHECK(r == 0 && st.mode == (S_IFREG | 0640) && st.uid == 1000 &&
+	      st.gid == 1001 && st.nlink == 2, "metadata survives a remount",
+	      st.mode);
+	r = readlink_("/mnt/d/link", buffer, sizeof(buffer));
+	CHECK(r == 1 && buffer[0] == 'f', "the link survives", r);
+	r = lstat_("/mnt/d/fifo", &st);
+	CHECK(r == 0 && (st.mode & S_IFMT) == S_IFIFO, "the FIFO survives", st.mode);
+	r = getxattr_("/mnt/d/f", "security.selinux", buffer, sizeof(buffer));
+	CHECK(r == 19, "the label survives", r);
+	r = getxattr_("/mnt/d/f", "system.posix_acl_access", buffer, sizeof(buffer));
+	CHECK(r == (long)sizeof(acl), "the ACL survives", r);
+	fd = openat_("/mnt/d/map", O_RDONLY, 0);
+	r = pread_(fd, buffer, 4, 8188);
+	CHECK(r == 4 && !memcmp(buffer, "yzab", 4), "mapped data survives", r);
+	close_(fd);
+	fd = openat_("/mnt/done", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write_(fd, "ok\n", 3);
+	close_(fd);
+}
+
+static int run_tests()
+{
+	long r;
+
+	mount_("devtmpfs", "/dev", "devtmpfs", 0, 0);
+	log_fd = openat_("/dev/kmsg", O_WRONLY, 0);
+	put("<5>fstest: start");
+	r = mount_("fstest", "/mnt", "darwinfs", 0, "uid=0,gid=0");
+	CHECK(r == 0, "mount", r);
+	if (r == 0) {
+		phase_one();
+		CHECK(umount_("/mnt") == 0, "umount", 0);
+		r = mount_("fstest", "/mnt", "darwinfs", 0, 0);
+		CHECK(r == 0, "mount again", r);
+		if (r == 0) {
+			phase_two();
+			sync_();
+			CHECK(umount_("/mnt") == 0, "umount again", 0);
+		}
+	}
+	{
+		char *at = append(line, "<5>fstest: RESULT pass=");
+		at = append_number(at, passed);
+		at = append(at, " fail=");
+		at = append_number(at, failed);
+		*at = 0;
+		put(line);
+	}
+	sync_();
+	S4(142, 0xfee1dead, 672274793, 0x4321fedc, 0);
+	return 0;
+}
+
+extern "C" [[noreturn]] void _start()
+{
+	run_tests();
+	for (;;)
+		S1(93, 0);
+}

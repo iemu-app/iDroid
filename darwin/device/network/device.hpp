@@ -33,11 +33,25 @@ public:
 	{
 		return host_sockets_;
 	}
+	/* The run's host directories (darwin/device/files), opaque here: the
+	 * run's host services ride its one device route. */
+	void set_host_directories(void *directories) noexcept
+	{
+		host_directories_ = directories;
+	}
+	[[nodiscard]] void *host_directories() const noexcept
+	{
+		return host_directories_;
+	}
 
 private:
 	Provider provider_;
 	HostSockets *host_sockets_{};
+	void *host_directories_{};
 };
+
+/* The run's host directories, or null. */
+[[nodiscard]] void *resolve_host_directories() noexcept;
 
 [[nodiscard]] HostSockets *resolve_host_sockets() noexcept;
 

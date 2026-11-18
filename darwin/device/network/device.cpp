@@ -73,6 +73,13 @@ extern "C" int darwin_uml_net_write(const void *buffer, unsigned long length)
  * errno, which the kernel hands to the guest unchanged. */
 namespace uml::network {
 
+void *resolve_host_directories() noexcept
+{
+	const auto route = ::uml::routing::current_route();
+	const auto *context = static_cast<const ProviderContext *>(route.network);
+	return context == nullptr ? nullptr : context->host_directories();
+}
+
 HostSockets *resolve_host_sockets() noexcept
 {
 	const auto route = ::uml::routing::current_route();

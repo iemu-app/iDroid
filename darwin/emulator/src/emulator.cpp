@@ -2,6 +2,7 @@
 #include "uml/emulator.h"
 #include "device.hpp"
 #include "host_sockets/host_sockets.hpp"
+#include "host_directories.hpp"
 #include "platform/guest_timer_mask.hpp"
 #include "options.hpp"
 #include "context.hpp"
@@ -539,11 +540,38 @@ public:
 				return -UML_EMULATOR_RUNTIME_ERROR;
 			}
 		}
-		struct HostSocketsPublication final {
+		/* The run's host directories, shared before the guest starts. */
+		std::unique_ptr<uml::files::HostDirectories> host_directories;
+		if (!prepared.host_directories.empty() && !prepared.informational) {
+			try {
+				host_directories =
+					std::make_unique<uml::files::HostDirectories>();
+				for (const auto &shared : prepared.host_directories) {
+					std::string reason;
+					if (host_directories->add_share(shared.tag,
+							shared.path, shared.read_only,
+							reason) != 0) {
+						std::fprintf(stderr,
+							"Unable to share %s as %s: %s\n",
+							shared.path.c_str(),
+							shared.tag.c_str(), reason.c_str());
+						return -UML_EMULATOR_INVALID_ARGUMENT;
+					}
+				}
+			} catch (...) {
+				return -UML_EMULATOR_RUNTIME_ERROR;
+			}
+		}
+		struct HostServicesPublication final {
 			uml::network::ProviderContext &context;
-			~HostSocketsPublication() { context.set_host_sockets(nullptr); }
-		} host_sockets_publication{network_context_};
+			~HostServicesPublication()
+			{
+				context.set_host_sockets(nullptr);
+				context.set_host_directories(nullptr);
+			}
+		} host_services_publication{network_context_};
 		network_context_.set_host_sockets(host_sockets.get());
+		network_context_.set_host_directories(host_directories.get());
 		/* One opaque route publishes CPU and network endpoints under one lock.
 		 * Its intrusive storage and commit are allocation-free. */
 		::uml::runtime::ActiveRunRouteScope route_scope{
