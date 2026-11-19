@@ -51,6 +51,8 @@ final class HostServices {
     /// Android's shared storage as a folder of the device, for a guest that
     /// keeps it there; set before each run.
     var sharedStorage: URL?
+    /// Android's chooser sessions whose sheet is open.
+    private var sheets: [Int: UIActivityViewController] = [:]
     private var signIn: ASWebAuthenticationSession?
     private var signInAnchor: SignInAnchor?
 
@@ -128,6 +130,10 @@ final class HostServices {
             pasteboardSeen = UIPasteboard.general.changeCount
         case let .message(.share(text, subject, files)):
             share(text: text, subject: subject, files: files)
+        case let .message(.shareSheet(sheet)):
+            shareSheet(sheet)
+        case let .message(.shareDismiss(session)):
+            sheets.removeValue(forKey: session)?.dismiss(animated: true)
         case let .message(.keyboard(event)):
             keyboard(event)
         case let .message(.open(url, callbackScheme)):
@@ -250,7 +256,50 @@ final class HostServices {
     /// Opens the share sheet on what Android shared. The files wait in a
     /// directory of their own until the sheet closes.
     private func share(text: String?, subject: String?, files: [HostServicesMessage.SharedFile]) {
-        guard active else { return }
+        guard active, let (items, directory) = stage(text: text, subject: subject, files: files), !items.isEmpty
+        else { return }
+        let presented = BugReportSharing.present(items: items) { _ in
+            try? FileManager.default.removeItem(at: directory)
+        }
+        if !presented { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// Android's system chooser as the device's share sheet: the Android
+    /// activities that take the content sit beside the device's own targets.
+    /// Picking one tells Android which to start; anything else ends the
+    /// chooser.
+    private func shareSheet(_ sheet: HostServicesMessage.ShareSheet) {
+        let session = sheet.session
+        guard active, let (staged, directory) = stage(text: sheet.text, subject: sheet.subject, files: sheet.files)
+        else {
+            stream?.send(.shareCancel(session: session))
+            return
+        }
+        // A share of nothing the device can take still lists Android's targets.
+        let items: [Any] = staged.isEmpty ? [sheet.title ?? ""] : staged
+        let targets = sheet.targets.map { target in
+            AndroidShareTarget(target: target) { [weak self] id in
+                self?.stream?.send(.sharePick(session: session, target: id))
+            }
+        }
+        let presented = BugReportSharing.present(items: items, activities: targets) { [weak self] type, _ in
+            try? FileManager.default.removeItem(at: directory)
+            guard let self, self.sheets.removeValue(forKey: session) != nil else { return }
+            if !(type.map(AndroidShareTarget.isAndroid) ?? false) {
+                self.stream?.send(.shareCancel(session: session))
+            }
+        }
+        guard let presented else {
+            try? FileManager.default.removeItem(at: directory)
+            stream?.send(.shareCancel(session: session))
+            return
+        }
+        sheets[session] = presented
+    }
+
+    /// Android's text and files as activity items; the files are written to
+    /// a directory of their own, which the caller removes.
+    private func stage(text: String?, subject: String?, files: [HostServicesMessage.SharedFile]) -> ([Any], URL)? {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "Shared from Android/\(UUID().uuidString)", directoryHint: .isDirectory)
         var items: [Any] = []
@@ -266,13 +315,9 @@ final class HostServices {
         } catch {
             print("Andarium: shared files could not be staged: \(error.localizedDescription)")
             try? FileManager.default.removeItem(at: directory)
-            return
+            return nil
         }
-        guard !items.isEmpty else { return }
-        let presented = BugReportSharing.present(items: items) { _ in
-            try? FileManager.default.removeItem(at: directory)
-        }
-        if !presented { try? FileManager.default.removeItem(at: directory) }
+        return (items, directory)
     }
 
     /// A file name of Android's, kept to its last component and made unique
@@ -290,6 +335,34 @@ final class HostServices {
         }
         used.insert(candidate.lowercased())
         return candidate
+    }
+}
+
+/// An Android activity Android's chooser offers, in the device's share sheet.
+private final class AndroidShareTarget: UIActivity {
+    private static let prefix = "org.idroid.android-target."
+    private let target: HostServicesMessage.ShareTarget
+    private let picked: (Int) -> Void
+
+    init(target: HostServicesMessage.ShareTarget, picked: @escaping (Int) -> Void) {
+        self.target = target
+        self.picked = picked
+        super.init()
+    }
+
+    static func isAndroid(_ type: UIActivity.ActivityType) -> Bool {
+        type.rawValue.hasPrefix(prefix)
+    }
+
+    override class var activityCategory: UIActivity.Category { .share }
+    override var activityType: UIActivity.ActivityType? { .init(Self.prefix + String(target.id)) }
+    override var activityTitle: String? { target.label }
+    override var activityImage: UIImage? { UIImage(data: target.icon) }
+    override func canPerform(withActivityItems activityItems: [Any]) -> Bool { true }
+
+    override func perform() {
+        picked(target.id)
+        activityDidFinish(true)
     }
 }
 

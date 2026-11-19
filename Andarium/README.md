@@ -328,8 +328,11 @@ requires reopening Andarium.
   becomes active and it changed since either side wrote it, which iOS may ask
   the person to allow, and never at boot. Android takes the device's
   appearance, languages and body text size on each connection and activation.
-  Android's "Share via iOS" opens the share sheet on the text and files it
-  sends. The image has no browser: an http(s) link Android opens shows in
+  Android's system chooser is the host services', so sharing in Android opens
+  the device's share sheet on the text and files, with the Android activities
+  that take them as targets of their own (`AndroidShareTarget`); picking one
+  has Android start it as the sharing application would have, and an
+  application that sends without the chooser still reaches "Share via iOS". The image has no browser: an http(s) link Android opens shows in
   Safari over Andarium (`SFSafariViewController`), and an OAuth request whose
   redirect an Android application takes signs in with
   `ASWebAuthenticationSession`, whose redirect goes back to Android. The

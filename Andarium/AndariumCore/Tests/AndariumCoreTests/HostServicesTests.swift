@@ -41,6 +41,14 @@ struct HostServicesTests {
             .open(url: "https://accounts.example.com/auth?redirect_uri=com.example:/cb", callbackScheme: "com.example"),
             .openResult(url: "com.example:/cb?code=1"),
             .mediaScan(paths: ["DCIM/Camera/a.jpg", "Download"]),
+            .shareSheet(.init(session: 7, title: "Share", text: "hi", subject: nil,
+                              files: [.init(name: "a.jpg", mime: "image/jpeg", data: Data([1, 2, 3]))],
+                              targets: [.init(id: 0, label: "Messages", icon: Data([9, 9])),
+                                        .init(id: 1, label: "Keep", icon: Data())])),
+            .shareSheet(.init(session: 8)),
+            .sharePick(session: 7, target: 1),
+            .shareCancel(session: 7),
+            .shareDismiss(session: 7),
         ]
         for message in messages { #expect(try roundTrip(message) == message) }
     }

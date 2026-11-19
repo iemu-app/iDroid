@@ -36,6 +36,16 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// Paths in shared storage, relative to /sdcard, that the device changed
     /// and Android's media index should read again.
     case mediaScan(paths: [String])
+    /// Android's system chooser: what is shared and the Android activities
+    /// that take it, for the device's share sheet.
+    case shareSheet(ShareSheet)
+    /// The person picked one of the sheet's Android targets.
+    case sharePick(session: Int, target: Int)
+    /// The sheet closed without an Android target: cancelled, or shared with
+    /// one of the device's own.
+    case shareCancel(session: Int)
+    /// Android ended the share first; the sheet goes away.
+    case shareDismiss(session: Int)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -53,6 +63,38 @@ public enum HostServicesMessage: Equatable, Sendable {
             self.name = name
             self.mime = mime
             self.data = data
+        }
+    }
+
+    /// An Android activity the chooser offers, with its icon as PNG.
+    public struct ShareTarget: Equatable, Sendable {
+        public var id: Int
+        public var label: String
+        public var icon: Data
+
+        public init(id: Int, label: String, icon: Data) {
+            self.id = id
+            self.label = label
+            self.icon = icon
+        }
+    }
+
+    public struct ShareSheet: Equatable, Sendable {
+        public var session: Int
+        public var title: String?
+        public var text: String?
+        public var subject: String?
+        public var files: [SharedFile]
+        public var targets: [ShareTarget]
+
+        public init(session: Int, title: String? = nil, text: String? = nil, subject: String? = nil,
+                    files: [SharedFile] = [], targets: [ShareTarget] = []) {
+            self.session = session
+            self.title = title
+            self.text = text
+            self.subject = subject
+            self.files = files
+            self.targets = targets
         }
     }
 
@@ -101,6 +143,23 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "open.result", "url": url]
         case let .mediaScan(paths):
             header = ["t": "media.scan", "paths": paths]
+        case let .shareSheet(sheet):
+            header = ["t": "share.sheet", "session": sheet.session]
+            if let title = sheet.title { header["title"] = title }
+            if let text = sheet.text { header["text"] = text }
+            if let subject = sheet.subject { header["subject"] = subject }
+            if !sheet.files.isEmpty {
+                header["files"] = sheet.files.map { ["name": $0.name, "mime": $0.mime, "size": $0.data.count] }
+            }
+            header["targets"] = sheet.targets.map { ["id": $0.id, "label": $0.label, "icon": $0.icon.count] }
+            for file in sheet.files { body.append(file.data) }
+            for target in sheet.targets { body.append(target.icon) }
+        case let .sharePick(session, target):
+            header = ["t": "share.pick", "session": session, "target": target]
+        case let .shareCancel(session):
+            header = ["t": "share.cancel", "session": session]
+        case let .shareDismiss(session):
+            header = ["t": "share.dismiss", "session": session]
         case let .unknown(type):
             header = ["t": type]
         }
@@ -165,6 +224,38 @@ public enum HostServicesMessage: Equatable, Sendable {
             return .openResult(url: url)
         case "media.scan":
             return .mediaScan(paths: fields["paths"] as? [String] ?? [])
+        case "share.sheet":
+            var offset = body.startIndex
+            func take(_ size: Any?) throws -> Data {
+                guard let size = size as? Int, size >= 0, body.endIndex - offset >= size else {
+                    throw Failure.malformed
+                }
+                defer { offset += size }
+                return body.subdata(in: offset..<(offset + size))
+            }
+            var files: [SharedFile] = []
+            for entry in fields["files"] as? [[String: Any]] ?? [] {
+                files.append(SharedFile(name: entry["name"] as? String ?? "", mime: entry["mime"] as? String ?? "",
+                                        data: try take(entry["size"])))
+            }
+            var targets: [ShareTarget] = []
+            for entry in fields["targets"] as? [[String: Any]] ?? [] {
+                guard let id = entry["id"] as? Int else { throw Failure.malformed }
+                targets.append(ShareTarget(id: id, label: entry["label"] as? String ?? "", icon: try take(entry["icon"])))
+            }
+            guard offset == body.endIndex, let session = fields["session"] as? Int else { throw Failure.malformed }
+            return .shareSheet(ShareSheet(
+                session: session, title: fields["title"] as? String, text: fields["text"] as? String,
+                subject: fields["subject"] as? String, files: files, targets: targets))
+        case "share.pick", "share.cancel", "share.dismiss":
+            guard let session = fields["session"] as? Int else { throw Failure.malformed }
+            switch type {
+            case "share.pick":
+                guard let target = fields["target"] as? Int else { throw Failure.malformed }
+                return .sharePick(session: session, target: target)
+            case "share.cancel": return .shareCancel(session: session)
+            default: return .shareDismiss(session: session)
+            }
         default:
             return .unknown(type: type)
         }
@@ -313,7 +404,7 @@ public struct HostServicesDecoder: Sendable {
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
-    public static let capabilities = ["clipboard", "config", "share", "ime", "open", "media"]
+    public static let capabilities = ["clipboard", "config", "share", "sharesheet", "ime", "open", "media"]
     public static let maximumPending = 80 * 1024 * 1024
 
     public enum Event: Sendable {

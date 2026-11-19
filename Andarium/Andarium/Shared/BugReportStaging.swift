@@ -100,10 +100,22 @@ enum BugReportSharing {
     /// Shows the sheet on any activity items.
     @discardableResult
     static func present(items: [Any], completed: @escaping @MainActor (Bool) -> Void) -> Bool {
-        guard let root = rootViewController(), let top = topViewController() else { return false }
-        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        sheet.completionWithItemsHandler = { _, done, _, _ in
-            Task { @MainActor in completed(done) }
+        present(items: items, activities: []) { _, done in completed(done) } != nil
+    }
+
+    /// Shows the sheet on activity items with activities of the
+    /// application's own beside the system's; `completed` gets the activity
+    /// that ran, if any. Answers the sheet, or nil with no window to present
+    /// it from.
+    @discardableResult
+    static func present(
+        items: [Any], activities: [UIActivity],
+        completed: @escaping @MainActor (UIActivity.ActivityType?, Bool) -> Void
+    ) -> UIActivityViewController? {
+        guard let root = rootViewController(), let top = topViewController() else { return nil }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: activities)
+        sheet.completionWithItemsHandler = { type, done, _, _ in
+            Task { @MainActor in completed(type, done) }
         }
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = root.view
@@ -111,7 +123,7 @@ enum BugReportSharing {
             popover.permittedArrowDirections = []
         }
         top.present(sheet, animated: true)
-        return true
+        return sheet
     }
 
     /// The view controller a new presentation goes on.
