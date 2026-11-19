@@ -214,6 +214,40 @@ final class GuestMetalView: MTKView, UIKeyInput {
         )
     }
 
+    /// The guest's screen inside the drawable, in drawable pixels, and the
+    /// drawable pixels per guest pixel.
+    private var guestViewport: (rect: CGRect, scale: CGFloat)? {
+        let content = guestContentSize ?? drawableSize
+        guard let rect = GuestDisplayViewport.aspectFit(contentSize: content, in: drawableSize),
+              content.width > 0 else { return nil }
+        return (rect, rect.width / content.width)
+    }
+
+    /// A rectangle of the guest's screen, in guest pixels, in this view's
+    /// points.
+    func viewRect(forGuestPixels rect: CGRect) -> CGRect? {
+        guard let (viewport, scale) = guestViewport,
+              bounds.width > 0, bounds.height > 0,
+              drawableSize.width > 0, drawableSize.height > 0 else { return nil }
+        let x = bounds.width / drawableSize.width
+        let y = bounds.height / drawableSize.height
+        return CGRect(
+            x: (viewport.minX + rect.minX * scale) * x,
+            y: (viewport.minY + rect.minY * scale) * y,
+            width: rect.width * scale * x,
+            height: rect.height * scale * y
+        )
+    }
+
+    /// The rows of the guest's screen, in guest pixels, that lie below `y`
+    /// in this view's points.
+    func guestRowsCovered(below y: CGFloat) -> Int {
+        guard let (viewport, scale) = guestViewport, bounds.height > 0, scale > 0, y.isFinite else { return 0 }
+        let drawableY = y * drawableSize.height / bounds.height
+        let covered = (viewport.maxY - max(drawableY, viewport.minY)) / scale
+        return covered > 0 ? Int(covered.rounded(.up)) : 0
+    }
+
     func setKeyboardVisible(_ visible: Bool) {
         if visible {
             becomeFirstResponder()

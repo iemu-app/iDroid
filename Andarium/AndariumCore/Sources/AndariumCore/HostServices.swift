@@ -18,6 +18,15 @@ public enum HostServicesMessage: Equatable, Sendable {
     case config(HostServicesConfig)
     /// What a person shared with "Share via iOS" in Android's share sheet.
     case share(text: String?, subject: String?, files: [SharedFile])
+    /// The guest's keyboard service reports its editor.
+    case keyboard(GuestKeyboardEvent)
+    /// An edit for the guest's editor, numbered so its reports can be matched.
+    case keyboardEdit(GuestKeyboardEdit, sequence: Int)
+    /// How much of the bottom of the guest's screen the device's keyboard
+    /// covers, in guest pixels; 0 with no on-screen keyboard.
+    case keyboardHeight(pixels: Int)
+    /// The person put the device's keyboard away.
+    case keyboardDismissed
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -67,6 +76,15 @@ public enum HostServicesMessage: Equatable, Sendable {
                 header["files"] = files.map { ["name": $0.name, "mime": $0.mime, "size": $0.data.count] }
             }
             for file in files { body.append(file.data) }
+        case let .keyboard(event):
+            header = Self.header(event)
+        case let .keyboardEdit(edit, sequence):
+            header = Self.header(edit)
+            header["seq"] = sequence
+        case let .keyboardHeight(pixels):
+            header = ["t": "ime.height", "px": pixels]
+        case .keyboardDismissed:
+            header = ["t": "ime.dismissed"]
         case let .unknown(type):
             header = ["t": type]
         }
@@ -115,8 +133,96 @@ public enum HostServicesMessage: Equatable, Sendable {
             }
             guard offset == body.endIndex else { throw Failure.malformed }
             return .share(text: fields["text"] as? String, subject: fields["subject"] as? String, files: files)
+        case "ime.start", "ime.selection", "ime.cursor", "ime.hide":
+            return .keyboard(try keyboardEvent(type, fields))
+        case "ime.commit", "ime.compose", "ime.finish", "ime.replace", "ime.delete", "ime.key":
+            return .keyboardEdit(try keyboardEdit(type, fields), sequence: fields["seq"] as? Int ?? 0)
+        case "ime.height":
+            return .keyboardHeight(pixels: fields["px"] as? Int ?? 0)
+        case "ime.dismissed":
+            return .keyboardDismissed
         default:
             return .unknown(type: type)
+        }
+    }
+
+    private static func header(_ event: GuestKeyboardEvent) -> [String: Any] {
+        func context(_ context: GuestKeyboardContext, into header: inout [String: Any]) {
+            header["before"] = context.before
+            header["selected"] = context.selected
+            header["after"] = context.after
+            header["seq"] = context.sequence
+            if let composing = context.composing { header["composing"] = [composing.lowerBound, composing.upperBound] }
+        }
+        switch event {
+        case let .start(editor, value):
+            var header: [String: Any] = [
+                "t": "ime.start", "inputType": editor.inputType, "imeOptions": editor.imeOptions,
+                "action": editor.action,
+            ]
+            if let label = editor.actionLabel { header["actionLabel"] = label }
+            if let hint = editor.hint { header["hint"] = hint }
+            context(value, into: &header)
+            return header
+        case let .selection(value):
+            var header: [String: Any] = ["t": "ime.selection"]
+            context(value, into: &header)
+            return header
+        case let .cursor(x, y, width, height):
+            return ["t": "ime.cursor", "x": x, "y": y, "w": width, "h": height]
+        case .hide:
+            return ["t": "ime.hide"]
+        }
+    }
+
+    private static func header(_ edit: GuestKeyboardEdit) -> [String: Any] {
+        switch edit {
+        case let .commit(text): ["t": "ime.commit", "text": text]
+        case let .compose(text): ["t": "ime.compose", "text": text]
+        case .finish: ["t": "ime.finish"]
+        case let .replace(before, after, text): ["t": "ime.replace", "before": before, "after": after, "text": text]
+        case .delete: ["t": "ime.delete"]
+        case let .key(code, meta): ["t": "ime.key", "code": code, "meta": meta]
+        }
+    }
+
+    private static func keyboardEvent(_ type: String, _ fields: [String: Any]) throws -> GuestKeyboardEvent {
+        func context() throws -> GuestKeyboardContext {
+            var composing: Range<Int>?
+            if let bounds = fields["composing"] as? [Int] {
+                guard bounds.count == 2, bounds[0] <= bounds[1] else { throw Failure.malformed }
+                composing = bounds[0]..<bounds[1]
+            }
+            return GuestKeyboardContext(
+                before: fields["before"] as? String ?? "", selected: fields["selected"] as? String ?? "",
+                after: fields["after"] as? String ?? "", composing: composing, sequence: fields["seq"] as? Int ?? 0)
+        }
+        switch type {
+        case "ime.start":
+            return .start(GuestKeyboardEditor(
+                inputType: fields["inputType"] as? Int ?? 0, imeOptions: fields["imeOptions"] as? Int ?? 0,
+                action: fields["action"] as? Int ?? 0, actionLabel: fields["actionLabel"] as? String,
+                hint: fields["hint"] as? String), try context())
+        case "ime.selection":
+            return .selection(try context())
+        case "ime.cursor":
+            return .cursor(x: fields["x"] as? Int ?? 0, y: fields["y"] as? Int ?? 0,
+                           width: fields["w"] as? Int ?? 1, height: fields["h"] as? Int ?? 1)
+        default:
+            return .hide
+        }
+    }
+
+    private static func keyboardEdit(_ type: String, _ fields: [String: Any]) throws -> GuestKeyboardEdit {
+        switch type {
+        case "ime.commit": return .commit(fields["text"] as? String ?? "")
+        case "ime.compose": return .compose(fields["text"] as? String ?? "")
+        case "ime.finish": return .finish
+        case "ime.replace":
+            return .replace(before: fields["before"] as? Int ?? 0, after: fields["after"] as? Int ?? 0,
+                            text: fields["text"] as? String ?? "")
+        case "ime.delete": return .delete
+        default: return .key(code: fields["code"] as? Int ?? 0, meta: fields["meta"] as? Int ?? 0)
         }
     }
 }
@@ -183,7 +289,7 @@ public struct HostServicesDecoder: Sendable {
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
-    public static let capabilities = ["clipboard", "config", "share"]
+    public static let capabilities = ["clipboard", "config", "share", "ime"]
     public static let maximumPending = 80 * 1024 * 1024
 
     public enum Event: Sendable {

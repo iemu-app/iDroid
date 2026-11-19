@@ -311,8 +311,14 @@ requires reopening Andarium.
   the person to allow, and never at boot. Android takes the device's
   appearance, languages and body text size on each connection and activation.
   Android's "Share via iOS" opens the share sheet on the text and files it
-  sends. An image without the service refuses the connection, which is tried
-  again at most every 30 s.
+  sends. The service is also Android's input method: an editor's focus brings
+  up the device's keyboard over the guest's screen (`GuestTextInputView`),
+  whose composition, autocorrection and dictation edit a mirror of the
+  editor's text (`GuestTextMirror`) that Android's reports keep current;
+  navigation keys and Command shortcuts reach Android as key presses, and
+  Android keeps its keyboard window as tall as the part of its screen the
+  device's keyboard covers. An image without the service refuses the
+  connection, which is tried again at most every 30 s.
 - **Free space.** Once Android has booted a normal start, the application
   reads the device's free space (`RunSpace.nextCheck`: every 2 s near the
   limit, every 30 s on a roomy device) and pauses the guest below 1 GiB

@@ -15,8 +15,10 @@ private nonisolated struct HostServicesConnector: GuestStreamOpener {
 
 /// The guest's host services (`org.idroid.host`, vsock 5557): text copied on
 /// either side reaches the other's clipboard, Android takes the device's
-/// appearance, languages and text size, and "Share via iOS" in Android's
-/// share sheet opens this one.
+/// appearance, languages and text size, "Share via iOS" in Android's share
+/// sheet opens this one, and the device's keyboard types into Android's
+/// editors (`GuestTextInputView`), whose window Android keeps as tall as the
+/// part of its screen the keyboard covers.
 ///
 /// The connection exists while a normal boot runs past sys.boot_completed. A
 /// system image without the service refuses it, and the stream tries again
@@ -35,6 +37,38 @@ final class HostServices {
     private var connected = false
     private var active = false
     private var pasteboardSeen: Int?
+    private weak var screen: GuestMetalView?
+    private let input = GuestTextInputView()
+    /// The part of the screen's view the device's keyboard covers, from the
+    /// last frame UIKit announced; nil while it covers none.
+    private var keyboardTop: CGFloat?
+    private var sentHeight: Int?
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        input.send = { [weak self] edit, sequence in
+            self?.stream?.send(.keyboardEdit(edit, sequence: sequence))
+        }
+        let center = NotificationCenter.default
+        for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+                let hiding = note.name == UIResponder.keyboardWillHideNotification
+                MainActor.assumeIsolated { self?.keyboardMoved(to: hiding ? nil : frame) }
+            })
+        }
+    }
+
+    /// The view that shows the guest's screen, which the keyboard's view
+    /// lies over.
+    func attach(_ screen: GuestMetalView) {
+        guard self.screen !== screen else { return }
+        self.screen = screen
+        input.removeFromSuperview()
+        input.frame = screen.bounds
+        input.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.addSubview(input)
+    }
 
     func update(running: Bool, active: Bool) {
         let becameActive = active && !self.active
@@ -55,6 +89,7 @@ final class HostServices {
             stream.stop()
             self.stream = nil
             connected = false
+            endEditing()
         }
         if connected, becameActive { synchronize() }
     }
@@ -65,9 +100,12 @@ final class HostServices {
             self.capabilities = Set(capabilities)
             connected = true
             if pasteboardSeen == nil { pasteboardSeen = UIPasteboard.general.changeCount }
+            sentHeight = nil
+            sendKeyboardHeight()
             synchronize()
         case .disconnected:
             connected = false
+            endEditing()
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -76,9 +114,52 @@ final class HostServices {
             pasteboardSeen = UIPasteboard.general.changeCount
         case let .message(.share(text, subject, files)):
             share(text: text, subject: subject, files: files)
+        case let .message(.keyboard(event)):
+            keyboard(event)
         case .message:
             break
         }
+    }
+
+    private func keyboard(_ event: GuestKeyboardEvent) {
+        switch event {
+        case let .start(editor, context):
+            input.start(editor, context)
+            if active, input.window != nil, !input.isFirstResponder { input.becomeFirstResponder() }
+        case let .selection(context):
+            input.report(context)
+        case let .cursor(x, y, width, height):
+            let rect = CGRect(x: x, y: y, width: width, height: height)
+            input.caret = screen?.viewRect(forGuestPixels: rect) ?? .zero
+        case .hide:
+            endEditing()
+        }
+    }
+
+    private func endEditing() {
+        input.end()
+        if input.isFirstResponder { input.resignFirstResponder() }
+    }
+
+    private func keyboardMoved(to frame: CGRect?) {
+        keyboardTop = nil
+        if let frame, let screen, let coordinates = screen.window?.windowScene?.screen.coordinateSpace {
+            let local = screen.convert(frame, from: coordinates)
+            // A docked keyboard spans the view; a floating one or the
+            // shortcuts bar of a hardware keyboard leaves Android's layout be.
+            if local.intersects(screen.bounds), local.width >= screen.bounds.width * 0.9, local.height > 100 {
+                keyboardTop = local.minY
+            }
+        }
+        sendKeyboardHeight()
+    }
+
+    private func sendKeyboardHeight() {
+        guard connected, capabilities.contains("ime") else { return }
+        let pixels = keyboardTop.map { screen?.guestRowsCovered(below: $0) ?? 0 } ?? 0
+        guard pixels != sentHeight else { return }
+        sentHeight = pixels
+        stream?.send(.keyboardHeight(pixels: pixels))
     }
 
     /// Sends the device's settings, and its clipboard when it changed.

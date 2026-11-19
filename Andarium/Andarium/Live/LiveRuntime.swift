@@ -188,6 +188,7 @@ final class LiveRuntime: RuntimeDriver {
         guard pending != nil || launching else { return }
         self.view = view
         self.geometry = geometry
+        hostServices.attach(view)
         startIfReady()
     }
 
