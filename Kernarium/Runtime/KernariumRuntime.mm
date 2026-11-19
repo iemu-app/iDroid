@@ -1078,7 +1078,13 @@ struct GuestRequest final {
      * the gadget engine. Only a request that asked for the JIT, on a runtime
      * that has one and found its executable memory ready, sets it. */
     std::size_t jitCacheBudget {};
+    /* How the guest's TCP and UDP reach the network, a
+     * KERNARIUM_RUNTIME_SOCKETS_ value. */
+    std::uint32_t hostSockets {KERNARIUM_RUNTIME_SOCKETS_GUEST};
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
+    /* The host directory that holds Android's shared storage, empty for the
+     * data disk. */
+    std::string hostMediaPath;
     /* The guest's two disks: the release's system disk and the instance's
      * data disk. */
     std::optional<uml::android::Storage> androidStorage;
@@ -1347,7 +1353,19 @@ private:
                 std::to_string(request_.jitCacheBudget));
         }
 #endif
+        if (request_.hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
+            arguments.emplace_back("--host-sockets");
+        else if (request_.hostSockets ==
+                 KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
+            arguments.emplace_back("--host-sockets=network");
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
+        /* The shared storage's directory, and the property that has
+         * Android's init mount it over /data/media. */
+        if (!request_.hostMediaPath.empty()) {
+            arguments.emplace_back(
+                "--host-directory=media=" + request_.hostMediaPath);
+            arguments.emplace_back("androidboot.kernarium.host_media=1");
+        }
         /* Android tags heap pointers, so the guest must run with the top byte
          * ignored exactly as it does on the macOS Android product. */
         arguments.emplace_back("--guest-top-byte-ignore");
@@ -1595,6 +1613,12 @@ constexpr std::size_t bootSizeBeforeSessionRecord =
 constexpr std::size_t bootSizeBeforeJit =
     offsetof(kernarium_runtime_boot, use_jit);
 
+/* What a request of runtime API 31 states: the host sockets and the shared
+ * storage directory included. */
+constexpr std::size_t bootSizeWithHostMedia =
+    offsetof(kernarium_runtime_boot, android_host_media_path) +
+    sizeof(kernarium_runtime_boot::android_host_media_path);
+
 #ifndef UML_APP_STORE_RUNTIME
 /* The JIT cache budget a boot that asks for the JIT runs with, or zero when it
  * runs on gadgets. Preparing again is cheap when an earlier prepare_jit
@@ -1733,6 +1757,27 @@ int runtimeRun(
             request.jitCacheBudget =
                 readyJitCacheBudget(guestMemoryMiB, guestProcessorCount);
 #endif
+        if (boot->struct_size >= bootSizeWithHostMedia) {
+            if (boot->host_sockets > KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK) {
+                std::fputs("Kernarium: invalid host sockets choice\n", stderr);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
+            }
+            request.hostSockets = boot->host_sockets;
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+            if (boot->android_host_media_path != nullptr) {
+                const std::size_t length =
+                    ::strnlen(boot->android_host_media_path, PATH_MAX);
+                if (length == 0 || length == PATH_MAX ||
+                    boot->android_host_media_path[0] != '/') {
+                    std::fputs("Kernarium: invalid shared storage directory\n",
+                        stderr);
+                    return -UML_EMULATOR_INVALID_ARGUMENT;
+                }
+                request.hostMediaPath.assign(
+                    boot->android_host_media_path, length);
+            }
+#endif
+        }
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         if (boot->android_data_disk_path == nullptr ||
             boot->android_release_path == nullptr) {

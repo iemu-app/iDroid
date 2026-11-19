@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 30U
+#define KERNARIUM_RUNTIME_API_VERSION 31U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -102,7 +102,26 @@ enum {
  * prepare_jit for this request's guest memory and vCPU count with a result of
  * KERNARIUM_RUNTIME_JIT_READY. A boot that asks for it when that is not so
  * runs on gadgets, with a line on stderr: an engine never fails a boot. The
- * runtime reads it only from a request whose struct_size covers it. */
+ * runtime reads it only from a request whose struct_size covers it.
+ *
+ * host_sockets (runtime API 31) is how the guest's TCP and UDP reach the
+ * network: KERNARIUM_RUNTIME_SOCKETS_GUEST keeps them on the guest's own stack
+ * behind the user network; KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK carries them
+ * on the host's own sockets, a guest listener reachable on the host's
+ * loopback; KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK also from the network
+ * (darwin/device/network/host_sockets). Another value fails the boot.
+ *
+ * android_host_media_path (runtime API 31) is a host directory, on a
+ * case-sensitive volume, that holds an Android guest's shared storage
+ * (/sdcard) through darwinfs in place of the data disk; null keeps it on the
+ * data disk. A Linux guest ignores it. The runtime reads both only from a
+ * request whose struct_size covers them. */
+enum {
+    KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
+    KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
+    KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK = 2,
+};
+
 typedef struct kernarium_runtime_boot {
     uint32_t struct_size;
     uint32_t width;
@@ -125,6 +144,9 @@ typedef struct kernarium_runtime_boot {
     const char* session_record_path;
     uint32_t use_jit;
     uint32_t reserved;
+    uint32_t host_sockets;
+    uint32_t reserved_host_sockets;
+    const char* android_host_media_path;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for

@@ -380,6 +380,9 @@ final class LiveRuntime: RuntimeDriver {
                             // The JIT engine, once its memory is prepared; gadgets otherwise.
                             request.use_jit = extras.jit ? 1 : 0
                             #endif
+                            // The guest's TCP and UDP on the device's own sockets: an
+                            // Android listener is reachable on the device's loopback.
+                            request.host_sockets = UInt32(KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
                             return withUnsafePointer(to: &request) { kernarium_runtime_loader_run(view, $0) }
                         }
                     }

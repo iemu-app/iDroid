@@ -302,6 +302,11 @@ requires reopening Andarium.
   from the process's one Core Motion manager, which is never released (a
   released manager crashes inside Core Motion); the system image must include
   the [motion sub-HAL](../android/lineage-24/README.md#motion-sensors).
+- **Network.** The guest's TCP and UDP use the device's own sockets
+  (`host_sockets` of the boot request, loopback): an Android listener is
+  reachable at its port on the device's loopback, and what Android keeps on its
+  own stack (its virtual router, DHCP, multicast) stays behind the user network
+  ([host sockets](../darwin/README.md#host-sockets)).
 - **Host services.** While a normal boot runs past sys.boot_completed,
   `HostServices` keeps a connection to vsock port 5557, where the iDroid
   system image's `org.idroid.host` listens (`HostServicesStream`; the frames
