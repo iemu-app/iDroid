@@ -108,6 +108,18 @@ static long sys6(long n, long a, long b, long c, long d, long e, long f)
 #define mount_(s, t, f, fl, d) S5(40, s, t, f, fl, d)
 #define umount_(t) S2(39, t, 0)
 #define sync_() S0(81)
+#define ioctl_(fd, c, a) S3(29, fd, c, a)
+
+#define FS_IOC_GETFLAGS 0x80086601L
+#define FS_IOC_SETFLAGS 0x40086602L
+#define FS_IOC_FSGETXATTR 0x801c581fL
+#define FS_IOC_FSSETXATTR 0x401c5820L
+#define FS_PROJINHERIT_FL 0x20000000
+
+struct fsxattr {
+	u32 xflags, extsize, nextents, projid, cowextsize;
+	u8 pad[8];
+};
 
 extern "C" {
 
@@ -428,6 +440,45 @@ static void phase_one(void)
 
 	r = stat_("/mnt/escape/passwd", &st);
 	CHECK(r < 0, "a host symbolic link out of the share is not followed", r);
+
+	/* vold's emulated storage: a project ID, and its inheritance. */
+	CHECK(mkdir_("/mnt/q", 0770) == 0, "mkdir a project directory", 0);
+	fd = openat_("/mnt/q", O_RDONLY | O_DIRECTORY, 0);
+	{
+		struct fsxattr fsx;
+		unsigned int flags = 0;
+		r = ioctl_(fd, FS_IOC_FSGETXATTR, &fsx);
+		CHECK(r == 0 && fsx.projid == 0, "FS_IOC_FSGETXATTR", r);
+		fsx.projid = 1055;
+		r = ioctl_(fd, FS_IOC_FSSETXATTR, &fsx);
+		CHECK(r == 0, "FS_IOC_FSSETXATTR sets a project", r);
+		r = ioctl_(fd, FS_IOC_GETFLAGS, &flags);
+		flags |= FS_PROJINHERIT_FL;
+		CHECK(r == 0 && ioctl_(fd, FS_IOC_SETFLAGS, &flags) == 0,
+		      "FS_IOC_SETFLAGS sets FS_PROJINHERIT_FL", r);
+	}
+	close_(fd);
+	CHECK(mkdir_("/mnt/q/child", 0770) == 0, "mkdir in the project", 0);
+	fd = openat_("/mnt/q/child", O_RDONLY | O_DIRECTORY, 0);
+	{
+		struct fsxattr fsx;
+		unsigned int flags = 0;
+		ioctl_(fd, FS_IOC_FSGETXATTR, &fsx);
+		ioctl_(fd, FS_IOC_GETFLAGS, &flags);
+		CHECK(fsx.projid == 1055 && (flags & FS_PROJINHERIT_FL),
+		      "a child directory inherits the project", fsx.projid);
+	}
+	close_(fd);
+	fd = openat_("/mnt/q/child/file", O_RDWR | O_CREAT, 0660);
+	{
+		struct fsxattr fsx;
+		ioctl_(fd, FS_IOC_FSGETXATTR, &fsx);
+		CHECK(fsx.projid == 1055, "a file inherits the project", fsx.projid);
+	}
+	close_(fd);
+	r = listxattr_("/mnt/q", buffer, sizeof(buffer));
+	CHECK(r >= 0 && !contains(buffer, r, "system.darwinfs.fileattr"),
+	      "the stored attributes stay hidden", r);
 
 	CHECK(mkdir_("/mnt/d/sub", 0755) == 0, "mkdir sub", 0);
 	fd = openat_("/mnt/d/sub/x", O_RDWR | O_CREAT, 0644);

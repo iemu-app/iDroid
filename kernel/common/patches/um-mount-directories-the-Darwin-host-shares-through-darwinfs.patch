@@ -28,12 +28,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  arch/um/Kconfig                             |   11 +
  arch/um/drivers/Makefile                    |    1 +
- arch/um/drivers/darwin_fs_kern.c            | 1362 +++++++++++++++++++
+ arch/um/drivers/darwin_fs_kern.c            | 1476 +++++++++++++++++++
  arch/um/include/shared/darwin_files.h       |  118 ++
  arch/um/os-Darwin/uml_darwin_abi_identity.h |    4 +-
  arch/um/os-Darwin/uml_darwin_bridge.h       |    1 +
  arch/um/os-Darwin/uml_darwin_files.h        |  172 +++
- 7 files changed, 1667 insertions(+), 2 deletions(-)
+ 7 files changed, 1781 insertions(+), 2 deletions(-)
  create mode 100644 arch/um/drivers/darwin_fs_kern.c
  create mode 100644 arch/um/include/shared/darwin_files.h
  create mode 100644 arch/um/os-Darwin/uml_darwin_files.h
@@ -74,10 +74,10 @@ index 370b952360863d51a61d5b3d3f684ca7d39cc287..f5be5613c125bfec9dfba6d83d125cbd
  obj-$(CONFIG_MCONSOLE) += mconsole.o
 diff --git a/arch/um/drivers/darwin_fs_kern.c b/arch/um/drivers/darwin_fs_kern.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c2718a353268
+index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d2633b378f55
 --- /dev/null
 +++ b/arch/um/drivers/darwin_fs_kern.c
-@@ -0,0 +1,1362 @@
+@@ -0,0 +1,1476 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * darwinfs: a filesystem whose files are the files of a directory the Darwin
@@ -92,6 +92,10 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 + * target and a device, FIFO or socket an empty file.  A host file without
 + * guest metadata takes the mount's owner and modes.
 + *
++ * A file's inode flags and project ID, which vold's emulated storage sets, live
++ * in a guest attribute the guest cannot name (DARWINFS_FILEATTR), and a file
++ * created in a directory with FS_PROJINHERIT_FL takes the directory's project.
++ *
 + * Every operation names its file by its path beneath the share, as hostfs
 + * does, and the host resolves it without following a host symbolic link.
 + * Data goes through the page cache: write() writes through to the host, and
@@ -102,6 +106,7 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 +#include <linux/dcache.h>
 +#include <linux/falloc.h>
 +#include <linux/fs.h>
++#include <linux/fileattr.h>
 +#include <linux/fs_context.h>
 +#include <linux/fs_parser.h>
 +#include <linux/init.h>
@@ -121,6 +126,11 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 +#include <darwin_files.h>
 +
 +#define DARWINFS_MAGIC 0x64617277 /* "darw" */
++/* No handler serves system.darwinfs.*, and listxattr leaves it out. */
++#define DARWINFS_HIDDEN_PREFIX "system.darwinfs."
++#define DARWINFS_FILEATTR DARWINFS_HIDDEN_PREFIX "fileattr"
++/* The inode flags darwinfs keeps; none of them changes what it does. */
++#define DARWINFS_FLAGS (FS_PROJINHERIT_FL | FS_NODUMP_FL | FS_NOATIME_FL)
 +#define DARWINFS_NAME_MAX 255
 +
 +static_assert(sizeof(struct darwin_uml_hfs_attributes) == 96);
@@ -731,8 +741,10 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 +	for (at = 0; length > 0 && at < length;) {
 +		size_t name_length = strnlen(names + at, length - at) + 1;
 +
-+		if (trusted || strncmp(names + at, XATTR_TRUSTED_PREFIX,
-+				       XATTR_TRUSTED_PREFIX_LEN) != 0) {
++		if ((trusted || strncmp(names + at, XATTR_TRUSTED_PREFIX,
++					XATTR_TRUSTED_PREFIX_LEN) != 0) &&
++		    strncmp(names + at, DARWINFS_HIDDEN_PREFIX,
++			    strlen(DARWINFS_HIDDEN_PREFIX)) != 0) {
 +			if (size) {
 +				if (total + name_length > size) {
 +					kvfree(names);
@@ -866,6 +878,104 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 +	if (!error)
 +		set_cached_acl(inode, type, acl);
 +	return error;
++}
++
++/* Inode flags and project IDs */
++
++struct darwinfs_fileattr {
++	__le32 flags;
++	__le32 project;
++};
++
++static int darwinfs_read_fileattr(struct dentry *dentry, u32 *flags,
++				  u32 *project)
++{
++	struct darwinfs_fileattr stored;
++	char *buffer;
++	char *path;
++	long size;
++
++	*flags = 0;
++	*project = 0;
++	path = darwinfs_path(dentry, &buffer);
++	if (IS_ERR(path))
++		return PTR_ERR(path);
++	size = darwin_uml_hfs_getxattr(DARWINFS_M(dentry->d_sb)->share, path,
++				       DARWINFS_FILEATTR, &stored, sizeof(stored));
++	darwinfs_put_path(buffer);
++	if (size == -ENODATA)
++		return 0;
++	if (size < 0)
++		return size;
++	if (size != sizeof(stored))
++		return -EIO;
++	*flags = le32_to_cpu(stored.flags);
++	*project = le32_to_cpu(stored.project);
++	return 0;
++}
++
++static int darwinfs_write_fileattr(struct dentry *dentry, u32 flags,
++				   u32 project)
++{
++	struct darwinfs_fileattr stored = {
++		.flags = cpu_to_le32(flags),
++		.project = cpu_to_le32(project),
++	};
++
++	return darwinfs_set_xattr(d_inode(dentry), dentry, DARWINFS_FILEATTR,
++				  &stored, sizeof(stored), 0);
++}
++
++static int darwinfs_fileattr_get(struct dentry *dentry, struct file_kattr *fa)
++{
++	u32 flags;
++	u32 project;
++	int error = darwinfs_read_fileattr(dentry, &flags, &project);
++
++	if (error)
++		return error;
++	fileattr_fill_flags(fa, flags);
++	fa->fsx_projid = project;
++	return 0;
++}
++
++static int darwinfs_fileattr_set(struct mnt_idmap *idmap, struct dentry *dentry,
++				 struct file_kattr *fa)
++{
++	u32 flags;
++	u32 project;
++	int error = darwinfs_read_fileattr(dentry, &flags, &project);
++
++	if (error)
++		return error;
++	if (fa->flags & ~DARWINFS_FLAGS)
++		return -EOPNOTSUPP;
++	if (fa->fsx_valid) {
++		if (fa->fsx_extsize || fa->fsx_cowextsize)
++			return -EOPNOTSUPP;
++		project = fa->fsx_projid;
++	}
++	error = darwinfs_write_fileattr(dentry, fa->flags, project);
++	if (!error)
++		inode_set_ctime_current(d_inode(dentry));
++	return error;
++}
++
++/* A file created in a directory with FS_PROJINHERIT_FL takes its project, and
++ * a directory the flag too, as ext4 does. */
++static int darwinfs_inherit_fileattr(struct dentry *dentry, umode_t mode)
++{
++	struct dentry *parent = dget_parent(dentry);
++	u32 flags;
++	u32 project;
++	int error = darwinfs_read_fileattr(parent, &flags, &project);
++
++	dput(parent);
++	if (error || !(flags & FS_PROJINHERIT_FL))
++		return error;
++	return darwinfs_write_fileattr(dentry,
++				       S_ISDIR(mode) ? FS_PROJINHERIT_FL : 0,
++				       project);
 +}
 +
 +/* Inodes */
@@ -1004,6 +1114,8 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 +					   ACL_TYPE_DEFAULT);
 +	if (!error && acl)
 +		error = darwinfs_store_acl(inode, dentry, acl, ACL_TYPE_ACCESS);
++	if (!error)
++		error = darwinfs_inherit_fileattr(dentry, mode);
 +	if (!error)
 +		error = security_inode_init_security(inode, dir, &dentry->d_name,
 +						     darwinfs_init_xattrs, dentry);
@@ -1187,7 +1299,9 @@ index 0000000000000000000000000000000000000000..be7c91705d52fb2cbd8f59b40170c271
 +	.getattr = darwinfs_getattr, \
 +	.listxattr = darwinfs_listxattr, \
 +	.get_inode_acl = darwinfs_get_inode_acl, \
-+	.set_acl = darwinfs_set_acl
++	.set_acl = darwinfs_set_acl, \
++	.fileattr_get = darwinfs_fileattr_get, \
++	.fileattr_set = darwinfs_fileattr_set
 +
 +static const struct inode_operations darwinfs_file_iops = {
 +	DARWINFS_COMMON_IOPS,
