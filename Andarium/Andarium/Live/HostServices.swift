@@ -47,6 +47,10 @@ final class HostServices {
     private var keyboardTop: CGFloat?
     private var sentHeight: Int?
     private var observers: [NSObjectProtocol] = []
+    private var watcher: SharedStorageWatcher?
+    /// Android's shared storage as a folder of the device, for a guest that
+    /// keeps it there; set before each run.
+    var sharedStorage: URL?
     private var signIn: ASWebAuthenticationSession?
     private var signInAnchor: SignInAnchor?
 
@@ -95,6 +99,8 @@ final class HostServices {
             self.stream = nil
             connected = false
             endEditing()
+            watcher?.stop()
+            watcher = nil
         }
         if connected, becameActive { synchronize() }
     }
@@ -107,10 +113,13 @@ final class HostServices {
             if pasteboardSeen == nil { pasteboardSeen = UIPasteboard.general.changeCount }
             sentHeight = nil
             sendKeyboardHeight()
+            watchSharedStorage()
             synchronize()
         case .disconnected:
             connected = false
             endEditing()
+            watcher?.stop()
+            watcher = nil
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -171,6 +180,18 @@ final class HostServices {
         }
         guard let top = BugReportSharing.topViewController() else { return }
         top.present(SFSafariViewController(url: url), animated: true)
+    }
+
+    /// What the Files app changes in shared storage goes to Android's media
+    /// index.
+    private func watchSharedStorage() {
+        watcher?.stop()
+        watcher = nil
+        guard let sharedStorage, capabilities.contains("media") else { return }
+        let stream = self.stream
+        watcher = SharedStorageWatcher(root: sharedStorage) { paths in
+            stream?.send(.mediaScan(paths: paths))
+        }
     }
 
     private func endEditing() {

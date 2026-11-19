@@ -233,7 +233,10 @@ control out.
   (`Guest.sharedStorageInFiles`); a guest on a volume that does not, a Mac's,
   and one created before the choice keep it on the data disk. The capacity
   and the used size are the data disk's alone. A test instance keeps its
-  folder beside its guest.
+  folder beside its guest. While the guest runs, `SharedStorageWatcher` (a
+  file presenter of the folder) sends what the Files app and other
+  applications change in it, through file coordination, to Android's media
+  index; Android scans the whole volume itself when it boots.
 - **Updates.** `InstanceRules.decide` applies the rules of the
   [Android README](../android/lineage-24/README.md#guest-instance-storage) and
   `StartPlan` is what Home shows of them before Start. An update clones

@@ -33,6 +33,9 @@ public enum HostServicesMessage: Equatable, Sendable {
     case open(url: String, callbackScheme: String?)
     /// The redirect a sign-in ended with, for the Android application.
     case openResult(url: String)
+    /// Paths in shared storage, relative to /sdcard, that the device changed
+    /// and Android's media index should read again.
+    case mediaScan(paths: [String])
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -96,6 +99,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             if let callbackScheme { header["callback"] = callbackScheme }
         case let .openResult(url):
             header = ["t": "open.result", "url": url]
+        case let .mediaScan(paths):
+            header = ["t": "media.scan", "paths": paths]
         case let .unknown(type):
             header = ["t": type]
         }
@@ -158,6 +163,8 @@ public enum HostServicesMessage: Equatable, Sendable {
         case "open.result":
             guard let url = fields["url"] as? String else { throw Failure.malformed }
             return .openResult(url: url)
+        case "media.scan":
+            return .mediaScan(paths: fields["paths"] as? [String] ?? [])
         default:
             return .unknown(type: type)
         }
@@ -306,7 +313,7 @@ public struct HostServicesDecoder: Sendable {
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
-    public static let capabilities = ["clipboard", "config", "share", "ime", "open"]
+    public static let capabilities = ["clipboard", "config", "share", "ime", "open", "media"]
     public static let maximumPending = 80 * 1024 * 1024
 
     public enum Event: Sendable {
@@ -506,5 +513,16 @@ public final class HostServicesStream: @unchecked Sendable {
                 events(.message(message))
             }
         }
+    }
+}
+
+/// Where a changed file lies in shared storage, for a scan.
+public enum SharedStoragePath {
+    /// `url`'s path relative to `root`, or nil when it is not beneath it.
+    public static func relative(_ url: URL, to root: URL) -> String? {
+        let base = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        guard path.count > base.count, Array(path.prefix(base.count)) == base else { return nil }
+        return path.dropFirst(base.count).joined(separator: "/")
     }
 }

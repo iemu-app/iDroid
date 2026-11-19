@@ -40,6 +40,7 @@ struct HostServicesTests {
             .open(url: "https://example.org/a?b=c", callbackScheme: nil),
             .open(url: "https://accounts.example.com/auth?redirect_uri=com.example:/cb", callbackScheme: "com.example"),
             .openResult(url: "com.example:/cb?code=1"),
+            .mediaScan(paths: ["DCIM/Camera/a.jpg", "Download"]),
         ]
         for message in messages { #expect(try roundTrip(message) == message) }
     }
@@ -93,6 +94,13 @@ struct HostServicesTests {
                 text: String(repeating: "x", count: HostServicesMessage.maximumClipboard + 1), sensitive: false
             ).frame()
         }
+    }
+
+    @Test func aChangedFileIsNamedRelativeToSharedStorage() {
+        let root = URL(fileURLWithPath: "/tmp/andarium-shared")
+        #expect(SharedStoragePath.relative(root.appending(path: "DCIM/a b.jpg"), to: root) == "DCIM/a b.jpg")
+        #expect(SharedStoragePath.relative(root, to: root) == nil)
+        #expect(SharedStoragePath.relative(URL(fileURLWithPath: "/tmp/other/x"), to: root) == nil)
     }
 
     @Test func theFontScaleIsTheBodyTextsRatioToSeventeenPoints() {

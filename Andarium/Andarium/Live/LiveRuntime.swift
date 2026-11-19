@@ -317,6 +317,7 @@ final class LiveRuntime: RuntimeDriver {
             print("Andarium: the shared storage folder could not be made: \(error.localizedDescription)")
             sharedStoragePath = nil
         }
+        hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let dataGiB = storage.dataGiB(for: run.guest)
         reachedBootCompleted = false
         normalRun = run.mode == .normal
