@@ -15,7 +15,8 @@ struct PhotoLibraryTests {
 
     @Test func everyPhotoMessageSurvivesItsFrame() throws {
         let item = PhotoItem(id: "ABC/L0/001", takenMilliseconds: 1_763_600_000_000, generation: 3,
-                             mime: "image/heic", width: 4032, height: 3024, durationMilliseconds: 0, favorite: true)
+                             mime: "image/heic", width: 4032, height: 3024, durationMilliseconds: 0, favorite: true,
+                             bytes: 2_345_678)
         let messages: [HostServicesMessage] = [
             .photos(request: 1, .info),
             .photos(request: 2, .media(since: 0, page: nil, size: 500)),

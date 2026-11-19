@@ -25,9 +25,12 @@ public struct PhotoItem: Equatable, Sendable {
     public var height: Int
     public var durationMilliseconds: Int
     public var favorite: Bool
+    /// The size of the file the guest gets when it opens the item; Android's
+    /// picker drops an item without one.
+    public var bytes: Int
 
     public init(id: String, takenMilliseconds: Int, generation: Int, mime: String, width: Int, height: Int,
-                durationMilliseconds: Int = 0, favorite: Bool = false) {
+                durationMilliseconds: Int = 0, favorite: Bool = false, bytes: Int = 0) {
         self.id = id
         self.takenMilliseconds = takenMilliseconds
         self.generation = generation
@@ -36,6 +39,7 @@ public struct PhotoItem: Equatable, Sendable {
         self.height = height
         self.durationMilliseconds = durationMilliseconds
         self.favorite = favorite
+        self.bytes = bytes
     }
 }
 

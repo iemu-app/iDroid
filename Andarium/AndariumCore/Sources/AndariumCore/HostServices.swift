@@ -184,7 +184,8 @@ public enum HostServicesMessage: Equatable, Sendable {
                 if let next { header["next"] = next }
                 header["items"] = items.map {
                     ["id": $0.id, "taken": $0.takenMilliseconds, "gen": $0.generation, "mime": $0.mime,
-                     "w": $0.width, "h": $0.height, "ms": $0.durationMilliseconds, "fav": $0.favorite]
+                     "w": $0.width, "h": $0.height, "ms": $0.durationMilliseconds, "fav": $0.favorite,
+                     "bytes": $0.bytes]
                 }
             case let .deleted(collection, ids):
                 header["collection"] = collection
@@ -386,7 +387,8 @@ public enum HostServicesMessage: Equatable, Sendable {
                               id: id, takenMilliseconds: item["taken"] as? Int ?? 0,
                               generation: item["gen"] as? Int ?? 0, mime: item["mime"] as? String ?? "",
                               width: item["w"] as? Int ?? 0, height: item["h"] as? Int ?? 0,
-                              durationMilliseconds: item["ms"] as? Int ?? 0, favorite: item["fav"] as? Bool ?? false)
+                              durationMilliseconds: item["ms"] as? Int ?? 0, favorite: item["fav"] as? Bool ?? false,
+                              bytes: item["bytes"] as? Int ?? 0)
                       })
     }
 

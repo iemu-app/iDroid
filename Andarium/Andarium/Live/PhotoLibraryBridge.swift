@@ -213,14 +213,32 @@ final class PhotoLibraryBridge: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     private static func item(_ asset: PHAsset, generation: Int) -> PhotoItem {
-        PhotoItem(
+        let resource = resource(of: asset)
+        return PhotoItem(
             id: asset.localIdentifier,
             takenMilliseconds: Int((asset.creationDate ?? .distantPast).timeIntervalSince1970 * 1000),
             generation: generation,
-            mime: resource(of: asset).map(mime) ?? (asset.mediaType == .video ? "video/quicktime" : "image/jpeg"),
+            mime: resource.map(mime) ?? (asset.mediaType == .video ? "video/quicktime" : "image/jpeg"),
             width: asset.pixelWidth, height: asset.pixelHeight,
             durationMilliseconds: asset.mediaType == .video ? Int(asset.duration * 1000) : 0,
-            favorite: asset.isFavorite)
+            favorite: asset.isFavorite,
+            bytes: resource.flatMap(fileSize) ?? estimatedSize(asset))
+    }
+
+    /// The resource's size as Photos records it, which PhotoKit does not
+    /// publish; nil where it is not there.
+    private static func fileSize(_ resource: PHAssetResource) -> Int? {
+        guard resource.responds(to: Selector(("fileSize"))),
+              let size = (resource.value(forKey: "fileSize") as? NSNumber)?.intValue, size > 0
+        else { return nil }
+        return size
+    }
+
+    /// A size for an asset whose resource gives none: a few bits a pixel for
+    /// a photo, about 10 Mbit/s for a video.
+    private static func estimatedSize(_ asset: PHAsset) -> Int {
+        if asset.mediaType == .video { return max(1, Int(asset.duration * 1_250_000)) }
+        return max(1, asset.pixelWidth * asset.pixelHeight / 3)
     }
 
     private static func asset(_ id: String) -> PHAsset? {
