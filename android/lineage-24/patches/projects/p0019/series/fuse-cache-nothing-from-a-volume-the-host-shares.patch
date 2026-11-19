@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Fri, 20 Nov 2026 06:18:18 +0800
+Subject: [PATCH] fuse: cache nothing from a volume the host shares
+
+Kernarium can keep shared storage in a directory of the host's, mounted
+with darwinfs, which the host's own applications change as well. The
+daemon caches entries and attributes for as long as the kernel keeps
+them and lets the kernel keep file pages across opens, so a file the
+host rewrites keeps its old size and content in Android.
+
+Start the daemon in uncached mode when the user's root of the volume is
+on darwinfs. Lookups and attributes then come from the lower file system
+each time, opens drop cached pages and the writeback cache is off, as
+for an externally managed volume.
+---
+ jni/FuseDaemon.cpp | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
+index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..28feed0cfe4e099d95a7aa3bf78eeb513e5bdbc2 100644
+--- a/jni/FuseDaemon.cpp
++++ b/jni/FuseDaemon.cpp
+@@ -110,6 +110,9 @@ const size_t MAX_READ_SIZE = FUSE_MAX_MAX_PAGES * getpagesize();
+ // Stolen from: UserHandle#getUserId
+ constexpr int PER_USER_RANGE = 100000;
+ 
++// Kernarium's darwinfs: a directory the host shares, which the host's own applications change.
++constexpr uint64_t DARWINFS_MAGIC = 0x64617277;
++
+ // Stolen from: UserManagerService
+ constexpr int MAX_USER_ID = UINT32_MAX / PER_USER_RANGE;
+ 
+@@ -2717,6 +2720,20 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
+         return;
+     }
+ 
++    // Files on a lower file system that the host shares change behind the daemon, so nothing it
++    // serves from one may be cached: not entries, attributes or file pages.
++    bool uncached = uncached_mode;
++    const std::string user_root =
++            android::base::StartsWith(path, mediaprovider::fuse::PRIMARY_VOLUME_PREFIX)
++                    ? path + "/" + MY_USER_ID_STRING
++                    : path;
++    struct statfs lower;
++    if (!uncached && statfs(user_root.c_str(), &lower) == 0 &&
++        static_cast<uint64_t>(lower.f_type) == DARWINFS_MAGIC) {
++        LOG(INFO) << "Disabling cache for " << user_root << ", which the host shares";
++        uncached = true;
++    }
++
+     args = FUSE_ARGS_INIT(0, nullptr);
+     if (fuse_opt_add_arg(&args, path.c_str()) || fuse_opt_add_arg(&args, "-odebug") ||
+         fuse_opt_add_arg(&args, ("-omax_read=" + std::to_string(MAX_READ_SIZE)).c_str())) {
+@@ -2744,7 +2761,7 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
+     // The state outlives this method: the Java side calls into the daemon until it deletes it,
+     // which is after Start returns, and those calls read the state (the leveldb mutex above all).
+     // The destructor frees it.
+-    fuse = new struct fuse(path, stat.st_ino, uncached_mode, bpf_enabled,
++    fuse = new struct fuse(path, stat.st_ino, uncached, bpf_enabled,
+                            enable_parallel_fuse_dir_ops, std::move(bpf_fd),
+                            supported_transcoding_relative_paths,
+                            supported_uncached_relative_paths);

@@ -540,18 +540,19 @@ topic in route `p0007` owns this policy.
 
 ## Shared storage on the host
 
-A launch may keep Android's shared storage (`/data/media`, which `/sdcard`
-shows) in a host directory instead of the data disk: the host shares it as
-`media` ([host directories](../../darwin/README.md#host-directories)) and the
-kernel command line carries `androidboot.kernarium.host_media=1`
+A launch may keep the primary user's shared storage (`/data/media/0`, which
+`/sdcard` shows) in a host directory instead of the data disk: the host shares
+it as `media` ([host directories](../../darwin/README.md#host-directories)) and
+the kernel command line carries `androidboot.kernarium.host_media=1`
 (`tools/boot_android.py --host-media`, a boot request's
 `android_host_media_path`). `init.kernarium_host_media.rc` then mounts the
-share over `/data/media` in `post-fs-data`, owned by `media_rw` and labelled
+share over `/data/media/0` in `post-fs-data`, owned by `media_rw` and labelled
 `media_rw_data_file`, before vold sets up emulated storage. darwinfs keeps the
 inode flags and project IDs vold sets, holds no casefolding, so the rc turns
 `external_storage.casefold.enabled` off, and its files are the host's: the
-mount revalidates after a second, so what the host's own applications change
-shows in Android, and keeps the host's names as they are.
+mount revalidates after a second and keeps the host's names as they are, and
+MediaProvider's FUSE daemon caches nothing from a darwinfs volume (route
+`p0019`), so what the host's own applications change shows in Android.
 
 ## Guest instance storage
 

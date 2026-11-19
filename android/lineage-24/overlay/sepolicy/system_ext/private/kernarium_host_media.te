@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# init mounts the host's shared storage (darwinfs) over /data/media with a
+# init mounts the host's shared storage (darwinfs) over /data/media/0 with a
 # default label for the host's own files (tools/kernarium_host_media.rc). A
 # default label relabels from the filesystem's.
-allow init media_userdir_file:dir mounton;
+allow init media_rw_data_file:dir mounton;
 allow init labeledfs:filesystem { mount relabelfrom };

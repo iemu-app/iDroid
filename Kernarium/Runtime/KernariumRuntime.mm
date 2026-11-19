@@ -1360,7 +1360,8 @@ private:
             arguments.emplace_back("--host-sockets=network");
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* The shared storage's directory, and the property that has
-         * Android's init mount it over /data/media. */
+         * Android's init mount it over /data/media/0, the primary user's
+         * shared storage. */
         if (!request_.hostMediaPath.empty()) {
             arguments.emplace_back(
                 "--host-directory=media=" + request_.hostMediaPath);
