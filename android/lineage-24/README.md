@@ -538,6 +538,19 @@ derives its used space and System category from those counts. Retail capacity
 rounding does not apply to these virtual disks. The `frameworks/base` storage
 topic in route `p0007` owns this policy.
 
+## Shared storage on the host
+
+A launch may keep Android's shared storage (`/data/media`, which `/sdcard`
+shows) in a host directory instead of the data disk: the host shares it as
+`media` ([host directories](../../darwin/README.md#host-directories)) and the
+kernel command line carries `androidboot.kernarium.host_media=1`
+(`tools/boot_android.py --host-media`, a boot request's
+`android_host_media_path`). `init.kernarium_host_media.rc` then mounts the
+share over `/data/media` in `post-fs-data`, owned by `media_rw` and labelled
+`media_rw_data_file`, before vold sets up emulated storage. darwinfs keeps the
+inode flags and project IDs vold sets, holds no casefolding, so the rc turns
+`external_storage.casefold.enabled` off, and its files are the host's.
+
 ## Guest instance storage
 
 A guest instance is the writable half of a guest: a directory holding the data

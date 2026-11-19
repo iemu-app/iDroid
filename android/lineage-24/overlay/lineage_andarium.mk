@@ -351,6 +351,10 @@ PRODUCT_PACKAGES += \
     e2fsck \
     resize2fs
 
+# The host's shared storage over /data/media, when the host shares one
+# (tools/kernarium_host_media.rc).
+PRODUCT_PACKAGES += init.kernarium_host_media.rc
+
 # First boot compiles nothing. Soong preopts the applications it installs, but
 # never an application inside an APEX. tools/precompile-first-boot-apps.py
 # compiles the rest after a first build

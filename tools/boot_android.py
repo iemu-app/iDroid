@@ -256,6 +256,15 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         help=f"loopback VNC port for --display=vnc (default: {DEFAULT_VNC_PORT})",
     )
     parser.add_argument(
+        "--host-media",
+        type=Path,
+        help=(
+            "a directory of the Mac, on a case-sensitive volume, that backs the "
+            "guest's shared storage (/sdcard) in place of the data disk "
+            "(darwinfs); its files are the Mac's files"
+        ),
+    )
+    parser.add_argument(
         "--host-sockets",
         choices=("off", "loopback", "network"),
         default="off",
@@ -264,6 +273,16 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
             "service is then reachable at the same port on the Mac's "
             "loopback (loopback) or also from the network (network), and "
             "the guest's ADB listens there itself (default: off)"
+        ),
+    )
+    parser.add_argument(
+        "--vsock-forward",
+        action="append",
+        default=[],
+        metavar="HOSTPORT-GUESTPORT",
+        help=(
+            "attach a loopback TCP listener on the Mac to a guest vsock port, "
+            "repeatable"
         ),
     )
     parser.add_argument(
@@ -447,6 +466,11 @@ def emulator_command(
         f"ncpus={options.cpus}",
         f"mem={options.memory}",
         f"--execution-engine={options.engine}",
+        *[f"--vsock-forward=127.0.0.1:{forward}"
+          for forward in options.vsock_forward],
+        *([f"--host-directory=media={options.host_media.resolve()}",
+           "androidboot.kernarium.host_media=1"]
+          if options.host_media else []),
     ]
 
 

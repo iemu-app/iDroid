@@ -76,6 +76,15 @@ sh_binary {
     init_rc: ["kernarium_reclaim_boot_apps.rc"],
 }
 
+// Mounts the host's shared storage over /data/media when the host shares one
+// (kernarium_host_media.rc). Init runs it from system_ext, as init.
+prebuilt_etc {
+    name: "init.kernarium_host_media.rc",
+    src: "kernarium_host_media.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
 // Applies the host's time zone once boot completes, while the user's automatic
 // time zone is on. It runs `cmd settings` and `cmd alarm`, so it is installed on
 // system_ext for a core domain of its own (kernarium_time_zone).
