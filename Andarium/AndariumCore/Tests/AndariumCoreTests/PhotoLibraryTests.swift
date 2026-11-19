@@ -35,6 +35,8 @@ struct PhotoLibraryTests {
             .photosReply(request: 7, .data(Data(repeating: 1, count: 300))),
             .photosReply(request: 9, .error("denied")),
             .photosChanged,
+            .cameraCapture(request: 10, video: true, seconds: 30),
+            .cameraCapture(request: 11, video: false, seconds: 0),
         ]
         for message in messages { #expect(try roundTrip(message) == message) }
     }

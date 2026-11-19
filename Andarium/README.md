@@ -338,7 +338,11 @@ requires reopening Andarium.
   PhotoKit as it asks, and a file only when the person picks it, written to a
   temporary file, iCloud's included, which Android reads a piece at a time.
   Access is asked for only while Andarium is active, and sync generations
-  follow PhotoKit's persistent changes (`PhotoSyncLog`). The image has no browser: an http(s) link Android opens shows in
+  follow PhotoKit's persistent changes (`PhotoSyncLog`). The image has no camera:
+  a photo or video an Android application asks for is taken with the
+  device's camera (`CameraBridge`, `UIImagePickerController`), a photo
+  returned as JPEG and a video lent to Android through the photo bridge's
+  handles; a device without a camera, a Mac's, answers with an error. The image has no browser: an http(s) link Android opens shows in
   Safari over Andarium (`SFSafariViewController`), and an OAuth request whose
   redirect an Android application takes signs in with
   `ASWebAuthenticationSession`, whose redirect goes back to Android. The

@@ -54,6 +54,12 @@ final class HostServices {
     private lazy var photos = PhotoLibraryBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         isActive: { [weak self] in self?.active ?? false })
+    private lazy var camera = CameraBridge(
+        send: { [weak self] message in self?.stream?.send(message) },
+        lend: { [weak self] url, handle in
+            guard let self else { throw CancellationError() }
+            return try self.photos.lend(url, handle: handle)
+        })
     /// Android's chooser sessions whose sheet is open.
     private var sheets: [Int: UIActivityViewController] = [:]
     private var signIn: ASWebAuthenticationSession?
@@ -138,6 +144,12 @@ final class HostServices {
             shareSheet(sheet)
         case let .message(.photos(request, photo)):
             photos.handle(request, photo)
+        case let .message(.cameraCapture(request, video, seconds)):
+            if active {
+                camera.capture(request, video: video, seconds: seconds)
+            } else {
+                stream?.send(.photosReply(request: request, .error("not active")))
+            }
         case let .message(.shareDismiss(session)):
             sheets.removeValue(forKey: session)?.dismiss(animated: true)
         case let .message(.keyboard(event)):

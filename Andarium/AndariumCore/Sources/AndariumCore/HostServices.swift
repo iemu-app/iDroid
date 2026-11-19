@@ -52,6 +52,9 @@ public enum HostServicesMessage: Equatable, Sendable {
     case photosReply(request: Int, PhotoReply)
     /// The device's photo library changed.
     case photosChanged
+    /// An application in the guest asks for a photo or a video; answered
+    /// with `photosReply`.
+    case cameraCapture(request: Int, video: Bool, seconds: Int)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -203,6 +206,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             }
         case .photosChanged:
             header = ["t": "photos.changed"]
+        case let .cameraCapture(request, video, seconds):
+            header = ["t": "camera.capture", "req": request, "video": video, "seconds": seconds]
         case let .unknown(type):
             header = ["t": type]
         }
@@ -299,6 +304,10 @@ public enum HostServicesMessage: Equatable, Sendable {
             return .photosReply(request: request, try photoReply(fields, body))
         case "photos.changed":
             return .photosChanged
+        case "camera.capture":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .cameraCapture(request: request, video: fields["video"] as? Bool ?? false,
+                                  seconds: max(0, fields["seconds"] as? Int ?? 0))
         case "share.pick", "share.cancel", "share.dismiss":
             guard let session = fields["session"] as? Int else { throw Failure.malformed }
             switch type {
@@ -524,7 +533,7 @@ public struct HostServicesDecoder: Sendable {
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
-    public static let capabilities = ["clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos"]
+    public static let capabilities = ["clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera"]
     public static let maximumPending = 80 * 1024 * 1024
 
     public enum Event: Sendable {

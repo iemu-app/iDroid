@@ -48,6 +48,15 @@ final class PhotoLibraryBridge: NSObject, PHPhotoLibraryChangeObserver {
         Task { @MainActor in self.send(.photosChanged) }
     }
 
+    /// Lends a file of the host's to the guest under `handle`, to read with
+    /// `photos.read` and close with `photos.close`, which removes it.
+    func lend(_ url: URL, handle: Int) throws -> Int {
+        let file = try FileHandle(forReadingFrom: url)
+        open[handle] = file
+        openFiles[handle] = url
+        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    }
+
     func handle(_ request: Int, _ photo: PhotoRequest) {
         if case let .close(handle) = photo {
             try? open.removeValue(forKey: handle)?.close()
