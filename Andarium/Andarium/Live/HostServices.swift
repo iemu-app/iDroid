@@ -51,6 +51,9 @@ final class HostServices {
     /// Android's shared storage as a folder of the device, for a guest that
     /// keeps it there; set before each run.
     var sharedStorage: URL?
+    private lazy var photos = PhotoLibraryBridge(
+        send: { [weak self] message in self?.stream?.send(message) },
+        isActive: { [weak self] in self?.active ?? false })
     /// Android's chooser sessions whose sheet is open.
     private var sheets: [Int: UIActivityViewController] = [:]
     private var signIn: ASWebAuthenticationSession?
@@ -122,6 +125,7 @@ final class HostServices {
             endEditing()
             watcher?.stop()
             watcher = nil
+            photos.stop()
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -132,6 +136,8 @@ final class HostServices {
             share(text: text, subject: subject, files: files)
         case let .message(.shareSheet(sheet)):
             shareSheet(sheet)
+        case let .message(.photos(request, photo)):
+            photos.handle(request, photo)
         case let .message(.shareDismiss(session)):
             sheets.removeValue(forKey: session)?.dismiss(animated: true)
         case let .message(.keyboard(event)):

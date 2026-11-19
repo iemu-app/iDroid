@@ -332,7 +332,13 @@ requires reopening Andarium.
   the device's share sheet on the text and files, with the Android activities
   that take them as targets of their own (`AndroidShareTarget`); picking one
   has Android start it as the sharing application would have, and an
-  application that sends without the chooser still reaches "Share via iOS". The image has no browser: an http(s) link Android opens shows in
+  application that sends without the chooser still reaches "Share via iOS".
+  The device's photo library is the cloud media app of Android's photo
+  picker (`PhotoLibraryBridge`): the picker's sync and thumbnails come from
+  PhotoKit as it asks, and a file only when the person picks it, written to a
+  temporary file, iCloud's included, which Android reads a piece at a time.
+  Access is asked for only while Andarium is active, and sync generations
+  follow PhotoKit's persistent changes (`PhotoSyncLog`). The image has no browser: an http(s) link Android opens shows in
   Safari over Andarium (`SFSafariViewController`), and an OAuth request whose
   redirect an Android application takes signs in with
   `ASWebAuthenticationSession`, whose redirect goes back to Android. The
