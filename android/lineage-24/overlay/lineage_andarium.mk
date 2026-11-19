@@ -665,3 +665,8 @@ PRODUCT_PRODUCT_PROPERTIES += \
     ro.lmk.gpu_reclaim=true
 
 PRODUCT_IGNORE_ALL_ANDROIDMK := true
+
+# The iDroid fork's own product additions, synchronized to vendor/idroid from
+# its LineageOS repository before the build. A tree without them builds the
+# plain product.
+$(call inherit-product-if-exists, vendor/idroid/config/product.mk)

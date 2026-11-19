@@ -549,7 +549,9 @@ kernel command line carries `androidboot.kernarium.host_media=1`
 share over `/data/media` in `post-fs-data`, owned by `media_rw` and labelled
 `media_rw_data_file`, before vold sets up emulated storage. darwinfs keeps the
 inode flags and project IDs vold sets, holds no casefolding, so the rc turns
-`external_storage.casefold.enabled` off, and its files are the host's.
+`external_storage.casefold.enabled` off, and its files are the host's: the
+mount revalidates after a second, so what the host's own applications change
+shows in Android, and keeps the host's names as they are.
 
 ## Guest instance storage
 

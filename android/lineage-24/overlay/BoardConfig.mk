@@ -225,3 +225,6 @@ BOARD_AVB_BOOT_KEY_PATH :=
 BOARD_AVB_BOOT_ALGORITHM :=
 BOARD_AVB_INIT_BOOT_KEY_PATH :=
 BOARD_AVB_INIT_BOOT_ALGORITHM :=
+
+# The iDroid fork's own board additions (vendor/idroid), when present.
+-include vendor/idroid/config/BoardConfig.mk

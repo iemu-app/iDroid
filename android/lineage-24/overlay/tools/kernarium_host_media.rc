@@ -5,9 +5,11 @@
 # disk: init mounts it over /data/media once /data is up, before vold prepares
 # a user's storage. A file the host put there without a label of its own is
 # media_rw_data_file, as /data/media's files are. The host's volume does not
-# fold case, so emulated storage does without casefolding.
+# fold case, so emulated storage does without casefolding. The host's own
+# applications change the directory too, so names and data are asked about
+# again after a second (revalidate), and names are the host's as they are.
 on post-fs-data && property:ro.boot.kernarium.host_media=1
-    mount darwinfs media /data/media nosuid nodev noexec defcontext=u:object_r:media_rw_data_file:s0,uid=1023,gid=1023,file_mode=0660,dir_mode=0770
+    mount darwinfs media /data/media nosuid nodev noexec defcontext=u:object_r:media_rw_data_file:s0,uid=1023,gid=1023,file_mode=0660,dir_mode=0770,revalidate=1000
     chown media_rw media_rw /data/media
     chmod 0770 /data/media
     restorecon /data/media
