@@ -306,7 +306,9 @@ gallium driver behind `libEGL_kernarium`, `libGLESv1_CM_kernarium` and
 `libGLESv2_kernarium` (`ro.hardware.egl=kernarium`); the Vulkan HAL is Mesa's
 Venus driver over Virtio-GPU (`ro.hardware.vulkan=virtio`); gralloc is the
 allocator's own `gralloc.minigbm` (`ro.hardware.gralloc=minigbm`); and
-presentation is `VK_ANDROID_native_buffer`. The host side of this stack is in
+presentation is `VK_ANDROID_native_buffer`. hwui draws with Skia's Vulkan
+pipeline (`androidboot.hardware.guest_hwui_renderer=skiavk`, which vendor init
+copies to `debug.hwui.renderer`). The host side of this stack is in
 [`../../docs/graphics.md`](../../docs/graphics.md#android-guest-requirements).
 
 The Android guest allocates Venus memory synchronously: vendor init sets
