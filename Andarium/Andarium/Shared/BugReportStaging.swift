@@ -100,9 +100,7 @@ enum BugReportSharing {
     /// Shows the sheet on any activity items.
     @discardableResult
     static func present(items: [Any], completed: @escaping @MainActor (Bool) -> Void) -> Bool {
-        guard let root = rootViewController() else { return false }
-        var top = root
-        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        guard let root = rootViewController(), let top = topViewController() else { return false }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, done, _, _ in
             Task { @MainActor in completed(done) }
@@ -116,10 +114,21 @@ enum BugReportSharing {
         return true
     }
 
-    private static func rootViewController() -> UIViewController? {
+    /// The view controller a new presentation goes on.
+    static func topViewController() -> UIViewController? {
+        guard var top = rootViewController() else { return nil }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        return top
+    }
+
+    static func keyWindow() -> UIWindow? {
         let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
-        return (windows.first(where: \.isKeyWindow) ?? windows.first)?.rootViewController
+        return windows.first(where: \.isKeyWindow) ?? windows.first
+    }
+
+    private static func rootViewController() -> UIViewController? {
+        keyWindow()?.rootViewController
     }
 }

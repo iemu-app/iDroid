@@ -27,6 +27,12 @@ public enum HostServicesMessage: Equatable, Sendable {
     case keyboardHeight(pixels: Int)
     /// The person put the device's keyboard away.
     case keyboardDismissed
+    /// An http(s) link an Android application opened. `callbackScheme` is
+    /// the custom scheme of an OAuth request's redirect that an Android
+    /// application takes, for a sign-in.
+    case open(url: String, callbackScheme: String?)
+    /// The redirect a sign-in ended with, for the Android application.
+    case openResult(url: String)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -85,6 +91,11 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "ime.height", "px": pixels]
         case .keyboardDismissed:
             header = ["t": "ime.dismissed"]
+        case let .open(url, callbackScheme):
+            header = ["t": "open", "url": url]
+            if let callbackScheme { header["callback"] = callbackScheme }
+        case let .openResult(url):
+            header = ["t": "open.result", "url": url]
         case let .unknown(type):
             header = ["t": type]
         }
@@ -141,6 +152,12 @@ public enum HostServicesMessage: Equatable, Sendable {
             return .keyboardHeight(pixels: fields["px"] as? Int ?? 0)
         case "ime.dismissed":
             return .keyboardDismissed
+        case "open":
+            guard let url = fields["url"] as? String else { throw Failure.malformed }
+            return .open(url: url, callbackScheme: fields["callback"] as? String)
+        case "open.result":
+            guard let url = fields["url"] as? String else { throw Failure.malformed }
+            return .openResult(url: url)
         default:
             return .unknown(type: type)
         }
@@ -289,7 +306,7 @@ public struct HostServicesDecoder: Sendable {
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
-    public static let capabilities = ["clipboard", "config", "share", "ime"]
+    public static let capabilities = ["clipboard", "config", "share", "ime", "open"]
     public static let maximumPending = 80 * 1024 * 1024
 
     public enum Event: Sendable {

@@ -316,7 +316,11 @@ requires reopening Andarium.
   the person to allow, and never at boot. Android takes the device's
   appearance, languages and body text size on each connection and activation.
   Android's "Share via iOS" opens the share sheet on the text and files it
-  sends. The service is also Android's input method: an editor's focus brings
+  sends. The image has no browser: an http(s) link Android opens shows in
+  Safari over Andarium (`SFSafariViewController`), and an OAuth request whose
+  redirect an Android application takes signs in with
+  `ASWebAuthenticationSession`, whose redirect goes back to Android. The
+  service is also Android's input method: an editor's focus brings
   up the device's keyboard over the guest's screen (`GuestTextInputView`),
   whose composition, autocorrection and dictation edit a mirror of the
   editor's text (`GuestTextMirror`) that Android's reports keep current;

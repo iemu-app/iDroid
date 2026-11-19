@@ -37,6 +37,9 @@ struct HostServicesTests {
                 .init(name: "c.png", mime: "image/png", data: Data([0, 1, 2, 3])),
             ]),
             .share(text: nil, subject: nil, files: []),
+            .open(url: "https://example.org/a?b=c", callbackScheme: nil),
+            .open(url: "https://accounts.example.com/auth?redirect_uri=com.example:/cb", callbackScheme: "com.example"),
+            .openResult(url: "com.example:/cb?code=1"),
         ]
         for message in messages { #expect(try roundTrip(message) == message) }
     }

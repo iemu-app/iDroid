@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import AndariumCore
+import AuthenticationServices
 import Foundation
+import SafariServices
 import UIKit
 import UniformTypeIdentifiers
 
@@ -16,7 +18,8 @@ private nonisolated struct HostServicesConnector: GuestStreamOpener {
 /// The guest's host services (`org.idroid.host`, vsock 5557): text copied on
 /// either side reaches the other's clipboard, Android takes the device's
 /// appearance, languages and text size, "Share via iOS" in Android's share
-/// sheet opens this one, and the device's keyboard types into Android's
+/// sheet opens this one, http(s) links Android opens show in Safari or sign
+/// in with `ASWebAuthenticationSession`, and the device's keyboard types into Android's
 /// editors (`GuestTextInputView`), whose window Android keeps as tall as the
 /// part of its screen the keyboard covers.
 ///
@@ -44,6 +47,8 @@ final class HostServices {
     private var keyboardTop: CGFloat?
     private var sentHeight: Int?
     private var observers: [NSObjectProtocol] = []
+    private var signIn: ASWebAuthenticationSession?
+    private var signInAnchor: SignInAnchor?
 
     init() {
         input.send = { [weak self] edit, sequence in
@@ -116,6 +121,8 @@ final class HostServices {
             share(text: text, subject: subject, files: files)
         case let .message(.keyboard(event)):
             keyboard(event)
+        case let .message(.open(url, callbackScheme)):
+            open(url, callbackScheme: callbackScheme)
         case .message:
             break
         }
@@ -134,6 +141,36 @@ final class HostServices {
         case .hide:
             endEditing()
         }
+    }
+
+    /// A link in Safari over Andarium, or a sign-in whose redirect goes back
+    /// to Android.
+    private func open(_ text: String, callbackScheme: String?) {
+        guard active, let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
+        else { return }
+        if let callbackScheme, signIn == nil, let window = BugReportSharing.keyWindow() {
+            let anchor = SignInAnchor(window: window)
+            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(callbackScheme)) {
+                [weak self] redirect, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.signIn = nil
+                    self.signInAnchor = nil
+                    if let redirect { self.stream?.send(.openResult(url: redirect.absoluteString)) }
+                }
+            }
+            session.presentationContextProvider = anchor
+            signIn = session
+            signInAnchor = anchor
+            if !session.start() {
+                signIn = nil
+                signInAnchor = nil
+            }
+            return
+        }
+        guard let top = BugReportSharing.topViewController() else { return }
+        top.present(SFSafariViewController(url: url), animated: true)
     }
 
     private func endEditing() {
@@ -254,4 +291,13 @@ private final class SharedText: NSObject, UIActivityItemSource {
     func activityViewController(
         _ controller: UIActivityViewController, subjectForActivityType activityType: UIActivity.ActivityType?
     ) -> String { subject ?? "" }
+}
+
+/// The window a sign-in sheet is presented over.
+private final class SignInAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private let window: UIWindow
+
+    init(window: UIWindow) { self.window = window }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
 }
