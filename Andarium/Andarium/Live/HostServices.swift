@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import AndariumCore
+import Foundation
+import UIKit
+import UniformTypeIdentifiers
+
+private nonisolated struct HostServicesConnector: GuestStreamOpener {
+    func openStream() throws -> Int32 {
+        let descriptor = kernarium_runtime_loader_connect_vsock(HostServicesStream.port, 250)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: -descriptor) ?? .EIO) }
+        return descriptor
+    }
+}
+
+/// The guest's host services (`org.idroid.host`, vsock 5557): text copied on
+/// either side reaches the other's clipboard, Android takes the device's
+/// appearance, languages and text size, and "Share via iOS" in Android's
+/// share sheet opens this one.
+///
+/// The connection exists while a normal boot runs past sys.boot_completed. A
+/// system image without the service refuses it, and the stream tries again
+/// at most every 30 s.
+///
+/// The device's clipboard is read only when Andarium becomes active and the
+/// clipboard changed since either side last wrote it; reading what another
+/// application copied is what iOS asks the person about. The first
+/// connection of a run takes the change count as it is, so a boot never asks.
+@MainActor
+final class HostServices {
+    private var stream: HostServicesStream?
+    /// Tells the events of a stopped stream from the current one's.
+    private var generation = 0
+    private var capabilities: Set<String> = []
+    private var connected = false
+    private var active = false
+    private var pasteboardSeen: Int?
+
+    func update(running: Bool, active: Bool) {
+        let becameActive = active && !self.active
+        self.active = active
+        if running, stream == nil {
+            generation += 1
+            let epoch = generation
+            let stream = HostServicesStream(opener: HostServicesConnector()) { [weak self] event in
+                guard let self else { return }
+                Task { @MainActor in
+                    guard self.generation == epoch else { return }
+                    self.handle(event)
+                }
+            }
+            self.stream = stream
+            stream.start()
+        } else if !running, let stream {
+            stream.stop()
+            self.stream = nil
+            connected = false
+        }
+        if connected, becameActive { synchronize() }
+    }
+
+    private func handle(_ event: HostServicesStream.Event) {
+        switch event {
+        case let .connected(capabilities):
+            self.capabilities = Set(capabilities)
+            connected = true
+            if pasteboardSeen == nil { pasteboardSeen = UIPasteboard.general.changeCount }
+            synchronize()
+        case .disconnected:
+            connected = false
+        case let .message(.clipboard(text, sensitive)):
+            guard capabilities.contains("clipboard") else { return }
+            let options: [UIPasteboard.OptionsKey: Any] = sensitive
+                ? [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)] : [:]
+            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: options)
+            pasteboardSeen = UIPasteboard.general.changeCount
+        case let .message(.share(text, subject, files)):
+            share(text: text, subject: subject, files: files)
+        case .message:
+            break
+        }
+    }
+
+    /// Sends the device's settings, and its clipboard when it changed.
+    private func synchronize() {
+        guard let stream else { return }
+        if capabilities.contains("config") { stream.send(.config(Self.deviceConfig())) }
+        let pasteboard = UIPasteboard.general
+        guard active, capabilities.contains("clipboard"), pasteboard.changeCount != pasteboardSeen else { return }
+        pasteboardSeen = pasteboard.changeCount
+        guard pasteboard.hasStrings, let text = pasteboard.string,
+              text.utf8.count <= HostServicesMessage.maximumClipboard
+        else { return }
+        stream.send(.clipboard(text: text, sensitive: false))
+    }
+
+    private static func deviceConfig() -> HostServicesConfig {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let traits = scene?.traitCollection ?? UITraitCollection.current
+        let night: Bool? = switch traits.userInterfaceStyle {
+        case .dark: true
+        case .light: false
+        default: nil
+        }
+        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        return HostServicesConfig(
+            night: night, locales: Locale.preferredLanguages,
+            fontScale: HostServicesConfig.fontScale(bodyPointSize: Double(body)))
+    }
+
+    /// Opens the share sheet on what Android shared. The files wait in a
+    /// directory of their own until the sheet closes.
+    private func share(text: String?, subject: String?, files: [HostServicesMessage.SharedFile]) {
+        guard active else { return }
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "Shared from Android/\(UUID().uuidString)", directoryHint: .isDirectory)
+        var items: [Any] = []
+        if let text, !text.isEmpty { items.append(SharedText(text: text, subject: subject)) }
+        do {
+            if !files.isEmpty { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+            var used: Set<String> = []
+            for file in files {
+                let url = directory.appending(path: Self.uniqueName(file.name, used: &used), directoryHint: .notDirectory)
+                try file.data.write(to: url)
+                items.append(url)
+            }
+        } catch {
+            print("Andarium: shared files could not be staged: \(error.localizedDescription)")
+            try? FileManager.default.removeItem(at: directory)
+            return
+        }
+        guard !items.isEmpty else { return }
+        let presented = BugReportSharing.present(items: items) { _ in
+            try? FileManager.default.removeItem(at: directory)
+        }
+        if !presented { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// A file name of Android's, kept to its last component and made unique
+    /// within one share.
+    private static func uniqueName(_ name: String, used: inout Set<String>) -> String {
+        var base = (name as NSString).lastPathComponent
+        if base.isEmpty || base == "." || base == ".." { base = "Shared" }
+        var candidate = base
+        var number = 2
+        while used.contains(candidate.lowercased()) {
+            let stem = (base as NSString).deletingPathExtension
+            let ext = (base as NSString).pathExtension
+            candidate = ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)"
+            number += 1
+        }
+        used.insert(candidate.lowercased())
+        return candidate
+    }
+}
+
+/// Shared text, with the subject Android gave it for activities that use one.
+private final class SharedText: NSObject, UIActivityItemSource {
+    private let text: String
+    private let subject: String?
+
+    init(text: String, subject: String?) {
+        self.text = text
+        self.subject = subject
+    }
+
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { text }
+
+    func activityViewController(
+        _ controller: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?
+    ) -> Any? { text }
+
+    func activityViewController(
+        _ controller: UIActivityViewController, subjectForActivityType activityType: UIActivity.ActivityType?
+    ) -> String { subject ?? "" }
+}

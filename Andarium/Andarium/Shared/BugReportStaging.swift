@@ -94,10 +94,16 @@ enum BugReportSharing {
     /// took them.
     @discardableResult
     static func present(_ files: [URL], completed: @escaping @MainActor (Bool) -> Void) -> Bool {
+        present(items: files, completed: completed)
+    }
+
+    /// Shows the sheet on any activity items.
+    @discardableResult
+    static func present(items: [Any], completed: @escaping @MainActor (Bool) -> Void) -> Bool {
         guard let root = rootViewController() else { return false }
         var top = root
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
-        let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, done, _, _ in
             Task { @MainActor in completed(done) }
         }

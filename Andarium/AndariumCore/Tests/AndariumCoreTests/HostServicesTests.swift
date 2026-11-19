@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import Darwin
+import Foundation
+import Testing
+@testable import AndariumCore
+
+// The host services frames (byte layout, every message both ways, limits and
+// reassembly), the font scale, and the stream against a socket pair: hello,
+// both directions, a guest that ends the connection, and stop.
+struct HostServicesTests {
+    private func roundTrip(_ message: HostServicesMessage) throws -> HostServicesMessage {
+        var decoder = HostServicesDecoder()
+        let messages = try decoder.feed(try message.frame())
+        #expect(messages.count == 1)
+        return try #require(messages.first)
+    }
+
+    @Test func aFrameIsTwoLittleEndianLengthsTheHeaderAndTheBody() throws {
+        let frame = try HostServicesMessage.clipboard(text: "é", sensitive: false).frame()
+        let header = #"{"mime":"text\/plain","sensitive":false,"t":"clipboard"}"#
+        var expected = Data([UInt8(header.utf8.count), 0, 0, 0, 2, 0, 0, 0])
+        expected.append(Data(header.utf8))
+        expected.append(contentsOf: [0xc3, 0xa9])
+        #expect(frame == expected)
+    }
+
+    @Test func everyMessageSurvivesItsFrame() throws {
+        let messages: [HostServicesMessage] = [
+            .hello(version: 1, capabilities: ["clipboard", "share"]),
+            .clipboard(text: "注音 ㄅㄆㄇ\n", sensitive: true),
+            .config(HostServicesConfig(night: true, locales: ["zh-Hant-TW", "en-US"], fontScale: 1.12)),
+            .config(HostServicesConfig()),
+            .share(text: "https://example.org", subject: "Look", files: [
+                .init(name: "a.txt", mime: "text/plain", data: Data("one".utf8)),
+                .init(name: "b.bin", mime: "application/octet-stream", data: Data()),
+                .init(name: "c.png", mime: "image/png", data: Data([0, 1, 2, 3])),
+            ]),
+            .share(text: nil, subject: nil, files: []),
+        ]
+        for message in messages { #expect(try roundTrip(message) == message) }
+    }
+
+    @Test func aMessageOfAnotherKindIsKeptAsUnknown() throws {
+        #expect(try roundTrip(.unknown(type: "notification")) == .unknown(type: "notification"))
+    }
+
+    @Test func framesArriveWhateverTheChunks() throws {
+        var stream = Data()
+        let messages: [HostServicesMessage] = [
+            .clipboard(text: "first", sensitive: false),
+            .share(text: "x", subject: nil, files: [.init(name: "f", mime: "m", data: Data(repeating: 7, count: 5000))]),
+            .hello(version: 1, capabilities: []),
+        ]
+        for message in messages { stream.append(try message.frame()) }
+        for chunk in [1, 3, 7, 64, 4096] {
+            var decoder = HostServicesDecoder()
+            var received: [HostServicesMessage] = []
+            var offset = 0
+            while offset < stream.count {
+                let end = min(offset + chunk, stream.count)
+                received += try decoder.feed(stream.subdata(in: offset..<end))
+                offset = end
+            }
+            #expect(received == messages)
+        }
+    }
+
+    @Test func aFrameOutOfRangeOrBrokenIsRefused() {
+        let malformed: [Data] = [
+            Data([0, 0, 0, 0, 0, 0, 0, 0]),
+            Data([1, 0, 1, 0, 0, 0, 0, 0]),
+            Data([2, 0, 0, 0, 0, 0, 0, 0x10]),
+            Data([2, 0, 0, 0, 0, 0, 0, 0]) + Data("[]".utf8),
+            Data([7, 0, 0, 0, 0, 0, 0, 0]) + Data(#"{"a":1}"#.utf8),
+        ]
+        for frame in malformed {
+            var decoder = HostServicesDecoder()
+            #expect(throws: HostServicesMessage.Failure.malformed) { try decoder.feed(frame) }
+        }
+        // The files a share lists must fill its body exactly.
+        let header = Data(#"{"files":[{"name":"a","mime":"m","size":4}],"t":"share"}"#.utf8)
+        var short = Data([UInt8(header.count), 0, 0, 0, 3, 0, 0, 0])
+        short.append(header)
+        short.append(contentsOf: [1, 2, 3])
+        var decoder = HostServicesDecoder()
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decoder.feed(short) }
+        #expect(throws: HostServicesMessage.Failure.tooLarge) {
+            try HostServicesMessage.clipboard(
+                text: String(repeating: "x", count: HostServicesMessage.maximumClipboard + 1), sensitive: false
+            ).frame()
+        }
+    }
+
+    @Test func theFontScaleIsTheBodyTextsRatioToSeventeenPoints() {
+        #expect(HostServicesConfig.fontScale(bodyPointSize: 17) == 1)
+        #expect(HostServicesConfig.fontScale(bodyPointSize: 19) == 1.12)
+        #expect(HostServicesConfig.fontScale(bodyPointSize: 53) == 3.12)
+        #expect(HostServicesConfig.fontScale(bodyPointSize: 0) == nil)
+        #expect(HostServicesConfig.fontScale(bodyPointSize: .nan) == nil)
+    }
+
+    // MARK: Stream
+
+    private final class Opener: GuestStreamOpener, @unchecked Sendable {
+        let lock = NSLock()
+        var descriptors: [Int32]
+        let entered = DispatchSemaphore(value: 0)
+        init(_ descriptors: [Int32]) { self.descriptors = descriptors }
+        func openStream() throws -> Int32 {
+            defer { entered.signal() }
+            return try lock.withLock {
+                guard !descriptors.isEmpty else { throw POSIXError(.ECONNREFUSED) }
+                return descriptors.removeFirst()
+            }
+        }
+    }
+
+    private final class Events: @unchecked Sendable {
+        let lock = NSLock()
+        var events: [HostServicesStream.Event] = []
+        let arrived = DispatchSemaphore(value: 0)
+        func record(_ event: HostServicesStream.Event) {
+            lock.withLock { events.append(event) }
+            arrived.signal()
+        }
+        func next() -> HostServicesStream.Event? {
+            guard arrived.wait(timeout: .now() + 3) == .success else { return nil }
+            return lock.withLock { events.removeFirst() }
+        }
+    }
+
+    private func pair() throws -> [Int32] {
+        var sockets: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else { throw POSIXError(.EIO) }
+        return sockets
+    }
+
+    /// The guest's end of the pair: the messages it reads within the timeout.
+    private func receive(_ fd: Int32, _ decoder: inout HostServicesDecoder, count: Int) throws -> [HostServicesMessage] {
+        var received: [HostServicesMessage] = []
+        let deadline = ContinuousClock.now + .seconds(3)
+        while received.count < count, ContinuousClock.now < deadline {
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&descriptor, 1, 20) > 0 else { continue }
+            var bytes = [UInt8](repeating: 0, count: 65536)
+            let size = recv(fd, &bytes, bytes.count, MSG_DONTWAIT)
+            guard size > 0 else { break }
+            received += try decoder.feed(Data(bytes.prefix(size)))
+        }
+        return received
+    }
+
+    private func write(_ fd: Int32, _ message: HostServicesMessage) throws {
+        let frame = try message.frame()
+        let sent = frame.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+        #expect(sent == frame.count)
+    }
+
+    @Test func theStreamSaysHelloAndCarriesBothDirections() throws {
+        let sockets = try pair()
+        defer { close(sockets[1]) }
+        let events = Events()
+        let stream = HostServicesStream(opener: Opener([sockets[0]])) { events.record($0) }
+        stream.start()
+        defer { stream.stop() }
+        var guest = HostServicesDecoder()
+        let hello = try receive(sockets[1], &guest, count: 1)
+        #expect(hello == [.hello(version: 1, capabilities: HostServicesStream.capabilities)])
+        try write(sockets[1], .hello(version: 1, capabilities: ["clipboard"]))
+        guard case let .connected(capabilities)? = events.next() else { Issue.record("no hello"); return }
+        #expect(capabilities == ["clipboard"])
+        try write(sockets[1], .clipboard(text: "from Android", sensitive: false))
+        guard case let .message(message)? = events.next() else { Issue.record("no message"); return }
+        #expect(message == .clipboard(text: "from Android", sensitive: false))
+        let large = HostServicesMessage.share(
+            text: nil, subject: nil, files: [.init(name: "x", mime: "m", data: Data(repeating: 1, count: 3 << 20))])
+        stream.send(.config(HostServicesConfig(night: false)))
+        stream.send(large)
+        #expect(try receive(sockets[1], &guest, count: 2) == [.config(HostServicesConfig(night: false)), large])
+    }
+
+    @Test func aGuestThatEndsTheConnectionIsReportedAndOpenedAgain() throws {
+        let first = try pair()
+        let second = try pair()
+        defer { close(second[1]) }
+        let events = Events()
+        let opener = Opener([first[0], second[0]])
+        let stream = HostServicesStream(opener: opener, initialRetryMilliseconds: 10) { events.record($0) }
+        stream.start()
+        defer { stream.stop() }
+        var guest = HostServicesDecoder()
+        #expect(try receive(first[1], &guest, count: 1).count == 1)
+        try write(first[1], .hello(version: 1, capabilities: []))
+        guard case .connected? = events.next() else { Issue.record("no hello"); return }
+        close(first[1])
+        guard case .disconnected? = events.next() else { Issue.record("no end"); return }
+        var again = HostServicesDecoder()
+        #expect(try receive(second[1], &again, count: 1).count == 1)
+    }
+
+    @Test func aStopClosesTheConnection() throws {
+        let sockets = try pair()
+        defer { close(sockets[1]) }
+        let stream = HostServicesStream(opener: Opener([sockets[0]])) { _ in }
+        stream.start()
+        var guest = HostServicesDecoder()
+        #expect(try receive(sockets[1], &guest, count: 1).count == 1)
+        stream.stop()
+        var descriptor = pollfd(fd: sockets[1], events: Int16(POLLIN), revents: 0)
+        #expect(poll(&descriptor, 1, 2000) > 0)
+        var byte: UInt8 = 0
+        #expect(recv(sockets[1], &byte, 1, MSG_DONTWAIT) == 0)
+    }
+}

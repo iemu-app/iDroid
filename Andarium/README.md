@@ -302,6 +302,17 @@ requires reopening Andarium.
   from the process's one Core Motion manager, which is never released (a
   released manager crashes inside Core Motion); the system image must include
   the [motion sub-HAL](../android/lineage-24/README.md#motion-sensors).
+- **Host services.** While a normal boot runs past sys.boot_completed,
+  `HostServices` keeps a connection to vsock port 5557, where the iDroid
+  system image's `org.idroid.host` listens (`HostServicesStream`; the frames
+  are `HostServicesMessage`). Text copied in Android reaches the device's
+  clipboard; the device's clipboard goes to Android when the application
+  becomes active and it changed since either side wrote it, which iOS may ask
+  the person to allow, and never at boot. Android takes the device's
+  appearance, languages and body text size on each connection and activation.
+  Android's "Share via iOS" opens the share sheet on the text and files it
+  sends. An image without the service refuses the connection, which is tried
+  again at most every 30 s.
 - **Free space.** Once Android has booted a normal start, the application
   reads the device's free space (`RunSpace.nextCheck`: every 2 s near the
   limit, every 30 s on a roomy device) and pauses the guest below 1 GiB

@@ -59,6 +59,7 @@ final class LiveRuntime: RuntimeDriver {
     /// The guest's adb key, made before the start that boots with it.
     private var adbIdentity: AdbKeyStore.Identity?
     private let motion = MotionSensors()
+    private let hostServices = HostServices()
     /// The interface orientation the sensors' axes are mounted to.
     private var motionMount = MotionMount()
     private lazy var rotation = GuestRotationController(
@@ -566,6 +567,9 @@ final class LiveRuntime: RuntimeDriver {
         if motionMount.update(policy: policy, interface: interfaceMotionAxes) { motion.restart() }
         rotation.update(policy: policy, ready: normalRun && reachedBootCompleted && active && !holdsGuestStill)
         updateMotionSensors()
+        // Every edge that moves the rotation (boot completed, a restart, the
+        // run's end, the application's activity) moves the services too.
+        hostServices.update(running: normalRun && reachedBootCompleted, active: active)
     }
 
     func setMotionSensors(_ on: Bool) {
