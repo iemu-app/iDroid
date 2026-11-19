@@ -33,6 +33,7 @@ typedef unsigned char u8;
 #define ENOTEMPTY 39
 #define ELOOP 40
 #define ENODATA 61
+#define EILSEQ 84
 
 struct kstat {
 	u64 dev, ino;
@@ -109,6 +110,7 @@ static long sys6(long n, long a, long b, long c, long d, long e, long f)
 #define umount_(t) S2(39, t, 0)
 #define sync_() S0(81)
 #define ioctl_(fd, c, a) S3(29, fd, c, a)
+#define nanosleep_(t) S2(101, t, 0)
 
 #define FS_IOC_GETFLAGS 0x80086601L
 #define FS_IOC_SETFLAGS 0x40086602L
@@ -517,6 +519,72 @@ static void phase_two(void)
 	close_(fd);
 }
 
+static void sleep_ms(long ms)
+{
+	s64 interval[2] = {ms / 1000, (ms % 1000) * 1000000};
+	nanosleep_(interval);
+}
+
+/* The host changes the share while the guest has it mounted with
+ * revalidate=100: the runner waits for "ready", then adds later.txt,
+ * rewrites hostfile.txt, removes gone.txt and writes host-done. */
+static void phase_three(void)
+{
+	struct kstat st;
+	char buffer[64];
+	long r = 0;
+	int fd;
+
+	CHECK(stat_("/mnt/later.txt", &st) == -ENOENT, "a name the host has not made yet", 0);
+	fd = openat_("/mnt/hostfile.txt", O_RDONLY, 0);
+	r = read_(fd, buffer, sizeof(buffer));
+	close_(fd);
+	CHECK(r == 10, "the host file is cached", r);
+	fd = openat_("/mnt/gone.txt", O_WRONLY | O_CREAT, 0644);
+	close_(fd);
+	CHECK(stat_("/mnt/gone.txt", &st) == 0, "a file the host will remove", 0);
+	fd = openat_("/mnt/ready", O_WRONLY | O_CREAT, 0644);
+	close_(fd);
+	for (int tries = 0; tries < 200; ++tries) {
+		r = stat_("/mnt/host-done", &st);
+		if (r == 0)
+			break;
+		sleep_ms(50);
+	}
+	CHECK(r == 0, "the host's change shows up", r);
+	sleep_ms(150);
+	fd = openat_("/mnt/later.txt", O_RDONLY, 0);
+	r = read_(fd, buffer, sizeof(buffer));
+	close_(fd);
+	CHECK(r == 5 && !memcmp(buffer, "late\n", 5), "a file the host added", r);
+	fd = openat_("/mnt/hostfile.txt", O_RDONLY, 0);
+	r = read_(fd, buffer, sizeof(buffer));
+	close_(fd);
+	CHECK(r == 16 && !memcmp(buffer, "changed by host\n", 16),
+	      "a file the host rewrote", r);
+	CHECK(stat_("/mnt/gone.txt", &st) == -ENOENT, "a file the host removed", 0);
+	/* Big5 for a two-character name: not UTF-8. A mount without
+	 * escape_names shows the host's names as they are, so it is refused. */
+	r = openat_("/mnt/\xa4\xa4\xa4\xe5", O_WRONLY | O_CREAT, 0644);
+	CHECK(r == -EILSEQ, "a plain mount refuses a name that is not UTF-8", r);
+	if (r >= 0)
+		close_(r);
+}
+
+/* A mount with escape_names keeps such a name. */
+static void phase_four(void)
+{
+	struct kstat st;
+	long r;
+
+	r = openat_("/mnt/\xa4\xa4\xa4\xe5", O_WRONLY | O_CREAT, 0644);
+	CHECK(r >= 0, "an escaping mount keeps a name that is not UTF-8", r);
+	if (r >= 0)
+		close_(r);
+	CHECK(stat_("/mnt/\xa4\xa4\xa4\xe5", &st) == 0, "and finds it again", 0);
+	CHECK(unlink_("/mnt/\xa4\xa4\xa4\xe5") == 0, "and removes it", 0);
+}
+
 static int run_tests()
 {
 	long r;
@@ -535,6 +603,18 @@ static int run_tests()
 			phase_two();
 			sync_();
 			CHECK(umount_("/mnt") == 0, "umount again", 0);
+		}
+		r = mount_("fstest", "/mnt", "darwinfs", 0, "revalidate=100");
+		CHECK(r == 0, "mount with revalidate", r);
+		if (r == 0) {
+			phase_three();
+			CHECK(umount_("/mnt") == 0, "umount a third time", 0);
+		}
+		r = mount_("fstest", "/mnt", "darwinfs", 0, "escape_names");
+		CHECK(r == 0, "mount with escape_names", r);
+		if (r == 0) {
+			phase_four();
+			CHECK(umount_("/mnt") == 0, "umount a fourth time", 0);
 		}
 	}
 	{

@@ -195,10 +195,11 @@ crossing them is neutral, and every result is a Linux errno.
 
 `--host-directory=TAG=PATH` (or `--host-directory-read-only=TAG=PATH`) shares a
 host directory that the guest mounts with `mount -t darwinfs TAG DIR`
-(options `uid=`, `gid=`, `file_mode=`, `dir_mode=`). Each guest file is a host
-file under `files/host_directories`; the bridge entries are `darwin_uml_hfs_*`
-(`kernel/common/abi/darwin_uml_files.h`), and `files-host-directories` checks
-the host side.
+(options `uid=`, `gid=`, `file_mode=`, `dir_mode=`, `revalidate=`,
+`escape_names`). Each
+guest file is a host file under `files/host_directories`; the bridge entries
+are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
+`files-host-directories` checks the host side.
 
 - The guest's type, mode, owner and device number live in the host file's
   `com.kernarium.guest.stat` attribute, and each guest extended attribute
@@ -208,13 +209,25 @@ the host side.
   FIFO or socket an empty file. A host file without guest metadata takes the
   mount's owner and modes.
 - A path resolves beneath the share without following a host symbolic link,
-  so the guest reaches nothing outside it.
-- The share's volume must be case-sensitive, as Linux names are; APFS keeps
-  only UTF-8 names, so a name that is not UTF-8 is refused (`EILSEQ`), and two
-  names that differ only in Unicode normalization are one file.
-- The guest caches what it has looked up, so a change the host makes to a
-  shared file while the guest has it cached may not show until the cache
-  lets go of it.
+  so the guest reaches nothing outside it. A path longer than Darwin's
+  1024-byte path argument resolves a run of components at a time, so the
+  guest's 4096-byte paths reach the host.
+- The share's volume must be case-sensitive, as Linux names are. APFS keeps
+  only UTF-8 names, and two names that differ only in Unicode normalization
+  are one file. A mount shows the host's names as they are and refuses a
+  name that is not UTF-8 (`EILSEQ`), so a share the host's own applications
+  also use looks the same from both sides. A share only the guest changes
+  is mounted with `escape_names`: a guest name that is not UTF-8 then has a
+  host name in which each stray byte is U+F700 plus the byte (`host_form`;
+  a character of its own in U+F780 to U+F7FF is escaped the same way), so
+  every guest name maps to exactly one host name and reads back as the
+  guest's bytes. Each mount has its own identifier and options.
+- The guest trusts what it has looked up and cached until it changes it
+  itself. A share the host also changes is mounted with `revalidate=MS`: a
+  name older than that asks the host again whether it still names the same
+  file or still none, and a file whose host modification time or size moved
+  since its pages were cached loses them, which opening a file checks too
+  (close-to-open consistency).
 
 ## Guest storage and lifecycle
 

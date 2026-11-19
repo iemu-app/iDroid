@@ -23,8 +23,11 @@
 
 #define DARWIN_UML_HFS_PATH_MAX 4096
 
-/* The share is read-only (darwin_uml_hfs_mount's flags). */
+/* The share is read-only (darwin_uml_hfs_mount's flags, on the way out). */
 #define DARWIN_UML_HFS_SHARE_READ_ONLY 0x1u
+/* The mount keeps guest names that are not UTF-8, which APFS refuses, under
+ * escaped host names (darwin_uml_hfs_mount's flags, on the way in). */
+#define DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES 0x100u
 
 /* The attributes carry the guest's own type, mode, owner and device. */
 #define DARWIN_UML_HFS_GUEST_METADATA 0x1u
@@ -113,7 +116,9 @@ struct darwin_uml_hfs_dirent {
 extern "C" {
 #endif
 
-/* Returns the share's identifier; `flags` receives DARWIN_UML_HFS_SHARE_*. */
+/* Mounts the share tagged `tag` and returns the mount's identifier, which
+ * every other call takes as `share`. `flags` gives DARWIN_UML_HFS_MOUNT_* on
+ * the way in and receives DARWIN_UML_HFS_SHARE_* on the way out. */
 int darwin_uml_hfs_mount(const char *tag, uint32_t *flags);
 int darwin_uml_hfs_unmount(int share);
 int darwin_uml_hfs_statfs(int share, struct darwin_uml_hfs_volume *statfs);

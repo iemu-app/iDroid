@@ -7,7 +7,10 @@ may mount. This runner builds the freestanding darwinfs_init.cpp as the
 guest's /init, with the flags of uml_add_freestanding_cxx_payload, puts it in a kernelless v4 boot image in the init_boot partition of an
 APFS clone of the release's system disk, boots that copy with
 --host-directory=fstest=SHARE, and checks the share from the host once the
-guest has powered off. The share must be on a case-sensitive volume.
+guest has powered off. While the guest runs a third mount with revalidate=,
+the runner changes the share under it once the guest says it is ready, and
+the guest checks it sees the change. The share must be on a case-sensitive
+volume.
 
     tests/integration/darwinfs/run_darwinfs.py --emulator BIN \\
         --release RELEASE --work DIR --share DIR --cxx CLANG++
@@ -23,6 +26,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -129,6 +134,18 @@ def host_checks(share: Path) -> int:
     return sum(1 for ok, _ in checks if not ok)
 
 
+def change_share(share: Path, deadline: float) -> None:
+    """Once the guest says it is ready, change the share under it."""
+    while time.monotonic() < deadline:
+        if (share / "ready").exists():
+            (share / "later.txt").write_text("late\n")
+            (share / "hostfile.txt").write_text("changed by host\n")
+            (share / "gone.txt").unlink(missing_ok=True)
+            (share / "host-done").write_text("")
+            return
+        time.sleep(0.05)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--emulator", type=Path, required=True,
@@ -156,6 +173,10 @@ def main() -> int:
                f"--android-data-disk={work / 'data.img'}",
                "--android-boot-mode=normal", "ncpus=2", "mem=1G",
                f"--host-directory=fstest={share}"]
+    changer = threading.Thread(
+        target=change_share,
+        args=(share, time.monotonic() + TIMEOUT_SECONDS), daemon=True)
+    changer.start()
     result = subprocess.run(command, capture_output=True, text=True,
                             timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
                             check=False)

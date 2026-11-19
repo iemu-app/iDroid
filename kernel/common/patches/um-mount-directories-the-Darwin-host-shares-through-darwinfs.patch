@@ -28,12 +28,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  arch/um/Kconfig                             |   11 +
  arch/um/drivers/Makefile                    |    1 +
- arch/um/drivers/darwin_fs_kern.c            | 1476 +++++++++++++++++++
- arch/um/include/shared/darwin_files.h       |  118 ++
+ arch/um/drivers/darwin_fs_kern.c            | 1573 +++++++++++++++++++
+ arch/um/include/shared/darwin_files.h       |  119 ++
  arch/um/os-Darwin/uml_darwin_abi_identity.h |    4 +-
  arch/um/os-Darwin/uml_darwin_bridge.h       |    1 +
- arch/um/os-Darwin/uml_darwin_files.h        |  172 +++
- 7 files changed, 1781 insertions(+), 2 deletions(-)
+ arch/um/os-Darwin/uml_darwin_files.h        |  177 +++
+ 7 files changed, 1884 insertions(+), 2 deletions(-)
  create mode 100644 arch/um/drivers/darwin_fs_kern.c
  create mode 100644 arch/um/include/shared/darwin_files.h
  create mode 100644 arch/um/os-Darwin/uml_darwin_files.h
@@ -74,10 +74,10 @@ index 370b952360863d51a61d5b3d3f684ca7d39cc287..f5be5613c125bfec9dfba6d83d125cbd
  obj-$(CONFIG_MCONSOLE) += mconsole.o
 diff --git a/arch/um/drivers/darwin_fs_kern.c b/arch/um/drivers/darwin_fs_kern.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d2633b378f55
+index 0000000000000000000000000000000000000000..814a21b8a7a8ef2e667fbbca04686acad008f3e7
 --- /dev/null
 +++ b/arch/um/drivers/darwin_fs_kern.c
-@@ -0,0 +1,1476 @@
+@@ -0,0 +1,1573 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * darwinfs: a filesystem whose files are the files of a directory the Darwin
@@ -144,6 +144,15 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	kgid_t gid;
 +	umode_t file_mode;
 +	umode_t dir_mode;
++	/* How long a name and a file's data are trusted, in jiffies, on a
++	 * share the host also changes (revalidate=MS); 0 trusts them until
++	 * the guest itself changes them. */
++	unsigned long revalidate;
++	/* Names that are not UTF-8, which APFS refuses, are kept under escaped
++	 * host names (escape_names), for a share only the guest changes; a
++	 * share the host's own applications also use shows the same names on
++	 * both sides and refuses them. */
++	bool escape_names;
 +};
 +
 +struct darwinfs_inode {
@@ -152,6 +161,10 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	struct mutex lock;
 +	int file;
 +	struct timespec64 btime;
++	/* The host file's modification time and size that the cached pages
++	 * belong to, on a share the host also changes. */
++	struct timespec64 data_mtime;
++	loff_t data_size;
 +};
 +
 +struct darwinfs_directory {
@@ -256,6 +269,9 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	inode->i_mode = type;
 +	DARWINFS_I(inode)->btime.tv_sec = a->btime_sec;
 +	DARWINFS_I(inode)->btime.tv_nsec = a->btime_nsec;
++	DARWINFS_I(inode)->data_mtime.tv_sec = a->mtime_sec;
++	DARWINFS_I(inode)->data_mtime.tv_nsec = a->mtime_nsec;
++	DARWINFS_I(inode)->data_size = a->size;
 +	switch (type) {
 +	case S_IFDIR:
 +		inode->i_op = &darwinfs_dir_iops;
@@ -332,6 +348,26 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	return file;
 +}
 +
++/* On a share the host also changes, pages cached from a host file the host
++ * has rewritten since are dropped. A write of the guest's own counts too,
++ * which costs a read but never serves stale data. */
++static void darwinfs_check_data(struct inode *inode,
++				const struct darwin_uml_hfs_attributes *a)
++{
++	struct darwinfs_inode *info = DARWINFS_I(inode);
++
++	if (!DARWINFS_M(inode->i_sb)->revalidate || !S_ISREG(inode->i_mode))
++		return;
++	if (info->data_mtime.tv_sec == a->mtime_sec &&
++	    info->data_mtime.tv_nsec == a->mtime_nsec &&
++	    info->data_size == (loff_t)a->size)
++		return;
++	info->data_mtime.tv_sec = a->mtime_sec;
++	info->data_mtime.tv_nsec = a->mtime_nsec;
++	info->data_size = a->size;
++	invalidate_inode_pages2(inode->i_mapping);
++}
++
 +static int darwinfs_refresh(struct dentry *dentry)
 +{
 +	struct darwin_uml_hfs_attributes a;
@@ -350,6 +386,7 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	spin_lock(&inode->i_lock);
 +	darwinfs_update(inode, &a);
 +	spin_unlock(&inode->i_lock);
++	darwinfs_check_data(inode, &a);
 +	return 0;
 +}
 +
@@ -459,8 +496,12 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +
 +static int darwinfs_open(struct inode *inode, struct file *file)
 +{
-+	int handle = darwinfs_handle(inode, file->f_path.dentry);
++	int handle;
 +
++	/* Close-to-open consistency on a share the host also changes. */
++	if (DARWINFS_M(inode->i_sb)->revalidate && S_ISREG(inode->i_mode))
++		darwinfs_refresh(file->f_path.dentry);
++	handle = darwinfs_handle(inode, file->f_path.dentry);
 +	return handle < 0 ? handle : 0;
 +}
 +
@@ -1175,8 +1216,51 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +		inode = darwinfs_iget(dir->i_sb, &a);
 +	else if (error != -ENOENT)
 +		inode = ERR_PTR(error);
++	dentry->d_time = jiffies;
 +	return d_splice_alias(inode, dentry);
 +}
++
++/* A name older than the share's revalidate interval asks the host again
++ * whether it still names the same file, or still none; otherwise the VFS
++ * looks it up afresh. */
++static int darwinfs_d_revalidate(struct inode *dir, const struct qstr *name,
++				 struct dentry *dentry, unsigned int flags)
++{
++	struct darwinfs_mount *m = DARWINFS_M(dentry->d_sb);
++	struct darwin_uml_hfs_attributes a;
++	struct inode *inode;
++	char *buffer;
++	char *path;
++	int error;
++
++	if (time_before(jiffies, dentry->d_time + m->revalidate))
++		return 1;
++	if (flags & LOOKUP_RCU)
++		return -ECHILD;
++	path = darwinfs_path(dentry, &buffer);
++	if (IS_ERR(path))
++		return 0;
++	error = darwin_uml_hfs_getattr(m->share, path, &a);
++	darwinfs_put_path(buffer);
++	inode = d_inode(dentry);
++	if (!inode) {
++		if (error != -ENOENT)
++			return 0;
++	} else {
++		if (error || !darwinfs_test(inode, &a))
++			return 0;
++		spin_lock(&inode->i_lock);
++		darwinfs_update(inode, &a);
++		spin_unlock(&inode->i_lock);
++		darwinfs_check_data(inode, &a);
++	}
++	dentry->d_time = jiffies;
++	return 1;
++}
++
++static const struct dentry_operations darwinfs_revalidating_dops = {
++	.d_revalidate = darwinfs_d_revalidate,
++};
 +
 +static int darwinfs_link(struct dentry *existing, struct inode *dir,
 +			 struct dentry *dentry)
@@ -1405,7 +1489,7 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	struct darwinfs_mount *m = sb->s_fs_info;
 +	struct darwin_uml_hfs_attributes a;
 +	struct inode *root;
-+	u32 flags = 0;
++	u32 flags = m->escape_names ? DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES : 0;
 +	int error;
 +
 +	if (!fc->source)
@@ -1424,6 +1508,8 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	sb->s_blocksize_bits = PAGE_SHIFT;
 +	sb->s_maxbytes = MAX_LFS_FILESIZE;
 +	sb->s_time_gran = 1;
++	if (m->revalidate)
++		set_default_d_op(sb, &darwinfs_revalidating_dops);
 +	error = super_setup_bdi(sb);
 +	if (error)
 +		return error;
@@ -1439,13 +1525,18 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +	return sb->s_root ? 0 : -ENOMEM;
 +}
 +
-+enum { Opt_uid, Opt_gid, Opt_file_mode, Opt_dir_mode };
++enum {
++	Opt_uid, Opt_gid, Opt_file_mode, Opt_dir_mode, Opt_revalidate,
++	Opt_escape_names,
++};
 +
 +static const struct fs_parameter_spec darwinfs_parameters[] = {
 +	fsparam_u32("uid", Opt_uid),
 +	fsparam_u32("gid", Opt_gid),
 +	fsparam_u32oct("file_mode", Opt_file_mode),
 +	fsparam_u32oct("dir_mode", Opt_dir_mode),
++	fsparam_u32("revalidate", Opt_revalidate),
++	fsparam_flag("escape_names", Opt_escape_names),
 +	{}
 +};
 +
@@ -1475,6 +1566,12 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +		break;
 +	case Opt_dir_mode:
 +		m->dir_mode = result.uint_32 & 07777;
++		break;
++	case Opt_revalidate:
++		m->revalidate = msecs_to_jiffies(result.uint_32);
++		break;
++	case Opt_escape_names:
++		m->escape_names = true;
 +		break;
 +	}
 +	return 0;
@@ -1556,10 +1653,10 @@ index 0000000000000000000000000000000000000000..e484f47bdcbf6e7f3f2c3a106fa8d263
 +fs_initcall(darwinfs_init);
 diff --git a/arch/um/include/shared/darwin_files.h b/arch/um/include/shared/darwin_files.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..227c06fcd0915f42df61838c331626ce42731dd1
+index 0000000000000000000000000000000000000000..33188ff488250f5fc28415759ac44ac4a3d81b6d
 --- /dev/null
 +++ b/arch/um/include/shared/darwin_files.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,119 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __UML_DARWIN_FILES_H
 +#define __UML_DARWIN_FILES_H
@@ -1571,6 +1668,7 @@ index 0000000000000000000000000000000000000000..227c06fcd0915f42df61838c331626ce
 + */
 +#define DARWIN_UML_HFS_PATH_MAX 4096
 +#define DARWIN_UML_HFS_SHARE_READ_ONLY 0x1u
++#define DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES 0x100u
 +#define DARWIN_UML_HFS_GUEST_METADATA 0x1u
 +
 +struct darwin_uml_hfs_attributes {
@@ -1679,7 +1777,7 @@ index 0000000000000000000000000000000000000000..227c06fcd0915f42df61838c331626ce
 +
 +#endif
 diff --git a/arch/um/os-Darwin/uml_darwin_abi_identity.h b/arch/um/os-Darwin/uml_darwin_abi_identity.h
-index a9018ec20c83db33c744215bb80ae658fb5f7885..5fc60e18d5d96917d1dcdb87436b823804d44bd0 100644
+index a9018ec20c83db33c744215bb80ae658fb5f7885..f8fe71ec44dd50af164c8933846be01840f8381c 100644
 --- a/arch/um/os-Darwin/uml_darwin_abi_identity.h
 +++ b/arch/um/os-Darwin/uml_darwin_abi_identity.h
 @@ -3,7 +3,7 @@
@@ -1688,8 +1786,8 @@ index a9018ec20c83db33c744215bb80ae658fb5f7885..5fc60e18d5d96917d1dcdb87436b8238
  
 -#define DARWIN_UML_ABI_VERSION 28U
 -#define DARWIN_UML_ABI_FINGERPRINT 0xd2efa004831454adULL
-+#define DARWIN_UML_ABI_VERSION 29U
-+#define DARWIN_UML_ABI_FINGERPRINT 0xc4ec62af7bb48dc5ULL
++#define DARWIN_UML_ABI_VERSION 30U
++#define DARWIN_UML_ABI_FINGERPRINT 0xe3ef282722ad09dcULL
  
  #endif
 diff --git a/arch/um/os-Darwin/uml_darwin_bridge.h b/arch/um/os-Darwin/uml_darwin_bridge.h
@@ -1705,10 +1803,10 @@ index a28088cbbb7f348bac009e3ee0d46eed766328ff..b5f4a49940c49e47892e4cc325e2301e
  #endif
 diff --git a/arch/um/os-Darwin/uml_darwin_files.h b/arch/um/os-Darwin/uml_darwin_files.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..432e74e530ad9bb2e0834f5cd631859391363a5b
+index 0000000000000000000000000000000000000000..36383a259798dbac59853e75b48afbc52aebbfe8
 --- /dev/null
 +++ b/arch/um/os-Darwin/uml_darwin_files.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,177 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +#ifndef UML_DARWIN_FILES_ABI_H
 +#define UML_DARWIN_FILES_ABI_H
@@ -1734,8 +1832,11 @@ index 0000000000000000000000000000000000000000..432e74e530ad9bb2e0834f5cd6318593
 +
 +#define DARWIN_UML_HFS_PATH_MAX 4096
 +
-+/* The share is read-only (darwin_uml_hfs_mount's flags). */
++/* The share is read-only (darwin_uml_hfs_mount's flags, on the way out). */
 +#define DARWIN_UML_HFS_SHARE_READ_ONLY 0x1u
++/* The mount keeps guest names that are not UTF-8, which APFS refuses, under
++ * escaped host names (darwin_uml_hfs_mount's flags, on the way in). */
++#define DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES 0x100u
 +
 +/* The attributes carry the guest's own type, mode, owner and device. */
 +#define DARWIN_UML_HFS_GUEST_METADATA 0x1u
@@ -1824,7 +1925,9 @@ index 0000000000000000000000000000000000000000..432e74e530ad9bb2e0834f5cd6318593
 +extern "C" {
 +#endif
 +
-+/* Returns the share's identifier; `flags` receives DARWIN_UML_HFS_SHARE_*. */
++/* Mounts the share tagged `tag` and returns the mount's identifier, which
++ * every other call takes as `share`. `flags` gives DARWIN_UML_HFS_MOUNT_* on
++ * the way in and receives DARWIN_UML_HFS_SHARE_* on the way out. */
 +int darwin_uml_hfs_mount(const char *tag, uint32_t *flags);
 +int darwin_uml_hfs_unmount(int share);
 +int darwin_uml_hfs_statfs(int share, struct darwin_uml_hfs_volume *statfs);

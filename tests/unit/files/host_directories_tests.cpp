@@ -30,6 +30,7 @@ constexpr int eexist = 17;
 constexpr int erofs = 30;
 constexpr int eloop = 40;
 constexpr int enodata = 61;
+constexpr int eilseq = 84;
 
 struct Scratch final {
 	std::filesystem::path path;
@@ -219,6 +220,100 @@ void filesKeepGuestMetadata()
 	require(directories.open_handles() == 0, "every handle closed");
 }
 
+void pathsLongerThanTheHostTakesStillResolve()
+{
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+		"share");
+	std::uint32_t flags = 0;
+	const int share = directories.mount("data", flags);
+	require(share > 0, "mount");
+	/* 25 levels of 100-byte names: a guest path of about 2.5 KiB, past
+	 * Darwin's 1024-byte path argument and within Linux's 4096. */
+	std::string path;
+	darwin_uml_hfs_attributes attributes{};
+	for (int level = 0; level < 25; ++level) {
+		path += (path.empty() ? "" : "/") + std::string(99, 'd') +
+			static_cast<char>('a' + level % 26);
+		require(directories.create(share, path, S_IFDIR | 0755, 0, 0, 0,
+					   nullptr, 0, attributes) == 0, "a deep directory");
+	}
+	const std::string file = path + "/file";
+	require(file.size() > 2000, "the path is long");
+	require(directories.create(share, file, S_IFREG | 0600, 0, 0, 0, nullptr,
+				   0, attributes) == 0, "a file at the bottom");
+	require(directories.getattr(share, file, attributes) == 0 &&
+			S_ISREG(attributes.mode), "its attributes");
+	const int handle = directories.open(share, file);
+	require(handle > 0 && directories.write(handle, "x", 1, 0) == 1 &&
+			directories.close(handle) == 0, "open and write");
+	require(directories.rename(share, file, path + "/moved", 0) == 0 &&
+			directories.unlink(share, path + "/moved", false) == 0,
+		"rename and unlink");
+	require(directories.getattr(share, file, attributes) == -enoent, "gone");
+}
+
+void namesThatAreNotUtf8KeepTheirBytes()
+{
+	using uml::files::guest_form;
+	using uml::files::host_form;
+	/* UTF-8 and ASCII names are the host's names. */
+	for (const std::string_view same : {"plain", "相片/DCIM", "é-e\xcc\x81"})
+		require(host_form(same) == same, "a UTF-8 name is kept");
+	/* Big5 for "中文": not UTF-8, escaped byte by byte. */
+	const std::string big5{"\xa4\xa4\xa4\xe5.txt"};
+	const std::string escaped = host_form(big5);
+	require(escaped == "\xef\x9e\xa4\xef\x9e\xa4\xef\x9e\xa4\xef\x9f\xa5.txt",
+		"each stray byte is U+F700 plus the byte");
+	require(guest_form(escaped) == big5, "and comes back");
+	/* A character already in the escape range is escaped too, so the two
+	 * never meet on the host. */
+	const std::string inside{"a\xef\x9e\xa0z"};
+	require(host_form(inside) != inside && guest_form(host_form(inside)) == inside,
+		"the escape range round-trips");
+	require(host_form("\xe4\xb8") == "\xef\x9f\xa4\xef\x9e\xb8",
+		"a cut sequence is stray bytes");
+
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+		"share");
+	/* A mount that does not ask for escaping shows the host's names as
+	 * they are, and APFS refuses one that is not UTF-8. */
+	std::uint32_t flags = 0;
+	const int plain = directories.mount("data", flags);
+	darwin_uml_hfs_attributes attributes{};
+	require(directories.create(plain, big5, S_IFREG | 0600, 0, 0, 0, nullptr, 0,
+				   attributes) == -eilseq, "a plain mount refuses it");
+	flags = DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES;
+	const int share = directories.mount("data", flags);
+	require(share > 0 && share != plain && flags == 0,
+		"each mount has its own identifier");
+	require(directories.create(share, big5, S_IFREG | 0600, 0, 0, 0, nullptr, 0,
+				   attributes) == 0, "a Big5 name is created");
+	require(std::filesystem::exists(scratch.path / escaped),
+		"under its UTF-8 host form");
+	require(directories.getattr(share, big5, attributes) == 0, "and found");
+	const int listing = directories.opendir(share, "");
+	require(listing > 0, "opendir");
+	std::array<std::uint8_t, 512> buffer{};
+	const long used = directories.readdir(listing, 0, buffer.data(), buffer.size());
+	require(used > 0, "readdir");
+	darwin_uml_hfs_dirent entry{};
+	std::memcpy(&entry, buffer.data(), sizeof(entry));
+	const std::string listed{reinterpret_cast<const char *>(buffer.data()) +
+				 sizeof(entry), entry.name_length};
+	require(listed == big5, "the guest reads its own bytes back");
+	require(directories.closedir(listing) == 0, "closedir");
+	require(directories.getattr(plain, escaped, attributes) == 0,
+		"the plain mount sees the escaped name as it is");
+	require(directories.unmount(share) == 0 && directories.unmount(share) == -22,
+		"unmount once");
+}
+
 void readOnlySharesRefuseChanges()
 {
 	Scratch scratch;
@@ -241,6 +336,8 @@ int main()
 	pathsStayInsideTheShare();
 	metadataRoundTrips();
 	filesKeepGuestMetadata();
+	pathsLongerThanTheHostTakesStillResolve();
+	namesThatAreNotUtf8KeepTheirBytes();
 	readOnlySharesRefuseChanges();
 	return 0;
 }

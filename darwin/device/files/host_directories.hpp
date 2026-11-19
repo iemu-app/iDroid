@@ -42,6 +42,15 @@ inline constexpr std::size_t guest_metadata_size = 20;
  * empty, "." or ".." component; the empty path is the root. */
 [[nodiscard]] bool valid_guest_path(std::string_view path) noexcept;
 
+/* APFS takes only UTF-8 names and Linux takes any bytes. A guest name's host
+ * form is the name itself when it is UTF-8 with no character in U+F780 to
+ * U+F7FF; otherwise each byte outside a well-formed UTF-8 sequence, and each
+ * byte of a character in that range, becomes U+F700 plus the byte. The guest
+ * form reverses it, so every guest name has exactly one host name. Slashes
+ * pass through, so both apply to whole paths. */
+[[nodiscard]] std::string host_form(std::string_view guest);
+[[nodiscard]] std::string guest_form(std::string_view host);
+
 /*
  * The host side of the guest's host directories (uml_darwin_files.h). Each
  * share is a host directory opened once; every operation resolves its path
@@ -110,10 +119,13 @@ public:
 	[[nodiscard]] std::size_t open_handles() const noexcept;
 
 private:
+	/* A shared directory, as added and, once mounted, as one mount sees
+	 * it: each mount has its own root descriptor and options. */
 	struct Share final {
 		std::string tag;
 		uml::platform::UniqueDescriptor root;
 		bool read_only{};
+		bool escape_names{};
 	};
 	struct File final {
 		uml::platform::UniqueDescriptor descriptor;
@@ -135,6 +147,7 @@ private:
 
 	mutable std::mutex mutex_;
 	std::vector<std::shared_ptr<Share>> shares_;
+	std::unordered_map<int, std::shared_ptr<Share>> mounts_;
 	std::unordered_map<int, std::shared_ptr<File>> files_;
 	std::unordered_map<int, std::shared_ptr<Directory>> directories_;
 	int next_{1};
