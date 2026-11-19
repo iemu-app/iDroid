@@ -31,6 +31,12 @@ public struct Guest: Equatable, Codable, Sendable {
     /// Whether iCloud and computer backups include the guest's files. Off by
     /// default: the guest is several GiB that Android can set up again.
     public var includeInBackups: Bool
+    /// Whether Android's shared storage (/sdcard) is the host directory the
+    /// Files app shows (`GuestLocations.sharedStorage`) rather than part of
+    /// the data disk. Decided when the guest is created, so a guest never
+    /// loses sight of its files; a guest stored before it existed keeps its
+    /// disk.
+    public var sharedStorageInFiles: Bool
 
     // Measured when the guest is loaded; never stored.
 
@@ -39,14 +45,14 @@ public struct Guest: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case cores, memoryMiB, capacityGiB, pendingCapacityGiB, microphone
-        case includeInBackups
+        case includeInBackups, sharedStorageInFiles
         case motionChoice = "motionSensors"
     }
 
     public init(
         cores: Int, memoryMiB: Int, capacityGiB: Int, pendingCapacityGiB: Int? = nil,
         microphone: Bool = false, includeInBackups: Bool = false, motionChoice: Bool? = nil,
-        usedBytes: UInt64 = 0
+        sharedStorageInFiles: Bool = false, usedBytes: UInt64 = 0
     ) {
         self.cores = cores
         self.memoryMiB = memoryMiB
@@ -55,6 +61,7 @@ public struct Guest: Equatable, Codable, Sendable {
         self.microphone = microphone
         self.motionChoice = motionChoice
         self.includeInBackups = includeInBackups
+        self.sharedStorageInFiles = sharedStorageInFiles
         self.usedBytes = usedBytes
     }
 
@@ -67,6 +74,7 @@ public struct Guest: Equatable, Codable, Sendable {
         microphone = try values.decode(Bool.self, forKey: .microphone)
         includeInBackups = try values.decode(Bool.self, forKey: .includeInBackups)
         motionChoice = try values.decodeIfPresent(Bool.self, forKey: .motionChoice)
+        sharedStorageInFiles = try values.decodeIfPresent(Bool.self, forKey: .sharedStorageInFiles) ?? false
     }
 
     /// Whether the guest gets the device's motion: the person's choice, else

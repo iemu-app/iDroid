@@ -85,7 +85,9 @@ struct AppEntry {
             problem = "This copy of Andarium does not carry a system."
         }
 
-        let locations = GuestLocations(directory: Self.guestDirectory(instance: launch.instance))
+        let locations = GuestLocations(
+            directory: Self.guestDirectory(instance: launch.instance),
+            sharedStorage: Self.sharedStorageDirectory(instance: launch.instance))
         let storage = TwoDiskStorage(
             locations: locations,
             release: carried?.identity ?? ReleaseIdentity(
@@ -273,6 +275,20 @@ struct AppEntry {
         }
         #endif
         return library.appendingPathComponent("Guest", isDirectory: true)
+    }
+
+    /// Android's shared storage: the application's Documents folder, which
+    /// the Files app shows as Andarium's. A test instance keeps its own
+    /// beside its guest, out of the Files app.
+    static func sharedStorageDirectory(instance: String? = nil) -> URL {
+        #if !APP_STORE
+        if instance != nil {
+            return guestDirectory(instance: instance).appendingPathComponent("Shared storage", isDirectory: true)
+        }
+        #endif
+        return (try? FileManager.default.url(
+            for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )) ?? guestDirectory().appendingPathComponent("Shared storage", isDirectory: true)
     }
 
     /// `Library/Application Support/`, for the application's own small files.

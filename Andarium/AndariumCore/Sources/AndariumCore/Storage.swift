@@ -56,9 +56,13 @@ extension GuestStorage {
 /// ones the runtime accepts.
 public struct GuestLocations: Equatable, Sendable {
     public var directory: URL
+    /// Where Android's shared storage (/sdcard) can live as host files, the
+    /// folder the Files app shows; nil keeps it on the data disk.
+    public var sharedStorage: URL?
 
-    public init(directory: URL) {
+    public init(directory: URL, sharedStorage: URL? = nil) {
         self.directory = directory
+        self.sharedStorage = sharedStorage
     }
 
     public var data: URL { directory.appendingPathComponent(InstanceFiles.dataDisk) }
@@ -67,6 +71,24 @@ public struct GuestLocations: Equatable, Sendable {
     /// What the first release kept: the system and the data in one image.
     var legacyImages: [URL] {
         [directory.appendingPathComponent("guest.img"), directory.appendingPathComponent("guest.img.partial")]
+    }
+}
+
+/// Android's shared storage as host files, through darwinfs. The guest's
+/// files are the host's, so the volume must tell names apart by case as
+/// Linux does: an iPhone's and an iPad's do, and a Mac's usually does not.
+public enum SharedStorage {
+    public static func isCaseSensitive(_ directory: URL) -> Bool {
+        pathconf(directory.path, _PC_CASE_SENSITIVE) == 1
+    }
+
+    /// Removes what the folder holds and keeps the folder.
+    static func empty(_ directory: URL) throws {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: directory.path) else { return }
+        for item in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            try manager.removeItem(at: item)
+        }
     }
 }
 
@@ -127,6 +149,15 @@ public struct TwoDiskStorage: GuestStorage {
 
     public var dataDiskPath: String { locations.data.path }
 
+    /// The directory a start gives Android as its shared storage, or nil
+    /// when the guest keeps it on the data disk. The directory exists once
+    /// this returns it.
+    public func sharedStoragePath(for guest: Guest) throws -> String? {
+        guard guest.sharedStorageInFiles, let directory = locations.sharedStorage else { return nil }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.path
+    }
+
     /// The data disk's size in GiB for the runtime, which creates a disk that
     /// is absent, grows one that is smaller and keeps one that is larger.
     public func dataGiB(for guest: Guest) -> UInt32 {
@@ -157,6 +188,11 @@ public struct TwoDiskStorage: GuestStorage {
         try files.apply(InstanceDecision(.create, "A new guest."), release: release)
         var created = guest.erased
         created.usedBytes = 0
+        created.sharedStorageInFiles = false
+        if let shared = locations.sharedStorage {
+            try manager.createDirectory(at: shared, withIntermediateDirectories: true)
+            created.sharedStorageInFiles = SharedStorage.isCaseSensitive(shared)
+        }
         try save(created)
         progress(1)
         return created
@@ -168,7 +204,14 @@ public struct TwoDiskStorage: GuestStorage {
         // cannot be read any more (an earlier layout) is erased the same way.
         // The choices go last, so a failure before them leaves the guest in
         // view for another try.
+        let stored = try? JSONDecoder().decode(Guest.self, from: Data(contentsOf: locations.settings))
         try files.removeAll()
+        // Shared storage the guest kept in the Files app goes with it; a
+        // guest that kept it on its disk leaves the folder as the person
+        // left it.
+        if stored?.sharedStorageInFiles == true, let shared = locations.sharedStorage {
+            try SharedStorage.empty(shared)
+        }
         let manager = FileManager.default
         for legacy in locations.legacyImages { try? manager.removeItem(at: legacy) }
         if manager.fileExists(atPath: locations.settings.path) {
@@ -237,7 +280,9 @@ public struct TwoDiskStorage: GuestStorage {
         excluded.isExcludedFromBackup = true
         var included = URLResourceValues()
         included.isExcludedFromBackup = false
-        for url in [locations.directory, locations.data, locations.instance, locations.settings] {
+        var urls = [locations.directory, locations.data, locations.instance, locations.settings]
+        if guest.sharedStorageInFiles, let shared = locations.sharedStorage { urls.append(shared) }
+        for url in urls {
             var target = url
             try? target.setResourceValues(excluded)
             // On a Mac the backup service keeps the exclusion of a path and

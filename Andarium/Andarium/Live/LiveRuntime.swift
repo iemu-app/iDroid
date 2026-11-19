@@ -310,6 +310,13 @@ final class LiveRuntime: RuntimeDriver {
 
         let dataDiskPath = storage.dataDiskPath
         let releasePath = storage.releaseDirectory.path
+        let sharedStoragePath: String?
+        do {
+            sharedStoragePath = try storage.sharedStoragePath(for: run.guest)
+        } catch {
+            print("Andarium: the shared storage folder could not be made: \(error.localizedDescription)")
+            sharedStoragePath = nil
+        }
         let dataGiB = storage.dataGiB(for: run.guest)
         reachedBootCompleted = false
         normalRun = run.mode == .normal
@@ -332,7 +339,7 @@ final class LiveRuntime: RuntimeDriver {
                 view: view, dataDiskPath: dataDiskPath, releasePath: releasePath, dataGiB: dataGiB, bootMode: bootMode,
                 width: width, height: height, dotsPerInch: dotsPerInch, memoryMiB: memoryMiB,
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
-                sessionRecordPath: sessionRecordPath, extras: extras
+                sessionRecordPath: sessionRecordPath, sharedStoragePath: sharedStoragePath, extras: extras
             )
             Task { @MainActor in self.finished(result: result) }
         }
@@ -344,13 +351,14 @@ final class LiveRuntime: RuntimeDriver {
         view: GuestMetalView, dataDiskPath: String, releasePath: String, dataGiB: UInt32, bootMode: UInt32,
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
-        extras: StartExtras
+        sharedStoragePath: String?, extras: StartExtras
     ) -> Int32 {
         dataDiskPath.withCString { dataDisk in
             releasePath.withCString { release in
                 withOptionalCString(adbKeyLine) { adbKey in
                     withOptionalCString(timeZone) { zone in
                         withOptionalCString(sessionRecordPath) { record in
+                        withOptionalCString(sharedStoragePath) { shared in
                             var request = kernarium_runtime_boot()
                             request.struct_size = UInt32(MemoryLayout<kernarium_runtime_boot>.size)
                             request.width = width
@@ -383,7 +391,11 @@ final class LiveRuntime: RuntimeDriver {
                             // The guest's TCP and UDP on the device's own sockets: an
                             // Android listener is reachable on the device's loopback.
                             request.host_sockets = UInt32(KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
+                            // Android's shared storage in the Files app, for a guest that
+                            // keeps it there.
+                            request.android_host_media_path = shared
                             return withUnsafePointer(to: &request) { kernarium_runtime_loader_run(view, $0) }
+                        }
                         }
                     }
                 }

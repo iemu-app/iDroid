@@ -322,3 +322,62 @@ struct DiskPathTests {
         await #expect(throws: StorageError.unusableDiskPath(release.path)) { try await storage.create(Guest.fresh(on: host)) }
     }
 }
+
+// Android's shared storage as host files: a new guest takes the folder when
+// its volume tells names apart by case, keeps that choice, and takes the
+// folder's files with it when erased; a guest stored before the choice
+// existed keeps its disk.
+struct SharedStorageTests {
+    private func makeShared() throws -> (TwoDiskStorage, URL) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("andarium-core-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let storage = TwoDiskStorage(
+            locations: GuestLocations(
+                directory: root.appendingPathComponent("Guest"),
+                sharedStorage: root.appendingPathComponent("Documents")),
+            release: releaseIdentity(), releaseDirectory: root.appendingPathComponent("andarium-system")
+        )
+        return (storage, root)
+    }
+
+    @Test func aNewGuestKeepsItsFilesInTheFolderWhenTheVolumeAllowsIt() async throws {
+        let (storage, root) = try makeShared()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let created = try await storage.create(Guest.fresh(on: host))
+        let shared = try #require(storage.locations.sharedStorage)
+        let sensitive = SharedStorage.isCaseSensitive(shared)
+        #expect(created.sharedStorageInFiles == sensitive)
+        #expect(try storage.load()?.sharedStorageInFiles == sensitive)
+        let path = try storage.sharedStoragePath(for: created)
+        #expect(path == (sensitive ? shared.path : nil))
+        var forced = created
+        forced.sharedStorageInFiles = true
+        #expect(try storage.sharedStoragePath(for: forced) == shared.path)
+    }
+
+    @Test func eraseEmptiesTheFolderOnlyOfAGuestThatUsedIt() async throws {
+        let (storage, root) = try makeShared()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = try #require(storage.locations.sharedStorage)
+        var guest = try await storage.create(Guest.fresh(on: host))
+        let photo = shared.appendingPathComponent("DCIM/a.jpg")
+        try FileManager.default.createDirectory(at: photo.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: photo)
+        guest.sharedStorageInFiles = false
+        try storage.save(guest)
+        try await storage.erase()
+        #expect(FileManager.default.fileExists(atPath: photo.path))
+        guest.sharedStorageInFiles = true
+        try storage.save(guest)
+        try await storage.erase()
+        #expect(!FileManager.default.fileExists(atPath: photo.path))
+        #expect(FileManager.default.fileExists(atPath: shared.path))
+    }
+
+    @Test func aGuestStoredBeforeTheChoiceKeepsItsDisk() throws {
+        let stored = #"{"capacityGiB":8,"cores":4,"includeInBackups":false,"memoryMiB":4096,"microphone":false}"#
+        let guest = try JSONDecoder().decode(Guest.self, from: Data(stored.utf8))
+        #expect(!guest.sharedStorageInFiles)
+    }
+}

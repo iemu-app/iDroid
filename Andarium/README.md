@@ -225,13 +225,23 @@ control out.
   The runtime passes both paths to Linux in a kernel argument, so they stay at
   paths free of spaces and the other characters `DiskPath` refuses (which is
   why the guest is not in `Application Support`).
+  Android's shared storage (/sdcard) of a guest created on a volume that tells
+  names apart by case, an iPhone's or an iPad's, is the application's
+  `Documents` folder, which the Files app shows as Andarium's: the runtime
+  mounts it over Android's media through darwinfs (`android_host_media_path`),
+  and the files are the device's. The choice is made at creation and stored
+  (`Guest.sharedStorageInFiles`); a guest on a volume that does not, a Mac's,
+  and one created before the choice keep it on the data disk. The capacity
+  and the used size are the data disk's alone. A test instance keeps its
+  folder beside its guest.
 - **Updates.** `InstanceRules.decide` applies the rules of the
   [Android README](../android/lineage-24/README.md#guest-instance-storage) and
   `StartPlan` is what Home shows of them before Start. An update clones
   `data.img` first, and Erase guest deletes everything the guest has stored,
-  the snapshot and the adb key included.
-- **Backup.** The guest is left out of iCloud and computer backups unless the
-  user turns on Back up guest data.
+  the snapshot and the adb key included, and the shared storage folder's
+  contents of a guest that kept its shared storage there.
+- **Backup.** The guest, its shared storage folder included, is left out of
+  iCloud and computer backups unless the user turns on Back up guest data.
 - **Release notes.** `Shared/WhatsNew.json` bundles the notes per build,
   from build 9 (build 5, the first public release, and builds 6 to 8 have
   none).
