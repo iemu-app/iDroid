@@ -97,6 +97,22 @@ constexpr std::uint32_t venusCapsetId = 4;
 constexpr std::uint32_t virglCapsetIndex = 0;
 constexpr std::uint32_t virgl2CapsetIndex = 1;
 constexpr std::uint32_t venusCapsetIndex = 2;
+/* The private display-layers capset: a context of it names, per frame, the
+ * regions of a scanout the host fills with its own views. Its ID is below 31,
+ * the guest kernel's limit. It is the last capset offered: its index follows
+ * Venus's when Venus is offered and Virgl2's otherwise. */
+constexpr std::uint32_t displayLayersCapsetId = 24;
+constexpr std::uint32_t displayLayersCapsetVersion = 1;
+constexpr std::uint32_t maximumDisplayLayers = 16;
+/* "KDL1", the first word of every display-layers submit. */
+constexpr std::uint32_t displayLayersMagic = 0x314c444bU;
+/* A layer's alpha in 1/65535ths. */
+constexpr std::uint32_t maximumDisplayLayerAlpha = 65535;
+[[nodiscard]] constexpr std::uint32_t displayLayersCapsetIndex(
+    bool venusOffered) noexcept
+{
+    return venusOffered ? venusCapsetIndex + 1U : venusCapsetIndex;
+}
 constexpr std::uint32_t contextInitCapsetMask = 0xffU;
 constexpr std::uint32_t venusContextRingCount = 64;
 constexpr std::size_t maximumContextDebugNameLength = 64;
@@ -263,6 +279,33 @@ struct [[gnu::packed]] GpuSubmit3d {
     std::uint32_t padding;
 };
 
+/* GET_CAPSET's data for the display-layers capset. */
+struct [[gnu::packed]] DisplayLayersCapset {
+    std::uint32_t version;
+    std::uint32_t maximumLayers;
+};
+
+/* A display-layers SUBMIT_3D is this header and then exactly `layerCount`
+ * records. */
+struct [[gnu::packed]] DisplayLayersHeader {
+    std::uint32_t magic;
+    std::uint32_t scanoutId;
+    std::uint32_t layerCount;
+};
+
+struct [[gnu::packed]] DisplayLayerRecord {
+    std::uint32_t id;
+    std::int32_t x;
+    std::int32_t y;
+    std::uint32_t width;
+    std::uint32_t height;
+    /* The order among the layers, lowest first. */
+    std::uint32_t z;
+    std::uint32_t alpha;
+    /* Zero: no flag is defined. */
+    std::uint32_t flags;
+};
+
 struct [[gnu::packed]] GpuBox {
     std::uint32_t x;
     std::uint32_t y;
@@ -369,6 +412,9 @@ static_assert(sizeof(GpuCapsetInfo) == 40);
 static_assert(sizeof(GpuGetEdid) == 32);
 static_assert(sizeof(GpuEdid) == 1056);
 static_assert(sizeof(GpuContextCreate) == 96);
+static_assert(sizeof(DisplayLayersCapset) == 8);
+static_assert(sizeof(DisplayLayersHeader) == 12);
+static_assert(sizeof(DisplayLayerRecord) == 32);
 static_assert(sizeof(GpuResourceCreateBlob) == 56);
 static_assert(sizeof(GpuSetScanoutBlob) == 96);
 static_assert(sizeof(GpuResourceMapBlob) == 40);

@@ -1814,7 +1814,8 @@ void validConfigurationProtocol(VhostUserServer& server)
         require(reply.header.flags == protocol::configFlagWritable);
         require(configuration.eventsRead == 0);
         require(configuration.scanoutCount == 1);
-        require(configuration.capsetCount == protocol::venusCapsetIndex + 1U);
+        require(configuration.capsetCount ==
+            protocol::displayLayersCapsetIndex(true) + 1U);
 
         const std::uint32_t clearEvents = UINT32_MAX;
         const protocol::ConfigHeader clearHeader {

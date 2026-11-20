@@ -623,6 +623,16 @@ void VirtioGpuDevice::clearScanout() noexcept
     UML_GPU_DISPLAY.clear();
 }
 
+PresentOutcome VirtioGpuDevice::presentMetal(MetalScanout scanout) noexcept
+{
+    /* The presentation borrows the list instead of copying it, so a flush
+     * allocates nothing; the display copies what it keeps. */
+    scanout.layers.swap(displayLayers_);
+    const auto outcome = UML_GPU_DISPLAY.presentMetal(scanout);
+    scanout.layers.swap(displayLayers_);
+    return outcome;
+}
+
 protocol::GpuResponse VirtioGpuDevice::presentReadback(
     std::uint32_t resourceId,
     protocol::GpuFormat format,
@@ -688,8 +698,8 @@ protocol::GpuConfig VirtioGpuDevice::config() const noexcept
         .eventsRead = events,
         .eventsClear = 0,
         .scanoutCount = protocol::primaryScanoutId + 1U,
-        .capsetCount = protocol::venusCapsetIndex +
-            (UML_GPU_VENUS_OFFERED ? 1U : 0U),
+        .capsetCount =
+            protocol::displayLayersCapsetIndex(UML_GPU_VENUS_OFFERED) + 1U,
     };
 }
 
@@ -942,6 +952,8 @@ void VirtioGpuDevice::reset() noexcept
     UML_GPU_LEDGER.clear();
     contexts_.clear();
     venusContexts_.clear();
+    displayLayerContexts_.clear();
+    displayLayers_.clear();
     virglResources_.clear();
     blobResources_.clear();
     std::fill(blobMappingOwners_.begin(), blobMappingOwners_.end(),
@@ -1141,7 +1153,14 @@ std::vector<std::uint8_t> VirtioGpuDevice::capsetInfo(
         static_cast<std::uint32_t>(protocol::GpuResponse::okCapsetInfo);
     information.header.flags &=
         protocol::gpuFlagFence | protocol::gpuFlagInfoRingIndex;
-    if (request.capsetIndex == protocol::virglCapsetIndex ||
+    /* The display-layers capset is the device's own; the renderer does not
+     * know it. */
+    if (request.capsetIndex ==
+        protocol::displayLayersCapsetIndex(UML_GPU_VENUS_OFFERED)) {
+        information.capsetId = protocol::displayLayersCapsetId;
+        information.maximumVersion = protocol::displayLayersCapsetVersion;
+        information.maximumSize = sizeof(protocol::DisplayLayersCapset);
+    } else if (request.capsetIndex == protocol::virglCapsetIndex ||
         request.capsetIndex == protocol::virgl2CapsetIndex ||
         (UML_GPU_VENUS_OFFERED &&
          request.capsetIndex == protocol::venusCapsetIndex)) {
@@ -1167,6 +1186,25 @@ std::vector<std::uint8_t> VirtioGpuDevice::capsetInfo(
 std::vector<std::uint8_t> VirtioGpuDevice::capset(
     const protocol::GpuGetCapset& request) const
 {
+    if (request.capsetId == protocol::displayLayersCapsetId) {
+        if (request.version > protocol::displayLayersCapsetVersion) {
+            return response(
+                request.header, protocol::GpuResponse::errorInvalidParameter);
+        }
+        auto header = request.header;
+        header.type =
+            static_cast<std::uint32_t>(protocol::GpuResponse::okCapset);
+        header.flags &=
+            protocol::gpuFlagFence | protocol::gpuFlagInfoRingIndex;
+        const protocol::DisplayLayersCapset data {
+            .version = protocol::displayLayersCapsetVersion,
+            .maximumLayers = protocol::maximumDisplayLayers,
+        };
+        std::vector<std::uint8_t> bytes(sizeof(header) + sizeof(data));
+        std::memcpy(bytes.data(), &header, sizeof(header));
+        std::memcpy(bytes.data() + sizeof(header), &data, sizeof(data));
+        return bytes;
+    }
     if (request.capsetId != protocol::virglCapsetId &&
         request.capsetId != protocol::virgl2CapsetId &&
         !(UML_GPU_VENUS_OFFERED &&
@@ -1194,6 +1232,63 @@ std::vector<std::uint8_t> VirtioGpuDevice::capset(
         virglCapset.data.data(),
         virglCapset.data.size());
     return bytes;
+}
+
+std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
+    const protocol::GpuControlHeader& header,
+    std::span<const std::uint8_t> commands)
+{
+    const auto invalid = [&] {
+        return response(header, protocol::GpuResponse::errorInvalidParameter);
+    };
+    protocol::DisplayLayersHeader list {};
+    if (commands.size() < sizeof(list))
+        return invalid();
+    std::memcpy(&list, commands.data(), sizeof(list));
+    /* The primary scanout is the device's one scanout. */
+    if (list.magic != protocol::displayLayersMagic ||
+        list.scanoutId != protocol::primaryScanoutId ||
+        list.layerCount > protocol::maximumDisplayLayers ||
+        commands.size() != sizeof(list) +
+                static_cast<std::size_t>(list.layerCount) *
+                    sizeof(protocol::DisplayLayerRecord)) {
+        return invalid();
+    }
+    std::array<DisplayLayer, protocol::maximumDisplayLayers> layers {};
+    for (std::uint32_t index = 0; index < list.layerCount; ++index) {
+        protocol::DisplayLayerRecord record {};
+        std::memcpy(
+            &record,
+            commands.data() + sizeof(list) +
+                static_cast<std::size_t>(index) * sizeof(record),
+            sizeof(record));
+        if (record.flags != 0 || record.width == 0 || record.height == 0 ||
+            record.alpha > protocol::maximumDisplayLayerAlpha) {
+            return invalid();
+        }
+        layers[index] = DisplayLayer {
+            .id = record.id,
+            .x = record.x,
+            .y = record.y,
+            .width = record.width,
+            .height = record.height,
+            .z = record.z,
+            .alpha = static_cast<float>(record.alpha) /
+                static_cast<float>(protocol::maximumDisplayLayerAlpha),
+        };
+    }
+    auto success = response(header, protocol::GpuResponse::okNoData);
+    /* Room for the longest list, made once, so that replacing the list
+     * cannot fail. */
+    try {
+        displayLayers_.reserve(protocol::maximumDisplayLayers);
+    } catch (const std::bad_alloc&) {
+        return response(header, protocol::GpuResponse::errorOutOfMemory);
+    }
+    displayLayers_.assign(layers.begin(), layers.begin() + list.layerCount);
+    displayActivityLog().record(
+        "display layers scanout=%u count=%u", list.scanoutId, list.layerCount);
+    return success;
 }
 
 std::vector<std::uint8_t> VirtioGpuDevice::process(
@@ -1425,11 +1520,23 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
              requestedCapset != protocol::virglCapsetId &&
              requestedCapset != protocol::virgl2CapsetId &&
              !(UML_GPU_VENUS_OFFERED &&
-               requestedCapset == protocol::venusCapsetId)) ||
+               requestedCapset == protocol::venusCapsetId) &&
+             requestedCapset != protocol::displayLayersCapsetId) ||
             (create->contextInit & ~protocol::contextInitCapsetMask) != 0 ||
-            contexts_.contains(create->header.contextId)) {
+            contexts_.contains(create->header.contextId) ||
+            displayLayerContexts_.contains(create->header.contextId)) {
             return response(
                 *header, protocol::GpuResponse::errorInvalidParameter);
+        }
+        if (requestedCapset == protocol::displayLayersCapsetId) {
+            auto success = response(*header, protocol::GpuResponse::okNoData);
+            try {
+                displayLayerContexts_.insert(create->header.contextId);
+            } catch (const std::bad_alloc&) {
+                return response(
+                    *header, protocol::GpuResponse::errorOutOfMemory);
+            }
+            return success;
         }
         const auto rendererContextInit = requestedCapset == 0 ?
             protocol::virgl2CapsetId : create->contextInit;
@@ -1470,6 +1577,13 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
     }
 
     case protocol::GpuCommand::contextDestroy: {
+        if (displayLayerContexts_.contains(header->contextId)) {
+            auto success = response(*header, protocol::GpuResponse::okNoData);
+            displayLayerContexts_.erase(header->contextId);
+            if (destroyedContextId != nullptr)
+                *destroyedContextId = header->contextId;
+            return success;
+        }
         if (header->contextId == protocol::invalidContextId ||
             !contexts_.contains(header->contextId)) {
             return response(
@@ -1492,6 +1606,11 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
         if (contextResource == nullptr) {
             return response(
                 *header, protocol::GpuResponse::errorInvalidParameter);
+        }
+        /* A display-layers context holds no resource. */
+        if (displayLayerContexts_.contains(header->contextId)) {
+            return response(
+                *header, protocol::GpuResponse::errorInvalidContext);
         }
         if (command == protocol::GpuCommand::contextAttachResource) {
             if (!contexts_.contains(header->contextId)) {
@@ -1571,6 +1690,12 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
              !validVenusFenceHeader(*header))) {
             return response(
                 *header, protocol::GpuResponse::errorInvalidParameter);
+        }
+        /* The list is in force once the device answers, so a fenced submit's
+         * fence completes with its reply, and no renderer hears of it. */
+        if (displayLayerContexts_.contains(header->contextId)) {
+            return submitDisplayLayers(
+                *header, request.subspan(sizeof(*submit), submit->size));
         }
         if (!contexts_.contains(header->contextId)) {
             std::fprintf(
@@ -2491,7 +2616,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
                 textureResult = EINVAL;
             }
             const auto outcome = textureResult == 0
-                ? UML_GPU_DISPLAY.presentMetal(MetalScanout {
+                ? presentMetal(MetalScanout {
                       .texture = nativeTexture.texture,
                       .sourceWidth = resource.width,
                       .sourceHeight = resource.height,
@@ -2579,7 +2704,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
                     textureResult = EINVAL;
                 }
                 const auto outcome = textureResult == 0
-                    ? UML_GPU_DISPLAY.presentMetal(MetalScanout {
+                    ? presentMetal(MetalScanout {
                           .texture = nativeTexture.texture,
                           .sourceWidth = scanoutWidth_,
                           .sourceHeight = scanoutHeight_,
@@ -2628,7 +2753,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
                 return success;
             }
             const auto outcome = scanoutTexture_ != nullptr
-                ? UML_GPU_DISPLAY.presentMetal(MetalScanout {
+                ? presentMetal(MetalScanout {
                       .texture = scanoutTexture_,
                       .sourceWidth = scanoutWidth_,
                       .sourceHeight = scanoutHeight_,

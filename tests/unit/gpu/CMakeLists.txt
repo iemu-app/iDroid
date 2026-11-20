@@ -649,6 +649,15 @@ if(TARGET uml_gpu_service)
         INCLUDES ${_uml_gpu_device_directory} ${CMAKE_CURRENT_SOURCE_DIR}
         UNIT_DIRECTORY)
 
+    # The display-layers capset: the device's own contexts, and the list
+    # every Metal presentation carries.
+    uml_add_gpu_unit_test(gpu-device-display-layers
+        uml_gpu_device_display_layers_tests
+        virtio_gpu_device_display_layers_tests.cpp
+        LIBRARIES uml_gpu_protocol_device_test_variant
+        INCLUDES ${_uml_gpu_device_directory} ${CMAKE_CURRENT_SOURCE_DIR}
+        UNIT_DIRECTORY)
+
     uml_add_gpu_unit_test(gpu-device-command-atomicity
         uml_gpu_device_atomicity_tests
         virtio_gpu_device_lifetime_tests.cpp

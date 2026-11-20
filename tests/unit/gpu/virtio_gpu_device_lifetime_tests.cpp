@@ -1056,18 +1056,25 @@ void aRendererWithoutVulkanOffersAndRunsNoVenus()
     FakeGpuDependencies dependencies;
     dependencies.venusOffered = false;
     VirtioGpuDevice device {dependencies, noGuestReads, noGuestMappings};
-    require(device.config().capsetCount == protocol::venusCapsetIndex);
+    require(device.config().capsetCount ==
+        protocol::displayLayersCapsetIndex(false) + 1U);
 
-    // The Virgl capsets are answered as ever; the Venus index names nothing.
+    // The Virgl capsets are answered as ever; no index names Venus, so the
+    // display-layers capset follows Virgl2 and the index after it names
+    // nothing.
     auto capsetInfo = newRequest<protocol::GpuGetCapsetInfo>(
         GpuCommand::getCapsetInfo);
     capsetInfo.capsetIndex = protocol::virgl2CapsetIndex;
     requireResponse(device, requestBytes(capsetInfo),
         protocol::GpuResponse::okCapsetInfo);
     capsetInfo.capsetIndex = protocol::venusCapsetIndex;
-    const auto venusInfo = device.process(requestBytes(capsetInfo), false);
+    const auto layersInfo = device.process(requestBytes(capsetInfo), false);
     protocol::GpuCapsetInfo information {};
-    std::memcpy(&information, venusInfo.data(), sizeof(information));
+    std::memcpy(&information, layersInfo.data(), sizeof(information));
+    require(information.capsetId == protocol::displayLayersCapsetId);
+    capsetInfo.capsetIndex = protocol::venusCapsetIndex + 1U;
+    const auto beyondInfo = device.process(requestBytes(capsetInfo), false);
+    std::memcpy(&information, beyondInfo.data(), sizeof(information));
     require(information.capsetId == 0);
     require(information.maximumSize == 0);
 
@@ -2577,7 +2584,8 @@ void venusBlobsAndFencesUseStandardWireState()
 {
     FakeGpuDependencies dependencies;
     VirtioGpuDevice device {dependencies, noGuestReads, noGuestMappings};
-    require(device.config().capsetCount == protocol::venusCapsetIndex + 1U);
+    require(device.config().capsetCount ==
+        protocol::displayLayersCapsetIndex(true) + 1U);
     auto capsetInfo = newRequest<protocol::GpuGetCapsetInfo>(
         GpuCommand::getCapsetInfo);
     capsetInfo.capsetIndex = protocol::venusCapsetIndex;

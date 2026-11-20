@@ -235,6 +235,13 @@ private:
         const protocol::GpuGetCapsetInfo& request) const;
     [[nodiscard]] std::vector<std::uint8_t> capset(
         const protocol::GpuGetCapset& request) const;
+    /* A display-layers context's SUBMIT_3D: replaces the scanout's list, or
+     * is refused and changes nothing. */
+    [[nodiscard]] std::vector<std::uint8_t> submitDisplayLayers(
+        const protocol::GpuControlHeader& header,
+        std::span<const std::uint8_t> commands);
+    /* Presents a Metal scanout with the scanout's display layers. */
+    [[nodiscard]] PresentOutcome presentMetal(MetalScanout scanout) noexcept;
     [[nodiscard]] std::vector<std::uint8_t> processInternal(
         std::span<const std::uint8_t> request,
         bool cursorQueue,
@@ -286,6 +293,12 @@ private:
     std::vector<std::uint32_t> blobMappingOwners_;
     std::unordered_set<std::uint32_t> contexts_;
     std::unordered_set<std::uint32_t> venusContexts_;
+    /* Display-layers contexts. They are the device's own: no renderer or
+     * ledger knows them, and contexts_ does not hold them. */
+    std::unordered_set<std::uint32_t> displayLayerContexts_;
+    /* The primary scanout's display layers: the list of the last valid
+     * display-layers submit, which every Metal presentation carries. */
+    std::vector<DisplayLayer> displayLayers_;
     std::vector<std::uint8_t> transferStaging_;
     /* A Virgl scanout's CPU readback. The first flush that reads back sizes
      * it to the whole scanout; it is released when the scanout changes size,

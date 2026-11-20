@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace uml::gpu {
 
@@ -48,6 +49,23 @@ struct OffscreenDisplayOptions {
         default;
 };
 
+/* A region of a scanout that the guest left for the host to fill with a view
+ * of its own, in the scanout's pixels; it may extend past the scanout's
+ * edges. */
+struct DisplayLayer {
+    std::uint32_t id {};
+    std::int32_t x {};
+    std::int32_t y {};
+    std::uint32_t width {};
+    std::uint32_t height {};
+    /* The order among the layers, lowest first. */
+    std::uint32_t z {};
+    /* 0.0 to 1.0. */
+    float alpha {};
+
+    [[nodiscard]] bool operator==(const DisplayLayer&) const = default;
+};
+
 struct MetalScanout {
     void* texture {};
     std::uint32_t sourceWidth {};
@@ -62,6 +80,10 @@ struct MetalScanout {
     std::uint32_t damageHeight {};
     /* The texture stores the image bottom row first. */
     bool flipped {};
+    /* The scanout's display layers in force for this frame: the list of the
+     * guest's last display-layers submit for the scanout, at most
+     * protocol::maximumDisplayLayers. */
+    std::vector<DisplayLayer> layers {};
 };
 
 /* A direct presentation either cannot be expressed by this display at all, or
