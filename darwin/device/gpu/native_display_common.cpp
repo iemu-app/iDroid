@@ -116,6 +116,12 @@ void NativeDisplay::clear() noexcept
     state_->presentation.publishCpuFrame();
 }
 
+void NativeDisplay::setCpuFrameLayers(
+    const std::vector<DisplayLayer>& layers) noexcept
+{
+    state_->presentation.setCpuFrameLayers(layers);
+}
+
 void NativeDisplay::update(
     std::span<const std::uint8_t> source,
     std::uint32_t sourceWidth,

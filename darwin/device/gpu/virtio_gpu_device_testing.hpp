@@ -84,6 +84,11 @@ public:
         std::uint32_t destinationY,
         std::uint32_t width,
         std::uint32_t height) = 0;
+    /* A display keeps the layers of the CPU frame it shows next; a fake that
+     * records them overrides this. */
+    virtual void setCpuFrameLayers(const std::vector<DisplayLayer>&) noexcept
+    {
+    }
 
     [[nodiscard]] virtual VirglRenderer::Capset capset(
         std::uint32_t capsetId) const = 0;

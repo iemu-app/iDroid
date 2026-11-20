@@ -159,7 +159,11 @@ struct MetalPresentationState final :
             }
             latestTexture = nil;
             latestIsCpu = true;
-            latestLayers.clear();
+            try {
+                latestLayers = cpuFrameLayers;
+            } catch (...) {
+                latestLayers.clear();
+            }
             ++latestContentGeneration;
             ++latestPresentationGeneration;
         }
@@ -660,7 +664,7 @@ struct MetalPresentationState final :
                     sourceTexture = useCpu ? nil : latestTexture;
                     if (!activeSampling || (!useCpu && sourceTexture == nil))
                         return;
-                    if (!useCpu && view != nil)
+                    if (view != nil)
                         activeLayers = latestLayers;
                     presentationInFlight = true;
                 }
@@ -867,6 +871,15 @@ struct MetalPresentationState final :
         }
     }
 
+    void setCpuFrameLayers(const std::vector<DisplayLayer>& layers) noexcept
+    {
+        try {
+            std::lock_guard lock(presentationMutex);
+            cpuFrameLayers = layers;
+        } catch (...) {
+        }
+    }
+
     DisplayStatistics snapshot() const noexcept
     {
         return DisplayStatistics {
@@ -960,8 +973,10 @@ struct MetalPresentationState final :
     id<MTLTexture> fallbackTexture;
     id<MTLTexture> latestTexture;
     ScanoutSampling latestSampling;
-    /* The display layers of the latest guest frame. */
+    /* The display layers of the latest guest frame, and those the device gave
+     * for the CPU frame it is publishing. */
     std::vector<DisplayLayer> latestLayers;
+    std::vector<DisplayLayer> cpuFrameLayers;
     /* On the drawing thread: whether the frame last drawn had display layers,
      * and that frame's texture and sampling, which the alpha probe reads. */
     bool layersShown {};
@@ -1051,6 +1066,12 @@ bool MetalPresentation::setRotation(DisplayRotation rotation) noexcept
 void MetalPresentation::drawableSizeChanged() noexcept
 {
     state_->drawableSizeChanged();
+}
+
+void MetalPresentation::setCpuFrameLayers(
+    const std::vector<DisplayLayer>& layers) noexcept
+{
+    state_->setCpuFrameLayers(layers);
 }
 
 void MetalPresentation::publishCpuFrame() noexcept

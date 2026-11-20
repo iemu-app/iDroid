@@ -66,6 +66,20 @@ void forwardConsoleOutput(
     });
 }
 
+/* The application's display-layers receiver, set before or after a runtime
+ * loads; the main thread sets it and the runtime calls it there. */
+struct DisplayLayersReceiver final {
+    kernarium_runtime_display_layers_callback callback {};
+    void* context {};
+};
+DisplayLayersReceiver displayLayers;
+
+void updateDisplayLayers(const kernarium_runtime_api* runtime)
+{
+    runtime->set_display_layers_callback(
+        displayLayers.callback, displayLayers.context);
+}
+
 void updateConsoleOutputForwarder(const kernarium_runtime_api* runtime)
 {
     std::lock_guard lock(consoleOutput.mutex);
@@ -292,6 +306,7 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
 
     updateConsoleOutputForwarder(api);
     updateRestartForwarder(api);
+    updateDisplayLayers(api);
 #ifndef UML_APP_STORE_APPLICATION
     /* Optional: only a runtime built for automation has it. */
     automationJobAtStart = reinterpret_cast<int (*)(void)>(
@@ -698,9 +713,10 @@ extern "C" void kernarium_runtime_loader_set_display_layers_callback(
     kernarium_runtime_display_layers_callback _Nullable callback,
     void* _Nullable context)
 {
+    displayLayers = {.callback = callback, .context = context};
     const kernarium_runtime_api* runtime = api();
     if (runtime != nullptr)
-        runtime->set_display_layers_callback(callback, context);
+        updateDisplayLayers(runtime);
 }
 
 extern "C" int kernarium_runtime_loader_display_alpha_at(int32_t x, int32_t y)

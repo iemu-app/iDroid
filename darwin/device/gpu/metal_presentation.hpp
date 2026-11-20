@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace uml::gpu {
 
@@ -39,6 +40,8 @@ public:
      * This is independent of the guest frame timeline and therefore must not
      * make a later guest frame look superseded. */
     void drawableSizeChanged() noexcept;
+    /* The display layers of the CPU frame the next publishCpuFrame shows. */
+    void setCpuFrameLayers(const std::vector<DisplayLayer>& layers) noexcept;
     void publishCpuFrame() noexcept;
     [[nodiscard]] PresentOutcome present(
         const MetalScanout& scanout) noexcept;

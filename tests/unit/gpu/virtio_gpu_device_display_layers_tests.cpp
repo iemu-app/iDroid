@@ -4,7 +4,8 @@
  * composer names, per frame, the regions of the scanout the host fills with
  * views of its own. The device offers the capset after the renderer's, keeps
  * the capset's contexts to itself, and every Metal presentation carries the
- * list of the last valid submit until another replaces it; a malformed submit
+ * list of the last valid submit until another replaces it, and so does a
+ * frame the display is given as CPU pixels; a malformed submit
  * changes nothing, and a reset ends the contexts and the list. The test drives
  * the device with a renderer that records every context ID it is handed and
  * every scanout the display is given. */
@@ -46,6 +47,12 @@ public:
     mutable std::vector<std::uint32_t> capsetQueries;
     unsigned presentations {};
     MetalScanout lastPresentation {};
+    /* Whether the display takes Metal scanouts; without them, every flush
+     * is read back and given to the display as CPU pixels. */
+    bool metal {true};
+    std::vector<DisplayLayer> cpuFrameLayers;
+    unsigned cpuFrames {};
+    std::vector<DisplayLayer> lastCpuFrameLayers;
 
     [[nodiscard]] std::uint32_t width() const noexcept override
     {
@@ -66,6 +73,13 @@ public:
         std::size_t, protocol::GpuFormat, std::uint32_t, std::uint32_t,
         std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override
     {
+        lastCpuFrameLayers = cpuFrameLayers;
+        ++cpuFrames;
+    }
+    void setCpuFrameLayers(
+        const std::vector<DisplayLayer>& layers) noexcept override
+    {
+        cpuFrameLayers = layers;
     }
     [[nodiscard]] VirglRenderer::Capset capset(
         std::uint32_t capsetId) const override
@@ -137,7 +151,7 @@ public:
         std::span<std::uint8_t>, std::uint32_t, std::uint32_t, std::uint32_t,
         std::uint32_t) override
     {
-        return -1;
+        return metal ? -1 : 0;
     }
     [[nodiscard]] int resourceMetalTexture(
         std::uint32_t, VirglRenderer::NativeTexture& texture) noexcept
@@ -155,6 +169,8 @@ public:
     [[nodiscard]] PresentOutcome presentMetal(
         const MetalScanout& scanout) noexcept override
     {
+        if (!metal)
+            return PresentOutcome::unsupported;
         lastPresentation = scanout;
         ++presentations;
         return PresentOutcome::presented;
@@ -443,6 +459,25 @@ struct Guest {
         return renderer.lastPresentation.layers;
     }
 
+    /* Flushes the scanout when the display takes no Metal scanout and
+     * returns the layers given with the CPU frame. */
+    [[nodiscard]] std::vector<DisplayLayer> flushReadBack()
+    {
+        renderer.metal = false;
+        auto flush =
+            newRequest<protocol::GpuResourceFlush>(GpuCommand::resourceFlush);
+        flush.rectangle = {
+            .x = 0, .y = 0, .width = scanoutSize, .height = scanoutSize};
+        flush.resourceId = virglResource;
+        const auto before = renderer.cpuFrames;
+        require(answer(device, bytesOf(flush)) == GpuResponse::okNoData,
+            "a read-back flush failed");
+        require(renderer.cpuFrames == before + 1U,
+            "a read-back flush gave the display no CPU frame");
+        renderer.metal = true;
+        return renderer.lastCpuFrameLayers;
+    }
+
     [[nodiscard]] GpuResponse setLayers(
         std::span<const protocol::DisplayLayerRecord> records)
     {
@@ -703,6 +738,24 @@ void aListReachesEveryPresentationUntilReplaced()
         "the renderer was handed a display-layers context");
 }
 
+void aReadBackFrameCarriesTheList()
+{
+    Guest guest;
+    require(guest.flushReadBack().empty(),
+        "a read-back frame of a guest that named no layer had some");
+    const std::array records {layer(21, 0, 8, 64, 16, 0, 65535)};
+    require(guest.setLayers(records) == GpuResponse::okNoData,
+        "a valid list was refused");
+    require(guest.flushReadBack() == expected(records),
+        "a read-back frame did not carry the list");
+    require(guest.flush() == expected(records),
+        "a Metal presentation after a read-back lost the list");
+    require(guest.setLayers({}) == GpuResponse::okNoData,
+        "an empty list was refused");
+    require(guest.flushReadBack().empty(),
+        "a read-back frame kept a replaced list");
+}
+
 void aMalformedListIsRefusedAndChangesNothing()
 {
     Guest guest;
@@ -798,6 +851,7 @@ int main()
     theCapsetFollowsTheRenderersCapsets();
     aDisplayLayersContextIsTheDevicesOwn();
     aListReachesEveryPresentationUntilReplaced();
+    aReadBackFrameCarriesTheList();
     aMalformedListIsRefusedAndChangesNothing();
     aResetEndsTheContextsAndTheList();
     return 0;

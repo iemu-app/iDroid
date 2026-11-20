@@ -264,8 +264,9 @@ int kernarium_runtime_loader_connect_vsock(
     uint32_t port,
     uint32_t timeout_ms);
 /* The regions of the guest's display the application fills with its own
- * views; see kernarium_runtime_set_display_layers_callback_function. Without a
- * runtime, nothing is set. */
+ * views; see kernarium_runtime_set_display_layers_callback_function. Set before
+ * a runtime loads, the receiver is given to the runtime as it loads. Main
+ * thread. */
 void kernarium_runtime_loader_set_display_layers_callback(
     kernarium_runtime_display_layers_callback _Nullable callback,
     void* _Nullable context);

@@ -667,6 +667,7 @@ protocol::GpuResponse VirtioGpuDevice::presentReadback(
                 fallbackDamage.height) != 0) {
             return protocol::GpuResponse::errorUnspecified;
         }
+        UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
         UML_GPU_DISPLAY.update(
             std::span<const std::uint8_t>(readback),
             fallbackDamage.width,
@@ -2561,6 +2562,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
                 damage->x,
                 damage->y);
             try {
+                UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
                 UML_GPU_DISPLAY.update(
                     std::span<const std::uint8_t>(resource.pixels),
                     resource.width,
@@ -2806,6 +2808,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
             try {
                 const auto* pixels = static_cast<const std::uint8_t*>(
                     scanoutMapping_);
+                UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
                 UML_GPU_DISPLAY.update(
                     std::span<const std::uint8_t>(
                         pixels + scanoutOffset_,

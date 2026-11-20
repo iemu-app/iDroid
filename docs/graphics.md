@@ -204,8 +204,9 @@ A guest can leave regions of its display for views of the application's own.
 Its composer names them, per frame, through the device's private
 display-layers context type (capset 24): an id, a frame, an order and an
 opacity, at most 16, submitted before the commit whose flush shows the frame.
-The device carries the list in force with every Metal presentation, so a
-region moves with the frame that shows it.
+The device carries the list in force with every frame it gives the display,
+whether a Metal presentation or CPU pixels, so a region moves with the frame
+that shows it.
 
 - A frame with regions keeps the guest's premultiplied alpha, and the native
   view becomes non-opaque and shows the frame in the Core Animation

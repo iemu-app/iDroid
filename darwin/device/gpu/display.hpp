@@ -188,6 +188,12 @@ public:
         std::uint32_t width,
         std::uint32_t height) = 0;
     virtual void fillSelfTestPattern() = 0;
+    /* The display layers of the CPU frame the next update shows; a display
+     * that draws no layers ignores them. */
+    virtual void setCpuFrameLayers(const std::vector<DisplayLayer>& layers) noexcept
+    {
+        (void)layers;
+    }
     /* Apple renderer backends expose a scanout as the native MTLTexture they
      * already render into. The opaque pointer keeps AppKit, UIKit, and
      * Objective-C types out of the platform-neutral device contract. */

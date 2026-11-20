@@ -55,6 +55,7 @@ public:
         std::uint32_t width,
         std::uint32_t height) override;
     void fillSelfTestPattern() override;
+    void setCpuFrameLayers(const std::vector<DisplayLayer>& layers) noexcept override;
     [[nodiscard]] PresentOutcome presentMetal(
         const MetalScanout& scanout) noexcept override;
     [[nodiscard]] bool needsFullCpuFallback() const noexcept override
