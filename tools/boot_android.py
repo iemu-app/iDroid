@@ -482,7 +482,7 @@ def emulator_command(
           if options.host_media else []),
         # The host's arguments come before the release's command line, and
         # the first androidboot value of a name is the one Android takes.
-        *([f"--host-directory=data={options.host_data.resolve()}",
+        *([f"--host-directory=hostdata={options.host_data.resolve()}",
            "androidboot.fstab_suffix=uml_hostdata"]
           if options.host_data else []),
     ]

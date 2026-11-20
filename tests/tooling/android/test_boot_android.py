@@ -231,7 +231,7 @@ class BootAndroidTests(unittest.TestCase):
         command = boot_android.emulator_command(
             options, Path("/r"), Path("/i"), Path("/e")
         )
-        self.assertIn(f"--host-directory=data={Path('/d').resolve()}", command)
+        self.assertIn(f"--host-directory=hostdata={Path('/d').resolve()}", command)
         self.assertIn("androidboot.fstab_suffix=uml_hostdata", command)
 
     def test_boot_mode_defaults_to_auto_and_stays_an_override(self) -> None:
