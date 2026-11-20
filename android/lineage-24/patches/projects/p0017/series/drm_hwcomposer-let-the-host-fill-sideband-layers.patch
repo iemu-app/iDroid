@@ -400,7 +400,7 @@ index 4f17b1ca917159329729d6abf797a2f22bc5f59a..80a48a1230fe97ea7b6668f6040394b5
  
    /* The following buffer data can have 2 sources:
 diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
-index 0e5d7d90285ec6fcc6a0f1f47ac5f9945a396ba8..7456155964fd2676b829d89b9af30e7f55ae3ba4 100644
+index 0e5d7d90285ec6fcc6a0f1f47ac5f9945a396ba8..43544ec6ccc416d68f1662aaa0c2ccb75971d61e 100644
 --- a/hwc3/ComposerClient.cpp
 +++ b/hwc3/ComposerClient.cpp
 @@ -248,12 +248,12 @@ bool IsSupportedCompositionType(
@@ -441,7 +441,7 @@ index 0e5d7d90285ec6fcc6a0f1f47ac5f9945a396ba8..7456155964fd2676b829d89b9af30e7f
 -    cmd_result_writer_->AddError(hwc3::Error::kUnsupported);
 +    const auto& ints = command.sidebandStream->ints;
 +    if (command.sidebandStream->fds.empty() && ints.size() == 2 &&
-+        static_cast<uint32_t>(ints[0]) == kHostLayerSidebandMagic) {
++        static_cast<uint32_t>(ints[0]) == ::android::drm_hwcomposer::kHostLayerSidebandMagic) {
 +      layer->SetSidebandId(static_cast<uint32_t>(ints[1]));
 +    } else {
 +      layer->SetSidebandId(std::nullopt);
