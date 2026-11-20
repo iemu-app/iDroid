@@ -22,6 +22,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -820,6 +821,33 @@ void testBootloaderCommandIsConsumed(const Fixture &fixture, const fs::path &dir
 	fs::remove(disk);
 }
 
+/* With /data in a host directory, recovery's wipe leaves an ext4 superblock in
+ * the userdata partition nothing else writes; the host takes it once, and
+ * empties the directory but keeps it. */
+void testDataWipeIsTaken(const Fixture &fixture, const fs::path &directory)
+{
+	const auto &layout = fixture.layout;
+	const auto disk = newDataDisk(layout, directory);
+	const android::Storage storage{fixture.release, disk};
+	require(!storage.takeDataWipe());
+	const auto superblock = layout.data.partition("userdata").offset + 1024U;
+	writeAt(disk, superblock + 56U, bytesOf("\x53\xef"));
+	require(storage.takeDataWipe());
+	require(!storage.takeDataWipe());
+	fs::remove(disk);
+
+	const auto data = directory / "data";
+	fs::create_directories(data / "system" / "users");
+	writeText(data / "system" / "users" / "0.xml", "users");
+	fs::create_symlink("system", data / "link");
+	require(setxattr(data.c_str(), "com.kernarium.guest.stat", "s", 1, 0, XATTR_NOFOLLOW) == 0);
+	require(setxattr(data.c_str(), "user.kept", "k", 1, 0, XATTR_NOFOLLOW) == 0);
+	android::emptyHostData(data);
+	require(fs::is_directory(data) && fs::is_empty(data));
+	require(getxattr(data.c_str(), "com.kernarium.guest.stat", nullptr, 0, 0, XATTR_NOFOLLOW) < 0);
+	require(getxattr(data.c_str(), "user.kept", nullptr, 0, 0, XATTR_NOFOLLOW) == 1);
+}
+
 /* Every restart selects the ramdisk in automatic mode, whatever the first
  * boot was given, so `reboot recovery` boots recovery and `reboot bootloader`
  * boots normally after its request is consumed. */
@@ -1114,6 +1142,7 @@ int main(int argc, char *argv[])
 	testStorageBoot(fixture, fresh("boot"));
 	testBootloaderCommandIsConsumed(fixture, fresh("consume"));
 	testRestartSelectsAutomaticMode(fixture, fresh("restart"));
+	testDataWipeIsTaken(fixture, fresh("wipe"));
 	testStorageIsExact(fixture, fresh("exact"));
 	testLcdDensity(fresh("density"));
 	testHwTimeoutMultiplier(fresh("multiplier"));

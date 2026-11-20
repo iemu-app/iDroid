@@ -16,6 +16,7 @@ import datetime
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -380,6 +381,40 @@ class InstanceFiles(unittest.TestCase):
             self.assertEqual(state.created_with, "rel-a")
             self.assertFalse((instance / "data.img").exists())
             self.assertEqual(list(instance.glob("data.img.pre-*")), [])
+
+    def test_a_data_directory_is_snapshotted_restored_and_reset_with_the_disk(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:
+            instance = Path(temporary) / "instance"
+            self.apply(instance, release("rel-a", 100, "a" * 64))
+            (instance / "data.img").write_bytes(b"metadata")
+            data = instance / "data"
+            (data / "system").mkdir(parents=True)
+            (data / "system" / "packages.xml").write_bytes(b"guest data")
+            subprocess.run(["xattr", "-w", "com.kernarium.guest.stat", "stat", str(data)], check=True)
+            self.apply(instance, release("rel-b", 200, "b" * 64))
+            snapshot = instance / "data.pre-rel-b"
+            self.assertEqual((snapshot / "system" / "packages.xml").read_bytes(), b"guest data")
+            xattr = subprocess.run(["xattr", "-p", "com.kernarium.guest.stat", str(snapshot)],
+                                   capture_output=True, text=True, check=True)
+            self.assertEqual(xattr.stdout.strip(), "stat")
+            # A restore puts the directory back with the disk.
+            (data / "system" / "packages.xml").write_bytes(b"damaged")
+            (data / "new").write_bytes(b"after the update")
+            self.apply(instance, release("rel-b", 200, "b" * 64), restore_snapshot=True)
+            self.assertEqual((data / "system" / "packages.xml").read_bytes(), b"guest data")
+            self.assertFalse((data / "new").exists())
+            # The update starts again from it, with a snapshot of its own,
+            # which a boot ends.
+            self.assertTrue((instance / "data.pre-rel-b").is_dir())
+            android_instance.booted(instance, release("rel-b", 200, "b" * 64))
+            self.assertFalse((instance / "data.pre-rel-b").exists())
+            self.assertFalse((instance / "data.img.pre-rel-b").exists())
+            # A reset removes the directory and its snapshots.
+            self.apply(instance, release("rel-c", 300, "c" * 64))
+            self.assertTrue((instance / "data.pre-rel-c").is_dir())
+            self.apply(instance, release("rel-a", 100, "a" * 64), reset=True)
+            self.assertFalse(data.exists())
+            self.assertEqual(list(instance.glob("data.pre-*")), [])
 
     def test_a_volume_without_clones_is_a_refusal(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-instance-") as temporary:

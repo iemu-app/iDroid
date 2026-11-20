@@ -564,16 +564,20 @@ userdata partition: the host shares it as `hostdata`, and the launcher selects
 the release's (`tools/boot_android.py --host-data`). That fstab mounts the share with
 `escape_names` and without revalidation, since only the guest changes it, and
 keeps `/metadata` and `misc` on the data disk. The first stage reads
-`fstab.uml` under both names, whose first-stage entries are the same. The
-launchers' instance rules do not cover such a directory yet.
+`fstab.uml` under both names, whose first-stage entries are the same.
+Recovery cannot wipe a host directory: its wipe of user data formats the
+userdata partition, which nothing else writes in this mode, so before every
+boot a launcher that finds an ext4 superblock there clears it and empties the
+directory (`Storage::takeDataWipe`, `emptyHostData`).
 
 ## Guest instance storage
 
 A guest instance is the writable half of a guest: a directory holding the data
 disk, `data.img` (the creation and growth rules are in
 [`darwin/device/block`](../../darwin/device/block/README.md)), and
-`instance.json`, which records the release the disk was last started with. The
-system disk is not part of an instance. Every launcher that keeps instances,
+`instance.json`, which records the release the disk was last started with. An
+instance that keeps `/data` in a host directory has it beside them as `data`,
+and the disk keeps `/metadata`. The system disk is not part of an instance. Every launcher that keeps instances,
 the macOS script and the Andarium app, applies the same rules before each
 start; [`tools/android_instance.py`](../../tools/android_instance.py) is the
 reference implementation and
@@ -601,8 +605,8 @@ An update is finished when the host first sees the guest reach
 newer release after that updates from the data as it is, with a snapshot of its
 own. Any older build can update directly to any newer build.
 
-The snapshot, `data.img.pre-<release_id>`, is an APFS clone (a volume without
-clones refuses the update) that lives only while the update is unfinished; a
+The snapshot, `data.img.pre-<release_id>` with `data.pre-<release_id>` for a
+`data` directory, is an APFS clone (a volume without clones refuses the update) that lives only while the update is unfinished; a
 restore puts back the data the new release started from and does not boot the
 previous release. An update whose first start fails offers three ways out: start
 it again keeping the snapshot, restore the snapshot and update afresh, or reset

@@ -93,6 +93,14 @@ public:
 	 * request when it is done. */
 	RestartBoot selectRestartBoot() const;
 
+	/* With /data in a host directory the data disk's userdata partition
+	 * holds nothing, and only recovery writes it: its wipe of user data
+	 * formats the partition as it would the real /data. Returns true, and
+	 * clears the ext4 superblock, when the partition holds one: the guest
+	 * asked for its data to be wiped, from Settings or from recovery's menu.
+	 * Throws std::system_error when the disk cannot be read or written. */
+	bool takeDataWipe() const;
+
 	/* The kernel arguments that attach the two disks and give the guest
 	 * `boot`'s ramdisk. */
 	std::vector<std::string> kernelArguments(const BootSelection &boot) const;
@@ -190,6 +198,12 @@ std::string hwTimeoutMultiplierArgument(unsigned vcpus);
  * sets the multiplier, so older releases keep booting. */
 inline constexpr std::string_view legacyHwTimeoutMultiplierArgument{
 	"androidboot.hw_timeout_multiplier=5"};
+
+/* Removes everything in `directory`, which holds a guest's /data, and the
+ * guest metadata darwinfs keeps on the directory itself, so the next boot
+ * starts from an empty /data. The directory stays. Throws
+ * std::filesystem::filesystem_error when something cannot be removed. */
+void emptyHostData(const std::filesystem::path &directory);
 
 } // namespace uml::android
 

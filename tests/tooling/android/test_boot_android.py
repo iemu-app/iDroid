@@ -227,11 +227,11 @@ class BootAndroidTests(unittest.TestCase):
             boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")
         )
         self.assertFalse(any("fstab_suffix" in argument for argument in plain))
-        options = boot_android.parse_arguments(["--host-data", "/d"])
+        options = boot_android.parse_arguments(["--host-data"])
         command = boot_android.emulator_command(
-            options, Path("/r"), Path("/i"), Path("/e")
+            options, Path("/r"), Path("/i/data.img"), Path("/e")
         )
-        self.assertIn(f"--host-directory=hostdata={Path('/d').resolve()}", command)
+        self.assertIn("--host-directory=hostdata=/i/data", command)
         self.assertIn("androidboot.fstab_suffix=uml_hostdata", command)
 
     def test_boot_mode_defaults_to_auto_and_stays_an_override(self) -> None:

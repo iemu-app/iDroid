@@ -1504,6 +1504,15 @@ private:
      * normally, and a bootloader request is consumed. */
     void chooseAndroidBoot(unsigned restarts)
     {
+        /* A guest that wiped its data (recovery formatted the userdata
+         * partition, which a /data in a host directory leaves unused) boots
+         * on with an empty /data directory. */
+        if (!request_.hostDataPath.empty() &&
+            request_.androidStorage->takeDataWipe()) {
+            uml::android::emptyHostData(request_.hostDataPath);
+            std::fputs("Kernarium: the guest wiped its data; its /data "
+                       "directory is empty again\n", stderr);
+        }
         if (restarts == 0) {
             if (request_.androidStorage->consumeBootloaderCommand())
                 sayBootloaderConsumed();

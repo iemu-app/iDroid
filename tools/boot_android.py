@@ -266,11 +266,12 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
     )
     parser.add_argument(
         "--host-data",
-        type=Path,
+        action="store_true",
         help=(
-            "a directory of the Mac, on a case-sensitive volume, that holds the "
-            "guest's /data in place of the data disk's userdata partition "
-            "(darwinfs, fstab.uml_hostdata); only this guest may change it"
+            "a new instance keeps the guest's /data in its directory (`data`, "
+            "darwinfs, fstab.uml_hostdata) in place of the data disk's userdata "
+            "partition; the instance must be on a case-sensitive volume. An "
+            "instance that has one always uses it"
         ),
     )
     parser.add_argument(
@@ -481,7 +482,7 @@ def emulator_command(
            "androidboot.kernarium.host_media=1"]
           if options.host_media else []),
         # The emulator drops the release's fstab suffix for this one.
-        *([f"--host-directory=hostdata={options.host_data.resolve()}",
+        *([f"--host-directory=hostdata={data_disk.with_name(android_instance.DATA_DIRECTORY)}",
            "androidboot.fstab_suffix=uml_hostdata"]
           if options.host_data else []),
     ]
@@ -681,6 +682,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         data_disk = instance / android_instance.DATA_DISK
         capacity = data_capacity(options, identity)
         decision = plan_start(options, identity, instance)
+        directory = instance / android_instance.DATA_DIRECTORY
+        if directory.is_dir() and decision.action not in ("create", "reset"):
+            options.host_data = True
+        elif options.host_data and decision.action not in ("create", "reset"):
+            raise LauncherError(
+                "this instance keeps /data on its data disk; --host-data needs a new instance"
+            )
         adb = resolve_executable(options.adb, sdk_fallback=True)
         commands: list[list[str]] = []
         if options.build:
@@ -708,6 +716,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             android_instance.apply(instance, identity, decision)
         except android_instance.InstanceError as error:
             raise LauncherError(str(error)) from error
+        if options.host_data:
+            directory.mkdir(exist_ok=True)
         guest_command = emulator_command(options, release, data_disk, emulator, capacity)
         ensure_loopback_port_available(options.adb_port)
         disconnect_adb(adb, serial)

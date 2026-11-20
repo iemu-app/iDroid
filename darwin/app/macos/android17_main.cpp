@@ -278,6 +278,32 @@ std::vector<std::string> boot_command_line(
 	return forwarded;
 }
 
+/* The directory a launch keeps /data in (its hostdata share), or an empty
+ * path when /data is on the data disk. */
+std::filesystem::path host_data_directory(
+	const std::vector<std::string> &host_arguments)
+{
+	const std::string prefix = "--host-directory=" +
+		std::string{uml::android::hostDataShareTag} + "=";
+	for (const auto &argument : host_arguments)
+		if (argument.starts_with(prefix))
+			return argument.substr(prefix.size());
+	return {};
+}
+
+/* A guest that wiped its data (recovery formatted the userdata partition)
+ * boots on with an empty /data directory. */
+void take_data_wipe(const uml::android::Storage &storage,
+		    const std::filesystem::path &host_data)
+{
+	if (host_data.empty() || !storage.takeDataWipe())
+		return;
+	uml::android::emptyHostData(host_data);
+	std::fputs("Android: the guest wiped its data; its /data directory is "
+		   "empty again\n",
+		   stderr);
+}
+
 void announce_data_disk(const uml::android::PreparedDataDisk &prepared,
 			std::uint32_t requested_gib)
 {
@@ -341,6 +367,8 @@ int main(int argc, char *argv[], char *envp[])
 					data_disk, options.data_gib),
 				options.data_gib);
 			const uml::android::Storage storage{release, data_disk};
+			const auto host_data = host_data_directory(options.forwarded);
+			take_data_wipe(storage, host_data);
 			if (storage.consumeBootloaderCommand())
 				say_bootloader_consumed();
 			const auto boot = storage.selectBoot(options.boot_mode);
@@ -352,8 +380,9 @@ int main(int argc, char *argv[], char *envp[])
 			 * guest that restarts has said what it wants in the disk's
 			 * bootloader message. */
 			configuration.restart_command_line =
-				[host_arguments, storage,
+				[host_arguments, storage, host_data,
 				 dots_per_inch = options.dots_per_inch] {
+					take_data_wipe(storage, host_data);
 					const auto next = storage.selectRestartBoot();
 					if (next.bootloaderConsumed)
 						say_bootloader_consumed();

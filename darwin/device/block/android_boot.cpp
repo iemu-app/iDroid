@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -21,6 +22,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace uml::android {
@@ -173,6 +175,71 @@ bool Storage::consumeBootloaderCommand() const
 					std::generic_category(),
 					"cannot flush the bootloader command");
 	return true;
+}
+
+bool Storage::takeDataWipe() const
+{
+	validate();
+	/* The primary ext4 superblock sits 1024 bytes into the filesystem, with
+	 * its magic, 0xef53 little-endian, 56 bytes into it. */
+	constexpr std::uint64_t superblockOffset = 1024;
+	constexpr std::size_t superblockSize = 1024;
+	constexpr std::size_t magicOffset = 56;
+	const auto partition = layout_.data.partition("userdata").offset;
+	std::array<std::byte, superblockSize> superblock {};
+	{
+		const File disk(dataDisk_);
+		disk.read(partition + superblockOffset, superblock);
+	}
+	if (superblock[magicOffset] != std::byte{0x53} ||
+	    superblock[magicOffset + 1] != std::byte{0xef})
+		return false;
+	const int descriptor = open(dataDisk_.c_str(), O_WRONLY | O_NOFOLLOW);
+	if (descriptor < 0)
+		throw std::system_error(errno, std::generic_category(),
+					"cannot open " + dataDisk_.string());
+	const std::array<std::byte, superblockSize> cleared {};
+	const auto written = pwrite(descriptor, cleared.data(), cleared.size(),
+				    static_cast<off_t>(partition + superblockOffset));
+	const int writeError = written < 0 ? errno : EIO;
+	const int syncError = fsync(descriptor) == 0 ? 0 : errno;
+	const int closeError = close(descriptor) == 0 ? 0 : errno;
+	if (written != static_cast<ssize_t>(cleared.size()))
+		throw std::system_error(writeError, std::generic_category(),
+					"cannot clear the userdata superblock");
+	if (syncError != 0 || closeError != 0)
+		throw std::system_error(syncError != 0 ? syncError : closeError,
+					std::generic_category(),
+					"cannot flush the userdata superblock");
+	return true;
+}
+
+void emptyHostData(const std::filesystem::path &directory)
+{
+	for (const auto &entry : std::filesystem::directory_iterator(directory))
+		std::filesystem::remove_all(entry.path());
+	/* darwinfs keeps the guest's owner, mode and labels of /data itself in
+	 * attributes of the directory, under this prefix. */
+	constexpr std::string_view guestPrefix{"com.kernarium.guest."};
+	const auto size = listxattr(directory.c_str(), nullptr, 0, XATTR_NOFOLLOW);
+	if (size <= 0)
+		return;
+	std::string names(static_cast<std::size_t>(size), '\0');
+	const auto listed = listxattr(directory.c_str(), names.data(), names.size(),
+				      XATTR_NOFOLLOW);
+	if (listed <= 0)
+		return;
+	names.resize(static_cast<std::size_t>(listed));
+	for (std::size_t start = 0; start < names.size();) {
+		const auto end = names.find('\0', start);
+		const std::string name = names.substr(start, end - start);
+		start = end == std::string::npos ? names.size() : end + 1;
+		if (std::string_view{name}.starts_with(guestPrefix) &&
+		    removexattr(directory.c_str(), name.c_str(), XATTR_NOFOLLOW) != 0)
+			throw std::filesystem::filesystem_error(
+				"cannot remove " + name, directory,
+				std::error_code(errno, std::generic_category()));
+	}
 }
 
 RestartBoot Storage::selectRestartBoot() const

@@ -2,7 +2,9 @@
 """A guest instance of the Android release: its data disk and what it records.
 
 An instance is a directory holding the guest's writable disk, `data.img`, and
-`instance.json`, which says which release the disk was last started with. A
+`instance.json`, which says which release the disk was last started with; an
+instance that keeps /data in a host directory has it beside them as `data`,
+and the disk keeps /metadata. A
 launcher decides before every start whether the release it carries may run on
 that disk (`decide`) and applies the decision (`apply`); the moment it sees the
 guest reach `sys.boot_completed` it calls `booted`, which counts a pending
@@ -17,10 +19,12 @@ from __future__ import annotations
 
 __import__("sys").dont_write_bytecode = True
 
+import ctypes
 import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +34,10 @@ SCHEMA = 1
 DATA_DISK = "data.img"
 STATE_FILE = "instance.json"
 SNAPSHOT_PREFIX = "data.img.pre-"
+# /data in a host directory, beside the data disk, which keeps /metadata; an
+# update snapshots it with the disk, under the disk snapshot's release.
+DATA_DIRECTORY = "data"
+DIRECTORY_SNAPSHOT_PREFIX = "data.pre-"
 RELEASE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
@@ -351,6 +359,36 @@ def _replace_with_clone(source: Path, destination: Path) -> None:
     os.replace(temporary, destination)
 
 
+def directory_snapshot_name(disk_snapshot: str) -> str:
+    """The snapshot of the /data directory taken with a disk snapshot."""
+    return DIRECTORY_SNAPSHOT_PREFIX + disk_snapshot.removeprefix(SNAPSHOT_PREFIX)
+
+
+def clone_directory(source: Path, destination: Path) -> None:
+    """An APFS clone of a whole directory, its extended attributes (the
+    guest's metadata) included."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.clonefile(os.fsencode(source), os.fsencode(destination), 0) != 0:
+        error = ctypes.get_errno()
+        raise InstanceError(
+            f"cannot clone {source.name} (the instance needs an APFS volume): "
+            f"{os.strerror(error)}"
+        )
+
+
+def _replace_directory_with_clone(source: Path, destination: Path) -> None:
+    temporary = destination.with_name(destination.name + ".tmp")
+    shutil.rmtree(temporary, ignore_errors=True)
+    clone_directory(source, temporary)
+    shutil.rmtree(destination, ignore_errors=True)
+    os.replace(temporary, destination)
+
+
+def _remove_snapshot(instance: Path, disk_snapshot: str) -> None:
+    (instance / disk_snapshot).unlink(missing_ok=True)
+    shutil.rmtree(instance / directory_snapshot_name(disk_snapshot), ignore_errors=True)
+
+
 def _new_state(release: Release, when: str) -> State:
     identity = release.identity()
     return State(
@@ -388,12 +426,17 @@ def apply(
     if action == "reset":
         for entry in [data, instance / STATE_FILE, *instance.glob(SNAPSHOT_PREFIX + "*")]:
             entry.unlink(missing_ok=True)
+        for entry in [instance / DATA_DIRECTORY, *instance.glob(DIRECTORY_SNAPSHOT_PREFIX + "*")]:
+            shutil.rmtree(entry, ignore_errors=True)
         action = "create"
     if action == "restore":
         state = read_state(instance)
         assert state is not None and state.pending_update is not None
         snapshot = instance / state.pending_update["snapshot"]
         _replace_with_clone(snapshot, data)
+        directory_snapshot = instance / directory_snapshot_name(snapshot.name)
+        if directory_snapshot.is_dir():
+            _replace_directory_with_clone(directory_snapshot, instance / DATA_DIRECTORY)
         origin = state.pending_update["from"]
         restored = State(
             data_layout=origin["data_layout"],
@@ -407,7 +450,7 @@ def apply(
             pending_update=None,
         )
         write_state(instance, restored)
-        snapshot.unlink()
+        _remove_snapshot(instance, snapshot.name)
         # The data is back; the release now decides afresh.
         again = decide(restored, True, False, release)
         return apply(instance, release, again, now=now)
@@ -433,6 +476,10 @@ def apply(
             instance, release, Decision("restore", "restore the data before the unfinished update"), now=now
         )
     name = snapshot_name(release.release_id)
+    if (instance / DATA_DIRECTORY).is_dir():
+        _replace_directory_with_clone(
+            instance / DATA_DIRECTORY, instance / directory_snapshot_name(name)
+        )
     _replace_with_clone(data, instance / name)
     if action == "migrate":
         migration = MIGRATIONS.get((state.data_layout, release.data_layout))
@@ -485,7 +532,7 @@ def booted(instance: Path, release: Release) -> State:
     snapshot = state.pending_update["snapshot"]
     updated = State(**{**state.__dict__, "pending_update": None})
     write_state(instance, updated)
-    (instance / snapshot).unlink(missing_ok=True)
+    _remove_snapshot(instance, snapshot)
     return updated
 
 
@@ -513,5 +560,5 @@ def complete(
     })
     write_state(instance, updated)
     if snapshot is not None:
-        (instance / snapshot).unlink(missing_ok=True)
+        _remove_snapshot(instance, snapshot)
     return updated
