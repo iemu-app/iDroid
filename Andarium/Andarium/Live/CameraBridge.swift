@@ -22,7 +22,10 @@ final class CameraBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
     }
 
     func capture(_ request: Int, video: Bool, seconds: Int) {
-        guard self.request == nil, UIImagePickerController.isSourceTypeAvailable(.camera),
+        // On a Mac the picker's capture session raises an exception from
+        // within AVFoundation, whatever camera the Mac has.
+        guard self.request == nil, !ProcessInfo.processInfo.isiOSAppOnMac,
+              UIImagePickerController.isSourceTypeAvailable(.camera),
               let top = BugReportSharing.topViewController()
         else {
             send(.photosReply(request: request, .error("no camera")))
