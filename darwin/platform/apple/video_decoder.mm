@@ -8,6 +8,7 @@
 #include <TargetConditionals.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cstring>
 #include <limits>
@@ -19,6 +20,21 @@
 
 namespace uml::platform {
 namespace {
+
+/* The process's frame observer. A decoder keeps each picture's image only
+ * while one is set, so an ordinary session holds no surface past its copy. */
+struct FrameObserver {
+    std::mutex mutex;
+    VideoFrameObserver observer {};
+    void* context {};
+    std::atomic<bool> set {false};
+};
+
+FrameObserver& frameObserver()
+{
+    static FrameObserver instance;
+    return instance;
+}
 
 void checked(OSStatus status, const char* operation)
 {
@@ -304,6 +320,12 @@ DecodedVideoFrame copyPicture(CVImageBufferRef image, const Picture& picture, st
         crop.y > surfaceHeight || crop.height > surfaceHeight - crop.y)
         throw std::runtime_error("hardware video surface is smaller than the picture it carries");
     DecodedVideoFrame frame;
+    if (frameObserver().set.load(std::memory_order_acquire)) {
+        CFRetain(image);
+        frame.image = std::shared_ptr<const void>(image, [](const void* kept) { CFRelease(kept); });
+        frame.imageX = crop.x;
+        frame.imageY = crop.y;
+    }
     frame.layout = packed ? VideoPixelLayout::packedBgra : VideoPixelLayout::planarYuv;
     const bool narrowed = tenBit && picture.narrow;
     frame.format = {crop.width, crop.height, tenBit && !narrowed ? 10u : 8u};
@@ -769,6 +791,18 @@ private:
 
     void emit(DecodedVideoFrame frame)
     {
+        /* The observer sees the picture when the stream shows it, and the
+         * surface goes back to the decoder's pool at once. */
+        if (frame.image) {
+            auto& observing = frameObserver();
+            std::lock_guard lock(observing.mutex);
+            if (observing.observer) {
+                observing.observer(observing.context, reinterpret_cast<std::uintptr_t>(this), frame.image.get(),
+                                   frame.imageX, frame.imageY, frame.format.width, frame.format.height,
+                                   frame.timestamp);
+            }
+            frame.image.reset();
+        }
         std::lock_guard lock(mutex_);
         if (frames_.size() >= 32) throw std::runtime_error("decoded video queue is full");
         frames_.push_back(std::move(frame));
@@ -979,6 +1013,15 @@ std::vector<VideoDecodeCapability> videoDecodeCapabilities()
         result.push_back({VideoCodec::vp9, VideoProfile::vp9Profile0,
                           decodeSizeLimit(VideoCodec::vp9).width, decodeSizeLimit(VideoCodec::vp9).height, 0, 8});
     return result;
+}
+
+void setVideoFrameObserver(VideoFrameObserver observer, void* context) noexcept
+{
+    auto& observing = frameObserver();
+    std::lock_guard lock(observing.mutex);
+    observing.observer = observer;
+    observing.context = context;
+    observing.set.store(observer != nullptr, std::memory_order_release);
 }
 
 std::unique_ptr<VideoDecoder> makeVideoDecoder(VideoCodec codec)

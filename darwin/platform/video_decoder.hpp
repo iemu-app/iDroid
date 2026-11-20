@@ -69,7 +69,23 @@ struct DecodedVideoFrame {
     // packedBgra: tightly packed rows of 8-bit B, G, R, A samples, each row
     // `format.width * 4` bytes and alpha opaque.
     std::vector<std::uint8_t> pixels;
+    // The platform's own image of the picture (a CVPixelBuffer on Apple
+    // platforms) and where the picture starts in it, kept only while a frame
+    // observer is set (setVideoFrameObserver); null otherwise.
+    std::shared_ptr<const void> image;
+    std::uint32_t imageX {};
+    std::uint32_t imageY {};
 };
+
+// Receives each decoded picture as its stream shows it, on the decoding thread:
+// the platform's own image (a CVPixelBuffer on Apple platforms), valid for the
+// call, the part of it the picture covers, and the decoder it came from. One
+// observer exists per process; it must return promptly and must not set an
+// observer.
+using VideoFrameObserver = void (*)(void* context, std::uint64_t stream,
+    const void* image, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+    std::uint32_t height, std::uint64_t timestamp);
+void setVideoFrameObserver(VideoFrameObserver observer, void* context) noexcept;
 
 class VideoDecoder {
 public:

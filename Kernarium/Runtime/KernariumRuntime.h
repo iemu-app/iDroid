@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 33U
+#define KERNARIUM_RUNTIME_API_VERSION 34U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -357,6 +357,26 @@ typedef void (*kernarium_runtime_set_display_layers_callback_function)(
  * inside a region where the frame is transparent belongs to the application's
  * view. Main thread; it waits for a copy of the one pixel. */
 typedef int (*kernarium_runtime_display_alpha_at_function)(int32_t x, int32_t y);
+/* Receives each picture the guest's video decoder decodes, as its stream shows
+ * it, on the decoding thread: the hardware's own surface (a CVPixelBufferRef),
+ * valid for the call (retain it to keep it), the part of it the picture
+ * covers, the stream it belongs to, and the stream's timestamp. It must return
+ * promptly. */
+typedef void (*kernarium_runtime_video_frames_callback)(
+    void* context,
+    uint64_t stream,
+    const void* pixel_buffer,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    uint64_t timestamp);
+/* Sets the receiver of decoded video pictures; a null callback removes it. The
+ * decoder keeps no surface past its copy while there is none. It must not be
+ * called from the callback. */
+typedef void (*kernarium_runtime_set_video_frames_callback_function)(
+    kernarium_runtime_video_frames_callback callback,
+    void* context);
 typedef int (*kernarium_runtime_set_frame_sink_function)(
     kernarium_runtime_frame_sink sink,
     void* context,
@@ -632,6 +652,8 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_set_display_layers_callback_function
         set_display_layers_callback;
     kernarium_runtime_display_alpha_at_function display_alpha_at;
+    kernarium_runtime_set_video_frames_callback_function
+        set_video_frames_callback;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

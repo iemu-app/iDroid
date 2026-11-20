@@ -20,6 +20,12 @@ planar YUV420, P010, or packed BGRA buffers. Rows lie at the pitch
 client and the guest's allocator agree on a layout the host GPU can sample
 without asking each other.
 
+An application may observe the decoded pictures (runtime API 34,
+`set_video_frames_callback`): while it does, each decoder hands it every
+picture's own CVPixelBuffer as its stream shows it, before the copy into the
+guest's buffer, and releases the surface right after. The hook exists for
+picture in picture, which shows the decoder's own pictures.
+
 ## Decoder contract
 
 - **Capture format.** A client chooses its capture format only after the

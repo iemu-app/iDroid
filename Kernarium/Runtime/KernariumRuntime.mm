@@ -22,6 +22,7 @@
 #include "audio/microphone_switch.hpp"
 #include "platform/microphone_authorization.hpp"
 #include "video/in_process_service.hpp"
+#include "video/video_frames.hpp"
 #include "video/virtio_video_device.hpp"
 #include "video/virtio_video_encoder_device.hpp"
 #include "audio_codec/protocol.hpp"
@@ -2517,6 +2518,32 @@ int runtimeDisplayAlphaAt(std::int32_t x, std::int32_t y)
     return uml::gpu::displayAlphaAt(x, y);
 }
 
+/* The application's receiver of decoded pictures. The decoders call the thunk
+ * under the platform's observer lock, which a change of receiver also takes. */
+struct VideoFramesReceiver final {
+    kernarium_runtime_video_frames_callback callback {};
+    void* context {};
+};
+VideoFramesReceiver videoFramesReceiver;
+
+void videoFramesThunk(void* context, std::uint64_t stream, const void* image,
+    std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t height,
+    std::uint64_t timestamp)
+{
+    const auto* receiver = static_cast<const VideoFramesReceiver*>(context);
+    receiver->callback(receiver->context, stream, image, x, y, width, height, timestamp);
+}
+
+void runtimeSetVideoFramesCallback(
+    kernarium_runtime_video_frames_callback callback,
+    void* context)
+{
+    uml::video::setVideoFramesObserver(nullptr, nullptr);
+    videoFramesReceiver = {.callback = callback, .context = context};
+    if (callback != nullptr)
+        uml::video::setVideoFramesObserver(videoFramesThunk, &videoFramesReceiver);
+}
+
 void runtimeSetConsoleOutputCallback(
     kernarium_runtime_console_output_callback callback,
     void* context)
@@ -2637,6 +2664,7 @@ const kernarium_runtime_api runtimeApi {
     .prepare_jit = runtimePrepareJit,
     .set_display_layers_callback = runtimeSetDisplayLayersCallback,
     .display_alpha_at = runtimeDisplayAlphaAt,
+    .set_video_frames_callback = runtimeSetVideoFramesCallback,
 };
 
 } // namespace

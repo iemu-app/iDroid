@@ -273,6 +273,13 @@ void kernarium_runtime_loader_set_display_layers_callback(
 /* See kernarium_runtime_display_alpha_at_function; -1 without a runtime. */
 int kernarium_runtime_loader_display_alpha_at(int32_t x, int32_t y);
 
+/* Sets the receiver of the guest's decoded video pictures (picture in
+ * picture); see kernarium_runtime_set_video_frames_callback_function. Set
+ * before or after a runtime loads; main thread. */
+void kernarium_runtime_loader_set_video_frames_callback(
+    kernarium_runtime_video_frames_callback _Nullable callback,
+    void* _Nullable context);
+
 #ifdef __cplusplus
 }
 #endif

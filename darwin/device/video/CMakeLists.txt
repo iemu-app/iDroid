@@ -5,6 +5,7 @@ add_library(uml_video_device STATIC
     guest_buffers.cpp
     in_process_service.cpp
     video_capabilities.cpp
+    video_frames.cpp
     virtio_video_device.cpp
     virtio_video_encoder_device.cpp)
 add_library(UML::VideoDevice ALIAS uml_video_device)

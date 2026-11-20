@@ -4,6 +4,8 @@
 #include "apple/hevc_stream.hpp"
 #include "require.hpp"
 
+#include <CoreVideo/CoreVideo.h>
+
 #include <algorithm>
 #include <utility>
 #include <cmath>
@@ -329,6 +331,61 @@ void hevcWindow()
 /* The same fixtures for H.264, in the order the encoder coded them: picture N
  * of the stream is source frame display[N]. */
 const unsigned h264ClosedDisplay[] = {0, 4, 2, 1, 3, 8, 6, 5, 7, 11, 9, 10, 12, 16, 14, 13, 15, 19, 17, 18};
+
+/* The frame observer sees each picture once, in display order, with the
+ * hardware's own surface of the picture's size; a decoder keeps no surface in
+ * the frames it returns, and none at all once the observer is gone. */
+struct ObservedFrame {
+    std::uint64_t stream;
+    std::uint64_t timestamp;
+    bool pixelBuffer;
+    std::uint32_t width;
+    std::uint32_t height;
+};
+
+void observeFrame(void* context, std::uint64_t stream, const void* image, std::uint32_t x, std::uint32_t y,
+                  std::uint32_t width, std::uint32_t height, std::uint64_t timestamp)
+{
+    auto& seen = *static_cast<std::vector<ObservedFrame>*>(context);
+    const auto buffer = static_cast<CVPixelBufferRef>(const_cast<void*>(image));
+    const bool pixelBuffer = CFGetTypeID(buffer) == CVPixelBufferGetTypeID() &&
+        CVPixelBufferGetWidth(buffer) >= x + width && CVPixelBufferGetHeight(buffer) >= y + height;
+    seen.push_back({stream, timestamp, pixelBuffer, width, height});
+}
+
+void observedFrames()
+{
+    using namespace uml::platform;
+    const auto units = h264AccessUnits(read("h264-bframes.bin"));
+    std::vector<ObservedFrame> seen;
+    setVideoFrameObserver(observeFrame, &seen);
+    std::vector<DecodedVideoFrame> frames;
+    {
+        auto decoder = makeVideoDecoder(VideoCodec::h264);
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            decoder->submit(units[i], (i + 1) * 1000ull);
+            append(frames, decoder->takeFrames());
+        }
+        decoder->drain();
+        append(frames, decoder->takeFrames());
+    }
+    setVideoFrameObserver(nullptr, nullptr);
+    require(seen.size() == frames.size() && seen.size() == units.size(), "the observer missed a picture");
+    for (std::size_t k = 0; k < seen.size(); ++k) {
+        require(seen[k].timestamp == frames[k].timestamp, "the observer saw pictures out of display order");
+        require(seen[k].stream == seen[0].stream, "one decoder's pictures named two streams");
+        require(seen[k].pixelBuffer && seen[k].width == frames[k].format.width &&
+                seen[k].height == frames[k].format.height, "the observer's image is not the picture");
+        require(!frames[k].image, "a returned frame kept the hardware surface");
+    }
+    auto unobserved = makeVideoDecoder(VideoCodec::h264);
+    unobserved->submit(units[0], 1000);
+    unobserved->drain();
+    const auto after = unobserved->takeFrames();
+    require(seen.size() == units.size() && !after.empty() && !after[0].image,
+            "a decoder kept or reported a surface with no observer");
+    std::printf("observer: %zu pictures in display order\n", seen.size());
+}
 
 void h264DisplayOrder()
 {
@@ -736,6 +793,7 @@ int main(int argc, char** argv)
         };
         if (has(VideoProfile::h264Main) && has(VideoProfile::h264High)) {
             h264DisplayOrder();
+            observedFrames();
             reorderDepths(false, true);
             h264Window();
         }
