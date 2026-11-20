@@ -61,6 +61,11 @@ final class HostServices {
             guard let self else { throw CancellationError() }
             return try self.photos.lend(url, handle: handle)
         })
+    /// Not lazy: the device hands it the notifications the person opens from launch on.
+    private let notifications = GuestNotifications()
+    private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
+    private var networkPath: NetworkPathWatcher?
+    private var sentMetered: Bool?
     private lazy var preview = PreviewBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         changed: { [weak self] paths in self?.stream?.send(.mediaScan(paths: paths)) })
@@ -119,7 +124,11 @@ final class HostServices {
             export?.stop()
             export = nil
         }
-        if connected, becameActive { synchronize() }
+        if connected, becameActive {
+            synchronize()
+            // A location request that waited for the person can ask now.
+            location.update()
+        }
     }
 
     private func handle(_ event: HostServicesStream.Event) {
@@ -131,6 +140,8 @@ final class HostServices {
             sentHeight = nil
             sendKeyboardHeight()
             watchSharedStorage()
+            watchNetworkPath()
+            notifications.connect { [weak self] message in self?.stream?.send(message) }
             synchronize()
         case .disconnected:
             connected = false
@@ -141,6 +152,10 @@ final class HostServices {
             export = nil
             photos.stop()
             preview.reset()
+            location.stop()
+            notifications.disconnect()
+            networkPath?.stop()
+            networkPath = nil
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -165,6 +180,12 @@ final class HostServices {
             photos.handle(request, photo)
         case let .message(.cameraDismiss(request)):
             camera.dismiss(request)
+        case let .message(.notificationPost(notification)):
+            notifications.post(notification)
+        case let .message(.notificationRemove(key)):
+            notifications.remove(key)
+        case let .message(.locationRequest(gps, network)):
+            location.request(gps: gps, network: network)
         case let .message(.previewData(id, offset, data)):
             preview.receive(id: id, offset: offset, data: data)
         case let .message(.preview(request, item)):
@@ -255,6 +276,19 @@ final class HostServices {
             stream?.send(.mediaScan(paths: paths))
         }
         export?.start()
+    }
+
+    /// The guest's network takes on the cost of the device's path, now and as it changes.
+    private func watchNetworkPath() {
+        networkPath?.stop()
+        sentMetered = nil
+        networkPath = NetworkPathWatcher { [weak self] metered in
+            Task { @MainActor in
+                guard let self, self.connected, self.sentMetered != metered else { return }
+                self.sentMetered = metered
+                self.stream?.send(.networkState(metered: metered))
+            }
+        }
     }
 
     private func endEditing() {

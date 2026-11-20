@@ -77,10 +77,82 @@ public enum HostServicesMessage: Equatable, Sendable {
     case previewReply(request: Int, error: String?)
     /// The Android side left first: close the preview.
     case previewDismiss(request: Int)
+    /// The milliseconds between fixes Android's "gps" and "network" providers
+    /// want, 0 for none; both 0 stops the device's location.
+    case locationRequest(gps: Int, network: Int)
+    /// A fix of the device's location.
+    case locationFix(LocationFix)
+    /// The device's network: metered on a cellular, expensive or constrained
+    /// path.
+    case networkState(metered: Bool)
+    /// An Android notification, for the device's; the same key again updates it.
+    case notificationPost(GuestNotification)
+    /// Android removed the notification.
+    case notificationRemove(key: String)
+    /// The person opened the notification on the device.
+    case notificationOpen(key: String)
+    /// The person cleared the notification on the device.
+    case notificationDismiss(key: String)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
     public static let version = 1
+
+    public struct GuestNotification: Equatable, Sendable {
+        public var key: String
+        public var package: String
+        /// The application's label.
+        public var app: String
+        public var title: String
+        public var text: String
+        /// Milliseconds since 1970.
+        public var when: Int
+        /// The application's icon, PNG.
+        public var icon: Data?
+
+        public init(key: String, package: String, app: String, title: String, text: String, when: Int,
+                    icon: Data? = nil) {
+            self.key = key
+            self.package = package
+            self.app = app
+            self.title = title
+            self.text = text
+            self.when = when
+            self.icon = icon
+        }
+    }
+
+    public struct LocationFix: Equatable, Sendable {
+        public var latitude: Double
+        public var longitude: Double
+        /// Meters, horizontal.
+        public var accuracy: Double
+        /// Milliseconds since 1970.
+        public var time: Int
+        public var altitude: Double?
+        public var verticalAccuracy: Double?
+        /// Meters per second.
+        public var speed: Double?
+        public var speedAccuracy: Double?
+        /// Degrees from north.
+        public var course: Double?
+        public var courseAccuracy: Double?
+
+        public init(latitude: Double, longitude: Double, accuracy: Double, time: Int, altitude: Double? = nil,
+                    verticalAccuracy: Double? = nil, speed: Double? = nil, speedAccuracy: Double? = nil,
+                    course: Double? = nil, courseAccuracy: Double? = nil) {
+            self.latitude = latitude
+            self.longitude = longitude
+            self.accuracy = accuracy
+            self.time = time
+            self.altitude = altitude
+            self.verticalAccuracy = verticalAccuracy
+            self.speed = speed
+            self.speedAccuracy = speedAccuracy
+            self.course = course
+            self.courseAccuracy = courseAccuracy
+        }
+    }
 
     /// What `preview` opens: a file in shared storage, by its path relative to
     /// shared storage, or the pieces `previewData` sent for `id`.
@@ -273,6 +345,29 @@ public enum HostServicesMessage: Equatable, Sendable {
             if let error { header["error"] = error }
         case let .previewDismiss(request):
             header = ["t": "preview.dismiss", "req": request]
+        case let .locationRequest(gps, network):
+            header = ["t": "location.request", "gps": gps, "network": network]
+        case let .locationFix(fix):
+            header = ["t": "location.fix", "lat": fix.latitude, "lon": fix.longitude, "acc": fix.accuracy,
+                      "time": fix.time]
+            let optional: [(String, Double?)] = [
+                ("alt", fix.altitude), ("vacc", fix.verticalAccuracy), ("speed", fix.speed),
+                ("sacc", fix.speedAccuracy), ("course", fix.course), ("cacc", fix.courseAccuracy),
+            ]
+            for case let (key, value?) in optional { header[key] = value }
+        case let .networkState(metered):
+            header = ["t": "network.state", "metered": metered]
+        case let .notificationPost(notification):
+            header = ["t": "notification.post", "key": notification.key, "package": notification.package,
+                      "app": notification.app, "title": notification.title, "text": notification.text,
+                      "when": notification.when]
+            body = notification.icon ?? Data()
+        case let .notificationRemove(key):
+            header = ["t": "notification.remove", "key": key]
+        case let .notificationOpen(key):
+            header = ["t": "notification.open", "key": key]
+        case let .notificationDismiss(key):
+            header = ["t": "notification.dismiss", "key": key]
         case let .cameraDismiss(request):
             header = ["t": "camera.dismiss", "req": request]
         case let .unknown(type):
@@ -402,6 +497,31 @@ public enum HostServicesMessage: Equatable, Sendable {
         case "preview.dismiss":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .previewDismiss(request: request)
+        case "location.request":
+            return .locationRequest(gps: fields["gps"] as? Int ?? 0, network: fields["network"] as? Int ?? 0)
+        case "location.fix":
+            func number(_ key: String) -> Double? { (fields[key] as? NSNumber)?.doubleValue }
+            guard let latitude = number("lat"), let longitude = number("lon") else { throw Failure.malformed }
+            return .locationFix(LocationFix(
+                latitude: latitude, longitude: longitude, accuracy: number("acc") ?? 0,
+                time: fields["time"] as? Int ?? 0, altitude: number("alt"), verticalAccuracy: number("vacc"),
+                speed: number("speed"), speedAccuracy: number("sacc"), course: number("course"),
+                courseAccuracy: number("cacc")))
+        case "network.state":
+            return .networkState(metered: fields["metered"] as? Bool ?? false)
+        case "notification.post":
+            guard let key = fields["key"] as? String else { throw Failure.malformed }
+            return .notificationPost(GuestNotification(
+                key: key, package: fields["package"] as? String ?? "", app: fields["app"] as? String ?? "",
+                title: fields["title"] as? String ?? "", text: fields["text"] as? String ?? "",
+                when: fields["when"] as? Int ?? 0, icon: body.isEmpty ? nil : body))
+        case "notification.remove", "notification.open", "notification.dismiss":
+            guard let key = fields["key"] as? String else { throw Failure.malformed }
+            switch type {
+            case "notification.remove": return .notificationRemove(key: key)
+            case "notification.open": return .notificationOpen(key: key)
+            default: return .notificationDismiss(key: key)
+            }
         case "camera.dismiss":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .cameraDismiss(request: request)
@@ -633,6 +753,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
+        "location", "network", "notifications",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 
