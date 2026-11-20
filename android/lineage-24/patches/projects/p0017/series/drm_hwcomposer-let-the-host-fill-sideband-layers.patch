@@ -20,8 +20,9 @@ the regions move with the frame that shows them.
  hwc/HwcDisplay.cpp                        | 146 ++++++++++++++++++++++
  hwc/HwcDisplay.h                          |   4 +
  hwc/HwcLayer.h                            |  13 ++
+ hwc3/Composer.cpp                         |   2 +
  hwc3/ComposerClient.cpp                   |  40 +++++-
- 8 files changed, 236 insertions(+), 14 deletions(-)
+ 9 files changed, 238 insertions(+), 14 deletions(-)
 
 diff --git a/compositor/CompositionPlanner.cpp b/compositor/CompositionPlanner.cpp
 index 83af852ebcbdce944e6c072fce3fbc4566d3dbe3..09db3b15a916b31338697cb4987470ec39b30336 100644
@@ -399,6 +400,19 @@ index 4f17b1ca917159329729d6abf797a2f22bc5f59a..80a48a1230fe97ea7b6668f6040394b5
    LayerData layer_data_;
  
    /* The following buffer data can have 2 sources:
+diff --git a/hwc3/Composer.cpp b/hwc3/Composer.cpp
+index cfe5e55532784cb220b67ed4aabc1dcee604d734..b0667304219a16d6ea1da23d492c4b235ca7e0a8 100644
+--- a/hwc3/Composer.cpp
++++ b/hwc3/Composer.cpp
+@@ -79,6 +79,8 @@ ndk::ScopedAStatus Composer::getCapabilities(std::vector<Capability>* caps) {
+   }
+ 
+   caps->emplace_back(Capability::LAYER_LIFECYCLE_BATCH_COMMAND);
++  // SurfaceFlinger hands sideband streams over only to a composer that says so.
++  caps->emplace_back(Capability::SIDEBAND_STREAM);
+   caps->emplace_back(Capability::DISPLAY_COMMAND_CONFIG_CHANGE);
+ 
+   return ndk::ScopedAStatus::ok();
 diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
 index 0e5d7d90285ec6fcc6a0f1f47ac5f9945a396ba8..43544ec6ccc416d68f1662aaa0c2ccb75971d61e 100644
 --- a/hwc3/ComposerClient.cpp
