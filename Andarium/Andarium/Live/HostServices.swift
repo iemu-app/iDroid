@@ -121,6 +121,8 @@ final class HostServices {
             self.stream = nil
             connected = false
             endEditing()
+            GuestWebViews.shared.send = nil
+            GuestWebViews.shared.removeAll()
             watcher?.stop()
             watcher = nil
             export?.stop()
@@ -144,6 +146,8 @@ final class HostServices {
             watchSharedStorage()
             watchNetworkPath()
             notifications.connect { [weak self] message in self?.stream?.send(message) }
+            GuestWebViews.shared.send = capabilities.contains("webview")
+                ? { [weak self] message in self?.stream?.send(.webView(message)) } : nil
             synchronize()
             deliverShares()
         case .disconnected:
@@ -159,6 +163,8 @@ final class HostServices {
             notifications.disconnect()
             networkPath?.stop()
             networkPath = nil
+            GuestWebViews.shared.send = nil
+            GuestWebViews.shared.removeAll()
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -212,6 +218,9 @@ final class HostServices {
             sheets.removeValue(forKey: session)?.dismiss(animated: true)
         case let .message(.keyboard(event)):
             keyboard(event)
+        case let .message(.webView(message)):
+            guard capabilities.contains("webview") else { return }
+            GuestWebViews.shared.handle(message)
         case let .message(.open(url, callbackScheme)):
             open(url, callbackScheme: callbackScheme)
         case .message:

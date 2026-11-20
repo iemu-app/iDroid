@@ -29,7 +29,8 @@ final class GuestHaptics {
         let wanted = running && active && Self.supported
         if wanted, stream == nil {
             let stream = VibrationStream(opener: VibratorConnector()) { [weak self] command in
-                Task { @MainActor in self?.play(command) }
+                guard let self else { return }
+                Task { @MainActor in self.play(command) }
             }
             self.stream = stream
             stream.start()

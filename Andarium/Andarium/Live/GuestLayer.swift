@@ -38,10 +38,12 @@ struct GuestLayer: View {
         }
     }
 
-    /// The view for a region the guest leaves to the device. Until a region
-    /// names what fills it, it shows a plain block with its id.
+    /// The view for a region the guest leaves to the device: the web view of
+    /// an Android WebView, or, for a region nothing here fills, a plain block
+    /// with its id.
     @MainActor
     private static func regionView(_ id: UInt32) -> UIView? {
+        if let web = GuestWebViews.shared.view(for: Int(id)) { return web }
         let view = UIView()
         view.backgroundColor = .systemTeal
         let label = UILabel()

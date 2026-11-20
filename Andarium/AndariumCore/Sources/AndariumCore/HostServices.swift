@@ -102,6 +102,8 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// What the person shared from another application on the device, for an
     /// Android activity (`target`, "package/class") or Android's own choice.
     case shareReceive(ShareReceive)
+    /// An Android WebView the device shows with one of its own.
+    case webView(WebViewMessage)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -447,6 +449,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             if let subject = share.subject { header["subject"] = subject }
         case let .cameraDismiss(request):
             header = ["t": "camera.dismiss", "req": request]
+        case let .webView(message):
+            (header, body) = message.encoded()
         case let .unknown(type):
             header = ["t": type]
         }
@@ -640,6 +644,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             default: return .shareDismiss(session: session)
             }
         default:
+            if type.hasPrefix("webview."), let message = try WebViewMessage.decode(type, fields, body) {
+                return .webView(message)
+            }
             return .unknown(type: type)
         }
     }
@@ -858,7 +865,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
-        "location", "network", "notifications", "share.receive",
+        "location", "network", "notifications", "share.receive", "webview",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 
