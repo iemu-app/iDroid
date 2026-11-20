@@ -1000,6 +1000,15 @@ void testLcdDensity(const fs::path &directory)
 	require(android::readKernelCommandLine(path, launcherPrefixes).size() == 3);
 	require(android::readKernelCommandLine(path, launcherPrefixes, replaced) ==
 		std::vector<std::string>{"quiet", std::string{android::bootDevicesArgument}});
+
+	/* A launch whose guest GPU has no Vulkan sets hwui's pipeline the same
+	 * way. */
+	constexpr std::array<std::string_view, 2> withoutVulkan{
+		android::fstabSuffixPrefix, android::hwuiRendererPrefix};
+	writeText(path, "quiet androidboot.hardware.guest_hwui_renderer=skiavk" + devices);
+	require(android::readKernelCommandLine(path, launcherPrefixes, withoutVulkan) ==
+		std::vector<std::string>{"quiet", std::string{android::bootDevicesArgument}});
+	require(android::glesHwuiRendererArgument.starts_with(android::hwuiRendererPrefix));
 }
 
 /* Every launcher gives the guest a timeout multiplier from its vCPU count.

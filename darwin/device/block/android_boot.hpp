@@ -155,6 +155,15 @@ inline constexpr std::string_view hostDataFstabSuffixArgument{
 	"androidboot.fstab_suffix=uml_hostdata"};
 inline constexpr std::string_view hostDataShareTag{"hostdata"};
 
+/* The kernel argument that picks hwui's pipeline; the product's vendor init
+ * copies it to debug.hwui.renderer. A launch whose guest GPU offers no Vulkan
+ * replaces the release's with glesHwuiRendererArgument, because hwui's Vulkan
+ * pipeline aborts without a Vulkan device. */
+inline constexpr std::string_view hwuiRendererPrefix{
+	"androidboot.hardware.guest_hwui_renderer="};
+inline constexpr std::string_view glesHwuiRendererArgument{
+	"androidboot.hardware.guest_hwui_renderer=skiagl"};
+
 /* The kernel argument that gives the guest its display density. Android init
  * imports it as ro.boot.lcd_density and the product's vendor init copies it to
  * ro.sf.lcd_density, so every launcher sets it and a release's command line

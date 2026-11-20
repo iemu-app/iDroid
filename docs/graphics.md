@@ -93,7 +93,10 @@ guest Mesa -> Virtio-GPU/Virgl -> vhost-user -> virglrenderer
 - The host renders a desktop OpenGL 4.6 core context as the other products do.
   The guest sees a Virgl GPU with OpenGL ES 3.2 and no Vulkan: the device
   offers no Venus capset, refuses a Venus context, and plans no GPU budget.
-  Every flush is a readback (`renderer=software` in the log).
+  Every flush is a readback (`renderer=software` in the log). An Android
+  guest's hwui draws with GLES there: the runtime sets
+  `androidboot.hardware.guest_hwui_renderer=skiagl` in place of the release's
+  Vulkan pipeline.
 - The rasterizers are a build-time property: `UML_GPU_SOFTWARE_RENDERER`
   derives from the `ios-simulator` platform alone. The architecture audit, the
   prefix verifier and `Kernarium/scripts/package-ios-frameworks.sh` reject the

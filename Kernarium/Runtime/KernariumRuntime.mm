@@ -896,13 +896,21 @@ void appendKernelCommandLine(
         kernarium::adb::tcpPrefix,
         kernarium::timezone::prefix};
     /* A /data in a host directory has its own fstab, which the launch names
-     * in place of the release's. */
-    constexpr std::array replaced {uml::android::fstabSuffixPrefix};
-    for (auto& argument : uml::android::readKernelCommandLine(
-             path, launcherPrefixes,
-             hostData ? std::span<const std::string_view> {replaced}
-                      : std::span<const std::string_view> {}))
+     * in place of the release's. The software renderer's guest GPU has no
+     * Vulkan, so hwui draws with GLES there in place of the release's
+     * pipeline. */
+    std::vector<std::string_view> replaced;
+    if (hostData)
+        replaced.push_back(uml::android::fstabSuffixPrefix);
+#if UML_GPU_SOFTWARE_RENDERER
+    replaced.push_back(uml::android::hwuiRendererPrefix);
+#endif
+    for (auto& argument :
+         uml::android::readKernelCommandLine(path, launcherPrefixes, replaced))
         arguments.push_back(std::move(argument));
+#if UML_GPU_SOFTWARE_RENDERER
+    arguments.emplace_back(uml::android::glesHwuiRendererArgument);
+#endif
 
     /* Android init imports this as ro.boot.lcd_density. The product's vendor
      * init then publishes the same value as ro.sf.lcd_density, keeping the
