@@ -33,8 +33,8 @@
 #include "battery/protocol.hpp"
 #include "console/in_process_service.hpp"
 #include "console/protocol.hpp"
-#ifndef UML_APP_STORE_RUNTIME
 #include "gpu/display_layers.hpp"
+#ifndef UML_APP_STORE_RUNTIME
 #include "gpu/frame_tap.hpp"
 #endif
 #include "gpu/in_process_service.hpp"
