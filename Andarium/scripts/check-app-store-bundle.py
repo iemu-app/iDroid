@@ -35,7 +35,8 @@ application that must:
     checkout and dependency trees; dsymutil has read it into the dSYM by then,
     and strip -S removes it and keeps the UUID). The strings of those stabs
     are not searched for a path. Xcode strips the application's own
-    executable when it archives, and strips nothing it embeds. A path that a
+    executable and its extensions when it archives, and strips nothing it
+    embeds. A path that a
     dependency compiles in from its prefix is the dependencies' to avoid
     (dependencies/README.md, "No build-host paths"); and
   - pass scripts/check-privacy-manifests.py.
@@ -430,10 +431,11 @@ def main() -> int:
         problems.extend(
             f"{binary.relative_to(app)}: carries debugging support: {item}"
             for item in debug_support(binary))
-        # The application's own executable is stripped when Xcode archives it.
+        # The application's own executable and its extensions are stripped
+        # when Xcode archives them; a framework ships as linked.
         problems.extend(
             f"{binary.relative_to(app)}: {trace}"
-            for trace in build_host_traces(binary, debug_map=binary.parent != app))
+            for trace in build_host_traces(binary, debug_map=binary.parent.suffix == ".framework"))
 
     problems.extend(
         f"{path}: a test bundle or test framework; build the application "

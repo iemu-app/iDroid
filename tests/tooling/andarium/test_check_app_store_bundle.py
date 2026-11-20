@@ -214,7 +214,7 @@ def app_info(**overrides: object) -> dict:
 
 def make_app(
     root: Path, name: str, executable: Path, info: dict,
-    framework: Path | None = None, manifest: bool = True,
+    framework: Path | None = None, manifest: bool = True, extension: Path | None = None,
 ) -> Path:
     app = root / name / "Fixture.app"
     app.mkdir(parents=True)
@@ -236,6 +236,16 @@ def make_app(
             "MinimumOSVersion": "27.0",
         }))
         (bundle / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(MANIFEST))
+    if extension is not None:
+        bundle = app / "PlugIns" / "Share.appex"
+        bundle.mkdir(parents=True)
+        shutil.copyfile(extension, bundle / "Share")
+        (bundle / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "org.example.Fixture.share",
+            "CFBundleExecutable": "Share",
+            "CFBundlePackageType": "XPC!",
+            "NSExtension": {"NSExtensionPointIdentifier": "com.apple.share-services"},
+        }))
     return app
 
 
@@ -332,6 +342,9 @@ def main() -> int:
         # the object paths in the map of either are not searched for a path:
         # the map is reported once, as the map.
         check(make_app(root, "app-debug-map", mapped, app_info()), passes=True)
+        # An extension is stripped as the executable is; the stab that strip
+        # leaves behind is not a map.
+        check(make_app(root, "extension-debug-map", clean, app_info(), extension=mapped), passes=True)
         check(make_app(root, "app-debug-map-home", mapped_home, app_info()),
               passes=True, expect="ready for the App Store")
         # A framework with such a map fails on the map, and the home path its
