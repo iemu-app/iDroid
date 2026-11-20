@@ -66,6 +66,8 @@ public struct GuestLocations: Equatable, Sendable {
     }
 
     public var data: URL { directory.appendingPathComponent(InstanceFiles.dataDisk) }
+    /// Android's /data, for a guest that keeps it in a folder.
+    public var dataFolder: URL { directory.appendingPathComponent(InstanceFiles.dataFolder, isDirectory: true) }
     public var settings: URL { directory.appendingPathComponent("settings.json") }
     public var instance: URL { directory.appendingPathComponent(InstanceFiles.stateFile) }
     /// What the first release kept: the system and the data in one image.
@@ -113,6 +115,8 @@ public enum StorageError: Error, Equatable, LocalizedError {
     /// The guest's disk or the release would sit at a path Android's kernel
     /// cannot be given.
     case unusableDiskPath(String)
+    /// The guest keeps /data in a folder that is no longer there.
+    case missingDataFolder
 
     public var errorDescription: String? {
         switch self {
@@ -122,6 +126,8 @@ public enum StorageError: Error, Equatable, LocalizedError {
             return "This copy of Andarium does not carry a system."
         case .unusableDiskPath(let path):
             return "The guest cannot start from \(path): its name has a space, comma, colon or quotation mark."
+        case .missingDataFolder:
+            return "The guest's data folder is missing. Erase the guest to set it up again."
         }
     }
 }
@@ -136,11 +142,18 @@ public struct TwoDiskStorage: GuestStorage {
     public let release: ReleaseIdentity
     /// The release directory inside the application.
     public let releaseDirectory: URL
+    /// Whether a guest created in a directory keeps its /data in a folder:
+    /// where the volume tells names apart by case, as Linux does.
+    private let keepsDataInFolder: @Sendable (URL) -> Bool
 
-    public init(locations: GuestLocations, release: ReleaseIdentity, releaseDirectory: URL) {
+    public init(
+        locations: GuestLocations, release: ReleaseIdentity, releaseDirectory: URL,
+        keepsDataInFolder: @escaping @Sendable (URL) -> Bool = SharedStorage.isCaseSensitive
+    ) {
         self.locations = locations
         self.release = release
         self.releaseDirectory = releaseDirectory
+        self.keepsDataInFolder = keepsDataInFolder
     }
 
     private var files: InstanceFiles { InstanceFiles(directory: locations.directory) }
@@ -156,6 +169,12 @@ public struct TwoDiskStorage: GuestStorage {
         guard guest.sharedStorageInFiles, let directory = locations.sharedStorage else { return nil }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.path
+    }
+
+    /// The folder a start gives Android as its /data, or nil when the guest
+    /// keeps /data on its data disk. `prepareStart` has made sure it exists.
+    public func dataFolderPath(for guest: Guest) -> String? {
+        guest.dataInFolder ? locations.dataFolder.path : nil
     }
 
     /// The data disk's size in GiB for the runtime, which creates a disk that
@@ -188,6 +207,10 @@ public struct TwoDiskStorage: GuestStorage {
         try files.apply(InstanceDecision(.create, "A new guest."), release: release)
         var created = guest.erased
         created.usedBytes = 0
+        created.dataInFolder = keepsDataInFolder(locations.directory)
+        if created.dataInFolder {
+            try manager.createDirectory(at: locations.dataFolder, withIntermediateDirectories: true)
+        }
         created.sharedStorageInFiles = false
         if let shared = locations.sharedStorage {
             try manager.createDirectory(at: shared, withIntermediateDirectories: true)
@@ -233,6 +256,17 @@ public struct TwoDiskStorage: GuestStorage {
             decision = try files.decide(for: release, flags: InstanceFlags(retry: true))
         }
         try files.apply(decision, release: release)
+        // A guest that keeps /data in a folder gets an empty one with new
+        // data, and never boots without it: an empty /data would set Android
+        // up afresh over the guest the person had.
+        if guest.dataInFolder {
+            let folder = locations.dataFolder
+            if decision.action == .create || decision.action == .reset {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            } else if !FileManager.default.fileExists(atPath: folder.path) {
+                throw StorageError.missingDataFolder
+            }
+        }
         progress(1)
     }
 
@@ -268,7 +302,14 @@ public struct TwoDiskStorage: GuestStorage {
         // A URL caches the resource values it has read, and the disk changes
         // under it while the guest runs, so each measure starts from the path.
         let values = try? URL(fileURLWithPath: locations.data.path).resourceValues(forKeys: [.fileAllocatedSizeKey])
-        return UInt64(values?.fileAllocatedSize ?? 0)
+        var bytes = UInt64(values?.fileAllocatedSize ?? 0)
+        let folder = locations.dataFolder
+        if let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) {
+            for case let url as URL in walker {
+                bytes += UInt64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+            }
+        }
+        return bytes
     }
 
     /// iCloud and computer backups include the guest's files only when the

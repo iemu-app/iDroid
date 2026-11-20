@@ -375,16 +375,27 @@ struct StorageRow: View {
     var body: some View {
         SystemRow(
             symbol: "internaldrive", title: "Storage",
-            subtitle: "\(Formats.size(bytes: guest.usedBytes)) of \(Formats.size(gib: guest.capacityGiB))",
+            subtitle: guest.dataInFolder
+                ? "\(Formats.size(bytes: guest.usedBytes)) used"
+                : "\(Formats.size(bytes: guest.usedBytes)) of \(Formats.size(gib: guest.capacityGiB))",
             button: SystemRowButton(
-                title: "Resize", identifier: "home-storage-resize", isEnabled: !atMaximum, action: resize
+                title: "Resize", identifier: "home-storage-resize",
+                isEnabled: !guest.dataInFolder && !atMaximum, action: resize
             )
         ) {
-            UsageBar(
-                used: guest.usedGiB, capacity: Double(guest.capacityGiB),
-                pending: guest.pendingCapacityGiB.map(Double.init), height: 8
-            )
-            note
+            if guest.dataInFolder {
+                // Android's /data is a folder of the device's: it has no
+                // capacity of its own to grow.
+                Text("Android's data is a folder on this device and uses its free storage.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                UsageBar(
+                    used: guest.usedGiB, capacity: Double(guest.capacityGiB),
+                    pending: guest.pendingCapacityGiB.map(Double.init), height: 8
+                )
+                note
+            }
         }
     }
 

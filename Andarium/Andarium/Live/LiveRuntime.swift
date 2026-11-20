@@ -318,6 +318,7 @@ final class LiveRuntime: RuntimeDriver {
             sharedStoragePath = nil
         }
         hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let dataFolderPath = storage.dataFolderPath(for: run.guest)
         let dataGiB = storage.dataGiB(for: run.guest)
         reachedBootCompleted = false
         normalRun = run.mode == .normal
@@ -340,7 +341,8 @@ final class LiveRuntime: RuntimeDriver {
                 view: view, dataDiskPath: dataDiskPath, releasePath: releasePath, dataGiB: dataGiB, bootMode: bootMode,
                 width: width, height: height, dotsPerInch: dotsPerInch, memoryMiB: memoryMiB,
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
-                sessionRecordPath: sessionRecordPath, sharedStoragePath: sharedStoragePath, extras: extras
+                sessionRecordPath: sessionRecordPath, sharedStoragePath: sharedStoragePath,
+                dataFolderPath: dataFolderPath, extras: extras
             )
             Task { @MainActor in self.finished(result: result) }
         }
@@ -352,7 +354,7 @@ final class LiveRuntime: RuntimeDriver {
         view: GuestMetalView, dataDiskPath: String, releasePath: String, dataGiB: UInt32, bootMode: UInt32,
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
-        sharedStoragePath: String?, extras: StartExtras
+        sharedStoragePath: String?, dataFolderPath: String?, extras: StartExtras
     ) -> Int32 {
         dataDiskPath.withCString { dataDisk in
             releasePath.withCString { release in
@@ -360,6 +362,7 @@ final class LiveRuntime: RuntimeDriver {
                     withOptionalCString(timeZone) { zone in
                         withOptionalCString(sessionRecordPath) { record in
                         withOptionalCString(sharedStoragePath) { shared in
+                        withOptionalCString(dataFolderPath) { dataFolder in
                             var request = kernarium_runtime_boot()
                             request.struct_size = UInt32(MemoryLayout<kernarium_runtime_boot>.size)
                             request.width = width
@@ -395,7 +398,10 @@ final class LiveRuntime: RuntimeDriver {
                             // Android's shared storage in the Files app, for a guest that
                             // keeps it there.
                             request.android_host_media_path = shared
+                            // Android's /data in a folder, for a guest that keeps it there.
+                            request.android_host_data_path = dataFolder
                             return withUnsafePointer(to: &request) { kernarium_runtime_loader_run(view, $0) }
+                        }
                         }
                         }
                     }

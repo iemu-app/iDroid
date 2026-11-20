@@ -231,9 +231,14 @@ control out.
   mounts it over Android's media through darwinfs (`android_host_media_path`),
   and the files are the device's. The choice is made at creation and stored
   (`Guest.sharedStorageInFiles`); a guest on a volume that does not, a Mac's,
-  and one created before the choice keep it on the data disk. The capacity
-  and the used size are the data disk's alone. A test instance keeps its
-  folder beside its guest. While the guest runs, `SharedStorageWatcher` (a
+  and one created before the choice keep it on the data disk. Such a guest
+  also keeps Android's /data in a folder beside its data disk, `data`
+  (`Guest.dataInFolder`, `android_host_data_path`), the disk keeping
+  /metadata: an update snapshots the folder with the disk, erasing removes
+  it, a start refuses a guest whose folder is gone, and Android's own factory
+  reset empties it. The used size is the data disk's and the folder's, and
+  Home shows no capacity for such a guest, whose /data uses the device's free
+  storage. A test instance keeps its folders beside its guest. While the guest runs, `SharedStorageWatcher` (a
   file presenter of the folder) sends what the Files app and other
   applications change in it, through file coordination, to Android's media
   index; Android scans the whole volume itself when it boots.

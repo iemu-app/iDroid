@@ -13,13 +13,16 @@ private func releaseIdentity(
     )
 }
 
-private func makeStorage(release: ReleaseIdentity = releaseIdentity()) throws -> (TwoDiskStorage, URL) {
+private func makeStorage(
+    release: ReleaseIdentity = releaseIdentity(), dataInFolder: Bool = false
+) throws -> (TwoDiskStorage, URL) {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("andarium-core-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let storage = TwoDiskStorage(
         locations: GuestLocations(directory: root.appendingPathComponent("Guest")),
-        release: release, releaseDirectory: root.appendingPathComponent("andarium-system")
+        release: release, releaseDirectory: root.appendingPathComponent("andarium-system"),
+        keepsDataInFolder: { _ in dataInFolder }
     )
     return (storage, root)
 }
@@ -130,6 +133,68 @@ struct StorageTests {
         #expect(storage.startPlan() == .firstStart)
         let next = try await storage.create(Guest.fresh(on: host))
         #expect(next.cores == host.processorCount)
+    }
+
+    @Test func aGuestOnACaseSensitiveVolumeKeepsDataInAFolderAndNeverStartsWithoutIt() async throws {
+        let (storage, root) = try makeStorage(dataInFolder: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = FileManager.default
+        let created = try await storage.create(Guest.fresh(on: host))
+        #expect(created.dataInFolder)
+        #expect(try storage.load()?.dataInFolder == true)
+        let folder = storage.locations.dataFolder
+        #expect(manager.fileExists(atPath: folder.path))
+        #expect(storage.dataFolderPath(for: created) == folder.path)
+        try await storage.prepareStart(created)
+        // What the folder holds counts as the guest's data.
+        try Data(repeating: 7, count: 2 * 1024 * 1024).write(to: folder.appendingPathComponent("blob"))
+        #expect(storage.measuredUsedBytes() >= 2 * 1024 * 1024)
+        // Once the guest has started (the runtime made its disk), a folder
+        // that went away is a refusal, not an empty /data.
+        try Data("metadata".utf8).write(to: storage.locations.data)
+        try manager.removeItem(at: folder)
+        await #expect(throws: StorageError.missingDataFolder) { try await storage.prepareStart(created) }
+        // Erasing removes the folder with the rest.
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        try await storage.erase()
+        #expect(!manager.fileExists(atPath: folder.path))
+    }
+
+    @Test func aGuestElsewhereKeepsItsDataDisk() async throws {
+        let (storage, root) = try makeStorage(dataInFolder: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let created = try await storage.create(Guest.fresh(on: host))
+        #expect(!created.dataInFolder)
+        #expect(storage.dataFolderPath(for: created) == nil)
+        #expect(!FileManager.default.fileExists(atPath: storage.locations.dataFolder.path))
+    }
+
+    @Test func anUpdateSnapshotsTheDataFolderAndARestorePutsItBack() async throws {
+        let (storage, root) = try makeStorage(dataInFolder: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = FileManager.default
+        let created = try await storage.create(Guest.fresh(on: host))
+        try await storage.prepareStart(created)
+        try Data("metadata".utf8).write(to: storage.locations.data)
+        let folder = storage.locations.dataFolder
+        let packages = folder.appendingPathComponent("system/packages.xml")
+        try manager.createDirectory(at: packages.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("guest data".utf8).write(to: packages)
+        #expect(setxattr(folder.path, "com.kernarium.guest.stat", "stat", 4, 0, XATTR_NOFOLLOW) == 0)
+
+        let newer = TwoDiskStorage(
+            locations: storage.locations, release: releaseIdentity("20261101-los24-r5", build: 200),
+            releaseDirectory: storage.releaseDirectory, keepsDataInFolder: { _ in true }
+        )
+        try await newer.prepareStart(created)
+        let saved = storage.locations.directory.appendingPathComponent("data.pre-20261101-los24-r5")
+        #expect(try String(contentsOf: saved.appendingPathComponent("system/packages.xml"), encoding: .utf8) == "guest data")
+        #expect(getxattr(saved.path, "com.kernarium.guest.stat", nil, 0, 0, XATTR_NOFOLLOW) == 4)
+
+        try Data("damaged".utf8).write(to: packages)
+        try newer.restoreUpdate()
+        #expect(try String(contentsOf: packages, encoding: .utf8) == "guest data")
+        #expect(!manager.fileExists(atPath: saved.path))
     }
 
     @Test func eraseWithNoGuestChangesNothing() async throws {

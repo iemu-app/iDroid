@@ -359,11 +359,14 @@ public enum InstanceRules {
 }
 
 /// An instance's files: `data.img`, `instance.json` and the snapshot of an
-/// update, in one directory.
+/// update, in one directory, with `data` beside them for a guest that keeps
+/// /data in a folder; an update snapshots the folder with the disk.
 public struct InstanceFiles: Sendable {
     public static let dataDisk = "data.img"
     public static let stateFile = "instance.json"
     public static let snapshotPrefix = "data.img.pre-"
+    public static let dataFolder = "data"
+    public static let folderSnapshotPrefix = "data.pre-"
 
     public var directory: URL
 
@@ -373,6 +376,12 @@ public struct InstanceFiles: Sendable {
 
     public var data: URL { directory.appendingPathComponent(Self.dataDisk) }
     public var state: URL { directory.appendingPathComponent(Self.stateFile) }
+    public var folder: URL { directory.appendingPathComponent(Self.dataFolder, isDirectory: true) }
+
+    /// The folder snapshot taken with the disk snapshot `name`.
+    func folderSnapshot(for name: String) -> URL {
+        directory.appendingPathComponent(Self.folderSnapshotPrefix + name.dropFirst(Self.snapshotPrefix.count))
+    }
 
     public func snapshot(for releaseID: String) -> URL {
         directory.appendingPathComponent(Self.snapshotPrefix + releaseID)
@@ -422,6 +431,29 @@ public struct InstanceFiles: Sendable {
         }
     }
 
+    /// An APFS clone of a whole folder, the guest's metadata (extended
+    /// attributes) included, replacing what `destination` held.
+    private func cloneFolder(_ source: URL, to destination: URL) throws {
+        let manager = FileManager.default
+        let temporary = destination.appendingPathExtension("tmp")
+        try? manager.removeItem(at: temporary)
+        guard clonefile(source.path, temporary.path, 0) == 0 else {
+            throw InstanceError.cannotClone(String(cString: strerror(errno)))
+        }
+        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
+        guard rename(temporary.path, destination.path) == 0 else {
+            let message = String(cString: strerror(errno))
+            try? manager.removeItem(at: temporary)
+            throw InstanceError.cannotClone(message)
+        }
+    }
+
+    /// Deletes an update's snapshot: the disk's and the folder's.
+    private func removeSnapshot(_ name: String) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        try? FileManager.default.removeItem(at: folderSnapshot(for: name))
+    }
+
     public static func timestamp(_ date: Date = Date()) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -433,9 +465,9 @@ public struct InstanceFiles: Sendable {
     /// them; the first failure is thrown once the rest are done.
     public func removeAll() throws {
         let manager = FileManager.default
-        var doomed = [data, state]
+        var doomed = [data, state, folder]
         for entry in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
-        where entry.hasPrefix(Self.snapshotPrefix) {
+        where entry.hasPrefix(Self.snapshotPrefix) || entry.hasPrefix(Self.folderSnapshotPrefix) {
             doomed.append(directory.appendingPathComponent(entry))
         }
         var failure: Error?
@@ -464,6 +496,8 @@ public struct InstanceFiles: Sendable {
             }
             let snapshot = directory.appendingPathComponent(pending.snapshot)
             try clone(snapshot, to: data)
+            let savedFolder = folderSnapshot(for: pending.snapshot)
+            if manager.fileExists(atPath: savedFolder.path) { try cloneFolder(savedFolder, to: folder) }
             var restored = InstanceState(
                 dataLayout: pending.from.dataLayout, releaseID: pending.from.releaseID,
                 buildFingerprint: pending.from.buildFingerprint, buildIncremental: pending.from.buildIncremental,
@@ -472,7 +506,7 @@ public struct InstanceFiles: Sendable {
             )
             restored.lastCompleted = current.lastCompleted
             try write(restored)
-            try? manager.removeItem(at: snapshot)
+            removeSnapshot(pending.snapshot)
             // The data is back and nothing else happens: the next start
             // decides afresh from the restored record, which for the release
             // that was updating is the update again.
@@ -481,6 +515,7 @@ public struct InstanceFiles: Sendable {
         if action == .create {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             try? manager.removeItem(at: data)
+            try? manager.removeItem(at: folder)
             let created = InstanceState(creating: release, at: when)
             try write(created)
             return created
@@ -501,6 +536,7 @@ public struct InstanceFiles: Sendable {
             throw InstanceError.refused("This system needs a newer data layout than Andarium can migrate to; erase the guest.")
         }
         let name = Self.snapshotPrefix + release.releaseID
+        if manager.fileExists(atPath: folder.path) { try cloneFolder(folder, to: folderSnapshot(for: name)) }
         try clone(data, to: directory.appendingPathComponent(name))
         let pending = InstanceState.Pending(
             toReleaseID: release.releaseID, snapshot: name,
@@ -534,7 +570,7 @@ public struct InstanceFiles: Sendable {
         guard let snapshot = current.pendingUpdate?.snapshot else { return current }
         current.pendingUpdate = nil
         try write(current)
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(snapshot))
+        removeSnapshot(snapshot)
         return current
     }
 
@@ -552,7 +588,7 @@ public struct InstanceFiles: Sendable {
         )
         current.pendingUpdate = nil
         try write(current)
-        if let snapshot { try? FileManager.default.removeItem(at: directory.appendingPathComponent(snapshot)) }
+        if let snapshot { removeSnapshot(snapshot) }
         return current
     }
 }
