@@ -554,8 +554,9 @@ emulated storage comes up. darwinfs keeps the inode flags and project IDs vold
 sets, holds no casefolding, so `init.kernarium_host_media.rc` turns
 `external_storage.casefold.enabled` off, and its files are the host's: the
 mount revalidates after a second and keeps the host's names as they are, and
-MediaProvider's FUSE daemon caches nothing from a darwinfs volume (route
-`p0019`), so what the host's own applications change shows in Android.
+MediaProvider's FUSE daemon caches nothing beneath the user's root when the
+host shares it (route `p0019`), so what the host's own applications change
+shows in Android.
 
 A launch may also keep `/data` in a host directory instead of the data disk's
 userdata partition: the host shares it as `hostdata`, and the launcher selects

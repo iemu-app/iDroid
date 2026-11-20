@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Fri, 20 Nov 2026 06:18:18 +0800
+Subject: [PATCH] fuse: cache nothing from shared storage the host shares
+
+Kernarium can keep the primary user's shared storage in a directory of
+the host's, mounted with darwinfs over the user's root and announced
+with ro.boot.kernarium.host_media=1, which the host's own applications
+change as well. The daemon caches entries and attributes for as long as
+the kernel keeps them and lets the kernel keep file pages across opens,
+so a file the host rewrites keeps its old size and content in Android.
+
+When the property is set and the user's root is on darwinfs, cache
+nothing beneath it: lookups and attributes come from the lower file
+system each time, opens drop cached pages, and the writeback cache is
+off, since the kernel keeps its own size over the host's for a file it
+caches writes for. The volume root itself stays cached, as it is not the
+host's and an application that asks for its attributes again is told it
+does not exist; the whole-volume uncached mode lost every listing of the
+external storage provider that way. A darwinfs /data that only the
+guest changes keeps the cache.
+---
+ jni/FuseDaemon.cpp | 30 +++++++++++++++++++++++++++++-
+ 1 file changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
+index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f77de7d816 100644
+--- a/jni/FuseDaemon.cpp
++++ b/jni/FuseDaemon.cpp
+@@ -110,6 +110,9 @@ const size_t MAX_READ_SIZE = FUSE_MAX_MAX_PAGES * getpagesize();
+ // Stolen from: UserHandle#getUserId
+ constexpr int PER_USER_RANGE = 100000;
+ 
++// Kernarium's darwinfs: a directory the host shares.
++constexpr uint64_t DARWINFS_MAGIC = 0x64617277;
++
+ // Stolen from: UserManagerService
+ constexpr int MAX_USER_ID = UINT32_MAX / PER_USER_RANGE;
+ 
+@@ -357,6 +360,12 @@ struct fuse {
+             return true;
+         }
+ 
++        if (host_shared) {
++            // The user's root and everything beneath it are the host's. The volume root is not,
++            // and an application asking for its attributes again would be told it does not exist.
++            return android::base::StartsWith(path, GetEffectiveRootPath());
++        }
++
+         if (supported_uncached_relative_paths.empty()) {
+             // By default there is no supported uncached path. Just return early in this case.
+             return false;
+@@ -384,6 +393,9 @@ struct fuse {
+ 
+     const bool uncached_mode;
+ 
++    // The user's root of the volume is on a filesystem the host shares and changes (darwinfs).
++    bool host_shared = false;
++
+     /*
+      * Used to make JNI calls to MediaProvider.
+      * Responsibility of freeing this object falls on corresponding
+@@ -799,7 +811,7 @@ static void pf_init(void* userdata, struct fuse_conn_info* conn) {
+                      FUSE_CAP_EXPORT_SUPPORT | FUSE_CAP_FLOCK_LOCKS);
+     // Disable writeback cache if it's uncached mode or if it's ARC. In ARC, due to the Downloads
+     // bind-mount, we need to disable it on the primary emulated volume as well as on StubVolumes.
+-    if (fuse->uncached_mode || is_arc) {
++    if (fuse->uncached_mode || fuse->host_shared || is_arc) {
+         mask &= ~FUSE_CAP_WRITEBACK_CACHE;
+     }
+ 
+@@ -2717,6 +2729,21 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
+         return;
+     }
+ 
++    // Shared storage that the host shares (ro.boot.kernarium.host_media, a darwinfs mount over
++    // the primary user's root) changes behind the daemon, so nothing it serves from there may be
++    // cached: not entries, attributes or file pages (ShouldNotCache), nor writes held back in the
++    // writeback cache, whose sizes the kernel would keep over the host's.
++    bool host_shared = false;
++    const bool primary = android::base::StartsWith(path, mediaprovider::fuse::PRIMARY_VOLUME_PREFIX);
++    const std::string user_root = primary ? path + "/" + MY_USER_ID_STRING : path;
++    struct statfs lower;
++    if (primary && android::base::GetBoolProperty("ro.boot.kernarium.host_media", false) &&
++        statfs(user_root.c_str(), &lower) == 0 &&
++        static_cast<uint64_t>(lower.f_type) == DARWINFS_MAGIC) {
++        LOG(INFO) << "Disabling cache for " << user_root << ", which the host shares";
++        host_shared = true;
++    }
++
+     args = FUSE_ARGS_INIT(0, nullptr);
+     if (fuse_opt_add_arg(&args, path.c_str()) || fuse_opt_add_arg(&args, "-odebug") ||
+         fuse_opt_add_arg(&args, ("-omax_read=" + std::to_string(MAX_READ_SIZE)).c_str())) {
+@@ -2748,6 +2775,7 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
+                            enable_parallel_fuse_dir_ops, std::move(bpf_fd),
+                            supported_transcoding_relative_paths,
+                            supported_uncached_relative_paths);
++    fuse->host_shared = host_shared;
+     struct fuse& fuse_default = *fuse;
+     fuse_default.mp = &mp;
+ 
