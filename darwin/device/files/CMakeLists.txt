@@ -10,4 +10,4 @@ uml_declare_architecture_target(uml_files_device device)
 target_include_directories(uml_files_device PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(uml_files_device PUBLIC
-    UML::BridgeAbi UML::Descriptor UML::NetworkDevice)
+    UML::BridgeAbi UML::Descriptor UML::DescriptorCeiling UML::NetworkDevice)

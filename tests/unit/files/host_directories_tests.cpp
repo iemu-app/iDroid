@@ -7,6 +7,7 @@
 #include "host_directories.hpp"
 #include "require.hpp"
 
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -329,6 +330,31 @@ void readOnlySharesRefuseChanges()
 				   0, attributes) == -erofs, "EROFS");
 }
 
+/* Each file the guest opens on a share holds a host descriptor, so mounting
+ * one raises the process's ceiling past an application's small default. */
+void mountingRaisesTheDescriptorCeiling()
+{
+	rlimit saved{};
+	require(::getrlimit(RLIMIT_NOFILE, &saved) == 0, "getrlimit");
+	const rlim_t low = 64;
+	if (saved.rlim_max <= low)
+		return;
+	rlimit lowered = saved;
+	lowered.rlim_cur = low;
+	require(::setrlimit(RLIMIT_NOFILE, &lowered) == 0, "lower the ceiling");
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+		"share");
+	std::uint32_t flags = 0;
+	require(directories.mount("data", flags) > 0, "mount");
+	rlimit raised{};
+	require(::getrlimit(RLIMIT_NOFILE, &raised) == 0, "getrlimit");
+	(void)::setrlimit(RLIMIT_NOFILE, &saved);
+	require(raised.rlim_cur > low, "the mount raised the ceiling");
+}
+
 } // namespace
 
 int main()
@@ -339,5 +365,6 @@ int main()
 	pathsLongerThanTheHostTakesStillResolve();
 	namesThatAreNotUtf8KeepTheirBytes();
 	readOnlySharesRefuseChanges();
+	mountingRaisesTheDescriptorCeiling();
 	return 0;
 }

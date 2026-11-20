@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "host_directories.hpp"
 
+#include "descriptor_ceiling.hpp"
 #include "host_sockets/translation.hpp"
 
 #include <dirent.h>
@@ -424,6 +425,10 @@ std::size_t HostDirectories::open_handles() const noexcept
 
 int HostDirectories::mount(std::string_view tag, std::uint32_t &flags) noexcept
 {
+	/* Every file the guest opens on a share holds a host descriptor until
+	 * the guest lets the inode go, many more than the small ceiling an iOS
+	 * application starts with. */
+	(void)uml::platform::raiseDescriptorCeiling();
 	const std::lock_guard lock{mutex_};
 	for (const auto &shared : shares_) {
 		if (shared->tag != tag)

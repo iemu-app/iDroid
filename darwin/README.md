@@ -228,6 +228,9 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
   file or still none, and a file whose host modification time or size moved
   since its pages were cached loses them, which opening a file checks too
   (close-to-open consistency).
+- A file the guest has open holds a host descriptor until the guest lets
+  its inode go, so mounting a share raises the process's descriptor ceiling
+  as far as the host allows; an iOS application starts with a small one.
 
 ## Guest storage and lifecycle
 
