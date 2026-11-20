@@ -547,14 +547,25 @@ A launch may keep the primary user's shared storage (`/data/media/0`, which
 it as `media` ([host directories](../../darwin/README.md#host-directories)) and
 the kernel command line carries `androidboot.kernarium.host_media=1`
 (`tools/boot_android.py --host-media`, a boot request's
-`android_host_media_path`). `init.kernarium_host_media.rc` then mounts the
-share over `/data/media/0` in `post-fs-data`, owned by `media_rw` and labelled
-`media_rw_data_file`, before vold sets up emulated storage. darwinfs keeps the
-inode flags and project IDs vold sets, holds no casefolding, so the rc turns
+`android_host_media_path`). vold mounts the share over `/data/media/0` as soon
+as it prepares the user's storage (route `p0029`; only vold may create the
+directory), owned by `media_rw` and labelled `media_rw_data_file`, before
+emulated storage comes up. darwinfs keeps the inode flags and project IDs vold
+sets, holds no casefolding, so `init.kernarium_host_media.rc` turns
 `external_storage.casefold.enabled` off, and its files are the host's: the
 mount revalidates after a second and keeps the host's names as they are, and
 MediaProvider's FUSE daemon caches nothing from a darwinfs volume (route
 `p0019`), so what the host's own applications change shows in Android.
+
+A launch may also keep `/data` in a host directory instead of the data disk's
+userdata partition: the host shares it as `data`, and the launcher selects
+`fstab.uml_hostdata` with `androidboot.fstab_suffix=uml_hostdata` ahead of the
+release's command line, where the first value of a name is the one Android
+takes (`tools/boot_android.py --host-data`). That fstab mounts the share with
+`escape_names` and without revalidation, since only the guest changes it, and
+keeps `/metadata` and `misc` on the data disk. The first stage reads
+`fstab.uml` under both names, whose first-stage entries are the same. The
+launchers' instance rules do not cover such a directory yet.
 
 ## Guest instance storage
 

@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Fri, 20 Nov 2026 07:23:24 +0800
+Subject: [PATCH] vold: mount the host's shared storage over user 0's media
+
+Kernarium can keep the primary user's shared storage (/sdcard) in a
+directory of the host's, which it shares as "media" through darwinfs
+and announces with ro.boot.kernarium.host_media=1. Only vold may create
+/data/media/<user>, and without file-based encryption it does so when
+system_server prepares the user's credential-encrypted storage, after
+init's last chance to mount anything before storage comes up.
+
+Mount the share over /data/media/0 right after it is prepared, then
+prepare the mounted root as the directory itself was, so the casefolding
+removal, default ACL and everything after see the host's files. A
+directory that is already the share is left as it is, and a share that
+does not mount fails the preparation rather than putting the user's
+files on the data disk.
+---
+ FsCrypt.cpp | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/FsCrypt.cpp b/FsCrypt.cpp
+index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e59050665cb4127 100644
+--- a/FsCrypt.cpp
++++ b/FsCrypt.cpp
+@@ -33,6 +33,7 @@
+ #include <limits.h>
+ #include <sys/mount.h>
+ #include <sys/stat.h>
++#include <sys/statfs.h>
+ #include <sys/types.h>
+ #include <sys/utsname.h>
+ #include <unistd.h>
+@@ -441,6 +442,30 @@ static bool prepare_dir_with_policy(const std::string& dir, mode_t mode, uid_t u
+     return true;
+ }
+ 
++// Kernarium can keep the primary user's shared storage in a directory of the
++// host's, which it shares as "media" (darwinfs) and announces with
++// ro.boot.kernarium.host_media. It is mounted over the user's media directory
++// as soon as that is prepared, before anything uses it. A file the host put
++// there without a label of its own is media_rw_data_file, as the directory's
++// files are, and the host's own applications change it too, so it revalidates.
++static constexpr uint64_t DARWINFS_MAGIC = 0x64617277;
++
++static bool mount_host_shared_storage(const std::string& path) {
++    if (!android::base::GetBoolProperty("ro.boot.kernarium.host_media", false)) return true;
++    struct statfs fs;
++    if (statfs(path.c_str(), &fs) == 0 && static_cast<uint64_t>(fs.f_type) == DARWINFS_MAGIC) {
++        return true;
++    }
++    if (mount("media", path.c_str(), "darwinfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
++              "defcontext=u:object_r:media_rw_data_file:s0,uid=1023,gid=1023,"
++              "file_mode=0660,dir_mode=0770,revalidate=1000") != 0) {
++        PLOG(ERROR) << "Failed to mount the host's shared storage on " << path;
++        return false;
++    }
++    LOG(INFO) << "Mounted the host's shared storage on " << path;
++    return true;
++}
++
+ static bool destroy_dir(const std::string& dir) {
+     LOG(DEBUG) << "Destroying: " << dir;
+     if (rmdir(dir.c_str()) != 0 && errno != ENOENT) {
+@@ -1046,6 +1071,10 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
+         }
+         if (!prepare_dir_with_policy(media_ce_path, 02770, AID_MEDIA_RW, AID_MEDIA_RW, ce_policy))
+             return false;
++        if (volume_uuid.empty() && user_id == 0) {
++            if (!mount_host_shared_storage(media_ce_path)) return false;
++            if (!prepare_dir(media_ce_path, 02770, AID_MEDIA_RW, AID_MEDIA_RW)) return false;
++        }
+ 
+         remove_casefolding_from_folder(media_ce_path, StringPrintf("%u", user_id));
+ 
