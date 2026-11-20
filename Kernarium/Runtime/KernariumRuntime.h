@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 31U
+#define KERNARIUM_RUNTIME_API_VERSION 32U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -115,7 +115,14 @@ enum {
  * case-sensitive volume, that holds an Android guest's shared storage
  * (/sdcard) through darwinfs in place of the data disk; null keeps it on the
  * data disk. A Linux guest ignores it. The runtime reads both only from a
- * request whose struct_size covers them. */
+ * request whose struct_size covers them.
+ *
+ * android_host_data_path (runtime API 32) is a host directory, on a
+ * case-sensitive volume, that holds an Android guest's /data through darwinfs
+ * in place of the data disk's userdata partition; the data disk keeps
+ * /metadata. Only the guest may change the directory. Null keeps /data on the
+ * data disk. A Linux guest ignores it, and the runtime reads it only from a
+ * request whose struct_size covers it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
@@ -147,6 +154,7 @@ typedef struct kernarium_runtime_boot {
     uint32_t host_sockets;
     uint32_t reserved_host_sockets;
     const char* android_host_media_path;
+    const char* android_host_data_path;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for

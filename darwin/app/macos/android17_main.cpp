@@ -4,6 +4,7 @@
 #include "block/android_boot.hpp"
 #include "options.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdint>
@@ -245,9 +246,16 @@ std::vector<std::string> boot_command_line(
 		adb_authorization_prefix,
 		uml::android::lcdDensityPrefix,
 		uml::android::hwTimeoutMultiplierPrefix};
+	/* A host argument naming the fstab (a /data in a host directory) stands
+	 * in place of the release's. */
+	std::vector<std::string_view> replaced;
+	if (std::ranges::any_of(host_arguments, [](const std::string &argument) {
+		    return argument.starts_with(uml::android::fstabSuffixPrefix);
+	    }))
+		replaced.push_back(uml::android::fstabSuffixPrefix);
 	for (auto &argument : uml::android::readKernelCommandLine(
 		     storage.release() / uml::android::releaseCommandLine,
-		     launcher_prefixes))
+		     launcher_prefixes, replaced))
 		forwarded.push_back(std::move(argument));
 	/* Android init imports this as ro.boot.lcd_density, which the vendor
 	 * init script publishes as ro.sf.lcd_density: a guest without it has an

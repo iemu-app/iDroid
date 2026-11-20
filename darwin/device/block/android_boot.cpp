@@ -218,7 +218,8 @@ void validateUbdPath(const std::filesystem::path &path, std::string_view label)
 
 std::vector<std::string> readKernelCommandLine(
 	const std::filesystem::path &path,
-	std::span<const std::string_view> launcherPrefixes)
+	std::span<const std::string_view> launcherPrefixes,
+	std::span<const std::string_view> replacedPrefixes)
 {
 	struct stat details {};
 	if (lstat(path.c_str(), &details) != 0 || !S_ISREG(details.st_mode) ||
@@ -254,6 +255,8 @@ std::vector<std::string> readKernelCommandLine(
 		    std::ranges::find(launcherPrefixes,
 				      hwTimeoutMultiplierPrefix) !=
 			    launcherPrefixes.end())
+			continue;
+		if (startsWithAny(argument, replacedPrefixes))
 			continue;
 		for (const auto prefix : launcherPrefixes)
 			if (argument.starts_with(prefix))

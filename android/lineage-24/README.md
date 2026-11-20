@@ -560,9 +560,8 @@ shows in Android.
 
 A launch may also keep `/data` in a host directory instead of the data disk's
 userdata partition: the host shares it as `hostdata`, and the launcher selects
-`fstab.uml_hostdata` with `androidboot.fstab_suffix=uml_hostdata` ahead of the
-release's command line, where the first value of a name is the one Android
-takes (`tools/boot_android.py --host-data`). That fstab mounts the share with
+`fstab.uml_hostdata` with `androidboot.fstab_suffix=uml_hostdata` in place of
+the release's (`tools/boot_android.py --host-data`). That fstab mounts the share with
 `escape_names` and without revalidation, since only the guest changes it, and
 keeps `/metadata` and `misc` on the data disk. The first stage reads
 `fstab.uml` under both names, whose first-stage entries are the same. The

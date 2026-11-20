@@ -127,10 +127,25 @@ void validateUbdPath(const std::filesystem::path &path, std::string_view label);
  * launcher sets itself, or with one of storageArgumentPrefixes(), or when it
  * lacks bootDevicesArgument. A launcher that lists hwTimeoutMultiplierPrefix
  * has the one argument legacyHwTimeoutMultiplierArgument dropped from the
- * result instead of refused. */
+ * result instead of refused, and an argument that starts with one of
+ * `replacedPrefixes`, which this launch sets in place of the release's, is
+ * dropped too. */
 std::vector<std::string> readKernelCommandLine(
 	const std::filesystem::path &path,
-	std::span<const std::string_view> launcherPrefixes);
+	std::span<const std::string_view> launcherPrefixes,
+	std::span<const std::string_view> replacedPrefixes = {});
+
+/* The kernel argument that names the fstab Android reads,
+ * /vendor/etc/fstab.<suffix>. */
+inline constexpr std::string_view fstabSuffixPrefix{"androidboot.fstab_suffix="};
+
+/* A launch that keeps /data in a host directory shares it under
+ * hostDataShareTag and replaces the release's fstab suffix with this one,
+ * whose fstab mounts the share at /data. fs_mgr resolves a mount source with
+ * realpath from /, so the tag names nothing there. */
+inline constexpr std::string_view hostDataFstabSuffixArgument{
+	"androidboot.fstab_suffix=uml_hostdata"};
+inline constexpr std::string_view hostDataShareTag{"hostdata"};
 
 /* The kernel argument that gives the guest its display density. Android init
  * imports it as ro.boot.lcd_density and the product's vendor init copies it to

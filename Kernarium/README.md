@@ -182,7 +182,8 @@ boot request carries the adb host key to authorize for that boot
 no `KERNARIUM_HOST_FORWARD` has adbd listen on vsock alone. Since runtime API 31 the request
 also chooses whether the guest's TCP and UDP use the host's own sockets
 (`host_sockets`) and whether an Android guest's shared storage is a host
-directory (`android_host_media_path`, through darwinfs). The runtime
+directory (`android_host_media_path`, through darwinfs), and since API 32
+whether its /data is (`android_host_data_path`). The runtime
 validates the values (`KernariumAdbChannel.hpp`, `KernariumGuestTimeZone.hpp`).
 
 ## Devices and display

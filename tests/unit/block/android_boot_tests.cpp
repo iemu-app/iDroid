@@ -964,6 +964,14 @@ void testLcdDensity(const fs::path &directory)
 	require(android::readKernelCommandLine(path, launcherPrefixes) ==
 		std::vector<std::string>{"quiet", "androidboot.hardware=kernarium",
 					 std::string{android::bootDevicesArgument}});
+
+	/* A launch that keeps /data in a host directory sets the fstab suffix in
+	 * place of the release's, which it drops rather than refuses. */
+	constexpr std::array<std::string_view, 1> replaced{android::fstabSuffixPrefix};
+	writeText(path, "quiet androidboot.fstab_suffix=uml" + devices);
+	require(android::readKernelCommandLine(path, launcherPrefixes).size() == 3);
+	require(android::readKernelCommandLine(path, launcherPrefixes, replaced) ==
+		std::vector<std::string>{"quiet", std::string{android::bootDevicesArgument}});
 }
 
 /* Every launcher gives the guest a timeout multiplier from its vCPU count.

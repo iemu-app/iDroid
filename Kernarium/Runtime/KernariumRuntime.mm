@@ -879,6 +879,7 @@ const char* selectedGuestHibernation()
 void appendKernelCommandLine(
     std::vector<std::string>& arguments,
     const uml::android::Storage& storage,
+    bool hostData,
     uint32_t dotsPerInch,
     uint32_t guestProcessorCount,
     std::string_view adbPublicKey,
@@ -894,8 +895,13 @@ void appendKernelCommandLine(
         kernarium::adb::keyPrefix,
         kernarium::adb::tcpPrefix,
         kernarium::timezone::prefix};
-    for (auto& argument :
-         uml::android::readKernelCommandLine(path, launcherPrefixes))
+    /* A /data in a host directory has its own fstab, which the launch names
+     * in place of the release's. */
+    constexpr std::array replaced {uml::android::fstabSuffixPrefix};
+    for (auto& argument : uml::android::readKernelCommandLine(
+             path, launcherPrefixes,
+             hostData ? std::span<const std::string_view> {replaced}
+                      : std::span<const std::string_view> {}))
         arguments.push_back(std::move(argument));
 
     /* Android init imports this as ro.boot.lcd_density. The product's vendor
@@ -1085,6 +1091,9 @@ struct GuestRequest final {
     /* The host directory that holds Android's shared storage, empty for the
      * data disk. */
     std::string hostMediaPath;
+    /* The host directory that holds Android's /data, empty for the data
+     * disk's userdata partition. */
+    std::string hostDataPath;
     /* The guest's two disks: the release's system disk and the instance's
      * data disk. */
     std::optional<uml::android::Storage> androidStorage;
@@ -1359,13 +1368,21 @@ private:
                  KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
             arguments.emplace_back("--host-sockets=network");
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-        /* The shared storage's directory, and the property that has
-         * Android's init mount it over /data/media/0, the primary user's
-         * shared storage. */
+        /* The shared storage's directory, and the property that has vold
+         * mount it over /data/media/0, the primary user's shared storage. */
         if (!request_.hostMediaPath.empty()) {
             arguments.emplace_back(
                 "--host-directory=media=" + request_.hostMediaPath);
             arguments.emplace_back("androidboot.kernarium.host_media=1");
+        }
+        /* /data's directory, and the fstab that mounts it, in place of the
+         * release's (appendKernelCommandLine drops that one). */
+        if (!request_.hostDataPath.empty()) {
+            arguments.emplace_back(
+                "--host-directory=" +
+                std::string{uml::android::hostDataShareTag} + "=" +
+                request_.hostDataPath);
+            arguments.emplace_back(uml::android::hostDataFstabSuffixArgument);
         }
         /* Android tags heap pointers, so the guest must run with the top byte
          * ignored exactly as it does on the macOS Android product. */
@@ -1433,6 +1450,7 @@ private:
         appendKernelCommandLine(
             arguments,
             *request_.androidStorage,
+            !request_.hostDataPath.empty(),
             request_.dotsPerInch,
             request_.guestProcessorCount,
             request_.adbPublicKey,
@@ -1620,6 +1638,11 @@ constexpr std::size_t bootSizeWithHostMedia =
     offsetof(kernarium_runtime_boot, android_host_media_path) +
     sizeof(kernarium_runtime_boot::android_host_media_path);
 
+/* What a request of runtime API 32 states: /data's host directory included. */
+constexpr std::size_t bootSizeWithHostData =
+    offsetof(kernarium_runtime_boot, android_host_data_path) +
+    sizeof(kernarium_runtime_boot::android_host_data_path);
+
 #ifndef UML_APP_STORE_RUNTIME
 /* The JIT cache budget a boot that asks for the JIT runs with, or zero when it
  * runs on gadgets. Preparing again is cheap when an earlier prepare_jit
@@ -1779,6 +1802,19 @@ int runtimeRun(
             }
 #endif
         }
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        if (boot->struct_size >= bootSizeWithHostData &&
+            boot->android_host_data_path != nullptr) {
+            const std::size_t length =
+                ::strnlen(boot->android_host_data_path, PATH_MAX);
+            if (length == 0 || length == PATH_MAX ||
+                boot->android_host_data_path[0] != '/') {
+                std::fputs("Kernarium: invalid data directory\n", stderr);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
+            }
+            request.hostDataPath.assign(boot->android_host_data_path, length);
+        }
+#endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         if (boot->android_data_disk_path == nullptr ||
             boot->android_release_path == nullptr) {
