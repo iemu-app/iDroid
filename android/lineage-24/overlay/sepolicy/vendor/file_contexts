@@ -26,3 +26,6 @@
 
 # The Codec2 store of the host's AAC codecs runs in the same domain.
 /(vendor|system/vendor)/bin/hw/android\.hardware\.media\.c2-service-andarium  u:object_r:mediacodec_exec:s0
+
+# The vibrator whose vibrations the host also plays.
+/(vendor|system/vendor)/bin/hw/android\.hardware\.vibrator-service\.andarium  u:object_r:hal_vibrator_default_exec:s0

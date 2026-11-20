@@ -660,6 +660,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         # The host's AAC store: its label, init script, seccomp policy and VINTF fragment, and
         # the media module without the software codecs the host replaces.
         audio_service = tool.AUDIO_CODEC_SERVICE
+        vibrator_service = tool.VIBRATOR_SERVICE
         audio_seccomp = tool.AUDIO_CODEC_SECCOMP
         good_audio_label = (
             "/(vendor|system/vendor)/bin/hw/android\\.hardware\\.media\\.c2-service-andarium"
@@ -1891,6 +1892,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     f"VENDOR/etc/vintf/manifest/{audio_service}.xml", good_audio_fragment
                 )
                 archive.writestr("SYSTEM/apex/com.android.media.swcodec.apex", swcodec_apex())
+                vibrator = vibrator_service
+                archive.writestr(f"VENDOR/bin/hw/{vibrator}", synthetic_aarch64_elf(alignment))
+                archive.writestr(f"VENDOR/etc/init/{vibrator}.rc",
+                                 f"service vendor.vibrator /vendor/bin/hw/{vibrator}\n")
+                archive.writestr(f"VENDOR/etc/vintf/manifest/{vibrator}.xml",
+                                 '<manifest version="1.0" type="device"/>\n')
                 def application_payload(apk: str) -> bytes:
                     # LineageParts and the Setup Wizard are real archives, so the check that
                     # LineageOS's statistics uploader is gone has members to search; the other

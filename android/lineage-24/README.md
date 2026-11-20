@@ -360,6 +360,15 @@ by design. `overlay/tools` ships pass-or-fail checks of the presentation and
 buffer paths (`kernarium_vk_present`, `kernarium_vk_ahb_import` and the
 `kernarium_ahb_*` and `kernarium_egl_configs` programs).
 
+## Vibrator
+
+`android.hardware.vibrator-service.andarium` (`overlay/vibrator`) is the
+platform's example vibrator offering one-shots with amplitude control and the
+predefined click, double click, tick, thud, pop and heavy click effects; it
+keeps the timing and callbacks itself and sends every command to the host on
+vsock port 5559 (host CID 2 only), which plays it on the device's haptics. It
+runs as `hal_vibrator_default`, which may listen on vsock.
+
 ## Regions the host fills
 
 A sideband stream whose handle holds no file descriptor and two ints, the

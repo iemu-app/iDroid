@@ -572,6 +572,10 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.v4l2_codec2.decode_concurrent_instances=4 \
     ro.vendor.v4l2_codec2.video_decode_pixel_rate=456192000
 
+# The vibrator: the platform's example vibrator, whose vibrations the host
+# also plays on the device's haptics over vsock 5559 (vibrator/).
+PRODUCT_PACKAGES += android.hardware.vibrator-service.andarium
+
 # AAC decoding and encoding on the host. The vendor store in codec2/ serves
 # c2.andarium.aac.decoder and c2.andarium.aac.encoder, which hand the stream to
 # the host's AudioToolbox over vsock 5558; the media module carries no software

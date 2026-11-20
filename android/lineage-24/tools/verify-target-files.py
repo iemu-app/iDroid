@@ -119,6 +119,8 @@ SWCODEC_ABSENT_LIBRARIES = (
     "libcodec2_soft_iamfdec.so",
 )
 SWCODEC_KEPT_LIBRARY = "lib64/libcodec2_soft_mp3dec.so"
+# The vibrator whose vibrations the host plays (overlay/vibrator).
+VIBRATOR_SERVICE = "android.hardware.vibrator-service.andarium"
 MESA_EGL_ENTRIES = {
     f"VENDOR/{abi}/egl/lib{name}_{MESA_EGL_SUFFIX}.so"
     for abi in MESA_ABI_DIRECTORIES
@@ -293,6 +295,9 @@ REQUIRED_ENTRIES = {
     f"VENDOR/etc/init/{AUDIO_CODEC_SERVICE}.rc",
     f"VENDOR/etc/seccomp_policy/{AUDIO_CODEC_SECCOMP}",
     f"VENDOR/etc/vintf/manifest/{AUDIO_CODEC_SERVICE}.xml",
+    f"VENDOR/bin/hw/{VIBRATOR_SERVICE}",
+    f"VENDOR/etc/init/{VIBRATOR_SERVICE}.rc",
+    f"VENDOR/etc/vintf/manifest/{VIBRATOR_SERVICE}.xml",
     "VENDOR/lib64/libc2plugin_store.so",
     "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
     "VENDOR/etc/permissions/handheld_core_hardware.xml",

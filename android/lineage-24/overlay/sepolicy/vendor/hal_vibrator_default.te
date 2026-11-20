@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The vibrator sends its vibrations to the host on vsock, like the sensors HAL:
+# it listens on port 5559, accepts only host CID 2, and writes commands to the
+# accepted connection.
+typeattribute hal_vibrator_default unconstrained_vsock_violators;
+allow hal_vibrator_default self:vsock_socket { create bind listen accept read write shutdown getattr getopt setopt };

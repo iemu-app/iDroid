@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// The vibrator: the platform's example vibrator, whose vibrations the host
+// also plays on the device's haptics (vsock 5559).
+cc_binary {
+    name: "android.hardware.vibrator-service.andarium",
+    vendor: true,
+    relative_install_path: "hw",
+    compile_multilib: "64",
+    cpp_std: "c++20",
+    srcs: ["HostVibrator.cpp"],
+    static_libs: ["libvibratorexampleimpl"],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "libfmq",
+        "libutils",
+        "libcutils",
+        "android.hardware.vibrator-V4-ndk",
+        "android.hardware.common-V2-ndk",
+        "android.hardware.common.fmq-V1-ndk",
+        "android.media.audio.common.types-V5-ndk",
+    ],
+    init_rc: ["android.hardware.vibrator-service.andarium.rc"],
+    vintf_fragments: ["android.hardware.vibrator-service.andarium.xml"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}

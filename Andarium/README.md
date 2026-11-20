@@ -320,6 +320,10 @@ requires reopening Andarium.
   from the process's one Core Motion manager, which is never released (a
   released manager crashes inside Core Motion); the system image must include
   the [motion sub-HAL](../android/lineage-24/README.md#motion-sensors).
+- **Vibration.** While the guest runs and the application is active,
+  `GuestHaptics` reads the image's vibrator on vsock port 5559
+  (`VibrationStream`) and plays its one-shots, amplitude and predefined effects
+  with Core Haptics; a device without haptics takes no connection.
 - **AAC.** The runtime serves the image's AAC components on vsock port 5558
   with the device's AudioToolbox
   ([host audio codecs](../darwin/device/audio_codec/README.md)); the
