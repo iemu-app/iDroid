@@ -34,6 +34,12 @@ struct HostServicesTests {
             .clipboardReply(request: 3, text: "copied on iOS"),
             .clipboardReply(request: 3, text: ""),
             .clipboardReply(request: 4, text: nil),
+            .preview(request: 5, .init(name: "a.pdf", mime: "application/pdf", path: "Download/a.pdf")),
+            .preview(request: 6, .init(name: "b.jpg", mime: "image/jpeg", id: 2, size: 3)),
+            .previewData(id: 2, offset: 0, data: Data([1, 2, 3])),
+            .previewReply(request: 5, error: nil),
+            .previewReply(request: 6, error: "unsupported"),
+            .previewDismiss(request: 5),
             .config(HostServicesConfig(night: true, locales: ["zh-Hant-TW", "en-US"], fontScale: 1.12)),
             .config(HostServicesConfig()),
             .share(text: "https://example.org", subject: "Look", files: [
@@ -107,6 +113,27 @@ struct HostServicesTests {
                 text: String(repeating: "x", count: HostServicesMessage.maximumClipboard + 1), sensitive: false
             ).frame()
         }
+    }
+
+    @Test func aPreviewPathStaysInSharedStorage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID().uuidString)")
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Download"), withIntermediateDirectories: true)
+        try Data("pdf".utf8).write(to: root.appendingPathComponent("Download/a.pdf"))
+        try Data("secret".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Download/link"), withDestinationURL: outside)
+
+        #expect(SharedStoragePath.file("Download/a.pdf", in: root)?.lastPathComponent == "a.pdf")
+        #expect(SharedStoragePath.file("/etc/hosts", in: root) == nil)
+        #expect(SharedStoragePath.file("Download/../../etc/hosts", in: root) == nil)
+        #expect(SharedStoragePath.file("Download/link", in: root) == nil)
+        #expect(SharedStoragePath.file("Download", in: root) == nil)
+        #expect(SharedStoragePath.file("Download/missing.pdf", in: root) == nil)
+        #expect(SharedStoragePath.file("", in: root) == nil)
     }
 
     @Test func aChangedFileIsNamedRelativeToSharedStorage() {

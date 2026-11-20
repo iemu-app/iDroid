@@ -68,10 +68,37 @@ public enum HostServicesMessage: Equatable, Sendable {
     case cameraCapture(request: Int, video: Bool, seconds: Int)
     /// The application left before the device answered: close the camera.
     case cameraDismiss(request: Int)
+    /// A file an Android application views, for the device's Quick Look.
+    case preview(request: Int, Preview)
+    /// A piece of a file outside shared storage, sent before its `preview`.
+    case previewData(id: Int, offset: Int, data: Data)
+    /// The person closed the preview, or the device cannot show the file
+    /// (`error`).
+    case previewReply(request: Int, error: String?)
+    /// The Android side left first: close the preview.
+    case previewDismiss(request: Int)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
     public static let version = 1
+
+    /// What `preview` opens: a file in shared storage, by its path relative to
+    /// shared storage, or the pieces `previewData` sent for `id`.
+    public struct Preview: Equatable, Sendable {
+        public var name: String
+        public var mime: String
+        public var path: String?
+        public var id: Int?
+        public var size: Int?
+
+        public init(name: String, mime: String, path: String? = nil, id: Int? = nil, size: Int? = nil) {
+            self.name = name
+            self.mime = mime
+            self.path = path
+            self.id = id
+            self.size = size
+        }
+    }
     public static let maximumHeader = 64 * 1024
     public static let maximumBody = 64 * 1024 * 1024
     public static let maximumClipboard = 1024 * 1024
@@ -233,6 +260,19 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "photos.changed"]
         case let .cameraCapture(request, video, seconds):
             header = ["t": "camera.capture", "req": request, "video": video, "seconds": seconds]
+        case let .preview(request, preview):
+            header = ["t": "preview", "req": request, "name": preview.name, "mime": preview.mime]
+            if let path = preview.path { header["path"] = path }
+            if let id = preview.id { header["id"] = id }
+            if let size = preview.size { header["size"] = size }
+        case let .previewData(id, offset, data):
+            header = ["t": "preview.data", "id": id, "offset": offset]
+            body = data
+        case let .previewReply(request, error):
+            header = ["t": "preview.reply", "req": request]
+            if let error { header["error"] = error }
+        case let .previewDismiss(request):
+            header = ["t": "preview.dismiss", "req": request]
         case let .cameraDismiss(request):
             header = ["t": "camera.dismiss", "req": request]
         case let .unknown(type):
@@ -348,6 +388,20 @@ public enum HostServicesMessage: Equatable, Sendable {
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .cameraCapture(request: request, video: fields["video"] as? Bool ?? false,
                                   seconds: max(0, fields["seconds"] as? Int ?? 0))
+        case "preview":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .preview(request: request, Preview(
+                name: fields["name"] as? String ?? "file", mime: fields["mime"] as? String ?? "",
+                path: fields["path"] as? String, id: fields["id"] as? Int, size: fields["size"] as? Int))
+        case "preview.data":
+            guard let id = fields["id"] as? Int, let offset = fields["offset"] as? Int else { throw Failure.malformed }
+            return .previewData(id: id, offset: offset, data: body)
+        case "preview.reply":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .previewReply(request: request, error: fields["error"] as? String)
+        case "preview.dismiss":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .previewDismiss(request: request)
         case "camera.dismiss":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .cameraDismiss(request: request)
@@ -577,7 +631,9 @@ public struct HostServicesDecoder: Sendable {
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
-    public static let capabilities = ["clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera"]
+    public static let capabilities = [
+        "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
+    ]
     public static let maximumPending = 80 * 1024 * 1024
 
     public enum Event: Sendable {
@@ -788,5 +844,19 @@ public enum SharedStoragePath {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         guard path.count > base.count, Array(path.prefix(base.count)) == base else { return nil }
         return path.dropFirst(base.count).joined(separator: "/")
+    }
+
+    /// The regular file a path the guest names, relative to `root`, stands
+    /// for; nil when the path is absolute, climbs with "..", or reaches
+    /// outside `root` through a symbolic link, or no regular file is there.
+    public static func file(_ path: String, in root: URL) -> URL? {
+        let components = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard !path.hasPrefix("/"), !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." })
+        else { return nil }
+        let url = root.appendingPathComponent(components.joined(separator: "/"), isDirectory: false)
+        guard relative(url, to: root) != nil,
+              (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        else { return nil }
+        return url
     }
 }

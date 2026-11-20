@@ -61,6 +61,9 @@ final class HostServices {
             guard let self else { throw CancellationError() }
             return try self.photos.lend(url, handle: handle)
         })
+    private lazy var preview = PreviewBridge(
+        send: { [weak self] message in self?.stream?.send(message) },
+        changed: { [weak self] paths in self?.stream?.send(.mediaScan(paths: paths)) })
     /// Android's chooser sessions whose sheet is open.
     private var sheets: [Int: UIActivityViewController] = [:]
     private var signIn: ASWebAuthenticationSession?
@@ -137,6 +140,7 @@ final class HostServices {
             export?.stop()
             export = nil
             photos.stop()
+            preview.reset()
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -161,6 +165,17 @@ final class HostServices {
             photos.handle(request, photo)
         case let .message(.cameraDismiss(request)):
             camera.dismiss(request)
+        case let .message(.previewData(id, offset, data)):
+            preview.receive(id: id, offset: offset, data: data)
+        case let .message(.preview(request, item)):
+            if active {
+                preview.use(sharedStorage: sharedStorage)
+                preview.preview(request, item)
+            } else {
+                stream?.send(.previewReply(request: request, error: "not active"))
+            }
+        case let .message(.previewDismiss(request)):
+            preview.dismiss(request)
         case let .message(.cameraCapture(request, video, seconds)):
             if active {
                 camera.capture(request, video: video, seconds: seconds)
