@@ -41,13 +41,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  arch/um/Kconfig                             |   11 +
  arch/um/drivers/Makefile                    |    1 +
- arch/um/drivers/darwin_hostsock_kern.c      | 1144 +++++++++++++++++++
+ arch/um/drivers/darwin_hostsock_kern.c      | 1159 +++++++++++++++++++
  arch/um/include/shared/darwin_hostsock.h    |  117 ++
  arch/um/os-Darwin/uml_darwin_abi_identity.h |    4 +-
  arch/um/os-Darwin/uml_darwin_network.h      |  159 +++
  include/net/darwin_hostsock.h               |   22 +
  net/socket.c                                |    2 +
- 8 files changed, 1458 insertions(+), 2 deletions(-)
+ 8 files changed, 1473 insertions(+), 2 deletions(-)
  create mode 100644 arch/um/drivers/darwin_hostsock_kern.c
  create mode 100644 arch/um/include/shared/darwin_hostsock.h
  create mode 100644 include/net/darwin_hostsock.h
@@ -88,10 +88,10 @@ index 91ce72a008dac0ab3e0a6dcab8e7e98bbd616116..370b952360863d51a61d5b3d3f684ca7
  obj-$(CONFIG_MCONSOLE) += mconsole.o
 diff --git a/arch/um/drivers/darwin_hostsock_kern.c b/arch/um/drivers/darwin_hostsock_kern.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..42e01f8387402226dc2b2d1526840353a3146b41
+index 0000000000000000000000000000000000000000..92c73231957a315ed8b4605a5ae6eed9358bbbc1
 --- /dev/null
 +++ b/arch/um/drivers/darwin_hostsock_kern.c
-@@ -0,0 +1,1144 @@
+@@ -0,0 +1,1159 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Darwin host sockets: a userspace TCP, UDP or ping socket whose data path is
@@ -437,6 +437,15 @@ index 0000000000000000000000000000000000000000..42e01f8387402226dc2b2d1526840353
 +	struct darwin_hostsock *hs = hostsock_of(sock);
 +	int error;
 +
++	/*
++	 * do_accept() gives the new socket its listener's operations, and the
++	 * socket has a host socket of its own only once hostsock_accept() made
++	 * one.  Released before then (an accept that failed or was interrupted,
++	 * as a system suspend's freezer does), it is the guest's alone and
++	 * takes nothing of the listener's with it.
++	 */
++	if (hs->sock != sock)
++		return hs->guest_ops->release(sock);
 +	hostsock_close_host(hs);
 +	error = hs->guest_ops->release(sock);
 +	kfree_rcu(hs, rcu);
@@ -585,8 +594,14 @@ index 0000000000000000000000000000000000000000..42e01f8387402226dc2b2d1526840353
 +	int id;
 +	int error;
 +
-+	if (hostsock_demoted(hs))
-+		return hs->guest_ops->accept(sock, newsock, arg);
++	if (hostsock_demoted(hs)) {
++		error = hs->guest_ops->accept(sock, newsock, arg);
++		/* The connection is the guest stack's: it keeps none of this
++		 * listener's operations, which do_accept() gave it. */
++		if (!error)
++			WRITE_ONCE(newsock->ops, hs->guest_ops);
++		return error;
++	}
 +	timeout = sock_rcvtimeo(sock->sk, arg->flags & O_NONBLOCK);
 +	for (;;) {
 +		int generation = atomic_read(&hs->generation);
