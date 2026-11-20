@@ -568,7 +568,8 @@ keeps `/metadata` and `misc` on the data disk. The first stage reads
 Recovery cannot wipe a host directory: its wipe of user data formats the
 userdata partition, which nothing else writes in this mode, so before every
 boot a launcher that finds an ext4 superblock there clears it and empties the
-directory (`Storage::takeDataWipe`, `emptyHostData`).
+directory (`Storage::takeDataWipe`, `emptyHostData`). Shared storage the host
+shares as `media` stays: its files are the host's.
 
 ## Guest instance storage
 

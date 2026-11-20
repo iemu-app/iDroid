@@ -23,12 +23,12 @@ under the share and the emulated volume failed to mount. Bind it
 recursively, and detach what is mounted beneath it before unmounting it,
 which a plain unmount refuses while a mount is inside.
 ---
- FsCrypt.cpp | 29 +++++++++++++++++++++++++++++
+ FsCrypt.cpp | 34 ++++++++++++++++++++++++++++++++++
  Utils.cpp   | 30 +++++++++++++++++++++++++++++-
- 2 files changed, 58 insertions(+), 1 deletion(-)
+ 2 files changed, 63 insertions(+), 1 deletion(-)
 
 diff --git a/FsCrypt.cpp b/FsCrypt.cpp
-index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e59050665cb4127 100644
+index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..04bc0443b4410521e332b2be8c92a8c60e5d3e95 100644
 --- a/FsCrypt.cpp
 +++ b/FsCrypt.cpp
 @@ -33,6 +33,7 @@
@@ -39,7 +39,7 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e590506
  #include <sys/types.h>
  #include <sys/utsname.h>
  #include <unistd.h>
-@@ -441,6 +442,30 @@ static bool prepare_dir_with_policy(const std::string& dir, mode_t mode, uid_t u
+@@ -441,6 +442,35 @@ static bool prepare_dir_with_policy(const std::string& dir, mode_t mode, uid_t u
      return true;
  }
  
@@ -53,8 +53,13 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e590506
 +
 +static bool mount_host_shared_storage(const std::string& path) {
 +    if (!android::base::GetBoolProperty("ro.boot.kernarium.host_media", false)) return true;
++    // Already mounted: a darwinfs root on a device of its own. /data itself may
++    // be darwinfs too (a /data in a host directory), so the type alone is not it.
 +    struct statfs fs;
-+    if (statfs(path.c_str(), &fs) == 0 && static_cast<uint64_t>(fs.f_type) == DARWINFS_MAGIC) {
++    struct stat here, parent;
++    if (statfs(path.c_str(), &fs) == 0 && static_cast<uint64_t>(fs.f_type) == DARWINFS_MAGIC &&
++        stat(path.c_str(), &here) == 0 && stat((path + "/..").c_str(), &parent) == 0 &&
++        here.st_dev != parent.st_dev) {
 +        return true;
 +    }
 +    if (mount("media", path.c_str(), "darwinfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
@@ -70,7 +75,7 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e590506
  static bool destroy_dir(const std::string& dir) {
      LOG(DEBUG) << "Destroying: " << dir;
      if (rmdir(dir.c_str()) != 0 && errno != ENOENT) {
-@@ -1046,6 +1071,10 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
+@@ -1046,6 +1076,10 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
          }
          if (!prepare_dir_with_policy(media_ce_path, 02770, AID_MEDIA_RW, AID_MEDIA_RW, ce_policy))
              return false;
