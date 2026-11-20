@@ -31,8 +31,9 @@ only composes them. Subsystem contracts are in the README beside the code:
 [AArch32](cpu/arm64/aarch32/README.md),
 [x86_64 gadgets](cpu/x86_64/gadgets/README.md),
 [x86_64 JIT](cpu/x86_64/jit/README.md)), and the devices
-([audio](device/audio/README.md), [block](device/block/README.md),
-[video](device/video/README.md), [vsock](device/vsock/README.md)).
+([audio](device/audio/README.md), [audio codecs](device/audio_codec/README.md),
+[block](device/block/README.md), [video](device/video/README.md),
+[vsock](device/vsock/README.md)).
 
 ## Products and defaults
 

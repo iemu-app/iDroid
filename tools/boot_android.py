@@ -469,6 +469,8 @@ def emulator_command(
         *([f"--gpu-dpi={options.dpi}"] if options.dpi else []),
         "--video",
         "--video-encoder",
+        # The image's AAC components reach AudioToolbox through vsock.
+        "--audio-codec",
         *([f"--audio-output={options.audio_output}"]
           if options.audio_output != "host" else []),
         *([f"--audio-input={options.audio_input}"]

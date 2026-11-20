@@ -320,6 +320,10 @@ requires reopening Andarium.
   from the process's one Core Motion manager, which is never released (a
   released manager crashes inside Core Motion); the system image must include
   the [motion sub-HAL](../android/lineage-24/README.md#motion-sensors).
+- **AAC.** The runtime serves the image's AAC components on vsock port 5558
+  with the device's AudioToolbox
+  ([host audio codecs](../darwin/device/audio_codec/README.md)); the
+  application takes no part.
 - **Network.** The guest's TCP and UDP use the device's own sockets
   (`host_sockets` of the boot request, loopback): an Android listener is
   reachable at its port on the device's loopback, and what Android keeps on its

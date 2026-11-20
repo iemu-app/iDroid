@@ -7,6 +7,8 @@
 #include "video/in_process_service.hpp"
 #include "video/virtio_video_device.hpp"
 #include "video/virtio_video_encoder_device.hpp"
+#include "audio_codec/protocol.hpp"
+#include "audio_codec/service.hpp"
 #include "vsock/forwarder.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
@@ -337,6 +339,9 @@ struct PreparedArguments {
 	bool battery {};
 	bool video {};
 	bool video_encoder {};
+	/* --audio-codec: the guest's AAC components reach the host's
+	 * AudioToolbox through the Virtio vsock device. */
+	bool audio_codec {};
 	/* --gpu-budget-app=, --gpu-budget-engine= and --gpu-budget-headroom=:
 	 * A, E_rest and S of the host GPU's fixed budget
 	 * (platform/gpu_budget.hpp). */
@@ -383,12 +388,13 @@ struct PreparedArguments {
 		return std::tie(gpu, gpu_budget, audio, audio_output,
 				audio_input_host, battery, video, video_encoder,
 				console_socket, serial_socket, net_forwards,
-				vsock_forwards) ==
+				vsock_forwards, audio_codec) ==
 			std::tie(other.gpu, other.gpu_budget, other.audio,
 				 other.audio_output, other.audio_input_host,
 				 other.battery, other.video, other.video_encoder,
 				 other.console_socket, other.serial_socket,
-				 other.net_forwards, other.vsock_forwards);
+				 other.net_forwards, other.vsock_forwards,
+				 other.audio_codec);
 	}
 };
 
@@ -522,6 +528,8 @@ PreparedArguments prepare_host_arguments(
 			prepared.video = true;
 		} else if (argument == "--video-encoder") {
 			prepared.video_encoder = true;
+		} else if (argument == "--audio-codec") {
+			prepared.audio_codec = true;
 		} else if (valued("--virtio-console-socket=")) {
 			set_socket_path(prepared.console_socket,
 					"--virtio-console-socket", value);
@@ -864,9 +872,12 @@ struct BootServices final {
 	 * through it; the listeners stop first. */
 	VirtioService vsock;
 	std::unique_ptr<uml::vsock::Forwarder> vsock_forwarder;
+	/* The host end of the guest's AAC components, on the vsock device. */
+	std::unique_ptr<uml::audio_codec::Service> audio_codec;
 
 	void stop() noexcept
 	{
+		audio_codec.reset();
 		vsock_forwarder.reset();
 		if (vsock)
 			vsock->stop();
@@ -1270,14 +1281,14 @@ private:
 			    "Virtio console"))
 			return false;
 		/* Last, so that no other device's index moves. */
-		if (!prepared_.vsock_forwards.empty() && !information_only_ &&
-		    !start_vsock(kernel))
+		if ((!prepared_.vsock_forwards.empty() || prepared_.audio_codec) &&
+		    !information_only_ && !start_vsock(kernel))
 			return false;
 		return true;
 	}
 
-	/* Starts the Virtio vsock device and the listeners that reach it, and
-	 * says which port each one listens on. */
+	/* Starts the Virtio vsock device, the listeners that reach it, and
+	 * the audio codecs' service, and says which port each listener is on. */
 	[[nodiscard]] bool start_vsock(std::vector<std::string> &kernel)
 	{
 		std::shared_ptr<uml::vsock::Endpoint> endpoint;
@@ -1288,8 +1299,20 @@ private:
 				    endpoint = std::move(started.endpoint);
 				    return std::move(started.service);
 			    },
-			    "--vsock-forward", "Virtio vsock"))
+			    prepared_.vsock_forwards.empty() ? "--audio-codec"
+							     : "--vsock-forward",
+			    "Virtio vsock"))
 			return false;
+		if (prepared_.audio_codec)
+			services_.audio_codec =
+				std::make_unique<uml::audio_codec::Service>(
+					[endpoint] {
+						return endpoint->connect(
+							uml::audio_codec::protocol::port,
+							std::chrono::seconds(1));
+					});
+		if (prepared_.vsock_forwards.empty())
+			return true;
 		try {
 			services_.vsock_forwarder =
 				std::make_unique<uml::vsock::Forwarder>(

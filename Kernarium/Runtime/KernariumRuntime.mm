@@ -24,6 +24,8 @@
 #include "video/in_process_service.hpp"
 #include "video/virtio_video_device.hpp"
 #include "video/virtio_video_encoder_device.hpp"
+#include "audio_codec/protocol.hpp"
+#include "audio_codec/service.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
 #include "audio/protocol.hpp"
@@ -1319,6 +1321,10 @@ private:
 #endif
         std::optional<ActiveInputRegistration> inputRegistration;
         std::optional<ActiveVsockRegistration> vsockRegistration;
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        /* The host end of the image's AAC components; it stops first. */
+        std::unique_ptr<uml::audio_codec::Service> audioCodec;
+#endif
     };
 
     [[nodiscard]] std::unique_ptr<Boot> buildBoot()
@@ -1480,6 +1486,13 @@ private:
 #endif
         boot->inputRegistration.emplace(*boot->touchscreen, *boot->keyboard);
         boot->vsockRegistration.emplace(boot->vsock->endpoint);
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        boot->audioCodec = std::make_unique<uml::audio_codec::Service>(
+            [endpoint = boot->vsock->endpoint] {
+                return endpoint->connect(uml::audio_codec::protocol::port,
+                    std::chrono::seconds(1));
+            });
+#endif
         return boot;
     }
 

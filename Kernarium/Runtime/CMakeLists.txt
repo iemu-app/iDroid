@@ -121,6 +121,7 @@ target_link_libraries(KernariumRuntime PRIVATE
     UML::GpuDevice
     UML::ConsoleDevice
     UML::VsockDevice
+    UML::AudioCodecService
     UML::VirtioInput
     UML::NetworkProvider
     "-framework Foundation"

@@ -488,7 +488,9 @@ V4L2 drivers to the platform VideoToolbox decoder and encoder over their own
 vhost-user connections and need no GPU context. The
 [Virtio vsock device](../darwin/device/vsock/README.md) carries a byte stream
 from the host application to a service in the guest (adbd) with no listening
-socket on the host; the guest cannot open a connection to the host.
+socket on the host; the guest cannot open a connection to the host. The
+[host audio codecs](../darwin/device/audio_codec/README.md) dial the Android
+image's AAC components through it and code with the platform AudioToolbox.
 
 **Lost backend.** A virtqueue call or kick descriptor, or the backend request
 stream, that reports end of file or an error other than would-block means the

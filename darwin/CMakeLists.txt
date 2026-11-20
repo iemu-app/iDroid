@@ -21,6 +21,7 @@ add_subdirectory(device/input/virtio)
 add_subdirectory(device/battery)
 add_subdirectory(device/vsock)
 add_subdirectory(device/video)
+add_subdirectory(device/audio_codec)
 
 if(UML_BUILD_GPU)
     add_subdirectory(device/gpu)

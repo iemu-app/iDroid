@@ -42,6 +42,15 @@ target_link_libraries(uml_video_decoder PRIVATE UML::PlatformContract
     "-framework Foundation" "-framework CoreMedia" "-framework CoreVideo"
     "-framework VideoToolbox")
 
+# AAC through AudioToolbox: what the guest's Codec2 AAC components decode and
+# encode with (darwin/device/audio_codec).
+add_library(uml_aac_codec STATIC apple/aac_codec.cpp)
+add_library(UML::AacCodec ALIAS uml_aac_codec)
+uml_declare_architecture_target(uml_aac_codec platform)
+target_include_directories(uml_aac_codec PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(uml_aac_codec PRIVATE UML::PlatformContract
+    "-framework AudioToolbox" "-framework CoreFoundation")
+
 # The hardware video encoder: VideoToolbox discovery, sessions and Annex B
 # output behind darwin/platform/video_encoder.hpp.
 set(UML_VIDEO_ENCODER_SOURCES

@@ -14,6 +14,11 @@ target_link_libraries(uml_guest_file_process_lock_tests PRIVATE
 uml_add_unit_test(NAME platform-guest-file-process-locks
     COMMAND uml_guest_file_process_lock_tests)
 
+# AudioToolbox's AAC: streams encoded here decode back to their tones.
+add_executable(uml_aac_codec_tests aac_codec_tests.cpp)
+target_link_libraries(uml_aac_codec_tests PRIVATE UML::AacCodec)
+uml_add_unit_test(NAME platform-aac-codec COMMAND uml_aac_codec_tests)
+
 add_executable(uml_video_decoder_tests video_decoder_tests.cpp)
 target_link_libraries(uml_video_decoder_tests PRIVATE UML::VideoDecoder)
 uml_add_unit_test(NAME platform-video-decoder
