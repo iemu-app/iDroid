@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Fri, 20 Nov 2026 18:50:38 +0800
+Subject: [PATCH] clipboard: read the text a source defers when an app first
+ reads it
+
+A host clipboard that asks the person before an application reads what
+another one copied cannot hand its text over when it changes. Its
+source, which may read the clipboard in the background, sets a clip
+whose description carries com.kernarium.clipboard.DEFERRED_TEXT and
+whose one item is a text/plain URI. When an application reads the
+clipboard in the foreground, the service reads that URI outside its
+lock and replaces the clip with the text, without telling listeners;
+background readers, such as the system UI's overlay, get the clip as
+it is. hasClipboardText reports deferred text as text.
+
+Change-Id: I5da003aeab2f60273364ac6cbbd2296d6a93237d
+---
+ .../server/clipboard/ClipboardService.java    | 77 +++++++++++++++++++
+ 1 file changed, 77 insertions(+)
+
+diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
+index 19d6c69ceaa189f24408ab0824cd52803a617aa4..3134f456d488ab20eb291b0b50ba842fb7435da5 100644
+--- a/services/core/java/com/android/server/clipboard/ClipboardService.java
++++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
+@@ -689,6 +689,7 @@ public class ClipboardService extends SystemService {
+                     || isDeviceLocked(intendingUserId, deviceId)) {
+                 return null;
+             }
++            resolveDeferredText(pkg, intendingUserId, intendingDeviceId);
+             synchronized (mLock) {
+                 try {
+                     addActiveOwnerLocked(intendingUid, intendingDeviceId, pkg);
+@@ -834,6 +835,9 @@ public class ClipboardService extends SystemService {
+             synchronized (mLock) {
+                 Clipboard clipboard = getClipboardLocked(intendingUserId, intendingDeviceId);
+                 if (clipboard != null && clipboard.primaryClip != null) {
++                    if (isDeferredTextLocked(clipboard)) {
++                        return true;
++                    }
+                     CharSequence text = clipboard.primaryClip.getItemAt(0).getText();
+                     return text != null && text.length() > 0;
+                 }
+@@ -985,6 +989,79 @@ public class ClipboardService extends SystemService {
+         }
+     }
+ 
++    /**
++     * A clip whose description carries this extra holds one text/plain URI
++     * whose provider produces the text only when it is read: a host clipboard
++     * that asks the person before an application reads what another one copied
++     * defers its text this way. Only a source that may read the clipboard in
++     * the background can defer.
++     */
++    private static final String EXTRA_DEFERRED_TEXT = "com.kernarium.clipboard.DEFERRED_TEXT";
++
++    @GuardedBy("mLock")
++    private boolean isDeferredTextLocked(Clipboard clipboard) {
++        final ClipData clip = clipboard.primaryClip;
++        if (clip == null || clip.getItemCount() != 1 || clipboard.mPrimaryClipPackage == null) {
++            return false;
++        }
++        final PersistableBundle extras = clip.getDescription().getExtras();
++        final ClipData.Item item = clip.getItemAt(0);
++        return extras != null && extras.getBoolean(EXTRA_DEFERRED_TEXT, false)
++                && item.getText() == null && item.getUri() != null
++                && mPm.checkPermission(android.Manifest.permission.READ_CLIPBOARD_IN_BACKGROUND,
++                        clipboard.mPrimaryClipPackage) == PackageManager.PERMISSION_GRANTED;
++    }
++
++    /**
++     * Turns a deferred clip into its text when an application reads the
++     * clipboard in the foreground; the system UI's overlay and the source read
++     * in the background and leave it. The provider may wait for the person, so
++     * the read runs outside the lock, and the text replaces the clip only if it
++     * is still the primary one. Listeners are not told: nothing new was copied.
++     */
++    private void resolveDeferredText(String callingPackage, int userId, int deviceId) {
++        final ClipData clip;
++        synchronized (mLock) {
++            final Clipboard clipboard = getClipboardLocked(userId, deviceId);
++            if (clipboard == null || !isDeferredTextLocked(clipboard)
++                    || mPm.checkPermission(android.Manifest.permission.READ_CLIPBOARD_IN_BACKGROUND,
++                            callingPackage) == PackageManager.PERMISSION_GRANTED) {
++                return;
++            }
++            clip = clipboard.primaryClip;
++        }
++        final ClipData.Item item = clip.getItemAt(0);
++        CharSequence text = null;
++        final long token = Binder.clearCallingIdentity();
++        try {
++            text = item.coerceToText(getContext().createContextAsUser(UserHandle.of(userId), 0));
++        } catch (RuntimeException e) {
++            Slog.w(TAG, "Could not read deferred clipboard text", e);
++        } finally {
++            Binder.restoreCallingIdentity(token);
++        }
++        // coerceToText gives the URI itself when it cannot read the text.
++        if (text == null || text.toString().equals(item.getUri().toString())) {
++            text = "";
++        }
++        final ClipDescription description = new ClipDescription(
++                clip.getDescription().getLabel(),
++                new String[] {ClipDescription.MIMETYPE_TEXT_PLAIN});
++        final PersistableBundle extras = new PersistableBundle(clip.getDescription().getExtras());
++        extras.remove(EXTRA_DEFERRED_TEXT);
++        description.setExtras(extras);
++        final ClipData resolved = new ClipData(description, new ClipData.Item(text));
++        synchronized (mLock) {
++            final Clipboard clipboard = getClipboardLocked(userId, deviceId);
++            if (clipboard == null || clipboard.primaryClip != clip) {
++                return;
++            }
++            revokeUris(clipboard);
++            clipboard.activePermissionOwners.clear();
++            clipboard.primaryClip = resolved;
++        }
++    }
++
+     @GuardedBy("mLock")
+     private void setPrimaryClipInternalLocked(
+             @Nullable ClipData clip, int uid, int deviceId, @Nullable String sourcePackage) {

@@ -14,6 +14,17 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// Text on one side's clipboard, for the other's. `sensitive` is Android's
     /// `ClipDescription.EXTRA_IS_SENSITIVE`.
     case clipboard(text: String, sensitive: Bool)
+    /// The device's clipboard has new text, whose `changeCount` is `id`. A
+    /// guest that says `clipboard.offer` in its hello gets this in place of
+    /// the text, which it asks for when an application reads its clipboard:
+    /// the device asks the person before an application reads what another
+    /// one copied.
+    case clipboardOffer(id: Int)
+    /// The guest asks for offer `id`'s text.
+    case clipboardRead(request: Int, id: Int)
+    /// The device's answer: nil when the clipboard moved on, holds no text,
+    /// or the person declined.
+    case clipboardReply(request: Int, text: String?)
     /// The host's appearance and languages, which the guest applies.
     case config(HostServicesConfig)
     /// What a person shared with "Share via iOS" in Android's share sheet.
@@ -125,6 +136,17 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "clipboard", "mime": "text/plain", "sensitive": sensitive]
             body = Data(text.utf8)
             guard body.count <= Self.maximumClipboard else { throw Failure.tooLarge }
+        case let .clipboardOffer(id):
+            header = ["t": "clipboard.offer", "id": id]
+        case let .clipboardRead(request, id):
+            header = ["t": "clipboard.read", "req": request, "id": id]
+        case let .clipboardReply(request, text):
+            header = ["t": "clipboard.reply", "req": request]
+            if let text {
+                header["text"] = true
+                body = Data(text.utf8)
+                guard body.count <= Self.maximumClipboard else { throw Failure.tooLarge }
+            }
         case let .config(config):
             header = ["t": "config"]
             if let night = config.night { header["night"] = night }
@@ -240,6 +262,19 @@ public enum HostServicesMessage: Equatable, Sendable {
                 throw Failure.malformed
             }
             return .clipboard(text: text, sensitive: fields["sensitive"] as? Bool ?? false)
+        case "clipboard.offer":
+            guard let id = fields["id"] as? Int else { throw Failure.malformed }
+            return .clipboardOffer(id: id)
+        case "clipboard.read":
+            guard let request = fields["req"] as? Int, let id = fields["id"] as? Int else { throw Failure.malformed }
+            return .clipboardRead(request: request, id: id)
+        case "clipboard.reply":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            guard fields["text"] as? Bool ?? false else { return .clipboardReply(request: request, text: nil) }
+            guard body.count <= maximumClipboard, let text = String(data: body, encoding: .utf8) else {
+                throw Failure.malformed
+            }
+            return .clipboardReply(request: request, text: text)
         case "config":
             let locales = (fields["locales"] as? String).map {
                 $0.split(separator: ",").map { String($0) }.filter { !$0.isEmpty }

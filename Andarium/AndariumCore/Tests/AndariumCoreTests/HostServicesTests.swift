@@ -29,6 +29,11 @@ struct HostServicesTests {
         let messages: [HostServicesMessage] = [
             .hello(version: 1, capabilities: ["clipboard", "share"]),
             .clipboard(text: "注音 ㄅㄆㄇ\n", sensitive: true),
+            .clipboardOffer(id: 42),
+            .clipboardRead(request: 3, id: 42),
+            .clipboardReply(request: 3, text: "copied on iOS"),
+            .clipboardReply(request: 3, text: ""),
+            .clipboardReply(request: 4, text: nil),
             .config(HostServicesConfig(night: true, locales: ["zh-Hant-TW", "en-US"], fontScale: 1.12)),
             .config(HostServicesConfig()),
             .share(text: "https://example.org", subject: "Look", files: [

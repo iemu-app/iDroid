@@ -138,6 +138,16 @@ final class HostServices {
                 ? [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)] : [:]
             UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: options)
             pasteboardSeen = UIPasteboard.general.changeCount
+        case let .message(.clipboardRead(request, id)):
+            // Reading the text now is what may have the device ask the
+            // person; an offer the clipboard moved on from gets nothing.
+            let pasteboard = UIPasteboard.general
+            var text: String?
+            if capabilities.contains("clipboard"), pasteboard.changeCount == id, pasteboard.hasStrings,
+               let string = pasteboard.string, string.utf8.count <= HostServicesMessage.maximumClipboard {
+                text = string
+            }
+            stream?.send(.clipboardReply(request: request, text: text))
         case let .message(.share(text, subject, files)):
             share(text: text, subject: subject, files: files)
         case let .message(.shareSheet(sheet)):
@@ -246,13 +256,19 @@ final class HostServices {
         stream?.send(.keyboardHeight(pixels: pixels))
     }
 
-    /// Sends the device's settings, and its clipboard when it changed.
+    /// Sends the device's settings, and its clipboard when it changed: as an
+    /// offer to a guest that takes one, which reads no text and so asks the
+    /// person nothing until an application in the guest reads its clipboard.
     private func synchronize() {
         guard let stream else { return }
         if capabilities.contains("config") { stream.send(.config(Self.deviceConfig())) }
         let pasteboard = UIPasteboard.general
         guard active, capabilities.contains("clipboard"), pasteboard.changeCount != pasteboardSeen else { return }
         pasteboardSeen = pasteboard.changeCount
+        if capabilities.contains("clipboard.offer") {
+            if pasteboard.hasStrings { stream.send(.clipboardOffer(id: pasteboard.changeCount)) }
+            return
+        }
         guard pasteboard.hasStrings, let text = pasteboard.string,
               text.utf8.count <= HostServicesMessage.maximumClipboard
         else { return }

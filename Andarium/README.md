@@ -329,9 +329,11 @@ requires reopening Andarium.
   `HostServices` keeps a connection to vsock port 5557, where the iDroid
   system image's `org.idroid.host` listens (`HostServicesStream`; the frames
   are `HostServicesMessage`). Text copied in Android reaches the device's
-  clipboard; the device's clipboard goes to Android when the application
-  becomes active and it changed since either side wrote it, which iOS may ask
-  the person to allow, and never at boot. Android takes the device's
+  clipboard. When the application becomes active and the device's clipboard
+  changed since either side wrote it, Android is offered its text without it
+  being read (`clipboardOffer`), and the text is read only when an Android
+  application reads its clipboard, which is when iOS may ask the person to
+  allow it; never at boot. Android takes the device's
   appearance, languages and body text size on each connection and activation.
   Android's system chooser is the host services', so sharing in Android opens
   the device's share sheet on the text and files, with the Android activities
