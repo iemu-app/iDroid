@@ -35,9 +35,17 @@ final class GuestWebViews: NSObject {
     private var entries: [Int: Entry] = [:]
     /// Navigations waiting on the application's `shouldOverrideUrlLoading`.
     private var decisions: [Int: CheckedContinuation<WKNavigationActionPolicy, Never>] = [:]
-    private var nextDecision = 1
+    /// Calls of the application's objects waiting on their results.
+    private var invocations: [Int: CheckedContinuation<String?, Never>] = [:]
+    private var nextRequest = 1
     /// How long a navigation waits on the application before it goes ahead.
     private static let decisionTimeout: Duration = .seconds(5)
+    /// How long a page's call of the application's object waits for its result.
+    private static let invocationTimeout: Duration = .seconds(30)
+    /// Each Android application's data store, by Linux user.
+    private var stores: [Int: WKWebsiteDataStore] = [:]
+    /// The applications that follow their cookies, by Linux user.
+    private var cookieWatchers: [Int: CookieWatcher] = [:]
 
     /// The web view of region `id`, if the guest made one.
     func view(for id: Int) -> UIView? {
@@ -88,9 +96,65 @@ final class GuestWebViews: NSObject {
             view.customUserAgent = userAgent
         case let .decided(request, override):
             decisions.removeValue(forKey: request)?.resume(returning: override ? .cancel : .allow)
-        case .state, .page, .result, .error, .decide:
+        case let .interfaces(id, interfaces):
+            guard let view = entries[id]?.view else { return }
+            let controller = view.configuration.userContentController
+            controller.removeAllUserScripts()
+            guard !interfaces.isEmpty else { return }
+            let source = WebViewBridge.script(interfaces: interfaces)
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false))
+            // The page already shown gets them too.
+            view.evaluateJavaScript(source)
+        case let .invoked(request, result):
+            invocations.removeValue(forKey: request)?.resume(returning: result)
+        case let .watchCookies(uid):
+            guard cookieWatchers[uid] == nil else { return sendCookies(uid) }
+            let watcher = CookieWatcher(uid: uid, owner: self)
+            cookieWatchers[uid] = watcher
+            store(uid).httpCookieStore.add(watcher)
+            sendCookies(uid)
+        case let .setCookie(uid, url, value):
+            guard let target = URL(string: url) else { return }
+            let cookieStore = store(uid).httpCookieStore
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: target) {
+                cookieStore.setCookie(cookie)
+            }
+        case let .removeCookies(uid, sessionOnly):
+            let cookieStore = store(uid).httpCookieStore
+            cookieStore.getAllCookies { cookies in
+                for cookie in cookies where !sessionOnly || cookie.isSessionOnly { cookieStore.delete(cookie) }
+            }
+        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies:
             break
         }
+    }
+
+    private func store(_ uid: Int) -> WKWebsiteDataStore {
+        if let store = stores[uid] { return store }
+        let made = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(uid: uid))
+        stores[uid] = made
+        return made
+    }
+
+    private var cookiesQueued: Set<Int> = []
+
+    /// An application's cookies go to the guest once per turn of the main loop.
+    fileprivate func sendCookies(_ uid: Int) {
+        guard cookiesQueued.insert(uid).inserted else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.cookiesQueued.remove(uid)
+            self.store(uid).httpCookieStore.getAllCookies { [weak self] cookies in
+                self?.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie)))
+            }
+        }
+    }
+
+    static func cookie(_ cookie: HTTPCookie) -> WebCookie {
+        WebCookie(name: cookie.name, value: cookie.value, domain: cookie.domain, path: cookie.path,
+                  secure: cookie.isSecure, httpOnly: cookie.isHTTPOnly,
+                  expires: cookie.expiresDate.map { Int($0.timeIntervalSince1970 * 1000) } ?? 0)
     }
 
     /// The guest went away: so do its web views.
@@ -98,12 +162,16 @@ final class GuestWebViews: NSObject {
         for id in Array(entries.keys) { destroy(id) }
         for (_, waiting) in decisions { waiting.resume(returning: .cancel) }
         decisions.removeAll()
+        for (_, waiting) in invocations { waiting.resume(returning: nil) }
+        invocations.removeAll()
+        for (uid, watcher) in cookieWatchers { store(uid).httpCookieStore.remove(watcher) }
+        cookieWatchers.removeAll()
     }
 
     private func create(id: Int, uid: Int) {
         destroy(id)
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(uid: uid))
+        configuration.websiteDataStore = store(uid)
         configuration.allowsInlineMediaPlayback = true
         let view = WKWebView(frame: .zero, configuration: configuration)
         // The region is a part of the guest's screen, not the device's: the
@@ -222,8 +290,8 @@ extension GuestWebViews: WKNavigationDelegate {
               navigationAction.navigationType != .backForward, navigationAction.navigationType != .reload,
               let url = navigationAction.request.url?.absoluteString, let send
         else { return .allow }
-        let request = nextDecision
-        nextDecision += 1
+        let request = nextRequest
+        nextRequest += 1
         send(.decide(id: entry.id, request: request, url: url,
                      gesture: navigationAction.navigationType == .linkActivated,
                      redirect: false))
@@ -232,6 +300,20 @@ extension GuestWebViews: WKNavigationDelegate {
             self?.decisions.removeValue(forKey: request)?.resume(returning: .allow)
         }
         return await withCheckedContinuation { decisions[request] = $0 }
+    }
+
+    /// What the view cannot show, or a file served as an attachment, goes to
+    /// the application's DownloadListener instead.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
+        -> WKNavigationResponsePolicy {
+        guard navigationResponse.isForMainFrame, let entry = entry(of: webView), let send else { return .allow }
+        let response = navigationResponse.response
+        let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let attachment = disposition?.lowercased().hasPrefix("attachment") ?? false
+        guard attachment || !navigationResponse.canShowMIMEType else { return .allow }
+        send(.download(id: entry.id, url: response.url?.absoluteString ?? "", mime: response.mimeType ?? "",
+                       length: Int(response.expectedContentLength), disposition: disposition))
+        return .cancel
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -299,7 +381,8 @@ extension GuestWebViews: WKUIDelegate {
         _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
         initiatedByFrame frame: WKFrameInfo
     ) async -> String? {
-        await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+        if prompt == WebViewBridge.prompt { return await invoke(webView, defaultText ?? "") }
+        return await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
             let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
             alert.addTextField { $0.text = defaultText }
             alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in
@@ -312,11 +395,43 @@ extension GuestWebViews: WKUIDelegate {
         }
     }
 
+    /// A page's call of one of the application's objects: its result, as the
+    /// prompt answers it.
+    private func invoke(_ webView: WKWebView, _ text: String) async -> String? {
+        guard let entry = entry(of: webView), let send, let call = WebViewBridge.call(text) else { return nil }
+        let request = nextRequest
+        nextRequest += 1
+        send(.invoke(id: entry.id, request: request, object: call.object, method: call.method,
+                     arguments: call.arguments))
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.invocationTimeout)
+            self?.invocations.removeValue(forKey: request)?.resume(returning: nil)
+        }
+        let result = await withCheckedContinuation { invocations[request] = $0 }
+        return WebViewBridge.answer(result)
+    }
+
     /// Shows a page's dialog from the screen the web view is on.
     private func present(_ alert: UIAlertController, over view: WKWebView) -> Bool {
         guard var top = view.window?.rootViewController else { return false }
         while let next = top.presentedViewController { top = next }
         top.present(alert, animated: true)
         return true
+    }
+}
+
+/// Tells the guest when an application's cookies change.
+@MainActor
+private final class CookieWatcher: NSObject, WKHTTPCookieStoreObserver {
+    let uid: Int
+    weak var owner: GuestWebViews?
+
+    init(uid: Int, owner: GuestWebViews) {
+        self.uid = uid
+        self.owner = owner
+    }
+
+    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        MainActor.assumeIsolated { owner?.sendCookies(uid) }
     }
 }

@@ -22,6 +22,18 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The application's answer to `decide`: whether it takes the navigation
     /// itself, which the view then does not make.
     case decided(request: Int, override: Bool)
+    /// The objects the application gives the page's scripts
+    /// (`addJavascriptInterface`): each one's name and its methods.
+    case interfaces(id: Int, interfaces: [String: [String]])
+    /// What a method the page called returned, as JSON; nil for nothing (`undefined`).
+    case invoked(request: Int, result: String?)
+    /// The application of Linux user `uid` follows its cookies: the device
+    /// sends them now and whenever they change (`cookies`).
+    case watchCookies(uid: Int)
+    /// A cookie the application sets for `url`, as a Set-Cookie header's value.
+    case setCookie(uid: Int, url: String, value: String)
+    /// The application removes its cookies, or only those without an expiry.
+    case removeCookies(uid: Int, sessionOnly: Bool)
 
     // The device's reports.
     case state(WebViewState)
@@ -34,6 +46,14 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The page navigates to `url`; the application may take it instead
     /// (`WebViewClient.shouldOverrideUrlLoading`).
     case decide(id: Int, request: Int, url: String, gesture: Bool, redirect: Bool)
+    /// The page called a method of one of the application's objects; the
+    /// arguments are a JSON array. Answered with `invoked`.
+    case invoke(id: Int, request: Int, object: String, method: String, arguments: String)
+    /// The page opened what the view does not show, or a file it serves as an
+    /// attachment: the application's `DownloadListener` takes it.
+    case download(id: Int, url: String, mime: String, length: Int, disposition: String?)
+    /// Every cookie of Linux user `uid`'s web views.
+    case cookies(uid: Int, cookies: [WebCookie])
 
     public enum Navigation: String, Sendable {
         case back, forward, reload, stop
@@ -62,6 +82,28 @@ public enum WebViewMessage: Equatable, Sendable {
             return (header, Data())
         case let .decided(request, override):
             return (["t": "webview.decided", "req": request, "override": override], Data())
+        case let .interfaces(id, interfaces):
+            return (["t": "webview.interfaces", "id": id, "interfaces": interfaces], Data())
+        case let .invoked(request, result):
+            var header: [String: Any] = ["t": "webview.invoked", "req": request]
+            if result == nil { header["undefined"] = true }
+            return (header, Data((result ?? "").utf8))
+        case let .watchCookies(uid):
+            return (["t": "webview.cookies.watch", "uid": uid], Data())
+        case let .setCookie(uid, url, value):
+            return (["t": "webview.cookie.set", "uid": uid, "url": url, "value": value], Data())
+        case let .removeCookies(uid, sessionOnly):
+            return (["t": "webview.cookies.remove", "uid": uid, "session": sessionOnly], Data())
+        case let .invoke(id, request, object, method, arguments):
+            return (["t": "webview.invoke", "id": id, "req": request, "object": object, "method": method],
+                    Data(arguments.utf8))
+        case let .download(id, url, mime, length, disposition):
+            var header: [String: Any] = ["t": "webview.download", "id": id, "url": url, "mime": mime,
+                                         "length": length]
+            if let disposition { header["disposition"] = disposition }
+            return (header, Data())
+        case let .cookies(uid, cookies):
+            return (["t": "webview.cookies", "uid": uid, "cookies": cookies.map(\.fields)], Data())
         case let .state(state):
             return (["t": "webview.state", "id": state.id, "url": state.url, "title": state.title,
                      "progress": state.progress, "back": state.canGoBack, "forward": state.canGoForward,
@@ -110,6 +152,24 @@ public enum WebViewMessage: Equatable, Sendable {
             return .settings(id: try int("id"), javaScript: fields["js"] as? Bool ?? true,
                              userAgent: fields["ua"] as? String)
         case "webview.decided": return .decided(request: try int("req"), override: fields["override"] as? Bool ?? false)
+        case "webview.interfaces":
+            return .interfaces(id: try int("id"), interfaces: fields["interfaces"] as? [String: [String]] ?? [:])
+        case "webview.invoked":
+            return .invoked(request: try int("req"), result: fields["undefined"] as? Bool == true ? nil : try text())
+        case "webview.cookies.watch": return .watchCookies(uid: try int("uid"))
+        case "webview.cookie.set":
+            return .setCookie(uid: try int("uid"), url: try string("url"), value: try string("value"))
+        case "webview.cookies.remove":
+            return .removeCookies(uid: try int("uid"), sessionOnly: fields["session"] as? Bool ?? false)
+        case "webview.invoke":
+            return .invoke(id: try int("id"), request: try int("req"), object: try string("object"),
+                           method: try string("method"), arguments: try text())
+        case "webview.download":
+            return .download(id: try int("id"), url: try string("url"), mime: fields["mime"] as? String ?? "",
+                             length: fields["length"] as? Int ?? -1, disposition: fields["disposition"] as? String)
+        case "webview.cookies":
+            let cookies = (fields["cookies"] as? [[String: Any]] ?? []).compactMap(WebCookie.init(fields:))
+            return .cookies(uid: try int("uid"), cookies: cookies)
         case "webview.state":
             return .state(WebViewState(
                 id: try int("id"), url: fields["url"] as? String ?? "", title: fields["title"] as? String ?? "",
@@ -152,5 +212,41 @@ public struct WebViewState: Equatable, Sendable {
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         self.loading = loading
+    }
+}
+
+/// A cookie of a web view's data store, as the guest's `CookieManager` keeps it.
+public struct WebCookie: Equatable, Sendable {
+    public var name: String
+    public var value: String
+    /// The host it is for; with a leading dot, its subdomains too.
+    public var domain: String
+    public var path: String
+    public var secure: Bool
+    public var httpOnly: Bool
+    /// Milliseconds since 1970 when it expires; 0 for one that ends with the session.
+    public var expires: Int
+
+    public init(name: String, value: String, domain: String, path: String, secure: Bool, httpOnly: Bool,
+                expires: Int) {
+        self.name = name
+        self.value = value
+        self.domain = domain
+        self.path = path
+        self.secure = secure
+        self.httpOnly = httpOnly
+        self.expires = expires
+    }
+
+    var fields: [String: Any] {
+        ["name": name, "value": value, "domain": domain, "path": path, "secure": secure, "httpOnly": httpOnly,
+         "expires": expires]
+    }
+
+    init?(fields: [String: Any]) {
+        guard let name = fields["name"] as? String, let domain = fields["domain"] as? String else { return nil }
+        self.init(name: name, value: fields["value"] as? String ?? "", domain: domain,
+                  path: fields["path"] as? String ?? "/", secure: fields["secure"] as? Bool ?? false,
+                  httpOnly: fields["httpOnly"] as? Bool ?? false, expires: fields["expires"] as? Int ?? 0)
     }
 }
