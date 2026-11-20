@@ -4,6 +4,7 @@
 
 #include "memory/shared_backing.hpp"
 #include "platform/apple/autorelease_scope.hpp"
+#include "descriptor_ceiling.hpp"
 #include "platform/descriptor.hpp"
 #include "platform/guest_timer_mask.hpp"
 
@@ -1855,12 +1856,12 @@ void VhostUserServer::serveConnection(
      */
     static std::once_flag descriptorCeilingOnce;
     std::call_once(descriptorCeilingOnce, [] {
-        (void)raiseDescriptorCeiling();
+        (void)uml::platform::raiseDescriptorCeiling();
         // A plain flush: this note must never be able to fail a connection.
         std::fprintf(
             stdout,
             "vhost-user transport: %s\n",
-            describeDescriptorCeiling().c_str());
+            uml::platform::describeDescriptorCeiling().c_str());
         (void)std::fflush(stdout);
     });
     struct StopRegistration final {

@@ -7,6 +7,7 @@
 // rather than as Darwin's bare spelling for it, "Message too long".
 
 #include "gpu_test_support.hpp"
+#include "descriptor_ceiling.hpp"
 #include "vhost_user_message.hpp"
 
 #include <array>
@@ -54,13 +55,13 @@ void raisingTakesEverythingTheHostOffers()
     if (guard.saved().rlim_max <= applicationCeiling)
         return;
     guard.apply(applicationCeiling);
-    require(descriptorCeiling().soft == applicationCeiling);
+    require(uml::platform::descriptorCeiling().soft == applicationCeiling);
 
-    const auto raised = raiseDescriptorCeiling();
+    const auto raised = uml::platform::raiseDescriptorCeiling();
     require(raised > applicationCeiling);
-    require(descriptorCeiling().soft == raised);
+    require(uml::platform::descriptorCeiling().soft == raised);
     // Idempotent: a second connection must not lower what the first took.
-    require(raiseDescriptorCeiling() == raised);
+    require(uml::platform::raiseDescriptorCeiling() == raised);
 }
 
 /* The margin left above what is already open before the table is filled. A

@@ -18,6 +18,15 @@ uml_declare_architecture_target(uml_gpu_budget platform)
 target_include_directories(uml_gpu_budget INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR})
 
+# The process's open-descriptor ceiling, which a device that holds a host
+# descriptor per guest object raises.
+add_library(uml_descriptor_ceiling STATIC descriptor_ceiling.cpp)
+add_library(UML::DescriptorCeiling ALIAS uml_descriptor_ceiling)
+uml_declare_architecture_target(uml_descriptor_ceiling platform)
+target_include_directories(uml_descriptor_ceiling PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(uml_descriptor_ceiling PRIVATE UML::PlatformContract)
+
 # Header-only: host file-descriptor ownership.
 add_library(uml_descriptor INTERFACE)
 add_library(UML::Descriptor ALIAS uml_descriptor)

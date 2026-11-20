@@ -55,44 +55,6 @@ struct VhostUserMessage final {
     ReceivedDescriptors descriptors;
 };
 
-// This process's open-descriptor ceiling, as the kernel applies it.
-struct DescriptorCeiling final {
-    std::uint64_t soft {};
-    std::uint64_t hard {};
-    /* The kernel's own per-process cap. However high the soft limit is set, no
-     * descriptor is ever allocated past this; zero when the host will not say.
-     */
-    std::uint64_t perProcess {};
-
-    // The number that actually decides how many descriptors this process gets.
-    [[nodiscard]] std::uint64_t effective() const noexcept
-    {
-        if (perProcess != 0 && perProcess < soft)
-            return perProcess;
-        return soft;
-    }
-};
-
-[[nodiscard]] DescriptorCeiling descriptorCeiling() noexcept;
-
-// One line naming that ceiling, for a startup note or a failure.
-[[nodiscard]] std::string describeDescriptorCeiling();
-
-/* Raise the soft open-descriptor ceiling as far as the host permits.
- *
- * A vhost-user backend that publishes a shared-memory region hands the guest
- * one descriptor for every host-visible blob it maps, and the guest holds each
- * one for as long as the mapping lives. The transport is an in-process
- * socketpair, so those descriptors and the backend's own share a single table.
- * Darwin refuses to install an arriving SCM_RIGHTS once that table is full and
- * reports the refusal as EMSGSIZE on recvmsg, which ends the connection and
- * takes the guest's GPU with it. Nothing else in this process raises the
- * ceiling, and an iOS application starts with a small one.
- *
- * Returns the soft ceiling in force afterwards.
- */
-std::uint64_t raiseDescriptorCeiling() noexcept;
-
 // Returns false only for an orderly peer close or a truncated stream.
 [[nodiscard]] bool receiveVhostUserMessage(
     int socket,

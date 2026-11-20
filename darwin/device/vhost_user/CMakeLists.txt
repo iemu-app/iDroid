@@ -11,6 +11,7 @@ endfunction()
 
 add_library(uml_vhost_user_wire STATIC vhost_user_message.cpp)
 uml_configure_vhost_user_component(uml_vhost_user_wire)
+target_link_libraries(uml_vhost_user_wire PUBLIC UML::DescriptorCeiling)
 
 add_library(uml_vhost_user_transport STATIC
     shared_memory_regions.cpp
