@@ -58,6 +58,12 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         connect(scene)
+        for context in options.urlContexts { IncomingShares.shared.received(context.url) }
+    }
+
+    /// The share extension hands over what the person shared.
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        for context in contexts { IncomingShares.shared.received(context.url) }
     }
 
     func connect(_ scene: UIWindowScene) {

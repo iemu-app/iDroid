@@ -61,6 +61,8 @@ final class HostServices {
             guard let self else { throw CancellationError() }
             return try self.photos.lend(url, handle: handle)
         })
+    private let shares = ShareReceiver()
+    private var delivering = false
     /// Not lazy: the device hands it the notifications the person opens from launch on.
     private let notifications = GuestNotifications()
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
@@ -143,6 +145,7 @@ final class HostServices {
             watchNetworkPath()
             notifications.connect { [weak self] message in self?.stream?.send(message) }
             synchronize()
+            deliverShares()
         case .disconnected:
             connected = false
             endEditing()
@@ -180,6 +183,8 @@ final class HostServices {
             photos.handle(request, photo)
         case let .message(.cameraDismiss(request)):
             camera.dismiss(request)
+        case let .message(.shareTargets(targets)):
+            shares.keep(targets)
         case let .message(.notificationPost(notification)):
             notifications.post(notification)
         case let .message(.notificationRemove(key)):
@@ -276,6 +281,23 @@ final class HostServices {
             stream?.send(.mediaScan(paths: paths))
         }
         export?.start()
+    }
+
+    /// What the person shared from another application goes to the guest once
+    /// one is connected that takes it.
+    private func deliverShares() {
+        IncomingShares.shared.arrived = { [weak self] in self?.deliverShares() }
+        guard connected, capabilities.contains("share.receive"), !delivering, let stream else { return }
+        let folders = IncomingShares.shared.take()
+        guard !folders.isEmpty else { return }
+        delivering = true
+        Task {
+            let left = await shares.deliver(folders, over: stream)
+            for folder in left {
+                IncomingShares.shared.received(URL(string: "\(ShareInbox.scheme)://share/\(folder)")!)
+            }
+            delivering = false
+        }
     }
 
     /// The guest's network takes on the cost of the device's path, now and as it changes.

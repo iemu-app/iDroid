@@ -52,6 +52,13 @@ struct HostServicesTests {
             .notificationRemove(key: "k"),
             .notificationOpen(key: "k"),
             .notificationDismiss(key: "k"),
+            .shareTargets([.init(component: "com.example/.Share", label: "Example", icon: Data([1, 2])),
+                           .init(component: "org.other/.Send", label: "其他", icon: Data())]),
+            .shareTargets([]),
+            .shareData(id: 3, offset: 1 << 20, data: Data([9, 8, 7])),
+            .shareReceive(.init(id: 3, target: "com.example/.Share", text: "https://example.org", subject: "Look",
+                                files: [.init(name: "a.jpg", mime: "image/jpeg", size: 3)])),
+            .shareReceive(.init(id: 4)),
             .config(HostServicesConfig(night: true, locales: ["zh-Hant-TW", "en-US"], fontScale: 1.12)),
             .config(HostServicesConfig()),
             .share(text: "https://example.org", subject: "Look", files: [
@@ -241,6 +248,29 @@ struct HostServicesTests {
         stream.send(.config(HostServicesConfig(night: false)))
         stream.send(large)
         #expect(try receive(sockets[1], &guest, count: 2) == [.config(HostServicesConfig(night: false)), large])
+    }
+
+    @Test func piecesSentWhenThereIsRoomAllArrive() async throws {
+        let sockets = try pair()
+        defer { close(sockets[1]) }
+        let events = Events()
+        let stream = HostServicesStream(opener: Opener([sockets[0]])) { events.record($0) }
+        stream.start()
+        defer { stream.stop() }
+        var guest = HostServicesDecoder()
+        _ = try receive(sockets[1], &guest, count: 1)
+        try write(sockets[1], .hello(version: 1, capabilities: ["share.receive"]))
+        guard case .connected? = events.next() else { Issue.record("no hello"); return }
+        // More than the stream holds at once: the sender waits for the guest to read.
+        let piece = Data(repeating: 7, count: 8 << 20)
+        let reader = Task.detached { () -> Int in
+            var decoder = HostServicesDecoder()
+            return (try? receive(sockets[1], &decoder, count: 12).count) ?? 0
+        }
+        for index in 0..<12 {
+            #expect(await stream.sendWhenRoom(.shareData(id: 1, offset: index * piece.count, data: piece)))
+        }
+        #expect(await reader.value == 12)
     }
 
     @Test func aGuestThatEndsTheConnectionIsReportedAndOpenedAgain() throws {

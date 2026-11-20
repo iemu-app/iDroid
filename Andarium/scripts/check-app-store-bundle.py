@@ -273,12 +273,9 @@ def executables_of(bundle: Path) -> list[Path]:
 
 
 def executables(app: Path) -> list[Path]:
-    """The executables of the application and of its embedded frameworks."""
-    return [
-        binary
-        for bundle in [app, *sorted((app / "Frameworks").glob("*.framework"))]
-        for binary in executables_of(bundle)
-    ]
+    """The executables of the application, its embedded frameworks and its extensions."""
+    bundles = [app, *sorted((app / "Frameworks").glob("*.framework")), *sorted((app / "PlugIns").glob("*.appex"))]
+    return [binary for bundle in bundles for binary in executables_of(bundle)]
 
 
 # The debugging and automation support an App Store runtime and application

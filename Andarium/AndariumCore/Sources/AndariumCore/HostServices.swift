@@ -93,10 +93,61 @@ public enum HostServicesMessage: Equatable, Sendable {
     case notificationOpen(key: String)
     /// The person cleared the notification on the device.
     case notificationDismiss(key: String)
+    /// The Android activities that take what other applications share, for
+    /// the device's share extension to list.
+    case shareTargets([ReceiveTarget])
+    /// A piece of what the device shares into Android, sent before its
+    /// `shareReceive`: the files' bytes one after another.
+    case shareData(id: Int, offset: Int, data: Data)
+    /// What the person shared from another application on the device, for an
+    /// Android activity (`target`, "package/class") or Android's own choice.
+    case shareReceive(ShareReceive)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
     public static let version = 1
+
+    /// An Android activity that takes shared text or files, with its icon as PNG.
+    public struct ReceiveTarget: Equatable, Sendable, Codable {
+        /// "package/class".
+        public var component: String
+        public var label: String
+        public var icon: Data
+
+        public init(component: String, label: String, icon: Data) {
+            self.component = component
+            self.label = label
+            self.icon = icon
+        }
+    }
+
+    public struct ShareReceive: Equatable, Sendable {
+        public struct File: Equatable, Sendable {
+            public var name: String
+            public var mime: String
+            public var size: Int
+
+            public init(name: String, mime: String, size: Int) {
+                self.name = name
+                self.mime = mime
+                self.size = size
+            }
+        }
+
+        public var id: Int
+        public var target: String?
+        public var text: String?
+        public var subject: String?
+        public var files: [File]
+
+        public init(id: Int, target: String? = nil, text: String? = nil, subject: String? = nil, files: [File] = []) {
+            self.id = id
+            self.target = target
+            self.text = text
+            self.subject = subject
+            self.files = files
+        }
+    }
 
     public struct GuestNotification: Equatable, Sendable {
         public var key: String
@@ -368,6 +419,19 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "notification.open", "key": key]
         case let .notificationDismiss(key):
             header = ["t": "notification.dismiss", "key": key]
+        case let .shareTargets(targets):
+            header = ["t": "share.targets",
+                      "targets": targets.map { ["component": $0.component, "label": $0.label, "icon": $0.icon.count] }]
+            for target in targets { body.append(target.icon) }
+        case let .shareData(id, offset, data):
+            header = ["t": "share.data", "id": id, "offset": offset]
+            body = data
+        case let .shareReceive(share):
+            header = ["t": "share.receive", "id": share.id,
+                      "files": share.files.map { ["name": $0.name, "mime": $0.mime, "size": $0.size] }]
+            if let target = share.target { header["target"] = target }
+            if let text = share.text { header["text"] = text }
+            if let subject = share.subject { header["subject"] = subject }
         case let .cameraDismiss(request):
             header = ["t": "camera.dismiss", "req": request]
         case let .unknown(type):
@@ -515,6 +579,32 @@ public enum HostServicesMessage: Equatable, Sendable {
                 key: key, package: fields["package"] as? String ?? "", app: fields["app"] as? String ?? "",
                 title: fields["title"] as? String ?? "", text: fields["text"] as? String ?? "",
                 when: fields["when"] as? Int ?? 0, icon: body.isEmpty ? nil : body))
+        case "share.targets":
+            var offset = 0
+            var targets: [ReceiveTarget] = []
+            for entry in fields["targets"] as? [[String: Any]] ?? [] {
+                guard let component = entry["component"] as? String, let size = entry["icon"] as? Int, size >= 0,
+                      offset + size <= body.count
+                else { throw Failure.malformed }
+                let start = body.startIndex + offset
+                targets.append(ReceiveTarget(component: component, label: entry["label"] as? String ?? component,
+                                             icon: Data(body[start..<start + size])))
+                offset += size
+            }
+            return .shareTargets(targets)
+        case "share.data":
+            guard let id = fields["id"] as? Int, let offset = fields["offset"] as? Int else { throw Failure.malformed }
+            return .shareData(id: id, offset: offset, data: body)
+        case "share.receive":
+            guard let id = fields["id"] as? Int else { throw Failure.malformed }
+            let files = try (fields["files"] as? [[String: Any]] ?? []).map { entry in
+                guard let name = entry["name"] as? String, let size = entry["size"] as? Int, size >= 0 else {
+                    throw Failure.malformed
+                }
+                return ShareReceive.File(name: name, mime: entry["mime"] as? String ?? "application/octet-stream", size: size)
+            }
+            return .shareReceive(ShareReceive(id: id, target: fields["target"] as? String, text: fields["text"] as? String,
+                                              subject: fields["subject"] as? String, files: files))
         case "notification.remove", "notification.open", "notification.dismiss":
             guard let key = fields["key"] as? String else { throw Failure.malformed }
             switch type {
@@ -753,7 +843,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
-        "location", "network", "notifications",
+        "location", "network", "notifications", "share.receive",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 
@@ -830,6 +920,26 @@ public final class HostServicesStream: @unchecked Sendable {
             pending.append(frame)
             flush()
         }
+    }
+
+    /// Sends `message` once the bytes waiting leave room for it, so a sender of
+    /// many pieces goes at the guest's pace instead of having them dropped;
+    /// false when there is no connection, or no room came within `seconds`.
+    public func sendWhenRoom(_ message: HostServicesMessage, seconds: Double = 60) async -> Bool {
+        guard let frame = try? message.frame() else { return false }
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            let sent: Bool? = queue.sync {
+                guard descriptor >= 0 else { return false }
+                guard pending.count + frame.count <= Self.maximumPending / 2 else { return nil }
+                pending.append(frame)
+                flush()
+                return true
+            }
+            if let sent { return sent }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     /// Closes the descriptor once the reader and the writer have both let it

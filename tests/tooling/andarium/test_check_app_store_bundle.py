@@ -298,6 +298,14 @@ def main() -> int:
               passes=False, expect="ANDARIUM_START")
         knob_app = make_app(root, "framework-knob", clean, app_info(), framework=knob)
         check(knob_app, passes=False, expect="Runtime.framework/Runtime")
+        # An application extension's executable is host code as well.
+        extension_app = make_app(root, "extension-knob", clean, app_info())
+        extension = extension_app / "PlugIns" / "Share.appex"
+        extension.mkdir(parents=True)
+        shutil.copyfile(knob, extension / "Share")
+        (extension / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "org.example.Fixture.share", "CFBundleExecutable": "Share"}))
+        check(extension_app, passes=False, expect="Share.appex/Share")
 
         # The harness's console lines, in the application's own code, whether
         # or not anything calls them.
