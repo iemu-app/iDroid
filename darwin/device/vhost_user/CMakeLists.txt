@@ -32,6 +32,8 @@ if(UML_BUILD_UNIT_TESTS AND UML_BUILD_GPU)
     # has consumed every queued fragment instead of sleeping and hoping.
     add_library(uml_gpu_transport_wire_stop_wait_test_variant STATIC
         vhost_user_message.cpp)
+    # Like uml_vhost_user_wire, the message code reads the descriptor ceiling.
+    target_link_libraries(uml_gpu_transport_wire_stop_wait_test_variant PUBLIC UML::DescriptorCeiling)
     uml_configure_vhost_user_component(
         uml_gpu_transport_wire_stop_wait_test_variant)
     target_compile_definitions(uml_gpu_transport_wire_stop_wait_test_variant
@@ -55,6 +57,8 @@ if(UML_BUILD_UNIT_TESTS AND UML_BUILD_GPU)
     # child watchdog fails if service shutdown falls back to polling.
     add_library(uml_gpu_transport_wire_slow_stop_test_variant STATIC
         vhost_user_message.cpp)
+    # Like uml_vhost_user_wire, the message code reads the descriptor ceiling.
+    target_link_libraries(uml_gpu_transport_wire_slow_stop_test_variant PUBLIC UML::DescriptorCeiling)
     uml_configure_vhost_user_component(
         uml_gpu_transport_wire_slow_stop_test_variant)
     target_compile_definitions(uml_gpu_transport_wire_slow_stop_test_variant
