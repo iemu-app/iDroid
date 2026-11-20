@@ -167,8 +167,12 @@ for path in \
 	rm -f -- "$RAMDISK_TREE/$path"
 done
 install -d -m 0755 -- "$RAMDISK_TREE/first_stage_ramdisk/system/etc"
-install -m 0644 -- "$VENDOR_FSTAB" \
-	"$RAMDISK_TREE/first_stage_ramdisk/system/etc/fstab.uml"
+# The first stage reads its entries, which are the same in both, from either
+# name the launcher selects (androidboot.fstab_suffix).
+for name in fstab.uml fstab.uml_hostdata; do
+	install -m 0644 -- "$VENDOR_FSTAB" \
+		"$RAMDISK_TREE/first_stage_ramdisk/system/etc/$name"
+done
 if grep -Eq '^first_stage_ramdisk/system(/| )' "$FILESYSTEM_CONFIG_SOURCE"; then
 	fail "generic ramdisk already owns first_stage_ramdisk/system"
 fi
@@ -178,6 +182,7 @@ cat >> "$FILESYSTEM_CONFIG" <<'EOF'
 first_stage_ramdisk/system 0 0 755 capabilities=0x0
 first_stage_ramdisk/system/etc 0 0 755 capabilities=0x0
 first_stage_ramdisk/system/etc/fstab.uml 0 0 644 capabilities=0x0
+first_stage_ramdisk/system/etc/fstab.uml_hostdata 0 0 644 capabilities=0x0
 EOF
 "$MKBOOTFS" -f "$FILESYSTEM_CONFIG" -n "$NODE_LIST" "$RAMDISK_TREE" > "$RAMDISK"
 "$INITRAMFS_VERIFIER" "$RAMDISK"

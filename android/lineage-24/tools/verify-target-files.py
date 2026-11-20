@@ -261,6 +261,7 @@ REQUIRED_ENTRIES = {
     "VENDOR/etc/audio_policy_volumes.xml",
     "VENDOR/etc/default_volume_tables.xml",
     "VENDOR/etc/fstab.uml",
+    "VENDOR/etc/fstab.uml_hostdata",
     "VENDOR/etc/init/init.kernarium.rc",
     f"VENDOR/bin/hw/{VIDEO_ENCODER_SERVICE}",
     f"VENDOR/etc/init/{VIDEO_ENCODER_SERVICE}.rc",
@@ -557,6 +558,8 @@ UML_FSTAB_ENTRIES = (
     "VENDOR/etc/fstab.uml",
     "VENDOR_BOOT/RAMDISK/first_stage_ramdisk/fstab.uml",
 )
+# The same with /data in a directory the host shares, which the launcher selects.
+HOSTDATA_FSTAB_ENTRY = "VENDOR/etc/fstab.uml_hostdata"
 READ_ONLY_FILESYSTEMS = {
     "system_fs_type": "erofs",
     "system_ext_fs_type": "erofs",
@@ -1295,6 +1298,11 @@ def check_boot_policy(
         check_zram_fstab(read_small(archive, infos[entry]), entry)
         if read_small(archive, infos[entry]) != fstab:
             fail(f"UML fstab differs from the fixed UBD contract: {entry}")
+    check_zram_fstab(read_small(archive, infos[HOSTDATA_FSTAB_ENTRY]), HOSTDATA_FSTAB_ENTRY)
+    if read_small(archive, infos[HOSTDATA_FSTAB_ENTRY]) != android_image.tracked_fstab(
+        error, "fstab.uml_hostdata"
+    ):
+        fail(f"UML fstab differs from the fixed UBD contract: {HOSTDATA_FSTAB_ENTRY}")
 
     misc_info: dict[str, str] = {}
     for line in read_small(archive, infos["META/misc_info.txt"]).decode(

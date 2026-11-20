@@ -347,9 +347,9 @@ def load_tool(path: Path):
     return module
 
 
-def tracked_fstab(android_root: Path) -> str:
-    """The UML fstab the product installs, which the verifiers compare against."""
-    return (android_root / "overlay/config/fstab.uml").read_text()
+def tracked_fstab(android_root: Path, name: str = "fstab.uml") -> str:
+    """A UML fstab the product installs, which the verifiers compare against."""
+    return (android_root / "overlay/config" / name).read_text()
 
 
 def ext4_system_fstab(fstab: str) -> str:
@@ -742,6 +742,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           dynamic_image: bool = False, ota_tool: bool = False,
                           virtual_ab: bool = False,
                           wrong_fstab: bool = False, stock_fstab: bool = False,
+                          wrong_hostdata_fstab: bool = False,
                           wrong_filesystem: bool = False,
                           misc_info_edits: dict[str, str | None] | None = None,
                           wrong_userdata_inodes: bool = False,
@@ -1093,6 +1094,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "VENDOR_BOOT/RAMDISK/first_stage_ramdisk/fstab.uml",
                     fstab,
                 )
+                hostdata_fstab = tracked_fstab(verifier.parents[1], "fstab.uml_hostdata")
+                if wrong_hostdata_fstab:
+                    hostdata_fstab = hostdata_fstab.replace(",escape_names", "")
+                archive.writestr("VENDOR/etc/fstab.uml_hostdata", hostdata_fstab)
                 # The hardware timeout multiplier the launcher passes, which the
                 # copy defaults to 5 for a launch that passes none.
                 timeout_copy = {
@@ -2741,6 +2746,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("alignment", {"alignment": 4096}),
             ("untracked-variant", {"build_variant": other_variant}),
             ("wrong-fstab", {"wrong_fstab": True}),
+            ("wrong-hostdata-fstab", {"wrong_hostdata_fstab": True}),
             ("wrong-filesystem", {"wrong_filesystem": True}),
             ("wrong-erofs-compressor",
              {"misc_info_edits": {"erofs_default_compressor": "lz4hc,9"}}),
@@ -6073,7 +6079,8 @@ def newc_entry(name: str, mode: int, payload: bytes, inode: int) -> bytes:
 def synthetic_initramfs(fstab: str, *, wrong_fstab: bool = False,
                         module_loader: bool = False,
                         duplicate_file: bool = False,
-                        module_file: str | None = None) -> bytes:
+                        module_file: str | None = None,
+                        hostdata_name: bool = True) -> bytes:
     if wrong_fstab:
         fstab = ext4_system_fstab(fstab)
     entries = [
@@ -6087,6 +6094,9 @@ def synthetic_initramfs(fstab: str, *, wrong_fstab: bool = False,
             4,
         ),
     ]
+    if hostdata_name:
+        entries.append(newc_entry(
+            "first_stage_ramdisk/system/etc/fstab.uml_hostdata", 0o100644, fstab.encode(), 8))
     if module_loader:
         entries.append(newc_entry("system/bin/modprobe", 0o120777, b"toybox", 5))
     if duplicate_file:
@@ -6106,6 +6116,7 @@ def verify_initramfs_fixtures(verifier: Path) -> None:
         run_tool(verifier, good, check=True)
         for label, options in (
             ("wrong-fstab", {"wrong_fstab": True}),
+            ("no-hostdata-name", {"hostdata_name": False}),
             ("module-loader", {"module_loader": True}),
             ("duplicate-file", {"duplicate_file": True}),
         ):

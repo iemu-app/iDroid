@@ -265,6 +265,15 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         ),
     )
     parser.add_argument(
+        "--host-data",
+        type=Path,
+        help=(
+            "a directory of the Mac, on a case-sensitive volume, that holds the "
+            "guest's /data in place of the data disk's userdata partition "
+            "(darwinfs, fstab.uml_hostdata); only this guest may change it"
+        ),
+    )
+    parser.add_argument(
         "--host-sockets",
         choices=("off", "loopback", "network"),
         default="off",
@@ -471,6 +480,11 @@ def emulator_command(
         *([f"--host-directory=media={options.host_media.resolve()}",
            "androidboot.kernarium.host_media=1"]
           if options.host_media else []),
+        # The host's arguments come before the release's command line, and
+        # the first androidboot value of a name is the one Android takes.
+        *([f"--host-directory=data={options.host_data.resolve()}",
+           "androidboot.fstab_suffix=uml_hostdata"]
+          if options.host_data else []),
     ]
 
 

@@ -13,7 +13,7 @@ import android_image
 
 
 MAX_INITRAMFS_SIZE = 256 * 1024 * 1024
-UML_FSTAB_PATH = "first_stage_ramdisk/system/etc/fstab.uml"
+UML_FSTAB_PATHS = tuple(f"first_stage_ramdisk/system/etc/{name}" for name in android_image.FIRST_STAGE_FSTAB_NAMES)
 FORBIDDEN_PATHS = {
     "system/bin/modprobe",
     "system/bin/snapuserd",
@@ -38,7 +38,7 @@ def parse_newc(path: Path, offset: int, size: int) -> dict[str, android_image.Ne
     with path.open("rb") as source:
         return android_image.parse_newc(
             android_image.RangeReader(source, offset, size, error),
-            lambda name, mode: name == UML_FSTAB_PATH or stat.S_ISLNK(mode),
+            lambda name, mode: name in UML_FSTAB_PATHS or stat.S_ISLNK(mode),
             error,
         )
 
@@ -65,11 +65,12 @@ def main() -> None:
     init = entries.get("init")
     if init is None or not stat.S_ISREG(init.mode) or not (init.mode & 0o111):
         fail("archive does not contain an executable regular /init")
-    fstab = entries.get(UML_FSTAB_PATH)
-    if fstab is None or not stat.S_ISREG(fstab.mode):
-        fail("archive does not contain a regular UML first-stage fstab")
-    if not args.structural and fstab.payload != android_image.tracked_fstab(error):
-        fail("archive does not contain the exact current UML first-stage fstab")
+    for path in UML_FSTAB_PATHS:
+        fstab = entries.get(path)
+        if fstab is None or not stat.S_ISREG(fstab.mode):
+            fail(f"archive does not contain a regular UML first-stage fstab: {path}")
+        if not args.structural and fstab.payload != android_image.tracked_fstab(error):
+            fail(f"archive does not contain the exact current UML first-stage fstab: {path}")
 
     for name, entry in entries.items():
         path = PurePosixPath(name)

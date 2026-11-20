@@ -222,6 +222,18 @@ class BootAndroidTests(unittest.TestCase):
         self.assertIn("--net-forward=tcp:127.0.0.1:15555-5555", command)
         self.assertFalse(any("0.0.0.0" in argument for argument in command))
 
+    def test_host_data_shares_the_directory_and_selects_its_fstab(self) -> None:
+        plain = boot_android.emulator_command(
+            boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")
+        )
+        self.assertFalse(any("fstab_suffix" in argument for argument in plain))
+        options = boot_android.parse_arguments(["--host-data", "/d"])
+        command = boot_android.emulator_command(
+            options, Path("/r"), Path("/i"), Path("/e")
+        )
+        self.assertIn(f"--host-directory=data={Path('/d').resolve()}", command)
+        self.assertIn("androidboot.fstab_suffix=uml_hostdata", command)
+
     def test_boot_mode_defaults_to_auto_and_stays_an_override(self) -> None:
         # A restart in place picks its ramdisk in auto mode whatever the first
         # boot was given, so the launcher's own default is auto too.
