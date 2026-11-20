@@ -11,6 +11,16 @@ struct GuestDisplayGeometry {
     let dotsPerInch: UInt32
 }
 
+/// A region of the guest's display that the guest left transparent for a view
+/// of the application's own: the id the guest named it by, its frame in guest
+/// pixels, its order among the regions (lowest first) and its opacity.
+struct GuestDisplayLayer: Equatable {
+    let id: UInt32
+    let rect: CGRect
+    let z: UInt32
+    let alpha: CGFloat
+}
+
 struct GuestDisplayView: UIViewControllerRepresentable {
     @Binding var keyboardVisible: Bool
     let retinaMode: Bool
@@ -18,6 +28,11 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     /// gone to the guest. An application that draws controls over the display
     /// uses it to put them away when a touch lands on the guest instead.
     var touchDidBegin: (@MainActor () -> Void)?
+    /// The application's view for a region of the display the guest leaves to
+    /// it, by the region's id; nil leaves the region empty. The view stays the
+    /// application's: it is put under the guest's display while the region is
+    /// shown and taken out when the region goes.
+    var displayLayerView: (@MainActor (UInt32) -> UIView?)?
     let viewDidLayout: @MainActor (
         GuestMetalView,
         GuestDisplayGeometry
@@ -32,7 +47,9 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.enableSetNeedsDisplay = true
         view.autoResizeDrawable = false
         view.isMultipleTouchEnabled = true
-        return GuestDisplayViewController(metalView: view)
+        let controller = GuestDisplayViewController(metalView: view)
+        controller.displayLayerView = displayLayerView
+        return controller
     }
 
     func updateUIViewController(
@@ -40,6 +57,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         context: Context
     ) {
         let view = controller.metalView
+        controller.displayLayerView = displayLayerView
         view.touchDidBegin = touchDidBegin
         view.retinaMode = retinaMode
         view.setKeyboardVisible(keyboardVisible)
@@ -52,6 +70,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     ) {
         controller.metalView.cancelTrackedTouches()
         controller.metalView.finishHostResize()
+        controller.metalView.stopDisplayLayers()
         controller.metalView.resignFirstResponder()
     }
 }
@@ -60,6 +79,10 @@ struct GuestDisplayView: UIViewControllerRepresentable {
 
 final class GuestDisplayViewController: UIViewController {
     let metalView: GuestMetalView
+    var displayLayerView: (@MainActor (UInt32) -> UIView?)?
+    /// The views of the display's regions, under the guest's display.
+    private let layerHost = UIView()
+    private var layerViews: [UInt32: UIView] = [:]
     private var resizeHold = GuestResizeHold()
     private var sceneGeometryObservation: NSKeyValueObservation?
 
@@ -74,7 +97,47 @@ final class GuestDisplayViewController: UIViewController {
     }
 
     override func loadView() {
-        view = metalView
+        let container = UIView()
+        container.backgroundColor = .clear
+        layerHost.backgroundColor = .clear
+        layerHost.frame = container.bounds
+        layerHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        metalView.frame = container.bounds
+        metalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(layerHost)
+        container.addSubview(metalView)
+        view = container
+        metalView.displayLayersDidChange = { [weak self] view, layers in
+            self?.place(layers, in: view)
+        }
+    }
+
+    /// Puts each region's view under its region, in the regions' order, and
+    /// takes out the views of the regions that went. It runs in the
+    /// transaction that shows the frame, so the views move with it.
+    private func place(_ layers: [GuestDisplayLayer], in metalView: GuestMetalView) {
+        var shown = Set<UInt32>()
+        for layer in layers.sorted(by: { $0.z < $1.z }) {
+            guard let frame = metalView.viewRect(forGuestPixels: layer.rect) else { continue }
+            let view: UIView
+            if let existing = layerViews[layer.id] {
+                view = existing
+            } else if let made = displayLayerView?(layer.id) {
+                view = made
+                layerViews[layer.id] = made
+            } else {
+                continue
+            }
+            shown.insert(layer.id)
+            if view.superview !== layerHost { layerHost.addSubview(view) }
+            layerHost.bringSubviewToFront(view)
+            view.frame = layerHost.convert(frame, from: metalView)
+            view.alpha = layer.alpha
+        }
+        for (id, view) in layerViews where !shown.contains(id) {
+            view.removeFromSuperview()
+            layerViews[id] = nil
+        }
     }
 
     override func viewWillTransition(
@@ -138,6 +201,12 @@ final class GuestMetalView: MTKView, UIKeyInput {
     @objc private(set) var umlGuestResizeInProgress = false
     private var touchContacts = GuestTouchContacts<ObjectIdentifier>()
     private var guestContentSize: CGSize?
+    /// Told, in the transaction that shows each frame with regions, where the
+    /// display's regions are.
+    var displayLayersDidChange: (@MainActor (GuestMetalView, [GuestDisplayLayer]) -> Void)?
+    /// The regions of the frame last shown.
+    private(set) var displayLayers: [GuestDisplayLayer] = []
+    private var receivesDisplayLayers = false
 
     override var canBecomeFirstResponder: Bool { true }
     // While the guest has the keyboard focus, three fingers are the guest's
@@ -204,6 +273,7 @@ final class GuestMetalView: MTKView, UIKeyInput {
     @objc(umlSetGuestDisplayWidth:height:)
     func setGuestDisplay(width: UInt32, height: UInt32) {
         cancelTrackedTouches()
+        startDisplayLayers()
         guard width > 0, height > 0 else {
             guestContentSize = nil
             return
@@ -221,6 +291,59 @@ final class GuestMetalView: MTKView, UIKeyInput {
         guard let rect = GuestDisplayViewport.aspectFit(contentSize: content, in: drawableSize),
               content.width > 0 else { return nil }
         return (rect, rect.width / content.width)
+    }
+
+    /// Asks the runtime, which is loaded once the guest has a display, for
+    /// the regions of each frame. The view stays registered until
+    /// stopDisplayLayers(), so the runtime's context outlives no view.
+    private func startDisplayLayers() {
+        guard !receivesDisplayLayers else { return }
+        receivesDisplayLayers = true
+        kernarium_runtime_loader_set_display_layers_callback(
+            guestDisplayLayersCallback,
+            Unmanaged.passUnretained(self).toOpaque()
+        )
+    }
+
+    func stopDisplayLayers() {
+        guard receivesDisplayLayers else { return }
+        receivesDisplayLayers = false
+        kernarium_runtime_loader_set_display_layers_callback(nil, nil)
+        receiveDisplayLayers([])
+    }
+
+    fileprivate func receiveDisplayLayers(_ layers: [GuestDisplayLayer]) {
+        guard layers != displayLayers else { return }
+        displayLayers = layers
+        displayLayersDidChange?(self, layers)
+    }
+
+    /// A point of this view in the guest's pixels, or nil outside the guest's
+    /// screen.
+    private func guestPoint(forViewPoint point: CGPoint) -> CGPoint? {
+        guard let (viewport, scale) = guestViewport, scale > 0,
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        let drawable = CGPoint(
+            x: point.x * drawableSize.width / bounds.width,
+            y: point.y * drawableSize.height / bounds.height
+        )
+        guard viewport.contains(drawable) else { return nil }
+        return CGPoint(
+            x: (drawable.x - viewport.minX) / scale,
+            y: (drawable.y - viewport.minY) / scale
+        )
+    }
+
+    /// A touch inside a region where the guest's frame is transparent belongs
+    /// to the application's view under it; anywhere else, to the guest.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard super.point(inside: point, with: event) else { return false }
+        guard !displayLayers.isEmpty, let guest = guestPoint(forViewPoint: point),
+              displayLayers.contains(where: { $0.rect.contains(guest) }) else { return true }
+        let alpha = kernarium_runtime_loader_display_alpha_at(
+            Int32(guest.x.rounded(.down)), Int32(guest.y.rounded(.down))
+        )
+        return alpha < 0 || alpha >= 128
     }
 
     /// A rectangle of the guest's screen, in guest pixels, in this view's
@@ -366,3 +489,30 @@ final class GuestMetalView: MTKView, UIKeyInput {
     }
 }
 
+
+/// The runtime's display-layers callback: on the main thread, with the view
+/// that registered it.
+private let guestDisplayLayersCallback: kernarium_runtime_display_layers_callback = {
+    context, layers, count in
+    guard let context else { return }
+    var list: [GuestDisplayLayer] = []
+    if let layers {
+        list.reserveCapacity(Int(count))
+        for index in 0..<Int(count) {
+            let layer = layers[index]
+            list.append(GuestDisplayLayer(
+                id: layer.id,
+                rect: CGRect(
+                    x: CGFloat(layer.x), y: CGFloat(layer.y),
+                    width: CGFloat(layer.width), height: CGFloat(layer.height)
+                ),
+                z: layer.z,
+                alpha: CGFloat(layer.alpha)
+            ))
+        }
+    }
+    MainActor.assumeIsolated {
+        Unmanaged<GuestMetalView>.fromOpaque(context).takeUnretainedValue()
+            .receiveDisplayLayers(list)
+    }
+}

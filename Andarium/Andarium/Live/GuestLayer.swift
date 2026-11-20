@@ -2,6 +2,7 @@
 
 import AndariumCore
 import SwiftUI
+import UIKit
 
 /// The guest's display, kept under the boot and the run so it is one view
 /// from the first frame to the last. The runtime draws into it; the boot
@@ -20,7 +21,8 @@ struct GuestLayer: View {
                     keyboardVisible: .constant(false), retinaMode: model.retina,
                     // A touch beside the side keys reaches the guest, and
                     // puts the keys away.
-                    touchDidBegin: { model.session.closeSideKeys() }
+                    touchDidBegin: { model.session.closeSideKeys() },
+                    displayLayerView: Self.regionView
                 ) { view, geometry in
                     (model.driver as? LiveRuntime)?.viewDidLayout(view, geometry)
                 }
@@ -34,6 +36,25 @@ struct GuestLayer: View {
                 SceneCoverageReader { coversScreen = $0 }
             }
         }
+    }
+
+    /// The view for a region the guest leaves to the device. Until a region
+    /// names what fills it, it shows a plain block with its id.
+    @MainActor
+    private static func regionView(_ id: UInt32) -> UIView? {
+        let view = UIView()
+        view.backgroundColor = .systemTeal
+        let label = UILabel()
+        label.text = "\(id)"
+        label.textColor = .white
+        label.font = .preferredFont(forTextStyle: .largeTitle)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+        return view
     }
 
     private var showsGuest: Bool {

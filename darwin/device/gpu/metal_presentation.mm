@@ -3,6 +3,7 @@
 #include "metal_presentation.hpp"
 
 #include "display_activity_log.hpp"
+#include "display_layers.hpp"
 #include "display_geometry.hpp"
 #ifndef UML_APP_STORE_RUNTIME
 #include "frame_tap_registry.hpp"
@@ -25,6 +26,7 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace uml::gpu {
 namespace {
@@ -67,6 +69,29 @@ namespace {
     return interval;
 }
 #endif
+
+/* The application's display-layers observer, and the presentation whose drawn
+ * frame the alpha probe reads. */
+struct DisplayLayersHub final {
+    std::mutex mutex;
+    DisplayLayersObserver observer {};
+    void* context {};
+    std::weak_ptr<MetalPresentationState> drawn;
+
+    static DisplayLayersHub& instance() noexcept
+    {
+        static DisplayLayersHub hub;
+        return hub;
+    }
+
+    void notify(const std::vector<DisplayLayer>& layers) noexcept
+    {
+        std::lock_guard lock(mutex);
+        if (observer != nullptr)
+            observer(context, layers.data(),
+                static_cast<std::uint32_t>(layers.size()));
+    }
+};
 
 } // namespace
 
@@ -134,6 +159,7 @@ struct MetalPresentationState final :
             }
             latestTexture = nil;
             latestIsCpu = true;
+            latestLayers.clear();
             ++latestContentGeneration;
             ++latestPresentationGeneration;
         }
@@ -441,6 +467,7 @@ struct MetalPresentationState final :
                     contentHeight = height;
                     latestTexture = nil;
                     latestIsCpu = true;
+                    latestLayers.clear();
                     ++latestContentGeneration;
                     ++latestPresentationGeneration;
                 }
@@ -506,6 +533,7 @@ struct MetalPresentationState final :
                     presentedContentGeneration;
                 latestTexture = texture;
                 latestSampling = *sampling;
+                latestLayers = scanout.layers;
                 latestIsCpu = false;
                 /* A display-sized copy of pixels nothing shows any more,
                  * typically the console the guest drew before its GPU
@@ -602,6 +630,7 @@ struct MetalPresentationState final :
             std::uint64_t contentGeneration = 0;
             std::uint64_t presentationGeneration = 0;
             std::optional<ScanoutSampling> activeSampling;
+            std::vector<DisplayLayer> activeLayers;
             DisplayRotation activeRotation = DisplayRotation::upright;
             bool useCpu = false;
             std::uint32_t cpuWidth = 0;
@@ -631,6 +660,8 @@ struct MetalPresentationState final :
                     sourceTexture = useCpu ? nil : latestTexture;
                     if (!activeSampling || (!useCpu && sourceTexture == nil))
                         return;
+                    if (!useCpu && view != nil)
+                        activeLayers = latestLayers;
                     presentationInFlight = true;
                 }
                 /* Acquiring a drawable can block until the display releases
@@ -661,6 +692,20 @@ struct MetalPresentationState final :
                     presentationInFlight = false;
                     return;
                 }
+                /* A frame with display layers keeps the guest's alpha, so
+                 * the application's views beneath show through the regions
+                 * the guest left transparent, and it is shown in the Core
+                 * Animation transaction in which the application moves
+                 * them. */
+                CAMetalLayer* metalLayer = view != nil ?
+                    static_cast<CAMetalLayer*>(view.layer) : nil;
+                const bool holes = metalLayer != nil && !activeLayers.empty();
+                if (metalLayer != nil && holes != layersShown) {
+                    metalLayer.opaque = !holes;
+                    metalLayer.presentsWithTransaction = holes;
+                }
+                if (holes)
+                    clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
                 if (useCpu) {
                     bool current = false;
                     {
@@ -723,14 +768,26 @@ struct MetalPresentationState final :
                 if (drawSource) {
                     encodeScanoutPass(
                         encoder,
-                        pipelines.forTexture(sourceTexture),
+                        pipelines.forTexture(sourceTexture, holes),
                         sourceTexture,
                         *activeSampling,
                         activeRotation,
                         viewport);
                 }
                 [encoder endEncoding];
-                [buffer presentDrawable:drawable];
+                if (metalLayer != nil && (holes || layersShown)) {
+                    layersShown = holes;
+                    drawnLayerTexture = holes ? sourceTexture : nil;
+                    drawnLayerSampling = *activeSampling;
+                    auto& hub = DisplayLayersHub::instance();
+                    {
+                        std::lock_guard lock(hub.mutex);
+                        hub.drawn = weak_from_this();
+                    }
+                    hub.notify(activeLayers);
+                }
+                if (!holes)
+                    [buffer presentDrawable:drawable];
                 auto state = shared_from_this();
                 [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
                     state->presentedFrames.fetch_add(
@@ -739,6 +796,10 @@ struct MetalPresentationState final :
                         contentGeneration, presentationGeneration);
                 }];
                 [buffer commit];
+                if (holes) {
+                    [buffer waitUntilScheduled];
+                    [drawable present];
+                }
             } catch (...) {
                 if (!renderFailureReported.exchange(
                         true, std::memory_order_relaxed)) {
@@ -749,6 +810,60 @@ struct MetalPresentationState final :
                         contentGeneration, presentationGeneration);
                 }
             }
+        }
+    }
+
+    /* The alpha of the frame last drawn with display layers at a guest
+     * display pixel, from a one-pixel copy. On the drawing thread. */
+    int alphaAt(std::int32_t x, std::int32_t y) noexcept
+    {
+        @autoreleasepool {
+            id<MTLTexture> texture = drawnLayerTexture;
+            const auto& sampling = drawnLayerSampling;
+            if (texture == nil || x < 0 || y < 0 ||
+                static_cast<std::uint32_t>(x) >= sampling.content.width ||
+                static_cast<std::uint32_t>(y) >= sampling.content.height)
+                return -1;
+            switch (texture.pixelFormat) {
+            case MTLPixelFormatRGBA8Unorm:
+            case MTLPixelFormatRGBA8Unorm_sRGB:
+            case MTLPixelFormatBGRA8Unorm:
+            case MTLPixelFormatBGRA8Unorm_sRGB:
+                break;
+            default:
+                return 255;
+            }
+            const double u = sampling.origin.x +
+                (x + 0.5) / sampling.content.width * sampling.extent.x;
+            const double v = sampling.origin.y +
+                (y + 0.5) / sampling.content.height * sampling.extent.y;
+            const auto column = static_cast<NSUInteger>(std::clamp(
+                u * static_cast<double>(texture.width), 0.0,
+                static_cast<double>(texture.width - 1)));
+            const auto row = static_cast<NSUInteger>(std::clamp(
+                v * static_cast<double>(texture.height), 0.0,
+                static_cast<double>(texture.height - 1)));
+            id<MTLBuffer> pixel = [device newBufferWithLength:4
+                options:MTLResourceStorageModeShared];
+            id<MTLCommandBuffer> buffer = [commandQueue commandBuffer];
+            id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
+            if (pixel == nil || buffer == nil || blit == nil)
+                return -1;
+            [blit copyFromTexture:texture
+                      sourceSlice:0
+                      sourceLevel:0
+                     sourceOrigin:MTLOriginMake(column, row, 0)
+                       sourceSize:MTLSizeMake(1, 1, 1)
+                         toBuffer:pixel
+                destinationOffset:0
+           destinationBytesPerRow:4
+         destinationBytesPerImage:4];
+            [blit endEncoding];
+            [buffer commit];
+            [buffer waitUntilCompleted];
+            if (buffer.status != MTLCommandBufferStatusCompleted)
+                return -1;
+            return static_cast<const std::uint8_t*>(pixel.contents)[3];
         }
     }
 
@@ -845,6 +960,13 @@ struct MetalPresentationState final :
     id<MTLTexture> fallbackTexture;
     id<MTLTexture> latestTexture;
     ScanoutSampling latestSampling;
+    /* The display layers of the latest guest frame. */
+    std::vector<DisplayLayer> latestLayers;
+    /* On the drawing thread: whether the frame last drawn had display layers,
+     * and that frame's texture and sampling, which the alpha probe reads. */
+    bool layersShown {};
+    id<MTLTexture> drawnLayerTexture;
+    ScanoutSampling drawnLayerSampling {};
     std::mutex callbackMutex;
     std::function<void()> redrawCallback;
     mutable std::mutex presentationMutex;
@@ -974,6 +1096,26 @@ void MetalPresentation::shutdown() noexcept
 #endif
     std::lock_guard lock(state_->callbackMutex);
     state_->redrawCallback = {};
+}
+
+void setDisplayLayersObserver(
+    DisplayLayersObserver observer, void* context) noexcept
+{
+    auto& hub = DisplayLayersHub::instance();
+    std::lock_guard lock(hub.mutex);
+    hub.observer = observer;
+    hub.context = context;
+}
+
+int displayAlphaAt(std::int32_t x, std::int32_t y) noexcept
+{
+    std::shared_ptr<MetalPresentationState> state;
+    {
+        auto& hub = DisplayLayersHub::instance();
+        std::lock_guard lock(hub.mutex);
+        state = hub.drawn.lock();
+    }
+    return state == nullptr ? -1 : state->alphaAt(x, y);
 }
 
 } // namespace uml::gpu

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 32U
+#define KERNARIUM_RUNTIME_API_VERSION 33U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -325,6 +325,38 @@ typedef void (*kernarium_runtime_frame_sink)(void* context, void* pixel_buffer);
  * The setting applies to the guest's display whenever one exists. An App Store
  * runtime has no mirror: its entry stays in the table and answers -ENOTSUP for
  * any arguments. */
+/* A region of the guest's display that the guest left transparent for the
+ * application to fill with a view of its own, in the guest display's pixels:
+ * the id the guest named it by, its frame, its order among the regions
+ * (lowest first) and its opacity from 0 to 1. */
+typedef struct kernarium_runtime_display_layer {
+    uint32_t id;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t z;
+    float alpha;
+} kernarium_runtime_display_layer;
+/* Receives the regions of each frame that has some, on the main thread,
+ * before the frame is shown and in the Core Animation transaction that shows
+ * it, so views the receiver moves move with the frame. The first frame
+ * without regions after one with them arrives with a count of 0. The array is
+ * borrowed for the call. */
+typedef void (*kernarium_runtime_display_layers_callback)(
+    void* context,
+    const kernarium_runtime_display_layer* layers,
+    uint32_t count);
+/* Sets the receiver of the display's regions; a null callback removes it. It
+ * must not be called from the callback. */
+typedef void (*kernarium_runtime_set_display_layers_callback_function)(
+    kernarium_runtime_display_layers_callback callback,
+    void* context);
+/* The opacity, 0 to 255, of the last frame drawn with regions at guest display
+ * pixel (x, y), or -1 when there is none or the pixel lies outside it. A touch
+ * inside a region where the frame is transparent belongs to the application's
+ * view. Main thread; it waits for a copy of the one pixel. */
+typedef int (*kernarium_runtime_display_alpha_at_function)(int32_t x, int32_t y);
 typedef int (*kernarium_runtime_set_frame_sink_function)(
     kernarium_runtime_frame_sink sink,
     void* context,
@@ -597,6 +629,9 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_quiesce_resident_function quiesce_resident;
     kernarium_runtime_read_graphics_memory_function read_graphics_memory;
     kernarium_runtime_prepare_jit_function prepare_jit;
+    kernarium_runtime_set_display_layers_callback_function
+        set_display_layers_callback;
+    kernarium_runtime_display_alpha_at_function display_alpha_at;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

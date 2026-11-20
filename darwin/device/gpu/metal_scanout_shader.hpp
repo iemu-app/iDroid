@@ -67,13 +67,18 @@ static_assert(sizeof(ShaderScanoutSampling) == 40);
 }
 
 /* The pass for one colour attachment format. A one-layer 2D-array texture
- * needs its own fragment stage; forTexture() picks the one that reads it. */
+ * needs its own fragment stage; forTexture() picks the one that reads it. The
+ * opaque pass writes alpha 1, since a scanout's fourth byte may be padding;
+ * the alpha pass keeps the guest's premultiplied alpha, for a frame whose
+ * transparent regions show the host's own views beneath. */
 struct ScanoutPipelines final {
     id<MTLRenderPipelineState> texture2D;
     id<MTLRenderPipelineState> textureArray;
+    id<MTLRenderPipelineState> texture2DAlpha;
+    id<MTLRenderPipelineState> textureArrayAlpha;
 
     [[nodiscard]] id<MTLRenderPipelineState> forTexture(
-        id<MTLTexture> texture) const noexcept;
+        id<MTLTexture> texture, bool keepAlpha = false) const noexcept;
 };
 
 /* Throws std::runtime_error when Metal cannot build the pass. */

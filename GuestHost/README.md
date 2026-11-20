@@ -24,7 +24,9 @@ Core/                                  GuestHostCore, a Swift package both
 Sources/KernariumRuntimeLoader.h/.mm   loads the embedded runtime framework and
                                        wraps its C API (Runtime/KernariumRuntime.h)
 Sources/GuestDisplay.swift             the Metal view that shows the guest's display,
-                                       its view controller, and the SwiftUI wrapper
+                                       its view controller, which keeps the views of
+                                       the display's regions under it, and the
+                                       SwiftUI wrapper
 Sources/GuestInput.swift               touch and pointer mapping onto the guest's
                                        touchscreen range, display viewport geometry
 Sources/GuestResizeHold.swift          when the guest keeps its display mode while the

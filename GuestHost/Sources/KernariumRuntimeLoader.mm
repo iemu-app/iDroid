@@ -694,6 +694,21 @@ extern "C" int kernarium_runtime_loader_connect_vsock(
         runtime->connect_vsock(port, timeoutMilliseconds);
 }
 
+extern "C" void kernarium_runtime_loader_set_display_layers_callback(
+    kernarium_runtime_display_layers_callback _Nullable callback,
+    void* _Nullable context)
+{
+    const kernarium_runtime_api* runtime = api();
+    if (runtime != nullptr)
+        runtime->set_display_layers_callback(callback, context);
+}
+
+extern "C" int kernarium_runtime_loader_display_alpha_at(int32_t x, int32_t y)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -1 : runtime->display_alpha_at(x, y);
+}
+
 #ifndef UML_APP_STORE_APPLICATION
 extern "C" int kernarium_runtime_loader_automation_hold_delay_ms(void)
 {

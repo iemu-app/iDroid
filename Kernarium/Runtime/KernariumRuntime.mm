@@ -34,6 +34,7 @@
 #include "console/in_process_service.hpp"
 #include "console/protocol.hpp"
 #ifndef UML_APP_STORE_RUNTIME
+#include "gpu/display_layers.hpp"
 #include "gpu/frame_tap.hpp"
 #endif
 #include "gpu/in_process_service.hpp"
@@ -2465,6 +2466,57 @@ int runtimeSetFrameSink(
 }
 #endif
 
+/* The application's receiver of the display's regions. The display calls the
+ * thunk on the main thread, which also sets the receiver, so the pair needs no
+ * lock of its own: the display holds its observer under its lock. */
+struct DisplayLayersReceiver final {
+    kernarium_runtime_display_layers_callback callback {};
+    void* context {};
+};
+DisplayLayersReceiver displayLayersReceiver;
+
+void displayLayersThunk(
+    void* context, const uml::gpu::DisplayLayer* layers, std::uint32_t count)
+{
+    const auto* receiver = static_cast<const DisplayLayersReceiver*>(context);
+    std::array<kernarium_runtime_display_layer, 16> copies {};
+    const std::uint32_t copied =
+        std::min<std::uint32_t>(count, copies.size());
+    for (std::uint32_t index = 0; index < copied; ++index) {
+        const auto& layer = layers[index];
+        copies[index] = {
+            .id = layer.id,
+            .x = layer.x,
+            .y = layer.y,
+            .width = layer.width,
+            .height = layer.height,
+            .z = layer.z,
+            .alpha = layer.alpha,
+        };
+    }
+    receiver->callback(receiver->context, copies.data(), copied);
+}
+
+void runtimeSetDisplayLayersCallback(
+    kernarium_runtime_display_layers_callback callback,
+    void* context)
+{
+    if (callback == nullptr) {
+        uml::gpu::setDisplayLayersObserver(nullptr, nullptr);
+        displayLayersReceiver = {};
+        return;
+    }
+    uml::gpu::setDisplayLayersObserver(nullptr, nullptr);
+    displayLayersReceiver = {.callback = callback, .context = context};
+    uml::gpu::setDisplayLayersObserver(
+        displayLayersThunk, &displayLayersReceiver);
+}
+
+int runtimeDisplayAlphaAt(std::int32_t x, std::int32_t y)
+{
+    return uml::gpu::displayAlphaAt(x, y);
+}
+
 void runtimeSetConsoleOutputCallback(
     kernarium_runtime_console_output_callback callback,
     void* context)
@@ -2583,6 +2635,8 @@ const kernarium_runtime_api runtimeApi {
     .quiesce_resident = runtimeQuiesceResident,
     .read_graphics_memory = runtimeReadGraphicsMemory,
     .prepare_jit = runtimePrepareJit,
+    .set_display_layers_callback = runtimeSetDisplayLayersCallback,
+    .display_alpha_at = runtimeDisplayAlphaAt,
 };
 
 } // namespace

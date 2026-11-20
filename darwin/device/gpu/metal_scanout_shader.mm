@@ -102,6 +102,27 @@ fragment float4 displayArrayFragment(
         0);
     return float4(color.rgb, 1.0);
 }
+
+fragment float4 displayAlphaFragment(
+    RasterData input [[stage_in]],
+    texture2d<float> scanout [[texture(0)]],
+    constant ScanoutSampling& sampling [[buffer(0)]])
+{
+    return scanout.sample(
+        scanoutSampler,
+        scanoutCoordinate(input.textureCoordinate, sampling));
+}
+
+fragment float4 displayArrayAlphaFragment(
+    RasterData input [[stage_in]],
+    texture2d_array<float> scanout [[texture(0)]],
+    constant ScanoutSampling& sampling [[buffer(0)]])
+{
+    return scanout.sample(
+        scanoutSampler,
+        scanoutCoordinate(input.textureCoordinate, sampling),
+        0);
+}
 )metal";
 
 std::string description(NSError* error)
@@ -164,10 +185,11 @@ std::optional<ScanoutSampling> scanoutPassSampling(
 }
 
 id<MTLRenderPipelineState> ScanoutPipelines::forTexture(
-    id<MTLTexture> texture) const noexcept
+    id<MTLTexture> texture, bool keepAlpha) const noexcept
 {
-    return texture.textureType == MTLTextureType2DArray ?
-        textureArray : texture2D;
+    if (texture.textureType == MTLTextureType2DArray)
+        return keepAlpha ? textureArrayAlpha : textureArray;
+    return keepAlpha ? texture2DAlpha : texture2D;
 }
 
 ScanoutPipelines makeScanoutPipelines(
@@ -189,7 +211,12 @@ ScanoutPipelines makeScanoutPipelines(
         [library newFunctionWithName:@"displayFragment"];
     id<MTLFunction> arrayFragment =
         [library newFunctionWithName:@"displayArrayFragment"];
-    if (vertex == nil || fragment == nil || arrayFragment == nil)
+    id<MTLFunction> alphaFragment =
+        [library newFunctionWithName:@"displayAlphaFragment"];
+    id<MTLFunction> arrayAlphaFragment =
+        [library newFunctionWithName:@"displayArrayAlphaFragment"];
+    if (vertex == nil || fragment == nil || arrayFragment == nil ||
+        alphaFragment == nil || arrayAlphaFragment == nil)
         throw std::runtime_error("Metal display shader entry is missing");
     const auto makePipeline = [&](id<MTLFunction> selectedFragment) {
         MTLRenderPipelineDescriptor* descriptor =
@@ -204,8 +231,11 @@ ScanoutPipelines makeScanoutPipelines(
     ScanoutPipelines pipelines {
         .texture2D = makePipeline(fragment),
         .textureArray = makePipeline(arrayFragment),
+        .texture2DAlpha = makePipeline(alphaFragment),
+        .textureArrayAlpha = makePipeline(arrayAlphaFragment),
     };
-    if (pipelines.texture2D == nil || pipelines.textureArray == nil)
+    if (pipelines.texture2D == nil || pipelines.textureArray == nil ||
+        pipelines.texture2DAlpha == nil || pipelines.textureArrayAlpha == nil)
         throw std::runtime_error(
             "Metal display pipeline creation failed: " +
             description(error));

@@ -198,6 +198,30 @@ point and Retina geometry is in
   inside the rectangle, and a guest mode change releases held buttons and
   contacts.
 
+## Display layers
+
+A guest can leave regions of its display for views of the application's own.
+Its composer names them, per frame, through the device's private
+display-layers context type (capset 24): an id, a frame, an order and an
+opacity, at most 16, submitted before the commit whose flush shows the frame.
+The device carries the list in force with every Metal presentation, so a
+region moves with the frame that shows it.
+
+- A frame with regions keeps the guest's premultiplied alpha, and the native
+  view becomes non-opaque and shows the frame in the Core Animation
+  transaction in which the application places its views; a frame without
+  regions is drawn opaque as before.
+- The runtime tells the application each frame's regions before it is shown
+  (`set_display_layers_callback`, runtime API 33), and answers the frame's
+  opacity at a guest pixel (`display_alpha_at`).
+- GuestHost puts each region's view under the guest's display, in the
+  regions' order, and gives a touch inside a region to that view where the
+  frame is transparent there, and to the guest elsewhere.
+
+The Android image's composer names a region for a sideband stream whose
+handle holds the "KHOL" magic and an id
+([`android/lineage-24/README.md`](../android/lineage-24/README.md)).
+
 ## Vulkan
 
 Every GPU build advertises guest Vulkan except the iOS Simulator's [software

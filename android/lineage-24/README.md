@@ -360,6 +360,17 @@ by design. `overlay/tools` ships pass-or-fail checks of the presentation and
 buffer paths (`kernarium_vk_present`, `kernarium_vk_ahb_import` and the
 `kernarium_ahb_*` and `kernarium_egl_configs` programs).
 
+## Regions the host fills
+
+A sideband stream whose handle holds no file descriptor and two ints, the
+"KHOL" magic and an id, names a region of the display that the host fills with
+a view of its own ([display layers](../../docs/graphics.md#display-layers)).
+Route `p0017`'s composer topic plans such a layer outside planes and client
+composition, asks SurfaceFlinger to clear the client target where it lies, and
+sends the regions to the host before each commit through the display-layers
+context on the GPU's render node, which the composer's policy lets it open.
+SurfaceFlinger clears only under an opaque layer, so the surface is opaque.
+
 ## Hardware video encoding and decoding
 
 The host's VideoToolbox encoders and decoders reach the guest as V4L2 stateful
