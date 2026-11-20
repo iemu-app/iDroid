@@ -16,9 +16,16 @@ removal, default ACL and everything after see the host's files. A
 directory that is already the share is left as it is, and a share that
 does not mount fails the preparation rather than putting the user's
 files on the data disk.
+
+MediaProvider reaches the lower filesystem through the pass-through bind
+of /data/media, which was not recursive, so it saw the empty directory
+under the share and the emulated volume failed to mount. Bind it
+recursively, and detach what is mounted beneath it before unmounting it,
+which a plain unmount refuses while a mount is inside.
 ---
  FsCrypt.cpp | 29 +++++++++++++++++++++++++++++
- 1 file changed, 29 insertions(+)
+ Utils.cpp   | 30 +++++++++++++++++++++++++++++-
+ 2 files changed, 58 insertions(+), 1 deletion(-)
 
 diff --git a/FsCrypt.cpp b/FsCrypt.cpp
 index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e59050665cb4127 100644
@@ -74,3 +81,52 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..194f82e2b9b12e1d964309cb6e590506
  
          remove_casefolding_from_folder(media_ce_path, StringPrintf("%u", user_id));
  
+diff --git a/Utils.cpp b/Utils.cpp
+index 99586fc2c3275f0aaf22029a185032ad13d5a122..db65fa0f2f6731434b349a712cead88b200ca2d3 100644
+--- a/Utils.cpp
++++ b/Utils.cpp
+@@ -1683,8 +1683,35 @@ status_t MountUserFuse(userid_t user_id, const std::string& absolute_lower_path,
+         LOG(INFO) << "Bind mounting " << sdcardfs_path << " to " << pass_through_path;
+         return BindMount(sdcardfs_path, pass_through_path);
+     } else {
++        // Recursive, so that a mount inside the lower path shows through: Kernarium mounts
++        // the host's shared storage over a user's directory in it.
+         LOG(INFO) << "Bind mounting " << absolute_lower_path << " to " << pass_through_path;
+-        return BindMount(absolute_lower_path, pass_through_path);
++        if (UnmountTree(pass_through_path) < 0) return -errno;
++        if (TEMP_FAILURE_RETRY(mount(absolute_lower_path.c_str(), pass_through_path.c_str(),
++                                     nullptr, MS_BIND | MS_REC, nullptr)) < 0) {
++            PLOG(ERROR) << "Failed to bind mount " << absolute_lower_path << " to "
++                        << pass_through_path;
++            return -errno;
++        }
++        return OK;
++    }
++}
++
++// Detaches every mount beneath `path`, deepest first, so that `path` itself unmounts as it
++// would without them.
++static void DetachMountsBeneath(const std::string& path) {
++    std::unique_ptr<FILE, int (*)(FILE*)> mounts(setmntent("/proc/mounts", "re"), endmntent);
++    if (!mounts) return;
++    const std::string prefix = path + "/";
++    std::vector<std::string> beneath;
++    while (struct mntent* entry = getmntent(mounts.get())) {
++        if (android::base::StartsWith(entry->mnt_dir, prefix)) beneath.emplace_back(entry->mnt_dir);
++    }
++    for (auto it = beneath.rbegin(); it != beneath.rend(); ++it) {
++        if (umount2(it->c_str(), UMOUNT_NOFOLLOW | MNT_DETACH) && errno != EINVAL &&
++            errno != ENOENT) {
++            PLOG(WARNING) << "Failed to detach " << *it;
++        }
+     }
+ }
+ 
+@@ -1710,6 +1737,7 @@ status_t UnmountUserFuse(userid_t user_id, const std::string& absolute_lower_pat
+     rmdir(fuse_path.c_str());
+ 
+     LOG(INFO) << "Unmounting pass_through_path " << pass_through_path;
++    DetachMountsBeneath(pass_through_path);
+     auto status = ForceUnmount(pass_through_path);
+     if (status != android::OK) {
+         LOG(ERROR) << "Failed to unmount " << pass_through_path;
