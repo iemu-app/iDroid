@@ -102,7 +102,7 @@ AUDIO_ENCODER_CODECS = {"c2.andarium.aac.encoder": "audio/mp4a-latm"}
 AUDIO_CODEC_SECCOMP = "android.hardware.media.c2-andarium-seccomp_policy"
 AUDIO_CODEC_SECCOMP_CALLS = ("bind", "listen", "accept4", "sendto", "recvfrom", "shutdown")
 AUDIO_CODEC_SOCKET_RULE = "socket: arg0 == 40"
-AUDIO_CODEC_INSTANCE = b"IComponentStore/vendor"
+AUDIO_CODEC_INSTANCE = b"IComponentStore/default1"
 # The media module carries no software AAC, H.264 or HEVC: the host's codecs serve those formats
 # (route p0028). Its other software codecs stay.
 SWCODEC_APEX = "SYSTEM/apex/com.android.media.swcodec.apex"

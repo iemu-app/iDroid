@@ -3,6 +3,6 @@
     <hal format="aidl">
         <name>android.hardware.media.c2</name>
         <version>1</version>
-        <fqname>IComponentStore/vendor</fqname>
+        <fqname>IComponentStore/default1</fqname>
     </hal>
 </manifest>

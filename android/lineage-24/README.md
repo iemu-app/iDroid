@@ -383,7 +383,7 @@ opt-in
 
 AAC is decoded and encoded by the host's AudioToolbox. The vendor Codec2 store
 `android.hardware.media.c2-service-andarium` (`overlay/codec2`, instance
-`IComponentStore/vendor`) serves `c2.andarium.aac.decoder` and
+`IComponentStore/default1`) serves `c2.andarium.aac.decoder` and
 `c2.andarium.aac.encoder`, with the parameters of the platform's software AAC
 components and their names as aliases. It runs as `mediacodec`, listens on
 vsock port 5558 for host CID 2, and sends each access unit or piece of samples

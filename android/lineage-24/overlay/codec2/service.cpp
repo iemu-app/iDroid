@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The vendor Codec2 store of the host's audio codecs: AAC through the host's
-// AudioToolbox. It registers as IComponentStore/vendor, after the V4L2 store
-// ("default") and before the platform's software store.
+// AudioToolbox. It registers as IComponentStore/default1, after the V4L2 store
+// ("default") and before the platform's software store; the framework
+// compatibility matrix admits a vendor store only as default[0-9]*.
 #define LOG_TAG "android.hardware.media.c2-service-andarium"
 
 #include <android/binder_manager.h>
@@ -114,7 +115,7 @@ int main() {
     std::shared_ptr<IComponentStore> store =
             ::ndk::SharedRefBase::make<utils::ComponentStore>(
                     std::make_shared<android::AudioStore>());
-    const std::string instance = std::string(IComponentStore::descriptor) + "/vendor";
+    const std::string instance = std::string(IComponentStore::descriptor) + "/default1";
     if (AServiceManager_addService(store->asBinder().get(), instance.c_str()) != EX_NONE) {
         ALOGE("cannot register %s", instance.c_str());
         return 1;

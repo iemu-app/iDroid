@@ -676,7 +676,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         good_audio_fragment = (
             '<manifest version="1.0" type="device"><hal format="aidl">'
             "<name>android.hardware.media.c2</name><version>1</version>"
-            "<fqname>IComponentStore/vendor</fqname></hal></manifest>\n"
+            "<fqname>IComponentStore/default1</fqname></hal></manifest>\n"
         )
 
         def swcodec_apex(*extra: str) -> bytes:
@@ -3581,8 +3581,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "audio codec service is not labeled mediacodec_exec"),
             ("audio-codec-instance-cause",
              {"entries": {f"VENDOR/etc/vintf/manifest/{audio_service}.xml":
-                          good_audio_fragment.replace("/vendor", "/default").encode()}},
-             "does not declare IComponentStore/vendor"),
+                          good_audio_fragment.replace("/default1", "/vendor").encode()}},
+             "does not declare IComponentStore/default1"),
             ("audio-codec-missing-service-cause",
              {"entries": {f"VENDOR/bin/hw/{audio_service}": None}},
              f"VENDOR/bin/hw/{audio_service}"),
