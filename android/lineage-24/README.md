@@ -534,6 +534,19 @@ Preserve the current accepted release and its active writable bundle, the
 Android source and patch-producer checkouts, accepted kernel inputs, dependency
 prefixes, non-Android guests, and unrelated files beside a bundle.
 
+## Clipboard and location for a host
+
+Route `p0007` lets a host stand in for two pieces of hardware Android
+expects. A clip whose description carries `com.kernarium.clipboard.DEFERRED_TEXT`
+and whose source may read the clipboard in the background defers its text
+behind one `text/plain` URI: the clipboard service reads it when an
+application reads the clipboard in the foreground, then keeps the text in its
+place, so a host clipboard that asks the person before it is read is read only
+when an application pastes. Without a GNSS HAL, a device that declares the
+location feature and sets `config_useGnssHardwareProvider` to false has its
+GNSS location overlay serve `GPS_PROVIDER` alone. The image itself sets
+neither; the companion overlay of a host that provides them does.
+
 ## Storage accounting
 
 The framework reports exact filesystem bytes for the static virtual disks:

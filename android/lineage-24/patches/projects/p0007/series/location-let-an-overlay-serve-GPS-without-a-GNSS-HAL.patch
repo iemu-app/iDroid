@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Fri, 20 Nov 2026 23:16:55 +0800
+Subject: [PATCH] location: let an overlay serve GPS without a GNSS HAL
+
+A machine with no satellite receiver of its own can still have a host
+that knows where it is. When the device declares the location feature
+but has no GNSS HAL, and config_useGnssHardwareProvider is false, the
+GNSS location overlay (config_gnssLocationProviderPackageName) alone
+serves GPS_PROVIDER, as it does beside a GNSS HAL; there is then no
+gps_hardware provider.
+
+Change-Id: I7fb8ae779d81431732c2304d9abc5a24dfca8014
+---
+ .../location/LocationManagerService.java       | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/services/core/java/com/android/server/location/LocationManagerService.java b/services/core/java/com/android/server/location/LocationManagerService.java
+index ebc8ce5d5a7a6d2f81de71f49f94dd0043f39bd0..331f23225a10185fe1778f6ed8727fa072581271 100644
+--- a/services/core/java/com/android/server/location/LocationManagerService.java
++++ b/services/core/java/com/android/server/location/LocationManagerService.java
+@@ -574,6 +574,24 @@ public class LocationManagerService extends ILocationManager.Stub implements
+             LocationProviderManager gnssManager = new LocationProviderManager(mContext, mInjector,
+                     GPS_PROVIDER, mPassiveManager);
+             addLocationProviderManager(gnssManager, gnssProvider);
++        } else if (hasLocationFeature && !mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_useGnssHardwareProvider)) {
++            // Without a GNSS HAL, an overlay alone may serve GPS_PROVIDER: a host's
++            // location, for a machine with no satellite receiver of its own.
++            AbstractLocationProvider gnssProvider = ProxyLocationProvider.create(
++                    mContext,
++                    GPS_PROVIDER,
++                    ACTION_GNSS_PROVIDER,
++                    com.android.internal.R.bool.config_enableGnssLocationOverlay,
++                    com.android.internal.R.string.config_gnssLocationProviderPackageName,
++                    com.android.internal.R.bool.config_gnssLocationOverlayUnstableFallback);
++            if (gnssProvider != null) {
++                LocationProviderManager gnssManager = new LocationProviderManager(mContext,
++                        mInjector, GPS_PROVIDER, mPassiveManager);
++                addLocationProviderManager(gnssManager, gnssProvider);
++            } else {
++                Log.w(TAG, "no GNSS location provider found");
++            }
+         }
+ 
+         // bind to geocoder provider
