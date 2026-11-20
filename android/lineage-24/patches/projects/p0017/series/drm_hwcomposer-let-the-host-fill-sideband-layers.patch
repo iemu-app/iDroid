@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sat, 21 Nov 2026 02:09:23 +0800
+Subject: [PATCH] drm_hwcomposer: let the host fill sideband layers
+
+A sideband stream whose handle holds the "KHOL" magic and an id names a
+region of the display that the host fills with a view of its own, under
+the guest's composition. Such a layer takes neither a plane nor client
+composition: the planner plans the other layers without it, the composer
+asks SurfaceFlinger to clear the client target where it lies, and before
+each commit the regions (id, frame, z-order, alpha) go to the host
+through a private virtio-gpu context type (capset 24) on the device's
+render node. The host applies a list with the flush that follows it, so
+the regions move with the frame that shows them.
+---
+ compositor/CompositionPlanner.cpp         |   4 +-
+ compositor/GenericCompositionPlanner.cpp  |  37 +++++-
+ compositor/LayerData.h                    |   5 +-
+ compositor/mapper/LeftoverLayerMapper.cpp |   1 +
+ hwc/HwcDisplay.cpp                        | 146 ++++++++++++++++++++++
+ hwc/HwcDisplay.h                          |   4 +
+ hwc/HwcLayer.h                            |  13 ++
+ hwc3/ComposerClient.cpp                   |  40 +++++-
+ 8 files changed, 236 insertions(+), 14 deletions(-)
+
+diff --git a/compositor/CompositionPlanner.cpp b/compositor/CompositionPlanner.cpp
+index 83af852ebcbdce944e6c072fce3fbc4566d3dbe3..09db3b15a916b31338697cb4987470ec39b30336 100644
+--- a/compositor/CompositionPlanner.cpp
++++ b/compositor/CompositionPlanner.cpp
+@@ -26,7 +26,9 @@ auto GetFlattenedCompositionTypes(const std::vector<const HwcLayer*>& layers)
+     -> CompositionPlanner::CompositionTypeMap {
+   CompositionPlanner::CompositionTypeMap composition_types;
+   for (const auto* layer : layers) {
+-    composition_types[layer] = CompositionType::kClient;
++    composition_types[layer] = layer->GetSfType() == CompositionType::kSideband
++                                   ? CompositionType::kSideband
++                                   : CompositionType::kClient;
+   }
+   return composition_types;
+ }
+diff --git a/compositor/GenericCompositionPlanner.cpp b/compositor/GenericCompositionPlanner.cpp
+index 32c7e22e2e7cc5496dc858d51cbb8376c4245a04..131036f9955f7c141804893cd7e892f89151174e 100644
+--- a/compositor/GenericCompositionPlanner.cpp
++++ b/compositor/GenericCompositionPlanner.cpp
+@@ -41,19 +41,43 @@ const HwcLayer* GetCursorLayer(const std::vector<const HwcLayer*>& layers) {
+   return *it;
+ }
+ 
++// Sideband layers take neither a plane nor client composition: the other
++// layers are planned without them, and they keep their type.
++void AddSidebandLayers(const std::vector<const HwcLayer*>& sideband,
++                       CompositionPlanner::CompositionTypeMap& types) {
++  for (const auto* layer : sideband) {
++    types[layer] = CompositionType::kSideband;
++  }
++}
++
+ }  // namespace
+ 
+ auto GenericCompositionPlanner::ValidateDisplay(
+     const ICompositorDisplay* display) -> ValidatedComposition {
+-  const auto layers = display->GetOrderLayersByZPos();
++  std::vector<const HwcLayer*> layers;
++  std::vector<const HwcLayer*> sideband;
++  for (const auto* layer : display->GetOrderLayersByZPos()) {
++    (layer->GetSfType() == CompositionType::kSideband ? sideband : layers)
++        .push_back(layer);
++  }
++  auto with_sideband = [&sideband](ValidatedComposition composition) {
++    AddSidebandLayers(sideband, composition.composition_types);
++    return composition;
++  };
+ 
+   const FlatteningController* flatcon = display->GetFlatCon();
+   if (flatcon != nullptr && flatcon->ShouldFlatten()) {
+-    return GetFlattenedComposition(layers, FlattenReason::kStaticScene);
++    return with_sideband(
++        GetFlattenedComposition(layers, FlattenReason::kStaticScene));
+   }
+ 
+   if (display->CtmByGpu()) {
+-    return GetFlattenedComposition(layers, FlattenReason::kCtmWithOffset);
++    return with_sideband(
++        GetFlattenedComposition(layers, FlattenReason::kCtmWithOffset));
++  }
++
++  if (layers.empty()) {
++    return with_sideband({});
+   }
+ 
+   bool use_cursor_plane = false;
+@@ -67,6 +91,7 @@ auto GenericCompositionPlanner::ValidateDisplay(
+     ValidatedComposition cursor_composition{
+         .composition_types = GetCompositionTypes(layers, 0, layers.size() - 1,
+                                                  /*use_cursor_plane=*/true)};
++    AddSidebandLayers(sideband, cursor_composition.composition_types);
+     use_cursor_plane = display->TestComposition(cursor_composition);
+   }
+ 
+@@ -80,6 +105,7 @@ auto GenericCompositionPlanner::ValidateDisplay(
+     validated_composition
+         .composition_types = GetCompositionTypes(layers, client_start,
+                                                  client_size, use_cursor_plane);
++    AddSidebandLayers(sideband, validated_composition.composition_types);
+ 
+     bool testing_needed = client_start != 0 || client_size != layers.size();
+     if (testing_needed) {
+@@ -113,9 +139,8 @@ auto GenericCompositionPlanner::ValidateDisplay(
+ 
+   // Final fallback: convert all layers to client composition.
+   if (!success) {
+-    validated_composition = GetFlattenedComposition(layers,
+-                                                    FlattenReason::
+-                                                        kValidateFailed);
++    validated_composition = with_sideband(
++        GetFlattenedComposition(layers, FlattenReason::kValidateFailed));
+   }
+ 
+   if (use_cursor_plane) {
+diff --git a/compositor/LayerData.h b/compositor/LayerData.h
+index 004c17ade678573c86811b1eb22a48acebde9eb7..2171e15f68e7b469838d732843799ba71b48bf00 100644
+--- a/compositor/LayerData.h
++++ b/compositor/LayerData.h
+@@ -38,7 +38,10 @@ enum class CompositionType {
+   kDevice,
+   kSolidColor,
+   kCursor,
+-  kDeviceOccluded
++  kDeviceOccluded,
++  // A sideband stream: neither a plane nor client composition. The client
++  // target is cleared where it lies and the display shows something else there.
++  kSideband
+ };
+ 
+ enum class TransferFunction : int32_t {
+diff --git a/compositor/mapper/LeftoverLayerMapper.cpp b/compositor/mapper/LeftoverLayerMapper.cpp
+index 9dfee3d9349bba7e2dac076978ec40ec1084fed2..47edfe8da0e1ccb976125676898cb1207db78fe4 100644
+--- a/compositor/mapper/LeftoverLayerMapper.cpp
++++ b/compositor/mapper/LeftoverLayerMapper.cpp
+@@ -37,6 +37,7 @@ std::vector<LayerMapping> LeftoverLayerMapper::AssignLayers(
+       case CompositionType::kDevice:
+       case CompositionType::kDeviceOccluded:
+       case CompositionType::kCursor:
++      case CompositionType::kSideband:
+         continue;
+       case CompositionType::kClient:
+       // Solid color is not supported right now, assume client composition.
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 7f3b7ee187bcc342bdfd84d331e863bdd199d0da..edc457b6bb299a354224c3d775ca064cae858e72 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -18,8 +18,20 @@
+ 
+ #include "HwcDisplay.h"
+ 
++#include <fcntl.h>
++#include <unistd.h>
++#include <virtgpu_drm.h>
++#include <xf86drm.h>
++
++#include <algorithm>
++#include <cerrno>
+ #include <cinttypes>
+ #include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <mutex>
++#include <optional>
+ #include <sstream>
+ 
+ #include <ui/ColorSpace.h>
+@@ -54,6 +66,88 @@ using ColorGamut = ::android::ColorSpace;
+ 
+ namespace android::drm_hwcomposer {
+ 
++namespace {
++
++// The regions that sideband layers name reach the host, which fills them,
++// through a private virtio-gpu context type ("display layers", capset 24). The
++// list is submitted on the control queue before the commit whose flush shows
++// the frame, so the host applies it with that frame. A virtio-gpu file has one
++// context and a PRIME import gives the composer's own file the default one, so
++// the list goes through the device's render node.
++class HostLayerChannel {
++ public:
++  static constexpr uint32_t kCapset = 24;
++  static constexpr uint32_t kMagic = 0x314c444b;  // "KDL1"
++  static constexpr size_t kMaxLayers = 16;
++  static constexpr size_t kRecordWords = 8;
++
++  static HostLayerChannel &Get() {
++    static HostLayerChannel channel;
++    return channel;
++  }
++
++  // Sends the records of |scanout| unless they are what it sent last.
++  void Send(int drm_fd, uint32_t scanout, std::vector<uint32_t> records) {
++    const std::lock_guard lock(mutex_);
++    auto &last = last_[scanout];
++    if (last.has_value() && *last == records) {
++      return;
++    }
++    if (!Open(drm_fd)) {
++      return;
++    }
++    std::vector<uint32_t> words = {kMagic, scanout,
++                                   static_cast<uint32_t>(records.size() /
++                                                         kRecordWords)};
++    words.insert(words.end(), records.begin(), records.end());
++    drm_virtgpu_execbuffer exec{};
++    exec.size = static_cast<uint32_t>(words.size() * sizeof(uint32_t));
++    exec.command = reinterpret_cast<uintptr_t>(words.data());
++    exec.fence_fd = -1;
++    if (drmIoctl(fd_, DRM_IOCTL_VIRTGPU_EXECBUFFER, &exec) != 0) {
++      ALOGE("Failed to send the host layers: %s", strerror(errno));
++      return;
++    }
++    last = std::move(records);
++  }
++
++ private:
++  bool Open(int drm_fd) {
++    if (fd_ >= 0 || failed_) {
++      return fd_ >= 0;
++    }
++    char *render_node = drmGetRenderDeviceNameFromFd(drm_fd);
++    if (render_node != nullptr) {
++      fd_ = open(render_node, O_RDWR | O_CLOEXEC);
++      free(render_node);
++    }
++    if (fd_ >= 0) {
++      drm_virtgpu_context_set_param param{};
++      param.param = VIRTGPU_CONTEXT_PARAM_CAPSET_ID;
++      param.value = kCapset;
++      drm_virtgpu_context_init init{};
++      init.num_params = 1;
++      init.ctx_set_params = reinterpret_cast<uintptr_t>(&param);
++      if (drmIoctl(fd_, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &init) != 0) {
++        close(fd_);
++        fd_ = -1;
++      }
++    }
++    if (fd_ < 0) {
++      failed_ = true;
++      ALOGW("The host fills no display layers: %s", strerror(errno));
++    }
++    return fd_ >= 0;
++  }
++
++  std::mutex mutex_;
++  int fd_ = -1;
++  bool failed_ = false;
++  std::map<uint32_t, std::optional<std::vector<uint32_t>>> last_;
++};
++
++}  // namespace
++
+ using FlattenReason = CompositionPlanner::FlattenReason;
+ 
+ namespace {
+@@ -334,6 +428,53 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+   return changed_layers;
+ }
+ 
++auto HwcDisplay::GetSidebandLayerIds() const -> std::vector<ILayerId> {
++  std::vector<ILayerId> ids;
++  for (const auto &[id, layer] : layers_) {
++    if (layer.GetValidatedType() == CompositionType::kSideband) {
++      ids.push_back(id);
++    }
++  }
++  return ids;
++}
++
++void HwcDisplay::SendHostLayers() {
++  std::vector<const HwcLayer *> sideband;
++  for (const auto &[_, layer] : layers_) {
++    if (layer.GetValidatedType() == CompositionType::kSideband &&
++        layer.GetSidebandId().has_value() &&
++        layer.GetLayerData().pi.display_frame.i_rect.has_value()) {
++      sideband.push_back(&layer);
++    }
++  }
++  std::sort(sideband.begin(), sideband.end(),
++            [](const HwcLayer *lhs, const HwcLayer *rhs) {
++              return lhs->GetZOrder() < rhs->GetZOrder();
++            });
++  if (sideband.size() > HostLayerChannel::kMaxLayers) {
++    sideband.resize(HostLayerChannel::kMaxLayers);
++  }
++  std::vector<uint32_t> records;
++  for (const auto *layer : sideband) {
++    const auto &pi = layer->GetLayerData().pi;
++    const auto &frame = *pi.display_frame.i_rect;
++    if (frame.right <= frame.left || frame.bottom <= frame.top) {
++      continue;
++    }
++    const float alpha = std::clamp(pi.alpha, 0.F, 1.F);
++    records.insert(records.end(),
++                   {*layer->GetSidebandId(), static_cast<uint32_t>(frame.left),
++                    static_cast<uint32_t>(frame.top),
++                    static_cast<uint32_t>(frame.right - frame.left),
++                    static_cast<uint32_t>(frame.bottom - frame.top),
++                    layer->GetZOrder(),
++                    static_cast<uint32_t>(alpha * 65535.F + 0.5F), 0});
++  }
++  HostLayerChannel::Get().Send(*GetPipe().device->GetFd(),
++                               GetPipe().crtc->Get()->GetIndexInResArray(),
++                               std::move(records));
++}
++
+ auto HwcDisplay::GetDisplayBoundsMm() -> std::pair<int32_t, int32_t> {
+   if (IsInHeadlessMode()) {
+     return {configs_.mm_width, -1};
+@@ -436,6 +577,7 @@ auto HwcDisplay::PresentStagedComposition(
+         ++stats.used_plane_count;
+         break;
+       case CompositionType::kSolidColor:
++      case CompositionType::kSideband:
+         break;
+       case CompositionType::kInvalid:
+         ALOGE("Invalid layer type: %d",
+@@ -1150,6 +1292,9 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
+       case CompositionType::kSolidColor:
+         // Skip solid color layers
+         continue;
++      case CompositionType::kSideband:
++        // The display fills a sideband layer's region itself.
++        continue;
+       case CompositionType::kInvalid:
+         ALOGE("Invalid layer type: %d", static_cast<int>(type));
+         continue;
+@@ -1214,6 +1359,7 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+     return false;
+   }
+ 
++  SendHostLayers();
+   auto result = ExecuteAtomicCommit(*a_args);
+   if (!result) {
+     ALOGE("Failed to commit the frame composition.");
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index efbeb49be832662f220ff6aedf857b3c739aaf6e..b4f40d89fa1c32bd61f797b4799f1c00f9127e4c 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -144,6 +144,9 @@ class HwcDisplay : public ICompositorDisplay {
+   using ChangedLayer = std::pair<ILayerId, CompositionType>;
+   auto ValidateStagedComposition() -> std::vector<ChangedLayer>;
+ 
++  // The layers last validated as sideband layers.
++  auto GetSidebandLayerIds() const -> std::vector<ILayerId>;
++
+   // Mark previously validated properties as ready to present.
+   auto AcceptValidatedComposition() -> void;
+ 
+@@ -305,6 +308,7 @@ class HwcDisplay : public ICompositorDisplay {
+       const CompositionPlanner::CompositionTypeMap &composition_types) const;
+ 
+   bool CommitStagedComposition(SharedFd &out_present_fence);
++  void SendHostLayers();
+ 
+   // Update HwcDisplay state tracking to reflect what was committed in |a_args|.
+   // This should be called after a successful commit.
+diff --git a/hwc/HwcLayer.h b/hwc/HwcLayer.h
+index 4f17b1ca917159329729d6abf797a2f22bc5f59a..80a48a1230fe97ea7b6668f6040394b5aac349f8 100644
+--- a/hwc/HwcLayer.h
++++ b/hwc/HwcLayer.h
+@@ -28,6 +28,10 @@ namespace android::drm_hwcomposer {
+ 
+ class ICompositorDisplay;
+ 
++// The ints of a sideband stream that names a region the display fills: this
++// magic ("KHOL"), then the region's id.
++constexpr uint32_t kHostLayerSidebandMagic = 0x4c4f484b;
++
+ class FrontendLayerBase {
+  public:
+   virtual ~FrontendLayerBase() = default;
+@@ -93,6 +97,14 @@ class HwcLayer {
+     return z_order_;
+   }
+ 
++  // The name a sideband stream gives the region that the display fills.
++  std::optional<uint32_t> GetSidebandId() const {
++    return sideband_id_;
++  }
++  void SetSidebandId(std::optional<uint32_t> id) {
++    sideband_id_ = id;
++  }
++
+   const LayerData &GetLayerData() const {
+     return layer_data_;
+   }
+@@ -120,6 +132,7 @@ class HwcLayer {
+   CompositionType validated_type_ = CompositionType::kInvalid;
+ 
+   uint32_t z_order_ = 0;
++  std::optional<uint32_t> sideband_id_;
+   LayerData layer_data_;
+ 
+   /* The following buffer data can have 2 sources:
+diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
+index 0e5d7d90285ec6fcc6a0f1f47ac5f9945a396ba8..7456155964fd2676b829d89b9af30e7f55ae3ba4 100644
+--- a/hwc3/ComposerClient.cpp
++++ b/hwc3/ComposerClient.cpp
+@@ -248,12 +248,12 @@ bool IsSupportedCompositionType(
+     case Composition::DEVICE:
+     case Composition::SOLID_COLOR:
+     case Composition::CURSOR:
++    case Composition::SIDEBAND:
+       return true;
+ 
+     // Unsupported composition types. Set an error for the current
+     // DisplayCommand and return.
+     case Composition::DISPLAY_DECORATION:
+-    case Composition::SIDEBAND:
+     case Composition::REFRESH_RATE_INDICATOR:
+       return false;
+   }
+@@ -313,10 +313,11 @@ std::optional<CompositionType> AidlToCompositionType(
+       return CompositionType::kSolidColor;
+     case Composition::CURSOR:
+       return CompositionType::kCursor;
++    case Composition::SIDEBAND:
++      return CompositionType::kSideband;
+ 
+     // Unsupported composition types.
+     case Composition::DISPLAY_DECORATION:
+-    case Composition::SIDEBAND:
+     case Composition::REFRESH_RATE_INDICATOR:
+       ALOGE("Unsupported composition type: %s",
+             toString(composition->composition).c_str());
+@@ -684,8 +685,18 @@ void ComposerClient::DispatchLayerCommand(int64_t display_handle,
+   // are just a no-op.
+   // TODO: Audit whether some of these should actually return kUnsupported
+   // instead.
++  // The display's own sideband streams name a region it fills: the handle
++  // holds no file descriptor and two ints, the "KHOL" magic and the region's
++  // id. Any other stream is unsupported.
+   if (command.sidebandStream) {
+-    cmd_result_writer_->AddError(hwc3::Error::kUnsupported);
++    const auto& ints = command.sidebandStream->ints;
++    if (command.sidebandStream->fds.empty() && ints.size() == 2 &&
++        static_cast<uint32_t>(ints[0]) == kHostLayerSidebandMagic) {
++      layer->SetSidebandId(static_cast<uint32_t>(ints[1]));
++    } else {
++      layer->SetSidebandId(std::nullopt);
++      cmd_result_writer_->AddError(hwc3::Error::kUnsupported);
++    }
+   }
+   if (command.luts) {
+     cmd_result_writer_->AddError(hwc3::Error::kUnsupported);
+@@ -793,8 +804,26 @@ void ComposerClient::ExecuteDisplayCommand(const DisplayCommand& command) {
+       }
+ 
+       changes.AddLayerCompositionChange(command.display, layer_id,
+-                                        static_cast<Composition>(
+-                                            composition_type));
++                                        composition_type ==
++                                                CompositionType::kSideband
++                                            ? Composition::SIDEBAND
++                                            : static_cast<Composition>(
++                                                  composition_type));
++    }
++    // The client target is cleared where a sideband layer lies, so that the
++    // region the display fills shows through.
++    const auto sideband_layers = display->GetSidebandLayerIds();
++    if (!sideband_layers.empty()) {
++      DisplayRequest request;
++      request.display = command.display;
++      request.mask = 0;
++      for (const auto layer_id : sideband_layers) {
++        DisplayRequest::LayerRequest layer_request;
++        layer_request.layer = layer_id;
++        layer_request.mask = DisplayRequest::LayerRequest::CLEAR_CLIENT_TARGET;
++        request.layerRequests.emplace_back(layer_request);
++      }
++      changes.display_request_changes = request;
+     }
+     cmd_result_writer_->AddChanges(changes);
+     auto hwc3_display = DrmHwcThree::GetHwc3Display(*display);
+@@ -802,7 +831,6 @@ void ComposerClient::ExecuteDisplayCommand(const DisplayCommand& command) {
+     hwc3_display->desired_present_time = AidlToPresentTimeNs(
+         command.expectedPresentTime);
+ 
+-    // TODO: DisplayRequests are not implemented.
+   }
+ 
+   if (command.presentOrValidateDisplay) {
