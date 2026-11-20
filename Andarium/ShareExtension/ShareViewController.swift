@@ -24,7 +24,11 @@ final class ShareViewController: UITableViewController {
         if let listing = container?.appending(path: ShareInbox.targets).appending(path: ShareInbox.targetsName),
            let data = try? Data(contentsOf: listing),
            let listed = try? JSONDecoder().decode([ShareInbox.Target].self, from: data) {
-            targets = listed
+            // Only the activities that take what is shared, as Android's own chooser would list them.
+            let fileTypes = (extensionContext?.inputItems as? [NSExtensionItem] ?? [])
+                .flatMap { $0.attachments ?? [] }
+                .compactMap { Self.fileType(of: $0).map { $0.preferredMIMEType ?? "application/octet-stream" } }
+            targets = listed.filter { $0.takes(fileTypes: fileTypes) }
         }
     }
 

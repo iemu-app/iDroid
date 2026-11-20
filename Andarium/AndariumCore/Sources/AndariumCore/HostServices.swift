@@ -113,11 +113,18 @@ public enum HostServicesMessage: Equatable, Sendable {
         public var component: String
         public var label: String
         public var icon: Data
+        /// The MIME patterns its filters take for one item and for several;
+        /// nil from a guest that does not say.
+        public var types: [String]?
+        public var multipleTypes: [String]?
 
-        public init(component: String, label: String, icon: Data) {
+        public init(component: String, label: String, icon: Data, types: [String]? = nil,
+                    multipleTypes: [String]? = nil) {
             self.component = component
             self.label = label
             self.icon = icon
+            self.types = types
+            self.multipleTypes = multipleTypes
         }
     }
 
@@ -421,7 +428,13 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "notification.dismiss", "key": key]
         case let .shareTargets(targets):
             header = ["t": "share.targets",
-                      "targets": targets.map { ["component": $0.component, "label": $0.label, "icon": $0.icon.count] }]
+                      "targets": targets.map { target -> [String: Any] in
+                          var entry: [String: Any] = ["component": target.component, "label": target.label,
+                                                      "icon": target.icon.count]
+                          if let types = target.types { entry["types"] = types }
+                          if let types = target.multipleTypes { entry["multipleTypes"] = types }
+                          return entry
+                      }]
             for target in targets { body.append(target.icon) }
         case let .shareData(id, offset, data):
             header = ["t": "share.data", "id": id, "offset": offset]
@@ -588,7 +601,9 @@ public enum HostServicesMessage: Equatable, Sendable {
                 else { throw Failure.malformed }
                 let start = body.startIndex + offset
                 targets.append(ReceiveTarget(component: component, label: entry["label"] as? String ?? component,
-                                             icon: Data(body[start..<start + size])))
+                                             icon: Data(body[start..<start + size]),
+                                             types: entry["types"] as? [String],
+                                             multipleTypes: entry["multipleTypes"] as? [String]))
                 offset += size
             }
             return .shareTargets(targets)

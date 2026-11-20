@@ -30,7 +30,8 @@ final class ShareReceiver {
             for (index, target) in targets.enumerated() {
                 let icon = "\(index).png"
                 try target.icon.write(to: staging.appending(path: icon, directoryHint: .notDirectory))
-                listed.append(.init(component: target.component, label: target.label, icon: icon))
+                listed.append(.init(component: target.component, label: target.label, icon: icon,
+                                    types: target.types, multipleTypes: target.multipleTypes))
             }
             try JSONEncoder().encode(listed).write(
                 to: staging.appending(path: ShareInbox.targetsName, directoryHint: .notDirectory))
