@@ -144,6 +144,8 @@ final class HostServices {
             shareSheet(sheet)
         case let .message(.photos(request, photo)):
             photos.handle(request, photo)
+        case let .message(.cameraDismiss(request)):
+            camera.dismiss(request)
         case let .message(.cameraCapture(request, video, seconds)):
             if active {
                 camera.capture(request, video: video, seconds: seconds)

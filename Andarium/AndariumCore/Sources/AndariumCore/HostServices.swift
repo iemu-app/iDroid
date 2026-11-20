@@ -55,6 +55,8 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// An application in the guest asks for a photo or a video; answered
     /// with `photosReply`.
     case cameraCapture(request: Int, video: Bool, seconds: Int)
+    /// The application left before the device answered: close the camera.
+    case cameraDismiss(request: Int)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -209,6 +211,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "photos.changed"]
         case let .cameraCapture(request, video, seconds):
             header = ["t": "camera.capture", "req": request, "video": video, "seconds": seconds]
+        case let .cameraDismiss(request):
+            header = ["t": "camera.dismiss", "req": request]
         case let .unknown(type):
             header = ["t": type]
         }
@@ -309,6 +313,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .cameraCapture(request: request, video: fields["video"] as? Bool ?? false,
                                   seconds: max(0, fields["seconds"] as? Int ?? 0))
+        case "camera.dismiss":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .cameraDismiss(request: request)
         case "share.pick", "share.cancel", "share.dismiss":
             guard let session = fields["session"] as? Int else { throw Failure.malformed }
             switch type {

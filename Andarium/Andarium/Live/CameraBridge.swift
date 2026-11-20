@@ -14,6 +14,7 @@ final class CameraBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
     private let send: (HostServicesMessage) -> Void
     private let lend: (URL, Int) throws -> Int
     private var request: Int?
+    private weak var picker: UIImagePickerController?
 
     init(send: @escaping (HostServicesMessage) -> Void, lend: @escaping (URL, Int) throws -> Int) {
         self.send = send
@@ -36,7 +37,16 @@ final class CameraBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
         }
         picker.delegate = self
         self.request = request
+        self.picker = picker
         top.present(picker, animated: true)
+    }
+
+    /// The guest left before answering: close the camera, unanswered.
+    func dismiss(_ request: Int) {
+        guard self.request == request else { return }
+        self.request = nil
+        picker?.dismiss(animated: true)
+        picker = nil
     }
 
     nonisolated func imagePickerController(
