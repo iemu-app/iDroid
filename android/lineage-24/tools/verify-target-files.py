@@ -226,7 +226,6 @@ REQUIRED_ENTRIES = {
     "PRODUCT/app/Camelot/Camelot.apk",
     "PRODUCT/app/Etar/Etar.apk",
     "PRODUCT/app/ExactCalculator/ExactCalculator.apk",
-    "PRODUCT/app/Glimpse/Glimpse.apk",
     "PRODUCT/app/LatinIME/LatinIME.apk",
     "PRODUCT/app/Twelve/Twelve.apk",
     "PRODUCT/app/webview/webview.apk",
@@ -1746,12 +1745,11 @@ LAUNCHER_NAMESPACE = "http://schemas.android.com/apk/res-auto/com.android.launch
 LAUNCHER_GRIDS = ("4x5", "5x5", "5x6", "5x7", "6x5", "6x6")
 LAUNCHER_FILES = ("com.android.documentsui", "com.android.documentsui.LauncherActivity")
 LAUNCHER_SETTINGS = ("com.android.settings", "com.android.settings.Settings")
-# (package, class) of each application with a launcher activity, and where its APK is. All six stay in
+# (package, class) of each application with a launcher activity, and where its APK is. All five stay in
 # the image; the app drawer lists them.
 LAUNCHER_APPS = {
     LAUNCHER_SETTINGS: "SYSTEM_EXT/priv-app/Settings/Settings.apk",
     ("org.lineageos.etar", "com.android.calendar.AllInOneActivity"): "PRODUCT/app/Etar/Etar.apk",
-    ("org.lineageos.glimpse", "org.lineageos.glimpse.MainActivity"): "PRODUCT/app/Glimpse/Glimpse.apk",
     ("org.lineageos.twelve", "org.lineageos.twelve.MainActivity"): "PRODUCT/app/Twelve/Twelve.apk",
     ("com.android.calculator2", "com.android.calculator2.Calculator"):
         "PRODUCT/app/ExactCalculator/ExactCalculator.apk",

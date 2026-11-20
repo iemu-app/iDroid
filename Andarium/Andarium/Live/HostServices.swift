@@ -48,6 +48,7 @@ final class HostServices {
     private var sentHeight: Int?
     private var observers: [NSObjectProtocol] = []
     private var watcher: SharedStorageWatcher?
+    private var export: PhotoExport?
     /// Android's shared storage as a folder of the device, for a guest that
     /// keeps it there; set before each run.
     var sharedStorage: URL?
@@ -112,6 +113,8 @@ final class HostServices {
             endEditing()
             watcher?.stop()
             watcher = nil
+            export?.stop()
+            export = nil
         }
         if connected, becameActive { synchronize() }
     }
@@ -131,6 +134,8 @@ final class HostServices {
             endEditing()
             watcher?.stop()
             watcher = nil
+            export?.stop()
+            export = nil
             photos.stop()
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
@@ -223,11 +228,18 @@ final class HostServices {
     private func watchSharedStorage() {
         watcher?.stop()
         watcher = nil
+        export?.stop()
+        export = nil
         guard let sharedStorage, capabilities.contains("media") else { return }
         let stream = self.stream
         watcher = SharedStorageWatcher(root: sharedStorage) { paths in
             stream?.send(.mediaScan(paths: paths))
         }
+        // Android's photos go to the device's library and leave shared storage.
+        export = PhotoExport(root: sharedStorage) { paths in
+            stream?.send(.mediaScan(paths: paths))
+        }
+        export?.start()
     }
 
     private func endEditing() {

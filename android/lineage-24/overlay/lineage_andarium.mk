@@ -141,10 +141,13 @@ PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG :=
 # no NFC wallet, no fastboot
 # transport, and Canvas is the largest app for the least use. The Profiles app
 # has no hardware triggers to act on here. DeskClock and EmergencyInfo leave
-# with the other absent-hardware packages below.
+# with the other absent-hardware packages below. Glimpse has no gallery to
+# show: Andarium moves the photos and videos Android saves to the device's
+# photo library.
 PRODUCT_PACKAGES_EXCLUDE += \
     Canvas \
     fastbootd \
+    Glimpse \
     Profiles \
     QuickAccessWallet \
     Recorder \

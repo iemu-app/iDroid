@@ -401,7 +401,6 @@ for package in \
 	Camelot \
 	Etar \
 	ExactCalculator \
-	Glimpse \
 	init.zygote64_32.rc \
 	LatinIME \
 	Launcher3QuickStep \
@@ -415,10 +414,10 @@ for package in \
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
 		fail "required UML product package is absent: $package"
 done
-# The curated LineageOS application set leaves out the updater and the apps
-# for hardware this machine lacks. LineageOS's switches (no camera, no AudioFX,
-# no charger, no fastbootd) keep most out of the package set; the rest are
-# excluded by name.
+# The curated LineageOS application set leaves out the updater, the apps
+# for hardware this machine lacks, and the gallery, whose photos the host
+# keeps. LineageOS's switches (no camera, no AudioFX, no charger, no
+# fastbootd) keep most out of the package set; the rest are excluded by name.
 for package in \
 	Aperture \
 	AudioFX \
@@ -426,6 +425,7 @@ for package in \
 	F-Droid \
 	F-DroidPrivilegedExtension \
 	fastbootd \
+	Glimpse \
 	Jelly \
 	lineage_charger_animation \
 	lineage_charger_animation_vendor \

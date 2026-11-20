@@ -333,7 +333,9 @@ requires reopening Andarium.
   changed since either side wrote it, Android is offered its text without it
   being read (`clipboardOffer`), and the text is read only when an Android
   application reads its clipboard, which is when iOS may ask the person to
-  allow it; never at boot. Android takes the device's
+  allow it; never at boot. Photos and videos Android saves in shared
+  storage's media folders (`SharedMedia`) move to the device's photo library
+  once they have rested a few seconds, with add-only access (`PhotoExport`). Android takes the device's
   appearance, languages and body text size on each connection and activation.
   Android's system chooser is the host services', so sharing in Android opens
   the device's share sheet on the text and files, with the Android activities
