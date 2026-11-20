@@ -23,3 +23,6 @@
 # The Codec2 store that serves the host's hardware video encoders runs in the
 # mediacodec domain like the stock Codec2 service.
 /(vendor|system/vendor)/bin/hw/android\.hardware\.media\.c2-service-v4l2  u:object_r:mediacodec_exec:s0
+
+# The Codec2 store of the host's AAC codecs runs in the same domain.
+/(vendor|system/vendor)/bin/hw/android\.hardware\.media\.c2-service-andarium  u:object_r:mediacodec_exec:s0

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// The vendor Codec2 store of the host's AAC codecs (vsock 5558).
+cc_binary {
+    name: "android.hardware.media.c2-service-andarium",
+    defaults: ["libcodec2-aidl-defaults"],
+    vendor: true,
+    relative_install_path: "hw",
+    compile_multilib: "64",
+    cpp_std: "c++20",
+    srcs: [
+        "AacComponents.cpp",
+        "HostLink.cpp",
+        "service.cpp",
+    ],
+    shared_libs: [
+        "libavservices_minijail",
+        "libcodec2_soft_common",
+        "libcutils",
+        "libsfplugin_ccodec_utils",
+        "libstagefright_foundation",
+    ],
+    required: ["android.hardware.media.c2-default-seccomp_policy"],
+    init_rc: ["android.hardware.media.c2-service-andarium.rc"],
+    vintf_fragments: ["android.hardware.media.c2-service-andarium.xml"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}

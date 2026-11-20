@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sat, 21 Nov 2026 01:43:42 +0800
+Subject: [PATCH] a2dp: build the stack without an AAC codec library
+
+The product carries no software AAC: its media codecs use the host's.
+The stack library takes AAC stubs whose encoder and decoder do not load,
+so A2DP leaves AAC out of its codec configurations and offers its other
+codecs, and the JNI library no longer links FDK AAC. The tests keep the
+real AAC sources.
+---
+ android/app/Android.bp               |  1 -
+ system/stack/Android.bp              |  6 +---
+ system/stack/a2dp/a2dp_aac_absent.cc | 45 ++++++++++++++++++++++++++++
+ 3 files changed, 46 insertions(+), 6 deletions(-)
+ create mode 100644 system/stack/a2dp/a2dp_aac_absent.cc
+
+diff --git a/android/app/Android.bp b/android/app/Android.bp
+index 016b1cbc0c72a2e475692c27bbfd846c4526d23e..748a4db4e64e5a46a9f03413cd838c11f044b6d3 100644
+--- a/android/app/Android.bp
++++ b/android/app/Android.bp
+@@ -79,7 +79,6 @@ cc_library_shared {
+         "bluetooth_flags_c_lib",
+         "lib-bt-packets-avrcp",
+         "lib-bt-packets-base",
+-        "libFraunhoferAAC",
+         "libaconfig_storage_read_api_cc",
+         "libbase",
+         "libbluetooth_crypto_toolbox",
+diff --git a/system/stack/Android.bp b/system/stack/Android.bp
+index 512ca1a023ba5ea58ba9f73a1805ad8cf265ba8d..bc6f8d36be80f50377110eae66bb5be1599c51e2 100644
+--- a/system/stack/Android.bp
++++ b/system/stack/Android.bp
+@@ -55,9 +55,6 @@ cc_library_static {
+         "libbluetooth_headers",
+     ],
+     include_dirs: [
+-        "external/aac/cpp/libAACdec/include",
+-        "external/aac/cpp/libAACenc/include",
+-        "external/aac/cpp/libSYS/include",
+         "external/libldac/abr/inc",
+         "external/libldac/inc",
+         "external/libopus/include",
+@@ -67,8 +64,7 @@ cc_library_static {
+     srcs: [
+         ":LegacyStackSdp",
+         "a2dp/a2dp_aac.cc",
+-        "a2dp/a2dp_aac_decoder.cc",
+-        "a2dp/a2dp_aac_encoder.cc",
++        "a2dp/a2dp_aac_absent.cc",
+         "a2dp/a2dp_api.cc",
+         "a2dp/a2dp_codec_config.cc",
+         "a2dp/a2dp_ext.cc",
+diff --git a/system/stack/a2dp/a2dp_aac_absent.cc b/system/stack/a2dp/a2dp_aac_absent.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..21504a6770a2a32388d391060536aea9504ab17b
+--- /dev/null
++++ b/system/stack/a2dp/a2dp_aac_absent.cc
+@@ -0,0 +1,45 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * A2DP AAC for a build without an AAC codec library: the encoder and the
++ * decoder do not load, so the codec configurations leave AAC out and A2DP
++ * offers its other codecs.
++ */
++
++#include "stack/include/a2dp_aac.h"
++#include "stack/include/a2dp_aac_decoder.h"
++#include "stack/include/a2dp_aac_encoder.h"
++#include "stack/include/bt_hdr.h"
++
++bool A2DP_LoadEncoderAac(void) { return false; }
++
++void A2DP_UnloadEncoderAac(void) {}
++
++void a2dp_aac_encoder_init(const tA2DP_ENCODER_INIT_PEER_PARAMS* /* p_peer_params */,
++                           A2dpCodecConfig* /* a2dp_codec_config */,
++                           a2dp_source_read_callback_t /* read_callback */,
++                           a2dp_source_enqueue_callback_t /* enqueue_callback */) {}
++
++void a2dp_aac_encoder_cleanup(void) {}
++
++void a2dp_aac_feeding_reset(void) {}
++
++void a2dp_aac_feeding_flush(void) {}
++
++uint64_t a2dp_aac_get_encoder_interval_ms(void) { return 0; }
++
++int a2dp_aac_get_effective_frame_size() { return 0; }
++
++void a2dp_aac_send_frames(uint64_t /* timestamp_us */) {}
++
++void A2dpCodecConfigAacSource::debug_codec_dump(int fd) { A2dpCodecConfig::debug_codec_dump(fd); }
++
++bool A2DP_LoadDecoderAac(void) { return false; }
++
++void A2DP_UnloadDecoderAac(void) {}
++
++bool a2dp_aac_decoder_init(decoded_data_callback_t /* decode_callback */) { return false; }
++
++void a2dp_aac_decoder_cleanup(void) {}
++
++bool a2dp_aac_decoder_decode_packet(BT_HDR* /* p_buf */) { return false; }

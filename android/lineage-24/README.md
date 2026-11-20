@@ -379,6 +379,24 @@ verifier, which also refuses a hardware decoder beyond the two. Qualification is
 opt-in
 ([`../../docs/testing.md`](../../docs/testing.md#android)).
 
+## Host audio codecs
+
+AAC is decoded and encoded by the host's AudioToolbox. The vendor Codec2 store
+`android.hardware.media.c2-service-andarium` (`overlay/codec2`, instance
+`IComponentStore/vendor`) serves `c2.andarium.aac.decoder` and
+`c2.andarium.aac.encoder`, with the parameters of the platform's software AAC
+components and their names as aliases. It runs as `mediacodec`, listens on
+vsock port 5558 for host CID 2, and sends each access unit or piece of samples
+to the [host's codecs](../../darwin/device/audio_codec/README.md); raw and ADTS
+input are both accepted. Without a connected host the components fail to start.
+
+The image carries no software AAC, H.264 or HEVC: route `p0028` leaves the
+media module's AAC, xHE-AAC, IAMF (which links FDK AAC), AVC and HEVC components
+out, and route `p0030` builds Bluetooth's A2DP without AAC. A guest without the
+Virtio video device, the iOS Simulator's, therefore decodes no H.264 or HEVC.
+The target-files verifier requires the store, its label, seccomp policy and
+instance, and refuses any of those components in the media module.
+
 ## Payload reduction
 
 Payload reduction is done through product configuration and regenerated AOSP

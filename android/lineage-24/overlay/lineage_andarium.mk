@@ -544,8 +544,8 @@ PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_egl_confi
 # core variant under /system, which the generic system artifact path
 # requirement refuses. The XML lists the encoders and the HEVC and H.264
 # decoders, and the properties enable exactly those components; it also updates
-# the limits of the software HEVC and VP9 decoders, which advertise less than
-# they decode, to 3840x2160. The store
+# the limits of the software VP9 decoder, which advertises less than it
+# decodes, to 3840x2160. The store
 # admits as many instances as the properties allow and reports the pixel rate
 # the host sustains as the capacity of the real-time streams of each direction.
 # That capacity is the largest performance point the XML publishes: 3840x2160 at
@@ -571,6 +571,15 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.v4l2_codec2.decoder.supported.hevc=true \
     ro.vendor.v4l2_codec2.decode_concurrent_instances=4 \
     ro.vendor.v4l2_codec2.video_decode_pixel_rate=456192000
+
+# AAC decoding and encoding on the host. The vendor store in codec2/ serves
+# c2.andarium.aac.decoder and c2.andarium.aac.encoder, which hand the stream to
+# the host's AudioToolbox over vsock 5558; the media module carries no software
+# AAC, H.264 or HEVC (route p0028), and Bluetooth no AAC (route p0030). The
+# store's seccomp policy adds the socket calls that listening for the host takes.
+PRODUCT_PACKAGES += android.hardware.media.c2-service-andarium
+PRODUCT_COPY_FILES += \
+    device/kernarium/andarium/codec2/media_c2_andarium_seccomp_policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/android.hardware.media.c2-andarium-seccomp_policy
 
 PRODUCT_PACKAGE_OVERLAYS += device/kernarium/andarium/overlay
 

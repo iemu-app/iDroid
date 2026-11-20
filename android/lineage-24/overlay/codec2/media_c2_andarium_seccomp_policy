@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The calls the AAC store needs beyond android.hardware.media.c2-default-seccomp_policy:
+# it listens for the host on vsock (AF_VSOCK is 40) and talks to it on the
+# accepted connection. The product installs this file as
+# /vendor/etc/seccomp_policy/android.hardware.media.c2-andarium-seccomp_policy.
+socket: arg0 == 40
+bind: 1
+listen: 1
+accept4: 1
+sendto: 1
+recvfrom: 1
+shutdown: 1
+getsockopt: 1
+setsockopt: 1
+
+# The crash handler of debuggerd runs in the service when it faults.
+getppid: 1
+uname: 1

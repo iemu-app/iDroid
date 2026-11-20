@@ -53,15 +53,18 @@
   concurrent instances (ro.vendor.v4l2_codec2.decode_concurrent_instances) and
   the encoders, whose buffers stay on the host, eight.
 
-  The software decoders of the swcodec APEX advertise less than they decode: VP9
-  stops at 2048x2048 and HEVC at 2,000,000 8x8 blocks per second, which is 1080p
-  at 60 frames per second. Both decode 3840x2160 correctly, so the product states
-  the capability the Mainline CTS asks of some component of every device. This
-  vendor file is parsed after the APEX's and updates their entries
-  (update="true"); the values not named here stay. Verified by
-  tools/verify-target-files.py: HEVC at 3840x2160 and 30 frames per second
-  (129,600 blocks, 3,888,000 per second) and VP9 at 3840x2160 (32,400 16x16
-  blocks) must be inside the limits.
+  The software VP9 decoder of the swcodec APEX advertises less than it decodes:
+  it stops at 2048x2048 but decodes 3840x2160 correctly, so the product states the
+  capability the Mainline CTS asks of some component of every device. This vendor
+  file is parsed after the APEX's and updates its entry (update="true"); the
+  values not named here stay. Verified by tools/verify-target-files.py: VP9 at
+  3840x2160 (32,400 16x16 blocks) must be inside the limits.
+
+  The AAC decoder and encoder are the host's AudioToolbox, which the vendor store
+  of codec2/ reaches over vsock 5558; the swcodec APEX carries no AAC of its own.
+  They keep the names of the platform's software AAC components as aliases. The
+  decoder takes what AudioToolbox decodes, up to 8 channels and 96 kHz; the
+  encoder offers the platform encoder's rates and up to 6 channels.
 -->
 <MediaCodecs>
     <Decoders>
@@ -108,16 +111,17 @@
             <Feature name="adaptive-playback" />
             <Feature name="dynamic-color-aspects" />
         </MediaCodec>
-        <!-- HEVC Main tier level 5.2, which the software decoder already reports:
-             4096x2176 at 60 frames per second is 1,069,547,520 luma samples per
-             second. -->
-        <MediaCodec name="c2.android.hevc.decoder" type="video/hevc" update="true">
-            <Limit name="blocks-per-second" range="1-16711680" />
-        </MediaCodec>
         <MediaCodec name="c2.android.vp9.decoder" type="video/x-vnd.on2.vp9" update="true">
             <Limit name="size" min="2x2" max="4096x4096" />
             <Limit name="block-count" range="1-65536" />
             <Limit name="blocks-per-second" range="1-2000000" />
+        </MediaCodec>
+        <MediaCodec name="c2.andarium.aac.decoder" type="audio/mp4a-latm">
+            <Alias name="c2.android.aac.decoder" />
+            <Alias name="OMX.google.aac.decoder" />
+            <Limit name="channel-count" max="8" />
+            <Limit name="sample-rate" ranges="7350,8000,11025,12000,16000,22050,24000,32000,44100,48000,64000,88200,96000" />
+            <Limit name="bitrate" range="8000-960000" />
         </MediaCodec>
     </Decoders>
     <Encoders>
@@ -162,6 +166,13 @@
             <Limit name="measured-frame-rate-3840x2160" range="8-13" />
             <Feature name="bitrate-modes" value="VBR,CBR,CQ" />
             <Feature name="qp-bounds" />
+        </MediaCodec>
+        <MediaCodec name="c2.andarium.aac.encoder" type="audio/mp4a-latm">
+            <Alias name="c2.android.aac.encoder" />
+            <Alias name="OMX.google.aac.encoder" />
+            <Limit name="channel-count" max="6" />
+            <Limit name="sample-rate" ranges="8000,11025,12000,16000,22050,24000,32000,44100,48000" />
+            <Limit name="bitrate" range="8000-960000" />
         </MediaCodec>
     </Encoders>
 </MediaCodecs>

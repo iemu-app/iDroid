@@ -657,11 +657,38 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         good_net_setup_label = (
             "/vendor/bin/kernarium_net_setup  u:object_r:kernarium_net_setup_exec:s0\n"
         )
+        # The host's AAC store: its label, init script, seccomp policy and VINTF fragment, and
+        # the media module without the software codecs the host replaces.
+        audio_service = tool.AUDIO_CODEC_SERVICE
+        audio_seccomp = tool.AUDIO_CODEC_SECCOMP
+        good_audio_label = (
+            "/(vendor|system/vendor)/bin/hw/android\\.hardware\\.media\\.c2-service-andarium"
+            "  u:object_r:mediacodec_exec:s0\n"
+        )
+        good_audio_rc = (
+            f"service vendor.media.c2-andarium /vendor/bin/hw/{audio_service}\n"
+            "    class hal\n"
+        )
+        good_audio_seccomp = tool.AUDIO_CODEC_SOCKET_RULE + "\n" + "".join(
+            f"{call}: 1\n"
+            for call in (*tool.AUDIO_CODEC_SECCOMP_CALLS, *tool.VIDEO_CRASH_HANDLER_SECCOMP_CALLS)
+        )
+        good_audio_fragment = (
+            '<manifest version="1.0" type="device"><hal format="aidl">'
+            "<name>android.hardware.media.c2</name><version>1</version>"
+            "<fqname>IComponentStore/vendor</fqname></hal></manifest>\n"
+        )
+
+        def swcodec_apex(*extra: str) -> bytes:
+            return synthetic_apex("erofs", b"", files=(
+                "lib64/libcodec2_soft_mp3dec.so", "lib/libcodec2_soft_mp3dec.so", *extra))
+
         good_video_contexts = (
             "/dev/hvc0  u:object_r:serial_device:s0\n"
             + good_net_setup_label
             + "/(vendor|system/vendor)/bin/hw/android\\.hardware\\.media\\.c2-service-v4l2"
             "  u:object_r:mediacodec_exec:s0\n"
+            + good_audio_label
         )
 
         def software_update(name: str, hevc_rate: str, vp9_size: str, vp9_blocks: str) -> str:
@@ -693,11 +720,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                              decoder_performance_point: str = "3840x2160 49-55",
                              encoder_minimum_size: str = "64x64",
                              encoder_minimum_bitrate: str = "20000",
-                             software_updates: tuple[str, ...] = (
-                                 "c2.android.hevc.decoder", "c2.android.vp9.decoder"),
+                             software_updates: tuple[str, ...] = ("c2.android.vp9.decoder",),
                              hevc_rate: str = "1-16711680",
                              vp9_size: str = "4096x4096",
-                             vp9_blocks: str = "1-65536") -> bytes:
+                             vp9_blocks: str = "1-65536",
+                             audio: bool = True) -> bytes:
             encoders = video_codecs if encoders is None else encoders
             hardware_decoders = (tool.VIDEO_DECODER_CODECS if hardware_decoders is None
                                  else hardware_decoders)
@@ -731,10 +758,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           for name, kind in hardware_decoders.items())
                 + "".join(f'    <MediaCodec name="{name}" type="video/avc"/>\n'
                           for name in decoders)
+                + "".join(f'    <MediaCodec name="{name}" type="{kind}"/>\n'
+                          for name, kind in (tool.AUDIO_DECODER_CODECS.items() if audio else ()))
                 + "  </Decoders>\n  <Encoders>\n"
                 + "".join(f'    <MediaCodec name="{name}" type="{kind}">\n{limits}'
                           "    </MediaCodec>\n"
                           for name, kind in encoders.items())
+                + "".join(f'    <MediaCodec name="{name}" type="{kind}"/>\n'
+                          for name, kind in (tool.AUDIO_ENCODER_CODECS.items() if audio else ()))
                 + "  </Encoders>\n</MediaCodecs>\n"
             ).encode()
 
@@ -1828,11 +1859,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     archive.writestr(
                         "VENDOR/etc/media_codecs_c2.xml",
                         b"<broken" if media_codecs_variant == "malformed" else video_codec_list(
-                            software_updates=(
-                                ("c2.android.vp9.decoder",) if media_codecs_variant == "no-hevc"
-                                else ("c2.android.hevc.decoder", "c2.android.vp9.decoder")),
-                            hevc_rate=("1-3000000" if media_codecs_variant == "low-hevc-rate"
-                                       else "1-16711680"),
+                            audio=media_codecs_variant != "no-audio",
                             vp9_size=("2048x2048" if media_codecs_variant == "small-vp9-size"
                                       else "4096x4096"),
                             vp9_blocks=("1-16384" if media_codecs_variant == "small-vp9-blocks"
@@ -1855,6 +1882,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     f"VENDOR/etc/vintf/manifest/{video_service}.xml",
                     '<manifest version="1.0" type="device"/>\n',
                 )
+                archive.writestr(
+                    f"VENDOR/bin/hw/{audio_service}", synthetic_aarch64_elf(alignment)
+                )
+                archive.writestr(f"VENDOR/etc/init/{audio_service}.rc", good_audio_rc)
+                archive.writestr(f"VENDOR/etc/seccomp_policy/{audio_seccomp}", good_audio_seccomp)
+                archive.writestr(
+                    f"VENDOR/etc/vintf/manifest/{audio_service}.xml", good_audio_fragment
+                )
+                archive.writestr("SYSTEM/apex/com.android.media.swcodec.apex", swcodec_apex())
                 def application_payload(apk: str) -> bytes:
                     # LineageParts and the Setup Wizard are real archives, so the check that
                     # LineageOS's statistics uploader is gone has members to search; the other
@@ -2906,8 +2942,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("oversize-platform-policy", {"oversize_platform_policy": True}),
             ("media-codecs-missing", {"media_codecs_variant": "missing"}),
             ("media-codecs-malformed", {"media_codecs_variant": "malformed"}),
-            ("media-codecs-no-hevc", {"media_codecs_variant": "no-hevc"}),
-            ("media-codecs-low-hevc-rate", {"media_codecs_variant": "low-hevc-rate"}),
+            ("media-codecs-no-audio", {"media_codecs_variant": "no-audio"}),
             ("media-codecs-small-vp9-size", {"media_codecs_variant": "small-vp9-size"}),
             ("media-codecs-small-vp9-blocks", {"media_codecs_variant": "small-vp9-blocks"}),
             ("system-ext-core-sets-vendor-prop", {"system_ext_core_sets_vendor_prop": True}),
@@ -3529,10 +3564,39 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "VENDOR/etc/media_codecs_c2.xml"),
             ("media-codecs-malformed-cause", {"media_codecs_variant": "malformed"},
              "media_codecs_c2.xml is not (valid XML|well-formed)"),
-            ("media-codecs-no-hevc-cause", {"media_codecs_variant": "no-hevc"},
-             "does not update c2.android.hevc.decoder"),
-            ("media-codecs-low-hevc-rate-cause", {"media_codecs_variant": "low-hevc-rate"},
-             "allows the HEVC decoder only 3000000 blocks per second"),
+            ("media-codecs-no-audio-cause", {"media_codecs_variant": "no-audio"},
+             "must name exactly the host's encoders"),
+            ("audio-codec-open-socket-cause",
+             {"entries": {f"VENDOR/etc/seccomp_policy/{audio_seccomp}":
+                          good_audio_seccomp.replace(tool.AUDIO_CODEC_SOCKET_RULE, "socket: 1")
+                          .encode()}},
+             "must limit socket to vsock"),
+            ("audio-codec-seccomp-lacks-accept-cause",
+             {"entries": {f"VENDOR/etc/seccomp_policy/{audio_seccomp}":
+                          good_audio_seccomp.replace("accept4: 1\n", "").encode()}},
+             "audio codec seccomp policy does not allow accept4"),
+            ("audio-codec-label-cause",
+             {"entries": {"VENDOR/etc/selinux/vendor_file_contexts":
+                          good_video_contexts.replace(good_audio_label, "").encode()}},
+             "audio codec service is not labeled mediacodec_exec"),
+            ("audio-codec-instance-cause",
+             {"entries": {f"VENDOR/etc/vintf/manifest/{audio_service}.xml":
+                          good_audio_fragment.replace("/vendor", "/default").encode()}},
+             "does not declare IComponentStore/vendor"),
+            ("audio-codec-missing-service-cause",
+             {"entries": {f"VENDOR/bin/hw/{audio_service}": None}},
+             f"VENDOR/bin/hw/{audio_service}"),
+            ("swcodec-fdk-cause",
+             {"entries": {"SYSTEM/apex/com.android.media.swcodec.apex":
+                          swcodec_apex("lib64/libFraunhoferAAC.so")}},
+             "holds lib64/libFraunhoferAAC.so"),
+            ("swcodec-avc-cause",
+             {"entries": {"SYSTEM/apex/com.android.media.swcodec.apex":
+                          swcodec_apex("lib/libcodec2_soft_avcdec.so")}},
+             "holds lib/libcodec2_soft_avcdec.so"),
+            ("swcodec-missing-cause",
+             {"entries": {"SYSTEM/apex/com.android.media.swcodec.apex": None}},
+             "com.android.media.swcodec.apex is missing"),
             ("media-codecs-small-vp9-size-cause", {"media_codecs_variant": "small-vp9-size"},
              "limits the VP9 decoder to 2048x2048"),
             ("media-codecs-small-vp9-blocks-cause", {"media_codecs_variant": "small-vp9-blocks"},
@@ -4191,7 +4255,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("video-codec-list-lacks-hevc-cause",
              {"entries": {"VENDOR/etc/media_codecs_c2.xml": video_codec_list(
                  encoders={"c2.v4l2.avc.encoder": "video/avc"})}},
-             "exactly the hardware encoders"),
+             "exactly the host's encoders"),
             ("video-software-decoder-listed-not-updated-cause",
              {"entries": {"VENDOR/etc/media_codecs_c2.xml": video_codec_list(
                  decoders=("c2.android.avc.decoder",))}},

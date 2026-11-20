@@ -93,6 +93,32 @@ VIDEO_ENCODER_SECCOMP_CALLS = ("eventfd2",)
 VIDEO_CRASH_HANDLER_SECCOMP_CALLS = ("getppid", "recvfrom", "setsockopt", "uname")
 VIDEO_ENCODER_SECCOMP_DEFAULT = "android.hardware.media.c2-default-seccomp_policy"
 VIDEO_ENCODER_SECCOMP_EXTENDED = "android.hardware.media.c2-extended-seccomp_policy"
+# The host's audio codecs: the vendor Codec2 store of codec2/, whose AAC decoder and encoder code
+# through the host's AudioToolbox, reached on vsock 5558. Its seccomp policy adds the socket calls
+# that listening for the host takes.
+AUDIO_CODEC_SERVICE = "android.hardware.media.c2-service-andarium"
+AUDIO_DECODER_CODECS = {"c2.andarium.aac.decoder": "audio/mp4a-latm"}
+AUDIO_ENCODER_CODECS = {"c2.andarium.aac.encoder": "audio/mp4a-latm"}
+AUDIO_CODEC_SECCOMP = "android.hardware.media.c2-andarium-seccomp_policy"
+AUDIO_CODEC_SECCOMP_CALLS = ("bind", "listen", "accept4", "sendto", "recvfrom", "shutdown")
+AUDIO_CODEC_SOCKET_RULE = "socket: arg0 == 40"
+AUDIO_CODEC_INSTANCE = b"IComponentStore/vendor"
+# The media module carries no software AAC, H.264 or HEVC: the host's codecs serve those formats
+# (route p0028). Its other software codecs stay.
+SWCODEC_APEX = "SYSTEM/apex/com.android.media.swcodec.apex"
+SWCODEC_APEX_LIMIT = 48 << 20
+SWCODEC_ABSENT_LIBRARIES = (
+    "libFraunhoferAAC.so",
+    "libcodec2_soft_aacdec.so",
+    "libcodec2_soft_aacenc.so",
+    "libcodec2_soft_xheaacenc.so",
+    "libcodec2_soft_avcdec.so",
+    "libcodec2_soft_avcenc.so",
+    "libcodec2_soft_hevcdec.so",
+    "libcodec2_soft_hevcenc.so",
+    "libcodec2_soft_iamfdec.so",
+)
+SWCODEC_KEPT_LIBRARY = "lib64/libcodec2_soft_mp3dec.so"
 MESA_EGL_ENTRIES = {
     f"VENDOR/{abi}/egl/lib{name}_{MESA_EGL_SUFFIX}.so"
     for abi in MESA_ABI_DIRECTORIES
@@ -263,6 +289,10 @@ REQUIRED_ENTRIES = {
     f"VENDOR/etc/seccomp_policy/{VIDEO_ENCODER_SECCOMP_DEFAULT}",
     f"VENDOR/etc/seccomp_policy/{VIDEO_ENCODER_SECCOMP_EXTENDED}",
     f"VENDOR/etc/vintf/manifest/{VIDEO_ENCODER_SERVICE}.xml",
+    f"VENDOR/bin/hw/{AUDIO_CODEC_SERVICE}",
+    f"VENDOR/etc/init/{AUDIO_CODEC_SERVICE}.rc",
+    f"VENDOR/etc/seccomp_policy/{AUDIO_CODEC_SECCOMP}",
+    f"VENDOR/etc/vintf/manifest/{AUDIO_CODEC_SERVICE}.xml",
     "VENDOR/lib64/libc2plugin_store.so",
     "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
     "VENDOR/etc/permissions/handheld_core_hardware.xml",
@@ -581,9 +611,7 @@ VENDOR_SPL_APP_READ = re.compile(
 # The image's inode count, which the first-boot resize keeps per block group
 # (BOARD_USERDATAIMAGE_EXTFS_INODE_COUNT in overlay/BoardConfig.mk).
 USERDATA_EXTFS_INODE_COUNT = "8192"
-# 3840x2160 at 30 frames per second, in the blocks that the codec limits count: HEVC counts
-# 8x8 blocks (480 x 270 = 129,600, 3,888,000 per second), VP9 16x16 blocks (240 x 135 = 32,400).
-MEDIA_C2_HEVC_BLOCKS_PER_SECOND = 129_600 * 30
+# 3840x2160 in the 16x16 blocks that the VP9 decoder's limits count (240 x 135 = 32,400).
 MEDIA_C2_VP9_BLOCK_COUNT = 32_400
 MEDIA_C2_SIZE = (3840, 2160)
 # The ClearKey DRM HAL maps the shared buffers of applications, which are memfd files labelled with
@@ -2368,14 +2396,18 @@ CAS_PLUGINS = (
 
 
 def read_apex_payload(
-    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo], apex_name: str, need: str
+    archive: zipfile.ZipFile,
+    infos: dict[str, zipfile.ZipInfo],
+    apex_name: str,
+    need: str,
+    limit: int = 16 << 20,
 ) -> bytes:
     """The EROFS payload of a required APEX."""
     info = infos.get(apex_name)
     if info is None:
         fail(f"{apex_name} is missing: the product needs {need}")
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, 16 << 20))) as apex:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, limit))) as apex:
             payload_info = apex.getinfo("apex_payload.img")
             if payload_info.file_size > APEX_PAYLOAD_READ_LIMIT:
                 fail(f"{apex_name} has an unexpectedly large payload")
@@ -2763,7 +2795,7 @@ def media_codec_limit(codec: ET.Element, name: str) -> ET.Element:
 
 
 def check_media_codecs_c2(payload: bytes) -> None:
-    """The software HEVC and VP9 decoders must be allowed 3840x2160."""
+    """The software VP9 decoder must be allowed 3840x2160."""
     try:
         root = ET.fromstring(payload)
     except ET.ParseError as error:
@@ -2771,22 +2803,13 @@ def check_media_codecs_c2(payload: bytes) -> None:
     decoders = {
         codec.get("name"): codec for codec in root.findall("./Decoders/MediaCodec")
     }
-    for name in ("c2.android.hevc.decoder", "c2.android.vp9.decoder"):
-        codec = decoders.get(name)
-        if codec is None or codec.get("update") != "true":
-            fail(f"media_codecs_c2.xml does not update {name}")
+    codec = decoders.get("c2.android.vp9.decoder")
+    if codec is None or codec.get("update") != "true":
+        fail("media_codecs_c2.xml does not update c2.android.vp9.decoder")
 
     def upper(limit: ET.Element) -> int:
         return int(limit.get("range", "0-0").split("-")[1])
 
-    hevc_rate = upper(
-        media_codec_limit(decoders["c2.android.hevc.decoder"], "blocks-per-second")
-    )
-    if hevc_rate < MEDIA_C2_HEVC_BLOCKS_PER_SECOND:
-        fail(
-            f"media_codecs_c2.xml allows the HEVC decoder only {hevc_rate} blocks per second; "
-            f"3840x2160 at 30 frames per second needs {MEDIA_C2_HEVC_BLOCKS_PER_SECOND}"
-        )
     vp9 = decoders["c2.android.vp9.decoder"]
     width, height = (int(side) for side in media_codec_limit(vp9, "size").get("max", "0x0").split("x"))
     if width < MEDIA_C2_SIZE[0] or height < MEDIA_C2_SIZE[1]:
@@ -3687,7 +3710,8 @@ def check_userdata_quota(fstab: bytes, label: str) -> None:
 def check_video_encoders(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 ) -> None:
-    """The codec list names the hardware encoders and decoders, and only they are enabled."""
+    """The codec list names the host's video and audio codecs, and only the video ones are enabled
+    by property."""
     try:
         codecs = ET.fromstring(read_small(archive, infos["VENDOR/etc/media_codecs_c2.xml"]))
     except ET.ParseError as error:
@@ -3696,9 +3720,14 @@ def check_video_encoders(
         codec.get("name"): codec.get("type")
         for codec in codecs.iterfind("./Encoders/MediaCodec")
     }
-    if encoders != VIDEO_ENCODER_CODECS:
-        fail(f"the Codec2 list must name exactly the hardware encoders: {encoders}")
-    for codec in codecs.iterfind("./Encoders/MediaCodec"):
+    if encoders != VIDEO_ENCODER_CODECS | AUDIO_ENCODER_CODECS:
+        fail(f"the Codec2 list must name exactly the host's encoders: {encoders}")
+    video_encoders = [
+        codec
+        for codec in codecs.iterfind("./Encoders/MediaCodec")
+        if codec.get("name") in VIDEO_ENCODER_CODECS
+    ]
+    for codec in video_encoders:
         limits = {limit.get("name"): limit for limit in codec.iterfind("./Limit")}
         size = limits.get("size")
         if size is None or size.get("min") != VIDEO_ENCODER_MINIMUM_SIZE:
@@ -3716,9 +3745,17 @@ def check_video_encoders(
     }
     if hardware_decoders != VIDEO_DECODER_CODECS:
         fail(f"the Codec2 list must name the hardware decoders: {hardware_decoders}")
+    audio_decoders = {
+        codec.get("name"): codec.get("type")
+        for codec in codecs.iterfind("./Decoders/MediaCodec")
+        if codec.get("name") in AUDIO_DECODER_CODECS
+    }
+    if audio_decoders != AUDIO_DECODER_CODECS:
+        fail(f"the Codec2 list must name the host's audio decoders: {audio_decoders}")
     decoders = list(codecs.iterfind("./Decoders/MediaCodec"))
     if any(
         (codec.get("name") or "") not in VIDEO_DECODER_CODECS
+        and (codec.get("name") or "") not in AUDIO_DECODER_CODECS
         and (
             not (codec.get("name") or "").startswith("c2.android.") or codec.get("update") != "true"
         )
@@ -3741,7 +3778,7 @@ def check_video_encoders(
     # CTS requires a hardware codec to publish what it sustains: the performance points that
     # the claims test reads and the measured frame rates that the performance tests check
     # against what they measure.
-    hardware_codecs = list(codecs.iterfind("./Encoders/MediaCodec")) + [
+    hardware_codecs = video_encoders + [
         codec for codec in decoders if codec.get("name") in VIDEO_DECODER_CODECS
     ]
     for codec in hardware_codecs:
@@ -3764,8 +3801,7 @@ def check_video_encoders(
     # as the capacity that real-time streams of its direction are counted against, and the
     # largest point must use a good share of it.
     for direction, group, key in (
-        ("pixel rate", list(codecs.iterfind("./Encoders/MediaCodec")),
-         "ro.vendor.v4l2_codec2.video_pixel_rate"),
+        ("pixel rate", video_encoders, "ro.vendor.v4l2_codec2.video_pixel_rate"),
         ("decode pixel rate",
          [codec for codec in decoders if codec.get("name") in VIDEO_DECODER_CODECS],
          "ro.vendor.v4l2_codec2.video_decode_pixel_rate"),
@@ -3838,6 +3874,52 @@ def check_video_encoders(
         if not line.lstrip().startswith("#")
     ):
         fail("the video encoder service is not labeled mediacodec_exec")
+
+
+def check_audio_codecs(
+    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
+) -> None:
+    """The host's AAC store runs as mediacodec, may listen on vsock, registers its instance, and
+    the media module holds no software AAC, H.264 or HEVC."""
+    service_rc = read_small(archive, infos[f"VENDOR/etc/init/{AUDIO_CODEC_SERVICE}.rc"])
+    if f"/vendor/bin/hw/{AUDIO_CODEC_SERVICE}".encode() not in service_rc:
+        fail("the audio codec service's init script does not start it")
+    fragment = read_small(archive, infos[f"VENDOR/etc/vintf/manifest/{AUDIO_CODEC_SERVICE}.xml"])
+    if AUDIO_CODEC_INSTANCE not in fragment:
+        fail(f"the audio codec service does not declare {AUDIO_CODEC_INSTANCE.decode()}")
+    policy = read_small(
+        archive, infos[f"VENDOR/etc/seccomp_policy/{AUDIO_CODEC_SECCOMP}"]
+    ).decode("utf-8", errors="strict")
+    rules = [line.strip() for line in policy.splitlines() if not line.lstrip().startswith("#")]
+    allowed = {rule.partition(":")[0].strip() for rule in rules}
+    for call in AUDIO_CODEC_SECCOMP_CALLS + VIDEO_CRASH_HANDLER_SECCOMP_CALLS:
+        if call not in allowed:
+            fail(f"the audio codec seccomp policy does not allow {call}")
+    if AUDIO_CODEC_SOCKET_RULE not in rules:
+        fail(f"the audio codec seccomp policy must limit socket to vsock: {AUDIO_CODEC_SOCKET_RULE}")
+    contexts = read_small(archive, infos["VENDOR/etc/selinux/vendor_file_contexts"]).decode(
+        "utf-8", errors="strict"
+    )
+    if not any(
+        "c2-service-andarium" in line and line.split()[-1:] == ["u:object_r:mediacodec_exec:s0"]
+        for line in contexts.splitlines()
+        if not line.lstrip().startswith("#")
+    ):
+        fail("the audio codec service is not labeled mediacodec_exec")
+
+    payload = read_apex_payload(
+        archive, infos, SWCODEC_APEX, "the platform's software codecs", SWCODEC_APEX_LIMIT
+    )
+    check_payload_regular_file(payload, SWCODEC_KEPT_LIBRARY, SWCODEC_APEX, "the MP3 decoder")
+    for directory in ("lib64", "lib"):
+        for library in SWCODEC_ABSENT_LIBRARIES:
+            path = f"{directory}/{library}"
+            try:
+                present = android_image.erofs_file_type(payload, path, SWCODEC_APEX, error)
+            except (struct.error, ValueError) as parse_error:
+                fail(f"cannot read the directories of {SWCODEC_APEX}: {parse_error}")
+            if present is not None:
+                fail(f"{SWCODEC_APEX} holds {path}: the host's codecs serve that format")
 
 
 # The primary audio HAL (alsa_utils) sizes its ALSA streams from these vendor properties: four
@@ -4246,6 +4328,7 @@ def main() -> None:
         check_audio_policy(archive, infos)
         check_multilib_properties(archive, infos)
         check_video_encoders(archive, infos)
+        check_audio_codecs(archive, infos)
         check_mesa_gles_stack(archive, infos)
         check_boot_policy(archive, infos, build_variant)
         check_kernel_policy(

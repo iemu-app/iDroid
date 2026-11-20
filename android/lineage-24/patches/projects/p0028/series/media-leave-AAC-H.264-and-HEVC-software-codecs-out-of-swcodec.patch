@@ -1,0 +1,257 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sat, 21 Nov 2026 01:41:21 +0800
+Subject: [PATCH] media: leave AAC, H.264 and HEVC software codecs out of
+ swcodec
+
+The product decodes and encodes AAC with the host's AudioToolbox and
+H.264 and HEVC with its VideoToolbox, through its own vendor Codec2
+stores. The media module leaves out the components built on FDK AAC (the
+AAC decoder and encoder, and the IAMF decoder, which links it), the
+xHE-AAC encoder, and the AVC and HEVC decoders and encoders, so the image
+carries no software implementation of these formats.
+---
+ media/codec2/vndk/C2Store.cpp                 |   8 --
+ media/libstagefright/data/media_codecs_sw.xml | 127 ------------------
+ .../module/codecserviceregistrant/Android.bp  |   8 --
+ 3 files changed, 143 deletions(-)
+
+diff --git a/media/codec2/vndk/C2Store.cpp b/media/codec2/vndk/C2Store.cpp
+index bd4b9356bfbcf7e3b05d5710eb9205defbffa262..d356da3ff005ae59e25b09aa37a7153080f06235 100644
+--- a/media/codec2/vndk/C2Store.cpp
++++ b/media/codec2/vndk/C2Store.cpp
+@@ -1272,9 +1272,6 @@ C2PlatformComponentStore::C2PlatformComponentStore()
+     };
+ 
+     // TODO: move this also into a .so so it can be updated
+-    emplace("libcodec2_soft_aacdec.so");
+-    emplace("libcodec2_soft_aacenc.so");
+-    emplace("libcodec2_soft_xheaacenc.so");
+     emplace("libcodec2_soft_amrnbdec.so");
+     emplace("libcodec2_soft_amrnbenc.so");
+     emplace("libcodec2_soft_amrwbdec.so");
+@@ -1283,8 +1280,6 @@ C2PlatformComponentStore::C2PlatformComponentStore()
+     emplace("libcodec2_soft_av1dec_gav1.so");
+     emplace("libcodec2_soft_av1dec_dav1d.so");
+     emplace("libcodec2_soft_av1enc.so");
+-    emplace("libcodec2_soft_avcdec.so");
+-    emplace("libcodec2_soft_avcenc.so");
+     emplace("libcodec2_soft_flacdec.so");
+     emplace("libcodec2_soft_flacenc.so");
+     emplace("libcodec2_soft_g711alawdec.so");
+@@ -1292,9 +1287,6 @@ C2PlatformComponentStore::C2PlatformComponentStore()
+     emplace("libcodec2_soft_gsmdec.so");
+     emplace("libcodec2_soft_h263dec.so");
+     emplace("libcodec2_soft_h263enc.so");
+-    emplace("libcodec2_soft_hevcdec.so");
+-    emplace("libcodec2_soft_hevcenc.so");
+-    emplace("libcodec2_soft_iamfdec.so");
+     emplace("libcodec2_soft_mp3dec.so");
+     emplace("libcodec2_soft_mpeg2dec.so");
+     emplace("libcodec2_soft_mpeg4dec.so");
+diff --git a/media/libstagefright/data/media_codecs_sw.xml b/media/libstagefright/data/media_codecs_sw.xml
+index e422f9d28cdb28ae89e993538791efc35110d2bd..5175bde645221488c4c0a1dc00ba3dca708c3b10 100644
+--- a/media/libstagefright/data/media_codecs_sw.xml
++++ b/media/libstagefright/data/media_codecs_sw.xml
+@@ -43,19 +43,6 @@
+             <Limit name="bitrate" range="6600-23850" />
+             <Attribute name="software-codec" />
+         </MediaCodec>
+-        <MediaCodec name="c2.android.inproc.aac.decoder" type="audio/mp4a-latm" rank="255">
+-            <Limit name="channel-count" max="8" />
+-            <Limit name="sample-rate" ranges="7350,8000,11025,12000,16000,22050,24000,32000,44100,48000" />
+-            <Limit name="bitrate" range="8000-960000" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+-        <MediaCodec name="c2.android.aac.decoder" type="audio/mp4a-latm">
+-            <Alias name="OMX.google.aac.decoder" />
+-            <Limit name="channel-count" max="8" />
+-            <Limit name="sample-rate" ranges="7350,8000,11025,12000,16000,22050,24000,32000,44100,48000" />
+-            <Limit name="bitrate" range="8000-960000" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+         <MediaCodec name="c2.android.g711.alaw.decoder" type="audio/g711-alaw">
+             <Alias name="OMX.google.g711.alaw.decoder" />
+             <Limit name="channel-count" max="6" />
+@@ -116,19 +103,6 @@
+             <Limit name="bitrate" range="13000" />
+             <Attribute name="software-codec" />
+         </MediaCodec>
+-        <MediaCodec name="c2.android.iamf.decoder" type="audio/iamf" minsdk="36">
+-            <!-- IAMF v1.0 (Simple and Base profiles) support up to 18 input channels.
+-                 See https://aomediacodec.github.io/iamf/v1.0.0-errata.html#syntax-layout. -->
+-            <Limit name="channel-count" max="18" />
+-            <!-- The decoder currently supports Opus and PCM which are limited to 48k and
+-                 16, 32, 44.1, 48, and 96k, respectively, by the IAMF spec.
+-                 This will need to be updated when AAC and FLAC are added. -->
+-            <Limit name="sample-rate" ranges="16000,32000,44100,48000,96000" />
+-            <!-- Permissive bitrate range, representing the max range of FLAC, the
+-                 widest range of the IAMF encoding types. -->
+-            <Limit name="bitrate" range="1-21000000" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+         <MediaCodec name="c2.android.mpeg4.decoder" type="video/mp4v-es">
+             <Alias name="OMX.google.mpeg4.decoder" />
+             <!-- profiles and levels:  ProfileSimple : Level3 -->
+@@ -150,50 +124,6 @@
+             <Feature name="adaptive-playback" />
+             <Attribute name="software-codec" />
+         </MediaCodec>
+-        <MediaCodec name="c2.android.avc.decoder" type="video/avc" variant="slow-cpu,!slow-cpu">
+-            <Alias name="OMX.google.h264.decoder" />
+-            <Limit name="alignment" value="2x2" />
+-            <Limit name="block-size" value="16x16" />
+-            <Variant name="!slow-cpu">
+-                <Limit name="size" min="2x2" max="4096x4096" />
+-                <!-- profiles and levels:  ProfileHigh : Level52 -->
+-                <Limit name="block-count" range="1-34560" /> <!-- max 4096x2160 equivalent -->
+-                <Limit name="blocks-per-second" range="1-2073600" />
+-                <Limit name="bitrate" range="1-48000000" />
+-            </Variant>
+-            <Variant name="slow-cpu">
+-                <Limit name="size" min="2x2" max="2048x2048" />
+-                <!-- profiles and levels:  ProfileHigh : Level51 -->
+-                <Limit name="block-count" range="1-16384" />
+-                <Limit name="blocks-per-second" range="1-491520" />
+-                <Limit name="bitrate" range="1-40000000" />
+-            </Variant>
+-            <Feature name="adaptive-playback" />
+-            <Feature name="dynamic-color-aspects" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+-        <MediaCodec name="c2.android.hevc.decoder" type="video/hevc" variant="slow-cpu,!slow-cpu">
+-            <Alias name="OMX.google.hevc.decoder" />
+-            <Limit name="alignment" value="2x2" />
+-            <Limit name="block-size" value="8x8" />
+-            <Variant name="!slow-cpu">
+-                <Limit name="size" min="2x2" max="4096x4096" />
+-                <!-- profiles and levels:  ProfileMain : MainTierLevel51 -->
+-                <Limit name="block-count" range="1-196608" /> <!-- max 4096x3072 -->
+-                <Limit name="blocks-per-second" range="1-2000000" />
+-                <Limit name="bitrate" range="1-10000000" />
+-            </Variant>
+-            <Variant name="slow-cpu">
+-                <Limit name="size" min="2x2" max="2048x2048" />
+-                <!-- profiles and levels:  ProfileMain : MainTierLevel51 -->
+-                <Limit name="block-count" range="1-65536" />
+-                <Limit name="blocks-per-second" range="1-491520" />
+-                <Limit name="bitrate" range="1-5000000" />
+-            </Variant>
+-            <Feature name="adaptive-playback" />
+-            <Feature name="dynamic-color-aspects" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+         <MediaCodec name="c2.android.vp8.decoder" type="video/x-vnd.on2.vp8" variant="slow-cpu,!slow-cpu">
+             <Alias name="OMX.google.vp8.decoder" />
+             <Limit name="size" min="2x2" max="2048x2048" />
+@@ -297,23 +227,6 @@
+         </MediaCodec>
+     </Decoders>
+     <Encoders>
+-        <MediaCodec name="c2.android.aac.encoder" type="audio/mp4a-latm">
+-            <Alias name="OMX.google.aac.encoder" />
+-            <Limit name="channel-count" max="6" />
+-            <Limit name="sample-rate" ranges="8000,11025,12000,16000,22050,24000,32000,44100,48000" />
+-            <!-- also may support 64000, 88200  and 96000 Hz -->
+-            <Limit name="bitrate" range="8000-960000" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+-        <MediaCodec name="c2.android.xheaac.encoder" type="audio/mp4a-latm" rank="255">
+-            <Limit name="channel-count" max="2" />
+-            <Limit name="sample-rate" ranges="16000,22050,24000,32000,44100,48000" />
+-            <!-- also may support 64000, 88200  and 96000 Hz -->
+-            <Limit name="bitrate" range="12000-320000" />
+-            <Limit name="quality" range="0-6"  default="3" />
+-            <Feature name="bitrate-modes" value="CBR,VBR" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+         <MediaCodec name="c2.android.amrnb.encoder" type="audio/3gpp">
+             <Alias name="OMX.google.amrnb.encoder" />
+             <Limit name="channel-count" max="1" />
+@@ -365,31 +278,6 @@
+             <Limit name="bitrate" range="1-64000" />
+             <Attribute name="software-codec" />
+         </MediaCodec>
+-        <MediaCodec name="c2.android.avc.encoder" type="video/avc" variant="slow-cpu,!slow-cpu">
+-            <Alias name="OMX.google.h264.encoder" />
+-            <Limit name="alignment" value="2x2" />
+-            <Limit name="block-size" value="16x16" />
+-            <Variant name="!slow-cpu">
+-                <Limit name="size" min="16x16" max="2048x2048" />
+-                <!-- profiles and levels:  ProfileBaseline : Level41 -->
+-                <Limit name="block-count" range="1-8192" /> <!-- max 2048x1024 -->
+-                <Limit name="blocks-per-second" range="1-245760" />
+-                <Limit name="bitrate" range="1-12000000" />
+-            </Variant>
+-            <Variant name="slow-cpu">
+-                <Limit name="size" min="16x16" max="1808x1808" />
+-                <!-- profiles and levels:  ProfileBaseline : Level3 -->
+-                <Limit name="block-count" range="1-1620" />
+-                <Limit name="blocks-per-second" range="1-40500" />
+-                <Limit name="bitrate" range="1-10000000" />
+-            </Variant>
+-            <Feature name="intra-refresh" />
+-            <!-- Video Quality control -->
+-                    <!-- supports QP bounding with standard keys -->
+-            <Feature name="qp-bounds" />
+-            <Feature name="bitrate-modes" value="VBR,CBR" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+         <MediaCodec name="c2.android.vp8.encoder" type="video/x-vnd.on2.vp8" variant="slow-cpu,!slow-cpu">
+             <Alias name="OMX.google.vp8.encoder" />
+             <Limit name="alignment" value="1x1" />
+@@ -411,21 +299,6 @@
+             <Feature name="qp-bounds" />
+             <Attribute name="software-codec" />
+         </MediaCodec>
+-        <MediaCodec name="c2.android.hevc.encoder" type="video/hevc" variant="!slow-cpu">
+-            <!-- profiles and levels:  ProfileMain : MainTierLevel51 -->
+-            <Limit name="size" min="2x2" max="512x512" />
+-            <Limit name="alignment" value="2x2" />
+-            <Limit name="block-size" value="8x8" />
+-            <Limit name="block-count" range="1-4096" /> <!-- max 512x512 -->
+-            <Limit name="blocks-per-second" range="1-259200" />
+-            <Limit name="frame-rate" range="1-300" />
+-            <Limit name="bitrate" range="1-10000000" />
+-            <Limit name="complexity" range="0-10"  default="0" />
+-            <Limit name="quality" range="0-100"  default="80" />
+-            <Feature name="bitrate-modes" value="VBR,CBR,CQ" />
+-            <Feature name="qp-bounds" />
+-            <Attribute name="software-codec" />
+-        </MediaCodec>
+         <MediaCodec name="c2.android.vp9.encoder" type="video/x-vnd.on2.vp9" variant="!slow-cpu">
+             <Alias name="OMX.google.vp9.encoder" />
+             <!-- profiles and levels:  ProfileMain : Level_Version0-3 -->
+diff --git a/media/module/codecserviceregistrant/Android.bp b/media/module/codecserviceregistrant/Android.bp
+index 263b626b9eae9590df421d4f90f4fafaa3f5202e..d6e6a0faf5b2d6fd338ca33aba43855a45a80ca9 100644
+--- a/media/module/codecserviceregistrant/Android.bp
++++ b/media/module/codecserviceregistrant/Android.bp
+@@ -10,9 +10,6 @@ cc_defaults {
+     name: "libcodec2-runtime-libs",
+     // Codecs
+     runtime_libs: [
+-        "libcodec2_soft_aacdec",
+-        "libcodec2_soft_aacenc",
+-        "libcodec2_soft_xheaacenc",
+         "libcodec2_soft_amrnbdec",
+         "libcodec2_soft_amrnbenc",
+         "libcodec2_soft_amrwbdec",
+@@ -23,8 +20,6 @@ cc_defaults {
+         // "libcodec2_soft_av1dec_aom",  // replaced by the gav1 implementation
+         "libcodec2_soft_av1dec_gav1",
+         "libcodec2_soft_av1enc",
+-        "libcodec2_soft_avcdec",
+-        "libcodec2_soft_avcenc",
+         "libcodec2_soft_flacdec",
+         "libcodec2_soft_flacenc",
+         "libcodec2_soft_g711alawdec",
+@@ -32,9 +27,6 @@ cc_defaults {
+         "libcodec2_soft_gsmdec",
+         "libcodec2_soft_h263dec",
+         "libcodec2_soft_h263enc",
+-        "libcodec2_soft_hevcdec",
+-        "libcodec2_soft_hevcenc",
+-        "libcodec2_soft_iamfdec",
+         "libcodec2_soft_mp3dec",
+         "libcodec2_soft_mpeg2dec",
+         "libcodec2_soft_mpeg4dec",
