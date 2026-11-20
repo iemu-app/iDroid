@@ -89,8 +89,9 @@ class HostLink {
 class HostVibrator : public Vibrator {
   public:
     ndk::ScopedAStatus getCapabilities(int32_t* _aidl_return) override {
-        *_aidl_return = IVibrator::CAP_ON_CALLBACK | IVibrator::CAP_PERFORM_CALLBACK |
-                        IVibrator::CAP_AMPLITUDE_CONTROL;
+        *_aidl_return = static_cast<int32_t>(IVibrator::CAP_ON_CALLBACK) |
+                        static_cast<int32_t>(IVibrator::CAP_PERFORM_CALLBACK) |
+                        static_cast<int32_t>(IVibrator::CAP_AMPLITUDE_CONTROL);
         return ndk::ScopedAStatus::ok();
     }
 
@@ -127,7 +128,7 @@ class HostVibrator : public Vibrator {
         link_.send(Operation::effect, static_cast<uint32_t>(effect),
                    static_cast<uint32_t>(strength));
         // The example vibrator times the effect and calls back at its end.
-        const auto status = Vibrator::on(duration, callback);
+        auto status = Vibrator::on(duration, callback);
         if (!status.isOk()) return status;
         *_aidl_return = duration;
         return ndk::ScopedAStatus::ok();
