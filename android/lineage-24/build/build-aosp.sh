@@ -398,9 +398,6 @@ for package in \
 	com.android.virt \
 	com.android.wifi \
 	e2fsck \
-	Camelot \
-	Etar \
-	ExactCalculator \
 	init.zygote64_32.rc \
 	LatinIME \
 	Launcher3QuickStep \
@@ -408,30 +405,37 @@ for package in \
 	LineageSetupWizard \
 	LineageSettingsProvider \
 	resize2fs \
-	Seedvault \
-	ThemePicker \
-	Twelve; do
+	ThemePicker; do
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
 		fail "required UML product package is absent: $package"
 done
 # The curated LineageOS application set leaves out the updater, the apps
-# for hardware this machine lacks, and the gallery, whose photos the host
-# keeps. LineageOS's switches (no camera, no AudioFX, no charger, no
-# fastbootd) keep most out of the package set; the rest are excluded by name.
+# for hardware this machine lacks, and the apps the host stands in for
+# (gallery, PDF and media viewers, calendar, calculator, backup).
+# LineageOS's switches (no camera, no AudioFX, no charger, no fastbootd) keep
+# most out of the package set; the rest are excluded by name.
 for package in \
 	Aperture \
 	AudioFX \
+	Camelot \
 	Canvas \
+	Etar \
+	ExactCalculator \
 	F-Droid \
 	F-DroidPrivilegedExtension \
 	fastbootd \
+	GbaService \
 	Glimpse \
 	Jelly \
 	lineage_charger_animation \
 	lineage_charger_animation_vendor \
+	LocalContactsBackup \
 	Profiles \
+	QualifiedNetworksService \
 	QuickAccessWallet \
 	Recorder \
+	Seedvault \
+	Twelve \
 	Updater; do
 	[[ "$PRODUCT_PACKAGES" != *" $package "* ]] ||
 		fail "curated-out LineageOS package is present: $package"

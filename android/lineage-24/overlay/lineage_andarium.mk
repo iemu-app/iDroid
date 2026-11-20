@@ -141,16 +141,30 @@ PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG :=
 # no NFC wallet, no fastboot
 # transport, and Canvas is the largest app for the least use. The Profiles app
 # has no hardware triggers to act on here. DeskClock and EmergencyInfo leave
-# with the other absent-hardware packages below. Glimpse has no gallery to
-# show: Andarium moves the photos and videos Android saves to the device's
-# photo library.
+# with the other absent-hardware packages below. The host takes over the rest:
+# Glimpse has no gallery to show, because Andarium moves the photos and videos
+# Android saves to the device's photo library; the device's Quick Look opens
+# images, video, audio, PDF and documents (Camelot's PDFs, Twelve's music); the
+# device's calendar and calculator stand in for Etar and ExactCalculator; and
+# the guest's data lives in the host application's container, which the
+# device backs up, so Seedvault and its contacts plugin have nothing to do.
+# GbaService and QualifiedNetworksService serve telephony, which this machine
+# lacks.
 PRODUCT_PACKAGES_EXCLUDE += \
+    Camelot \
     Canvas \
+    Etar \
+    ExactCalculator \
     fastbootd \
+    GbaService \
     Glimpse \
+    LocalContactsBackup \
     Profiles \
+    QualifiedNetworksService \
     QuickAccessWallet \
     Recorder \
+    Seedvault \
+    Twelve \
     Updater
 PRODUCT_COPY_FILES_EXCLUDE += \
     vendor/lineage/prebuilt/common/etc/init/init.lineage-updater.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/init.lineage-updater.rc

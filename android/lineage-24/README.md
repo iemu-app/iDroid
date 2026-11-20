@@ -72,13 +72,14 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   are 4 KiB aligned. ABI support does not lower the minimum installable target
   SDK; test an older APK with `adb install --bypass-low-target-sdk-block`.
 - **Applications.** Settings, Trebuchet, Files, Package Installer, the LineageOS
-  WebView, LatinIME, ThemePicker and a curated set (music, calendar,
-  calculator, PDF viewer, backup). There is no browser, app store, install
+  WebView, LatinIME and ThemePicker. There is no browser, app store, install
   restriction, Google or microG. Applications that need absent hardware or
   LineageOS cloud services are excluded by name in the product makefile, and the
-  build and the verifier assert that list. The gallery is excluded too:
-  Andarium moves the photos and videos Android saves to the device's photo
-  library.
+  build and the verifier assert that list. So are the ones the host stands in
+  for: the gallery (Andarium moves the photos and videos Android saves to the
+  device's photo library), the PDF and media viewers (the device's Quick Look
+  opens what Android views), the calendar, the calculator and the backup app
+  (the guest's data lives in the host application's container).
 - **Signature spoofing.** The image ships no Google or microG software, and
   no guest or iOS interface names Google's services. LineageOS's restricted
   spoofing is on in the `user` build as well as in debuggable ones (route
@@ -140,8 +141,7 @@ Andarium features (not useful here), and Bluetooth, SIM, device-specific setup,
 biometrics and recovery update (no such hardware or script).
 
 The home screen is one empty page with a dock of Files and Settings: no
-widget, no second page and no other item. Calendar, Music and Calculator stay
-installed and are in the app drawer. The Launcher3 resource
+widget, no second page and no other item; the app drawer lists the same two. The Launcher3 resource
 overlay owns the layouts and the verifier requires them. The launcher reads its
 layout once, so a guest created earlier keeps its home screen.
 

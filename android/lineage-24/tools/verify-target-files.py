@@ -223,11 +223,7 @@ REQUIRED_ENTRIES = {
     "META/kernel_version.txt",
     "META/misc_info.txt",
     "META/ramdisk_node_list",
-    "PRODUCT/app/Camelot/Camelot.apk",
-    "PRODUCT/app/Etar/Etar.apk",
-    "PRODUCT/app/ExactCalculator/ExactCalculator.apk",
     "PRODUCT/app/LatinIME/LatinIME.apk",
-    "PRODUCT/app/Twelve/Twelve.apk",
     "PRODUCT/app/webview/webview.apk",
     "PRODUCT/etc/build.prop",
     "SYSTEM/build.prop",
@@ -239,7 +235,6 @@ REQUIRED_ENTRIES = {
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk",
     "SYSTEM_EXT/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk",
-    "SYSTEM_EXT/priv-app/Seedvault/Seedvault.apk",
     "SYSTEM_EXT/bin/kernarium_wifi_network.sh",
     "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc",
     "SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh",
@@ -327,7 +322,6 @@ REQUIRED_PREOPT_APKS = {
     "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk",
-    "SYSTEM_EXT/priv-app/Seedvault/Seedvault.apk",
     "SYSTEM_EXT/priv-app/Settings/Settings.apk",
     "SYSTEM_EXT/priv-app/StorageManager/StorageManager.apk",
     "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk",
@@ -1745,16 +1739,20 @@ LAUNCHER_NAMESPACE = "http://schemas.android.com/apk/res-auto/com.android.launch
 LAUNCHER_GRIDS = ("4x5", "5x5", "5x6", "5x7", "6x5", "6x6")
 LAUNCHER_FILES = ("com.android.documentsui", "com.android.documentsui.LauncherActivity")
 LAUNCHER_SETTINGS = ("com.android.settings", "com.android.settings.Settings")
-# (package, class) of each application with a launcher activity, and where its APK is. All five stay in
-# the image; the app drawer lists them.
+# (package, class) of each application with a launcher activity, and where its APK is. Both stay in the
+# image; the app drawer lists them.
 LAUNCHER_APPS = {
     LAUNCHER_SETTINGS: "SYSTEM_EXT/priv-app/Settings/Settings.apk",
-    ("org.lineageos.etar", "com.android.calendar.AllInOneActivity"): "PRODUCT/app/Etar/Etar.apk",
-    ("org.lineageos.twelve", "org.lineageos.twelve.MainActivity"): "PRODUCT/app/Twelve/Twelve.apk",
-    ("com.android.calculator2", "com.android.calculator2.Calculator"):
-        "PRODUCT/app/ExactCalculator/ExactCalculator.apk",
     LAUNCHER_FILES: "SYSTEM/priv-app/DocumentsUI/DocumentsUI.apk",
 }
+# Applications an earlier image put on the home screen and this one does not install: a layout that names
+# one is an earlier release's.
+LAUNCHER_REMOVED_APPS = (
+    ("com.android.calculator2", "com.android.calculator2.Calculator"),
+    ("org.lineageos.etar", "com.android.calendar.AllInOneActivity"),
+    ("org.lineageos.glimpse", "org.lineageos.glimpse.MainActivity"),
+    ("org.lineageos.twelve", "org.lineageos.twelve.MainActivity"),
+)
 # What the home screen holds: the dock, in the order Files then Settings, and nothing on the workspace.
 LAUNCHER_DOCK = (LAUNCHER_FILES, LAUNCHER_SETTINGS)
 LAUNCHER_HOTSEAT_CONTAINER = "-101"
@@ -1857,7 +1855,7 @@ def check_launcher_workspace(archive: zipfile.ZipFile, infos: dict[str, zipfile.
         for _package, component in LAUNCHER_DOCK:
             if not holds(component):
                 fail(f"{LAUNCHER_OVERLAY}'s res/xml/{name} does not name {component}")
-        for _package, component in sorted(set(LAUNCHER_APPS) - set(LAUNCHER_DOCK)):
+        for _package, component in sorted((set(LAUNCHER_APPS) | set(LAUNCHER_REMOVED_APPS)) - set(LAUNCHER_DOCK)):
             if holds(component):
                 fail(f"{LAUNCHER_OVERLAY}'s res/xml/{name} names {component}: the home screen holds only the dock")
         for stock in LAUNCHER_FORBIDDEN_NAMES[:4]:

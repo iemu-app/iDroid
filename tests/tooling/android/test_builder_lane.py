@@ -553,6 +553,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     }
     owner_name, user_name = wizard_scripts
     launcher_apps = sorted(tool.LAUNCHER_APPS)
+    launcher_removed = sorted(tool.LAUNCHER_REMOVED_APPS)
     launcher_dock = tool.LAUNCHER_DOCK
     launcher_grids = tool.LAUNCHER_GRIDS
     launcher_overlay_entry = tool.LAUNCHER_OVERLAY
@@ -2052,7 +2053,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 if launcher_variant != "no-overlay":
                     layout_strings = [name for pair in launcher_dock for name in pair]
                     if launcher_variant == "six-application-layout":
-                        layout_strings = [name for pair in launcher_apps for name in pair]
+                        layout_strings = [name for pair in launcher_apps + launcher_removed for name in pair]
                     if launcher_variant == "stock-layout":
                         layout_strings.append("com.google.android.googlequicksearchbox")
                     if launcher_variant == "lacks-files":
@@ -5519,7 +5520,8 @@ def verify_launcher_layouts(android_root: Path) -> None:
             sample.replace('launcher:container="-101"', 'launcher:container="-100"', 1))
     refuses("an-item-with-no-container", "has a favorite with attributes",
             sample.replace(files.splitlines()[3] + "\n", "", 1))
-    refuses("a-gallery-in-the-dock", "puts com.android.calendar.AllInOneActivity in the dock",
+    refuses("a-removed-application-in-the-dock",
+            "names org.lineageos.etar/com.android.calendar.AllInOneActivity, which is not in the reviewed table",
             with_item(calendar))
     refuses("a-widget", r"holds a <appwidget>",
             with_item('<appwidget launcher:packageName="org.lineageos.twelve" launcher:className="x" '

@@ -50,6 +50,7 @@ GUEST_ADB_PORT = 5555
 FORWARD = re.compile(r"vsock forward (\S+):(\d+) -> guest port (\d+)")
 # System apps to try, smallest-risk first: updatable, not persistent.
 PREFERRED_PACKAGES = (
+    "com.android.htmlviewer",
     "org.lineageos.jelly",
     "org.lineageos.etar",
     "com.android.calculator2",
