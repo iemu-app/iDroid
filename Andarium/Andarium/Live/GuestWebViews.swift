@@ -71,7 +71,11 @@ final class GuestWebViews: NSObject {
         case let .loadHTML(id, html, baseURL):
             guard let entry = entries[id] else { return }
             entry.requested = true
-            entry.view.loadHTMLString(html, baseURL: baseURL.flatMap { URL(string: $0) })
+            // As the response to a request for its base URL, the page joins the
+            // history, as Android's loadDataWithBaseURL does; WebKit leaves a
+            // loadHTMLString page out of it.
+            let base = baseURL.flatMap { URL(string: $0) } ?? URL(string: "about:blank")!
+            entry.view.loadSimulatedRequest(URLRequest(url: base), responseHTML: html)
         case let .navigate(id, action):
             guard let view = entries[id]?.view else { return }
             switch action {
@@ -210,15 +214,22 @@ final class GuestWebViews: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, let entry = self.entries[id] else { return }
             entry.stateQueued = false
-            let view = entry.view
-            let state = WebViewState(
-                id: id, url: view.url?.absoluteString ?? "", title: view.title ?? "",
-                progress: Int((view.estimatedProgress * 100).rounded()), canGoBack: view.canGoBack,
-                canGoForward: view.canGoForward, loading: view.isLoading)
-            guard state != entry.sentState else { return }
-            entry.sentState = state
-            self.send?(.state(state))
+            self.sendState(entry)
         }
+    }
+
+    /// The page's state now, if it changed: before a page event, so that the
+    /// application's onPageFinished reads the page's title and history.
+    private func sendState(_ entry: Entry, title: String? = nil) {
+        let view = entry.view
+        let shown = view.title ?? ""
+        let state = WebViewState(
+            id: entry.id, url: view.url?.absoluteString ?? "", title: shown.isEmpty ? title ?? "" : shown,
+            progress: Int((view.estimatedProgress * 100).rounded()), canGoBack: view.canGoBack,
+            canGoForward: view.canGoForward, loading: view.isLoading)
+        guard state != entry.sentState else { return }
+        entry.sentState = state
+        send?(.state(state))
     }
 
     private func entry(of view: WKWebView) -> Entry? {
@@ -318,12 +329,21 @@ extension GuestWebViews: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard let entry = entry(of: webView) else { return }
+        sendState(entry)
         send?(.page(id: entry.id, finished: false, url: webView.url?.absoluteString ?? ""))
     }
 
+    /// WebKit sets the view's title a moment after a load finishes, and
+    /// Android's onPageFinished comes after the page's title: the document's
+    /// title goes first.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let entry = entry(of: webView) else { return }
-        send?(.page(id: entry.id, finished: true, url: webView.url?.absoluteString ?? ""))
+        guard entry(of: webView) != nil else { return }
+        let url = webView.url?.absoluteString ?? ""
+        webView.evaluateJavaScript("document.title") { [weak self] result, _ in
+            guard let self, let entry = self.entry(of: webView) else { return }
+            self.sendState(entry, title: result as? String)
+            self.send?(.page(id: entry.id, finished: true, url: url))
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
