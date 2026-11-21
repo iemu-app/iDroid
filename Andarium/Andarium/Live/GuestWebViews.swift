@@ -9,7 +9,10 @@ import WebKit
 /// The guest's WebView provider names a view by the id of its region; the
 /// web view lives here from `create` to `destroy`, and the region shows it
 /// whenever the Android view is on screen. Each Android application's pages
-/// keep their cookies and storage in a data store of their own.
+/// keep their cookies and storage in a data store of their own. What the
+/// application gives its pages (`addJavascriptInterface`'s objects, AndroidX
+/// WebKit's message listeners and document start scripts) goes into each
+/// document as user scripts, in that order (`WebViewInjection`).
 @MainActor
 final class GuestWebViews: NSObject {
     static let shared = GuestWebViews()
@@ -25,12 +28,34 @@ final class GuestWebViews: NSObject {
         var requested = false
         var stateQueued = false
         var sentState: WebViewState?
+        var interfaces: [String: [String]] = [:]
+        var listeners: [WebViewInjection.Listener] = []
+        var scripts: [(number: Int, source: String, rules: WebViewOriginRules)] = []
+        /// Whether the view has the listeners' message handler.
+        var listening = false
+        /// The objects that posted lately, by the number the application replies to them with.
+        var replies: [Int: Reply] = [:]
+        var replyNumbers: [String: Int] = [:]
+        var replyOrder: [Int] = []
 
         init(id: Int, view: WKWebView) {
             self.id = id
             self.view = view
         }
     }
+
+    /// An object of a message listener that posted, in the frame it is in.
+    private struct Reply {
+        let frame: WKFrameInfo
+        let post: WebViewInjection.Post
+
+        var key: String { Self.key(post) }
+
+        static func key(_ post: WebViewInjection.Post) -> String { "\(post.token)\u{0}\(post.name)\u{0}\(post.serial)" }
+    }
+
+    /// How many posting objects a view keeps the numbers of.
+    private static let replyLimit = 256
 
     private var entries: [Int: Entry] = [:]
     /// Navigations waiting on the application's `shouldOverrideUrlLoading`.
@@ -128,15 +153,38 @@ final class GuestWebViews: NSObject {
         case let .decided(request, override):
             decisions.removeValue(forKey: request)?.resume(returning: override ? .cancel : .allow)
         case let .interfaces(id, interfaces):
-            guard let view = entries[id]?.view else { return }
-            let controller = view.configuration.userContentController
-            controller.removeAllUserScripts()
-            guard !interfaces.isEmpty else { return }
-            let source = WebViewBridge.script(interfaces: interfaces)
-            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
-                                                  forMainFrameOnly: false))
+            guard let entry = entries[id] else { return }
+            entry.interfaces = interfaces
+            installScripts(entry)
             // The page already shown gets them too.
-            view.evaluateJavaScript(source)
+            if !interfaces.isEmpty { entry.view.evaluateJavaScript(WebViewBridge.script(interfaces: interfaces)) }
+        case let .addScript(id, script, rules, source):
+            guard let entry = entries[id] else { return }
+            entry.scripts.removeAll { $0.number == script }
+            entry.scripts.append((number: script, source: source, rules: WebViewOriginRules(rules)))
+            installScripts(entry)
+        case let .removeScript(id, script):
+            guard let entry = entries[id] else { return }
+            entry.scripts.removeAll { $0.number == script }
+            installScripts(entry)
+        case let .addListener(id, name, rules):
+            guard let entry = entries[id] else { return }
+            entry.listeners.removeAll { $0.name == name }
+            entry.listeners.append(.init(name: name, rules: WebViewOriginRules(rules), serial: nextRequest))
+            nextRequest += 1
+            installScripts(entry)
+        case let .removeListener(id, name):
+            guard let entry = entries[id] else { return }
+            entry.listeners.removeAll { $0.name == name }
+            installScripts(entry)
+        case let .reply(id, reply, message):
+            // Only to an object of a listener the application still has, in
+            // its frame; a document that has gone since ignores it.
+            guard let entry = entries[id], let target = entry.replies[reply],
+                  entry.listeners.contains(where: { $0.name == target.post.name && $0.serial == target.post.serial })
+            else { return }
+            entry.view.evaluateJavaScript(WebViewInjection.reply(to: target.post, message: message), in: target.frame,
+                                          in: .page) { _ in }
         case let .invoked(request, result):
             invocations.removeValue(forKey: request)?.resume(returning: result)
         case let .watchCookies(uid):
@@ -174,9 +222,56 @@ final class GuestWebViews: NSObject {
             } else {
                 load.task.didFinish()
             }
-        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel:
+        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel, .message:
             break
         }
+    }
+
+    /// Each document of the view gets the application's objects, its
+    /// listeners' objects and its document start scripts, in that order. A
+    /// user content controller removes only all of its scripts at once.
+    private func installScripts(_ entry: Entry) {
+        let controller = entry.view.configuration.userContentController
+        controller.removeAllUserScripts()
+        func add(_ source: String) {
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false, in: .page))
+        }
+        if !entry.interfaces.isEmpty { add(WebViewBridge.script(interfaces: entry.interfaces)) }
+        let listening = !entry.listeners.isEmpty
+        if listening != entry.listening {
+            if listening {
+                controller.add(self, contentWorld: .page, name: WebViewInjection.handler)
+            } else {
+                controller.removeScriptMessageHandler(forName: WebViewInjection.handler, contentWorld: .page)
+            }
+            entry.listening = listening
+        }
+        if listening { add(WebViewInjection.listenerScript(entry.listeners)) }
+        for script in entry.scripts { add(WebViewInjection.documentStartScript(script.source, rules: script.rules)) }
+    }
+
+    /// The number the application replies to the object that posted `post` with: one per object.
+    private func replyNumber(_ entry: Entry, _ post: WebViewInjection.Post, frame: WKFrameInfo) -> Int {
+        let key = Reply.key(post)
+        if let number = entry.replyNumbers[key] {
+            entry.replyOrder.removeAll { $0 == number }
+            entry.replyOrder.append(number)
+            return number
+        }
+        let number = nextRequest
+        nextRequest += 1
+        var named = post
+        named.message = ""
+        entry.replies[number] = Reply(frame: frame, post: named)
+        entry.replyNumbers[key] = number
+        entry.replyOrder.append(number)
+        if entry.replyOrder.count > Self.replyLimit, let oldest = entry.replyOrder.first,
+           let gone = entry.replies.removeValue(forKey: oldest) {
+            entry.replyOrder.removeFirst()
+            entry.replyNumbers.removeValue(forKey: gone.key)
+        }
+        return number
     }
 
     private func store(_ uid: Int) -> WKWebsiteDataStore {
@@ -247,6 +342,7 @@ final class GuestWebViews: NSObject {
         guard let entry = entries.removeValue(forKey: id) else { return }
         // WebKit stops the view's loads; none is answered after.
         loads = loads.filter { $0.value.id != id }
+        entry.view.configuration.userContentController.removeAllScriptMessageHandlers()
         entry.observations.forEach { $0.invalidate() }
         entry.view.stopLoading()
         entry.view.navigationDelegate = nil
@@ -485,6 +581,25 @@ extension GuestWebViews: WKUIDelegate {
         while let next = top.presentedViewController { top = next }
         top.present(alert, animated: true)
         return true
+    }
+}
+
+/// What a page posts on an object of one of the application's message
+/// listeners goes to the application, from a frame whose own origin the
+/// listener's rules allow, with the number that names the object.
+@MainActor
+extension GuestWebViews: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let webView = message.webView, let entry = entry(of: webView), let send,
+              let post = WebViewInjection.post(message.body),
+              let listener = entry.listeners.first(where: { $0.name == post.name }), listener.serial == post.serial
+        else { return }
+        let frame = message.frameInfo
+        let security = frame.securityOrigin
+        let origin = WebViewOrigin(protocol: security.protocol, host: security.host, port: security.port)
+        guard listener.rules.allows(origin) else { return }
+        send(.message(id: entry.id, name: post.name, origin: origin?.serialized ?? "null", mainFrame: frame.isMainFrame,
+                      reply: replyNumber(entry, post, frame: frame), message: post.message))
     }
 }
 

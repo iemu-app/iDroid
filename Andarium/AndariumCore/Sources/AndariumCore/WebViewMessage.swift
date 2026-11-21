@@ -45,6 +45,22 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The answer to `request` is complete, or there is none: the page sees a
     /// failed load.
     case end(request: Int, failed: Bool)
+    /// A script the application has run at the start of each document whose
+    /// frame's origin one of `rules` allows (AndroidX
+    /// `addDocumentStartJavaScript`), numbered for `removeScript`.
+    case addScript(id: Int, script: Int, rules: [String], source: String)
+    /// Later documents do without the script.
+    case removeScript(id: Int, script: Int)
+    /// An object named `name` in each document whose frame's origin one of
+    /// `rules` allows (AndroidX `addWebMessageListener`): what the page posts
+    /// on it reaches the application as `message`.
+    case addListener(id: Int, name: String, rules: [String])
+    /// Later documents do without the object, and what earlier ones post on
+    /// theirs reaches nobody.
+    case removeListener(id: Int, name: String)
+    /// The application's answer to the object that posted with `reply` (its
+    /// `JavaScriptReplyProxy`).
+    case reply(id: Int, reply: Int, message: String)
 
     // The device's reports.
     case state(WebViewState)
@@ -71,6 +87,9 @@ public enum WebViewMessage: Equatable, Sendable {
     case request(id: Int, request: Int, url: String, method: String, headers: [String: String], mainFrame: Bool)
     /// The page no longer wants the answer to `request`.
     case cancel(request: Int)
+    /// A page posted `message` on the object of listener `name` in a frame of
+    /// `origin` (Android's `sourceOrigin`); `reply` names that object.
+    case message(id: Int, name: String, origin: String, mainFrame: Bool, reply: Int, message: String)
 
     /// The schemes whose URLs the guest serves. Each stands for the scheme
     /// after its prefix: the guest's WebView provider gives the device
@@ -129,6 +148,19 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.data", "req": request], bytes)
         case let .end(request, failed):
             return (["t": "webview.end", "req": request, "failed": failed], Data())
+        case let .addScript(id, script, rules, source):
+            return (["t": "webview.script.add", "id": id, "script": script, "rules": rules], Data(source.utf8))
+        case let .removeScript(id, script):
+            return (["t": "webview.script.remove", "id": id, "script": script], Data())
+        case let .addListener(id, name, rules):
+            return (["t": "webview.listener.add", "id": id, "name": name, "rules": rules], Data())
+        case let .removeListener(id, name):
+            return (["t": "webview.listener.remove", "id": id, "name": name], Data())
+        case let .reply(id, reply, message):
+            return (["t": "webview.reply", "id": id, "reply": reply], Data(message.utf8))
+        case let .message(id, name, origin, mainFrame, reply, message):
+            return (["t": "webview.message", "id": id, "name": name, "origin": origin, "main": mainFrame,
+                     "reply": reply], Data(message.utf8))
         case let .request(id, request, url, method, headers, mainFrame):
             return (["t": "webview.request", "id": id, "req": request, "url": url, "method": method,
                      "headers": headers, "main": mainFrame], Data())
@@ -208,6 +240,17 @@ public enum WebViewMessage: Equatable, Sendable {
                              headers: fields["headers"] as? [String: String] ?? [:])
         case "webview.data": return .data(request: try int("req"), bytes: body)
         case "webview.end": return .end(request: try int("req"), failed: fields["failed"] as? Bool ?? false)
+        case "webview.script.add":
+            return .addScript(id: try int("id"), script: try int("script"), rules: fields["rules"] as? [String] ?? [],
+                              source: try text())
+        case "webview.script.remove": return .removeScript(id: try int("id"), script: try int("script"))
+        case "webview.listener.add":
+            return .addListener(id: try int("id"), name: try string("name"), rules: fields["rules"] as? [String] ?? [])
+        case "webview.listener.remove": return .removeListener(id: try int("id"), name: try string("name"))
+        case "webview.reply": return .reply(id: try int("id"), reply: try int("reply"), message: try text())
+        case "webview.message":
+            return .message(id: try int("id"), name: try string("name"), origin: fields["origin"] as? String ?? "null",
+                            mainFrame: fields["main"] as? Bool ?? false, reply: try int("reply"), message: try text())
         case "webview.request":
             return .request(id: try int("id"), request: try int("req"), url: try string("url"),
                             method: fields["method"] as? String ?? "GET",
