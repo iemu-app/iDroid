@@ -329,10 +329,12 @@ requires reopening Andarium.
   ([host audio codecs](../darwin/device/audio_codec/README.md)); the
   application takes no part.
 - **Network.** The guest's TCP and UDP use the device's own sockets
-  (`host_sockets` of the boot request, loopback): an Android listener is
-  reachable at its port on the device's loopback, and what Android keeps on its
-  own stack (its virtual router, DHCP, multicast) stays behind the user network
-  ([host sockets](../darwin/README.md#host-sockets)).
+  (`host_sockets` of the boot request, network): an Android listener on
+  127.0.0.1 is reachable on the device's loopback only, one on 0.0.0.0 or `::`
+  from the network too, and what Android keeps on its own stack (its virtual
+  router, DHCP, multicast) stays behind the user network
+  ([host sockets](../darwin/README.md#host-sockets)). An automation launch with
+  a host forward keeps the listeners on loopback.
 - **Host services.** While a normal boot runs past sys.boot_completed,
   `HostServices` keeps a connection to vsock port 5557, where the iDroid
   system image's `org.idroid.host` listens (`HostServicesStream`; the frames

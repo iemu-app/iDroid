@@ -108,8 +108,11 @@ enum {
  * network: KERNARIUM_RUNTIME_SOCKETS_GUEST keeps them on the guest's own stack
  * behind the user network; KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK carries them
  * on the host's own sockets, a guest listener reachable on the host's
- * loopback; KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK also from the network
- * (darwin/device/network/host_sockets). Another value fails the boot.
+ * loopback; KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK as the guest binds them, a
+ * listener on a wildcard address reachable from the network too
+ * (darwin/device/network/host_sockets). A launch with a host forward, whose
+ * adbd listens on TCP for a test driver, keeps its listeners on loopback in
+ * either host mode. Another value fails the boot.
  *
  * android_host_media_path (runtime API 31) is a host directory, on a
  * case-sensitive volume, that holds an Android guest's shared storage

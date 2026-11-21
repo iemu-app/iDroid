@@ -393,9 +393,10 @@ final class LiveRuntime: RuntimeDriver {
                             // The JIT engine, once its memory is prepared; gadgets otherwise.
                             request.use_jit = extras.jit ? 1 : 0
                             #endif
-                            // The guest's TCP and UDP on the device's own sockets: an
-                            // Android listener is reachable on the device's loopback.
-                            request.host_sockets = UInt32(KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
+                            // The guest's TCP and UDP on the device's own sockets, bound as
+                            // Android binds them: a listener on 127.0.0.1 serves this device,
+                            // one on 0.0.0.0 or :: the network too, as on a phone.
+                            request.host_sockets = UInt32(KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
                             // Android's shared storage in the Files app, for a guest that
                             // keeps it there.
                             request.android_host_media_path = shared

@@ -1381,10 +1381,25 @@ private:
                 std::to_string(request_.jitCacheBudget));
         }
 #endif
-        if (request_.hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
+        /* A launch with a host forward has adbd listen on TCP for a test
+         * driver, perhaps with ADB authorization off, so its guest listeners
+         * stay on loopback whatever the request; a launch without one has
+         * no such listener. */
+#ifdef UML_APP_STORE_RUNTIME
+        const char* hostForward = nullptr;
+#else
+        const char* hostForward = std::getenv("KERNARIUM_HOST_FORWARD");
+#endif
+        std::uint32_t hostSockets = request_.hostSockets;
+        if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK &&
+            !kernarium::adb::tcpDisabled(hostForward)) {
+            std::fputs("Kernarium: guest listeners stay on loopback for a "
+                       "launch with a host forward\n", stderr);
+            hostSockets = KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK;
+        }
+        if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
             arguments.emplace_back("--host-sockets");
-        else if (request_.hostSockets ==
-                 KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
+        else if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
             arguments.emplace_back("--host-sockets=network");
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* The shared storage's directory, and the property that has vold
