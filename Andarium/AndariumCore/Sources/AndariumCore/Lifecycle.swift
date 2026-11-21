@@ -156,7 +156,7 @@ public struct RunEnd: Equatable, Sendable {
         appVersion: String, system: SystemInfo, guest: Guest?, uptimeSeconds: Int?
     ) -> String {
         var lines = [
-            "Andarium \(appVersion) · \(system.release)",
+            "\(AppName.display) \(appVersion) · \(system.release)",
             "\(system.kernel) · \(Formats.vcpus(guest?.cores ?? 0)) · \(Formats.size(mib: guest?.memoryMiB ?? 0))",
         ]
         let reason = if let startFailure {

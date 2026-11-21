@@ -44,7 +44,7 @@ struct HomeView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Andarium")
+            .navigationTitle(AppName.display)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -192,7 +192,7 @@ struct HomeView: View {
             NoticeCard(
                 symbol: "arrow.down.circle.fill", color: .accentColor,
                 title: "System image updated",
-                text: "Andarium system image is updated to \(ReleaseLabel.revision(of: release)). The next start finishes the update and takes a little longer."
+                text: "\(AppName.display) system image is updated to \(ReleaseLabel.revision(of: release)). The next start finishes the update and takes a little longer."
             )
         case .unfinishedUpdate(let release, let canRetry, let canRestore):
             UnfinishedUpdateCard(release: release, canRetry: canRetry, canRestore: canRestore)
@@ -209,7 +209,7 @@ struct HomeView: View {
             case .closedInBackground:
                 NoticeCard(
                     symbol: "moon.zzz.fill", color: .secondary,
-                    title: "iOS closed Andarium",
+                    title: "iOS closed \(AppName.display)",
                     text: "The guest was shut down in the background.",
                     onClose: { withAnimation { model.notice = nil } }
                 )
@@ -442,7 +442,7 @@ struct UnfinishedUpdateCard: View {
                     .foregroundStyle(Color.orange)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Andarium's update didn't finish").font(.subheadline.weight(.semibold))
+                    Text("\(AppName.display)'s update didn't finish").font(.subheadline.weight(.semibold))
                     Text(text)
                         .font(.footnote)
                         .foregroundStyle(.secondary)

@@ -123,7 +123,7 @@ public enum StorageError: Error, Equatable, LocalizedError {
         case .notEnoughSpace:
             return "There is not enough free storage to set up the guest."
         case .missingRelease:
-            return "This copy of Andarium does not carry a system."
+            return "This copy of \(AppName.display) does not carry a system."
         case .unusableDiskPath(let path):
             return "The guest cannot start from \(path): its name has a space, comma, colon or quotation mark."
         case .missingDataFolder:

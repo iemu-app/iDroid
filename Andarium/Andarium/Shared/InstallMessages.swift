@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import AndariumCore
 import Foundation
 
 /// What the package manager answered an install with, in plain words. The
@@ -35,7 +36,7 @@ nonisolated enum PackageInstallMessages {
         ),
         (
             ["FAILED_MISSING_SPLIT"],
-            "This app comes in several parts, which Andarium can\u{2019}t install yet."
+            "This app comes in several parts, which \(AppName.display) can\u{2019}t install yet."
         ),
         (["FAILED_MISSING_SHARED_LIBRARY"], "The app needs a system library this guest doesn\u{2019}t have."),
         (

@@ -282,14 +282,14 @@ public enum MemoryWarning {
     /// Home's notice: the guest's size, the size that is safer, and where to
     /// lower it.
     public static func explanation(memoryMiB: Int, safeMiB: Int, deviceName: String) -> String {
-        "iOS is likely to close Andarium with \(Formats.size(mib: memoryMiB)) of guest memory on this "
+        "iOS is likely to close \(AppName.display) with \(Formats.size(mib: memoryMiB)) of guest memory on this "
             + "\(deviceName). \(Formats.size(mib: safeMiB)) or less is safer. "
             + "Lower it with Edit under Guest system."
     }
 
     /// The line beneath the memory picker.
     public static func note(safeMiB: Int) -> String {
-        "iOS is likely to close Andarium above \(Formats.size(mib: safeMiB))."
+        "iOS is likely to close \(AppName.display) above \(Formats.size(mib: safeMiB))."
     }
 }
 

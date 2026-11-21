@@ -79,10 +79,10 @@ struct AppEntry {
                 system = try SystemInfo(manifest: manifest, appVersion: version)
                 carried = try SystemFolder.release(in: systemFolder)
             } catch {
-                problem = "This copy of Andarium does not carry a usable system: \(error.localizedDescription)"
+                problem = "This copy of \(AppName.display) does not carry a usable system: \(error.localizedDescription)"
             }
         } else {
-            problem = "This copy of Andarium does not carry a system."
+            problem = "This copy of \(AppName.display) does not carry a system."
         }
 
         let locations = GuestLocations(
@@ -194,7 +194,7 @@ struct AppEntry {
         }
         announceWhatsNew(
             on: model, hasGuest: guest != nil, vCPUs: guest?.cores ?? host.processorCount)
-        model.alert = problem.map { AppAlert(title: "Andarium is incomplete", message: $0) }
+        model.alert = problem.map { AppAlert(title: "\(AppName.display) is incomplete", message: $0) }
         return model
     }
 

@@ -172,7 +172,7 @@ struct AppEntry {
         case "home-gyroscope-unavailable":
             model.motionSensorsAvailable = false
         case "busy-create":
-            model.busy = BusyState(title: "Creating guest", detail: "Setting up Andarium with 16 GiB.", progress: 0.42)
+            model.busy = BusyState(title: "Creating guest", detail: "Setting up \(AppName.display) with 16 GiB.", progress: 0.42)
         case "busy-erase":
             model.busy = BusyState(title: "Erasing guest", detail: "Deleting everything the guest stored.", progress: 0.65)
         case "boot":

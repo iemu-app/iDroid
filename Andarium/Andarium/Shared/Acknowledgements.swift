@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import AndariumCore
 import SwiftUI
 
 /// A page of Info that a navigation path or a launch can open directly.
@@ -132,7 +133,7 @@ struct AcknowledgementsView: View {
                     Text(group.title)
                 } footer: {
                     if group.id == acknowledgements.groups.last?.id {
-                        Text("Android, LineageOS, Linux and the other names and marks here belong to their owners. They identify the software built into Andarium and imply no endorsement.")
+                        Text("Android, LineageOS, Linux and the other names and marks here belong to their owners. They identify the software built into \(AppName.display) and imply no endorsement.")
                             .padding(.top, 8)
                     }
                 }

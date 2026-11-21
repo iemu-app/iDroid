@@ -38,6 +38,6 @@ public enum DeviceRequirement {
     public static let title = "Needs an A14 chip or later"
 
     public static func explanation(deviceName: String) -> String {
-        "Andarium draws the guest with Metal 4, which this \(deviceName) does not have, so the guest cannot start here."
+        "\(AppName.display) draws the guest with Metal 4, which this \(deviceName) does not have, so the guest cannot start here."
     }
 }

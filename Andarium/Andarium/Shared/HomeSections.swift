@@ -305,7 +305,7 @@ struct MicrophoneRow: View {
             ))
             .labelsHidden()
         }
-        .accessibilityHint(denied ? "Andarium is not allowed to use the microphone. Turning this on offers to open Settings." : "")
+        .accessibilityHint(denied ? "\(AppName.display) is not allowed to use the microphone. Turning this on offers to open Settings." : "")
     }
 }
 
@@ -340,7 +340,7 @@ struct MicrophoneAccessAlert: ViewModifier {
             Button("Open Settings") { model.openMicrophoneSettings() }
             Button("Not now", role: .cancel) {}
         } message: {
-            Text("iOS is not allowing Andarium to use the microphone. Turn on Microphone for Andarium in Settings, then come back to use it.")
+            Text("iOS is not allowing \(AppName.display) to use the microphone. Turn on Microphone for \(AppName.display) in Settings, then come back to use it.")
         }
     }
 }

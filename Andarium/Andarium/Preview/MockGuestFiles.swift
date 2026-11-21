@@ -125,7 +125,7 @@ final class MockGuestFiles: GuestFilesBackend {
         return url
     }
 
-    private static let placeholder = Data("A mock file from the Andarium preview.\n".utf8)
+    private static let placeholder = Data("A mock file from the \(AppName.display) preview.\n".utf8)
 
     func importPickerStandIn(deliver: @escaping ([FilePick]) -> Void) -> AnyView? {
         AnyView(MockImportPicker(files: self, deliver: deliver))

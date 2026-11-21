@@ -110,7 +110,7 @@ struct JitStatusTests {
     @Test func withoutADebuggerItSaysHowToGetOne() {
         let status = JitStatus(debuggerAttached: false, guest: guest)
         #expect(!status.usable)
-        #expect(status.footer == "To use JIT, open Andarium from StikDebug.")
+        #expect(status.footer == "To use JIT, open \(AppName.display) from StikDebug.")
     }
 
     @Test func withADebuggerItIsReady() {
@@ -253,7 +253,7 @@ struct JitAtLaunchTests {
         // Turning the JIT on later in this process cannot have a debugger back.
         model.setJit(true)
         #expect(!model.jitStatus.usable)
-        #expect(model.jitStatus.footer == "To use JIT, open Andarium from StikDebug.")
+        #expect(model.jitStatus.footer == "To use JIT, open \(AppName.display) from StikDebug.")
     }
 
     @Test func aStartAfterTheDebuggerWasToldToGoFallsBackWithTheNoDebuggerSentence() async {

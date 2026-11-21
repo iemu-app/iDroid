@@ -83,7 +83,7 @@ public struct ReleaseIdentity: Equatable, Sendable {
             let standard = integer(capacity["default"]),
             let maximum = integer(capacity["maximum"])
         else {
-            throw InstanceError.release("This copy of Andarium carries a system release without a usable identity.")
+            throw InstanceError.release("This copy of \(AppName.display) carries a system release without a usable identity.")
         }
         self.init(
             releaseID: id, buildFingerprint: fingerprint, buildNumber: buildNumber, securityPatch: patch,
@@ -207,7 +207,7 @@ extension InstanceState: Codable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         guard try values.decode(Int.self, forKey: .schema) == 1 else {
-            throw InstanceError.state("This guest's instance.json is of a schema Andarium does not know.")
+            throw InstanceError.state("This guest's instance.json is of a schema \(AppName.display) does not know.")
         }
         let build = try values.decode(String.self, forKey: .buildIncremental)
         guard build.range(of: "^[1-9][0-9]{0,9}$", options: .regularExpression) != nil else {
@@ -533,7 +533,7 @@ public struct InstanceFiles: Sendable {
         }
         if action == .migrate {
             // No data layout other than 1 exists, so there is no migration.
-            throw InstanceError.refused("This system needs a newer data layout than Andarium can migrate to; erase the guest.")
+            throw InstanceError.refused("This system needs a newer data layout than \(AppName.display) can migrate to; erase the guest.")
         }
         let name = Self.snapshotPrefix + release.releaseID
         if manager.fileExists(atPath: folder.path) { try cloneFolder(folder, to: folderSnapshot(for: name)) }

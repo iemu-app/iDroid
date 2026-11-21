@@ -133,7 +133,7 @@ struct BootView: View {
 
     private func content(guest: Guest, system: SystemInfo, steps: [Step], current: Int) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(kind == .recovery ? "Recovery" : "Andarium")
+            Text(kind == .recovery ? "Recovery" : AppName.display)
                 .font(.largeTitle.weight(.bold))
                 .padding(.horizontal, 4)
 

@@ -41,7 +41,7 @@ final class ShareViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        targets.isEmpty ? String(localized: "Start Android in Andarium once to list its apps here.") : nil
+        targets.isEmpty ? String(localized: "Start Android in \(AppName.display) once to list its apps here.") : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

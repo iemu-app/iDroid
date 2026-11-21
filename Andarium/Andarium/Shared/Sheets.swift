@@ -137,7 +137,7 @@ struct InfoSheet: View {
                         StackMark(lit: true, width: 62)
                             .frame(width: 80)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Andarium").font(.title3.weight(.semibold))
+                            Text(AppName.display).font(.title3.weight(.semibold))
                             Text("Version \(model.system.appVersion)")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)

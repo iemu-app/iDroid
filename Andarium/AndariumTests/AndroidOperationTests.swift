@@ -212,7 +212,7 @@ struct AndroidOperationTests {
         #expect(AdbFailure(.notAnswering, activity: .installApp).message
             == "The guest isn\u{2019}t answering yet. Try again once it has started.")
         #expect(AdbFailure(.keyRejected, activity: .bugReport).message
-            == "The guest didn\u{2019}t accept Andarium\u{2019}s key. Restart the guest and try again.")
+            == "The guest didn\u{2019}t accept \(AppName.display)\u{2019}s key. Restart the guest and try again.")
         #expect(AdbFailure(.guestGone, activity: .installApp).message
             == "The guest\u{2019}s debugging service restarted before the app was installed. Try again.")
         #expect(AdbFailure(.streamClosed, activity: .bugReport).message
@@ -534,7 +534,7 @@ struct PackageInstallMessagesTests {
             "FAILED_DEPRECATED_SDK_VERSION": "This app was made for a system version that this guest no longer installs.",
             "FAILED_NO_MATCHING_ABIS": "This app has no code for this device\u{2019}s processor.",
             "FAILED_INSUFFICIENT_STORAGE": "The guest doesn\u{2019}t have enough free space. Free some up in the guest, or give it more storage with Resize.",
-            "FAILED_MISSING_SPLIT": "This app comes in several parts, which Andarium can\u{2019}t install yet.",
+            "FAILED_MISSING_SPLIT": "This app comes in several parts, which \(AppName.display) can\u{2019}t install yet.",
             "FAILED_MISSING_SHARED_LIBRARY": "The app needs a system library this guest doesn\u{2019}t have.",
             "FAILED_DUPLICATE_PERMISSION": "The app conflicts with an app that\u{2019}s already installed.",
             "FAILED_CONFLICTING_PROVIDER": "The app conflicts with an app that\u{2019}s already installed.",

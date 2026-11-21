@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import AndariumCore
 import Foundation
 
 #if !APP_STORE
@@ -127,8 +128,8 @@ nonisolated enum JitAnswer: Equatable, Sendable {
         case .noDebugger: "Started without JIT: StikDebug is not connected."
         case .failed: "Started without JIT: StikDebug could not prepare it."
         case .otherSettings:
-            "Started without JIT: the CPU or memory changed after StikDebug prepared it. Open Andarium from StikDebug again."
-        case .unsupported: "Started without JIT: this copy of Andarium cannot use it."
+            "Started without JIT: the CPU or memory changed after StikDebug prepared it. Open \(AppName.display) from StikDebug again."
+        case .unsupported: "Started without JIT: this copy of \(AppName.display) cannot use it."
         }
     }
 }
@@ -169,9 +170,9 @@ struct JitStatus: Equatable, Sendable {
     }
 
     static let ready = "Ready. Applies to the next start."
-    static let needsStikDebug = "To use JIT, open Andarium from StikDebug."
+    static let needsStikDebug = "To use JIT, open \(AppName.display) from StikDebug."
     static let changed =
-        "The CPU or memory changed after JIT was prepared. Open Andarium from StikDebug again to use it."
+        "The CPU or memory changed after JIT was prepared. Open \(AppName.display) from StikDebug again to use it."
     /// "Preparing JIT" on the boot screen while the debugger works.
     static let preparing = "Preparing JIT"
 

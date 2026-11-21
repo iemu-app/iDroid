@@ -134,7 +134,7 @@ public struct SessionRecord: Equatable, Sendable {
         case "process-exit":
             return "The previous process exited while its guest ran\(detail)."
         case "host-fault":
-            return "The previous process crashed in Andarium's own code, with a crash report\(detail)."
+            return "The previous process crashed in \(AppName.display)'s own code, with a crash report\(detail)."
         default:
             return "The previous session ended: \(end)\(detail)."
         }
@@ -154,7 +154,7 @@ public struct SessionRecord: Equatable, Sendable {
         case "kernel-abort":
             return SessionEndNotice(title: "Android's kernel crashed", text: "Android stopped on a kernel error.")
         case "kernel-exit":
-            return SessionEndNotice(title: "Android stopped", text: "Android's kernel ended Andarium.")
+            return SessionEndNotice(title: "Android stopped", text: "Android's kernel ended \(AppName.display).")
         case "hibernation-restore-failed":
             return SessionEndNotice(
                 title: "Android could not resume",
@@ -162,16 +162,16 @@ public struct SessionRecord: Equatable, Sendable {
             )
         case "host-fault", "process-exit":
             return SessionEndNotice(
-                title: "Andarium crashed", text: "Andarium stopped on an error of its own while Android was running."
+                title: "\(AppName.display) crashed", text: "\(AppName.display) stopped on an error of its own while Android was running."
             )
         case "running" where nearMemoryLimit:
             return SessionEndNotice(
-                title: "iOS ended Andarium",
-                text: "Android was using almost all the memory iOS allows Andarium. A smaller memory size is safer."
+                title: "iOS ended \(AppName.display)",
+                text: "Android was using almost all the memory iOS allows \(AppName.display). A smaller memory size is safer."
             )
         case "running":
             return SessionEndNotice(
-                title: "Andarium stopped unexpectedly", text: "Andarium ended while Android was running."
+                title: "\(AppName.display) stopped unexpectedly", text: "\(AppName.display) ended while Android was running."
             )
         default:
             return SessionEndNotice(title: "Android stopped", text: "Android stopped unexpectedly.")

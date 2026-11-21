@@ -55,7 +55,7 @@ struct SessionRecordTests {
         #expect(near.nearMemoryLimit)
         #expect(near.memory?.availableBytes == 100 << 20)
         #expect(near.summary.hasSuffix("it used 5632 MiB, 100 MiB left."))
-        #expect(near.notice(endedOutOfForeground: false)?.title == "iOS ended Andarium")
+        #expect(near.notice(endedOutOfForeground: false)?.title == "iOS ended \(AppName.display)")
         // Out of the foreground it is the pause marker's to report.
         #expect(near.notice(endedOutOfForeground: true) == nil)
 
@@ -63,7 +63,7 @@ struct SessionRecordTests {
             "state running\nend running\nstatus 0\npid 7\nstarted 1794114339\n",
             memory: "memory at 1794114400 footprint 2147483648 peak 2147483648 available 2147483648")))
         #expect(!roomy.nearMemoryLimit)
-        #expect(roomy.notice(endedOutOfForeground: false)?.title == "Andarium stopped unexpectedly")
+        #expect(roomy.notice(endedOutOfForeground: false)?.title == "\(AppName.display) stopped unexpectedly")
     }
 
     @Test func eachBadEndHasItsNotice() throws {
@@ -71,8 +71,8 @@ struct SessionRecordTests {
             "kernel-abort": "Android's kernel crashed",
             "kernel-exit": "Android stopped",
             "hibernation-restore-failed": "Android could not resume",
-            "host-fault": "Andarium crashed",
-            "process-exit": "Andarium crashed",
+            "host-fault": "\(AppName.display) crashed",
+            "process-exit": "\(AppName.display) crashed",
         ]
         for (end, title) in titles {
             let ended = try #require(SessionRecord(text: record("state ended\nend \(end)\nstatus 11\npid 9\n")))
@@ -112,7 +112,7 @@ struct SessionRecordTests {
         #expect(near.memory?.footprintBytes == 6_441_524_416 && near.memory?.availableBytes == 926_528)
         #expect(near.terms?.hasPrefix("guest 4090 gpu 1262/1251") == true)
         #expect(near.peakTerms?.hasPrefix("at 1794210239 footprint 6143 guest 4090") == true)
-        #expect(near.notice(endedOutOfForeground: false)?.title == "iOS ended Andarium")
+        #expect(near.notice(endedOutOfForeground: false)?.title == "iOS ended \(AppName.display)")
     }
 
     @Test func otherTextIsNoRecord() {

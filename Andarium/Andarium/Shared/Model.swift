@@ -501,7 +501,7 @@ final class AppModel {
         runBusy(
             BusyState(
                 title: "Creating guest",
-                detail: "Setting up Andarium with \(Formats.size(gib: guest.effectiveCapacityGiB)).", progress: 0
+                detail: "Setting up \(AppName.display) with \(Formats.size(gib: guest.effectiveCapacityGiB)).", progress: 0
             ),
             failure: "The guest could not be created"
         ) { progress in
@@ -665,7 +665,7 @@ final class AppModel {
                 self.spacePause = nil
                 self.alert = AppAlert(
                     title: "Android could not be shut down",
-                    message: "It could not be asked to power off. Try again, or close Andarium and open it again.")
+                    message: "It could not be asked to power off. Try again, or close \(AppName.display) and open it again.")
             }
         }
     }

@@ -22,7 +22,7 @@ extension StartBlock {
     public var explanation: String {
         switch self {
         case .olderAndroid:
-            "This app version is older than the one the guest last started with, and its data does not go back. Install a newer version of Andarium, or erase the guest to start again with this one."
+            "This app version is older than the one the guest last started with, and its data does not go back. Install a newer version of \(AppName.display), or erase the guest to start again with this one."
         case .newerDataLayout:
             "The guest's data uses a newer layout than this app version can open. Erase the guest to start again with this one."
         case .mismatch:

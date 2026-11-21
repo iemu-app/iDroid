@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import AndariumCore
 import SwiftUI
 import UIKit
 
@@ -16,7 +17,7 @@ struct EndView: View {
             Text("The guest stopped unexpectedly")
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
-            Text("To start it again, close Andarium and open it again.")
+            Text("To start it again, close \(AppName.display) and open it again.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
