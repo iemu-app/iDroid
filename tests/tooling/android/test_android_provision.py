@@ -3,12 +3,14 @@
 """The harness helper that provisions an erased Android guest.
 
 A fake guest answers the shell commands the helper issues and models the two
-settings, the user's unlock and the wizard's HOME activity and process, so the
-test states what the helper does to a fresh guest, leaves alone in a
-provisioned one, and refuses when the guest does not end up provisioned. The
-fake counts a disable that lands while the wizard could still be binding, which
-the helper must never issue. The real guest's reference state (what
-LineageOS Setup Wizard leaves behind when a person completes it) is checked by
+settings, the user's unlock, the package list and either the wizard's HOME
+activity and process or, on an image without the wizard, Provision's HOME
+activity, so the test states what the helper does to a fresh guest, leaves
+alone in a provisioned one or one that provisions itself, and refuses when the
+guest does not end up provisioned. The fake counts a disable that lands while
+the wizard could still be binding, which the helper must never issue. The real
+guest's reference state on a release with the wizard (what LineageOS Setup
+Wizard leaves behind when a person completes it) is checked by
 tests/integration/android/run_android_oobe.py.
 """
 
@@ -52,6 +54,11 @@ LAUNCHER_HOME = (
     "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n"
     "com.android.launcher3/.uioverrides.QuickstepLauncher\n"
 )
+# HOME on an image without the wizard, until Provision has run and disabled its activity.
+PROVISION_HOME = (
+    "priority=3 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n"
+    "com.android.provision/.DefaultActivity\n"
+)
 
 
 class FakeGuest:
@@ -62,9 +69,18 @@ class FakeGuest:
                  adbd: list[str] | None = None, trade_in_log: list[str] | None = None,
                  wizard_running: bool = True, restarts: int = 0, survives_force_stop: bool = False,
                  locked_reads: int = 0, unbound_reads: int = 0, launcher_home: bool = False,
-                 kills_on_disable: bool = False, dump_unreadable_early: int = 0, home_unreadable: int = 0) -> None:
+                 kills_on_disable: bool = False, dump_unreadable_early: int = 0, home_unreadable: int = 0,
+                 wizard: bool = True, provision_reads: int = 0, provision_home_reads: int = 0) -> None:
         self.settings = {("global", "device_provisioned"): provisioned,
                          ("secure", "user_setup_complete"): setup_complete}
+        # An image without the wizard carries Provision, which is HOME until it has run: it sets both
+        # settings once `provision_reads` reads of device_provisioned have passed, and disables its
+        # activity `provision_home_reads` reads of HOME after that.
+        self.wizard = wizard
+        self.provision_reads = provision_reads
+        self.provision_home_reads = provision_home_reads
+        self.provision_home = not wizard and not self.setup_done()
+        self.package_list_unreadable = 0
         self.disabled = set(disabled)
         self.ignores_disable = ignores_disable
         self.commands: list[str] = []
@@ -75,7 +91,7 @@ class FakeGuest:
         # The wizard's process holds the status bar lock for as long as it runs. A restart is the
         # activity manager starting it once more after a force-stop, as it did after the disabling;
         # a process that survives is one the guest cannot stop.
-        self.wizard_running = wizard_running
+        self.wizard_running = wizard_running and wizard
         self.restarts = restarts
         self.survives_force_stop = survives_force_stop
         self.dump_unreadable = 0
@@ -100,8 +116,21 @@ class FakeGuest:
         return [command for command in self.commands
                 if command.startswith(("settings put", "pm ", "am force-stop"))]
 
+    def setup_done(self) -> bool:
+        return all(value == "1" for value in self.settings.values())
+
     def home_is_wizard(self) -> bool:
-        return not self.launcher_home and android_provision.SETUP_WIZARD not in self.disabled
+        return self.wizard and not self.launcher_home and android_provision.SETUP_WIZARD not in self.disabled
+
+    def home(self) -> str:
+        if self.wizard:
+            return WIZARD_HOME if self.home_is_wizard() else LAUNCHER_HOME
+        if self.provision_home and self.setup_done():
+            if self.provision_home_reads > 0:
+                self.provision_home_reads -= 1
+            else:
+                self.provision_home = False
+        return PROVISION_HOME if self.provision_home else LAUNCHER_HOME
 
     def holds_record(self) -> bool:
         return self.wizard_running and self.home_is_wizard() and self.unbound_reads <= 0
@@ -119,12 +148,25 @@ class FakeGuest:
             return "adb: device offline\n"
         words = command.split()
         if words[:2] == ["settings", "get"]:
+            if self.provision_home and words[3] == "device_provisioned" and self.provision_reads > 0:
+                self.provision_reads -= 1
+                if self.provision_reads == 0:
+                    self.settings = {key: "1" for key in self.settings}
             return self.settings.get((words[2], words[3]), "null") + "\n"
+        if command == "cmd package list packages":
+            if self.package_list_unreadable > 0:
+                self.package_list_unreadable -= 1
+                return "cmd: Can't find service: package\n"
+            setup = android_provision.SETUP_WIZARD if self.wizard else android_provision.PROVISION
+            return "".join(f"package:{name}\n" for name in
+                           ("com.android.launcher3", setup, "android", "com.android.settings"))
         if words[:2] == ["settings", "put"]:
             self.settings[(words[2], words[3])] = words[4]
             return ""
         if words[:2] == ["pm", "disable-user"]:
             assert words[2:4] == ["--user", "0"], command
+            # An image without the wizard has no package to disable: the helper must never ask.
+            assert self.wizard, command
             if self.could_be_binding():
                 self.unsafe_disables += 1
             if not self.ignores_disable:
@@ -172,7 +214,7 @@ class FakeGuest:
             if self.home_unreadable > 0:
                 self.home_unreadable -= 1
                 return ""
-            return WIZARD_HOME if self.home_is_wizard() else LAUNCHER_HOME
+            return self.home()
         raise AssertionError(f"unexpected command: {command}")
 
 
@@ -232,6 +274,95 @@ class ProvisionTests(unittest.TestCase):
         android_provision.provision(guest)
         self.assertEqual(guest.polls, 0)
         self.assertEqual(guest.state_reads, 0)
+        self.assertNotIn("cmd package list packages", guest.commands)
+
+    def test_the_package_list_says_whether_the_image_carries_the_wizard(self) -> None:
+        listing = "package:com.android.settings\npackage:android\n"
+        for answer, expected in ((listing + "package:org.lineageos.setupwizard\n", True),
+                                 (listing + "package:com.android.provision\n", False),
+                                 # A package that only shares the wizard's prefix is not the wizard.
+                                 (listing + "package:org.lineageos.setupwizard.other\n", False),
+                                 ("package:org.lineageos.setupwizard\n", None),
+                                 ("", None), ("adb: device offline\n", None)):
+            with self.subTest(answer=answer):
+                self.assertEqual(android_provision.wizard_installed(lambda _: answer), expected)
+
+    def test_provision_as_home_is_not_provisioned(self) -> None:
+        # Provision sets both settings before it disables its activity: HOME has not reached the launcher yet.
+        answers = {"settings get global device_provisioned": "1\n", "settings get secure user_setup_complete": "1\n"}
+        self.assertFalse(android_provision.is_provisioned(lambda command: answers.get(command, PROVISION_HOME)))
+        self.assertTrue(android_provision.is_provisioned(lambda command: answers.get(command, LAUNCHER_HOME)))
+
+
+class ImageProvisioningTests(unittest.TestCase):
+    """An image without the wizard provisions a fresh guest itself, and the helper only waits for it."""
+
+    def provision(self, guest: FakeGuest) -> tuple[bool, Clock]:
+        clock = Clock()
+        changed = android_provision.provision(guest, sleep=clock.sleep, clock=clock)
+        return changed, clock
+
+    def test_a_fresh_guest_is_waited_for_and_left_alone(self) -> None:
+        guest = FakeGuest(wizard=False, provision_reads=4, provision_home_reads=2)
+        changed, clock = self.provision(guest)
+        self.assertFalse(changed)
+        self.assertEqual(guest.writes(), [])
+        self.assertEqual(guest.settings[("global", "device_provisioned")], "1")
+        self.assertEqual(guest.settings[("secure", "user_setup_complete")], "1")
+        # The helper returned only once Provision had left HOME to the launcher.
+        self.assertFalse(guest.provision_home)
+        self.assertEqual(android_provision.home_package(guest), "com.android.launcher3")
+        self.assertGreater(clock.now, 0)
+        # Nothing names the wizard, and nothing waits for a wizard or for adbd.
+        self.assertFalse([command for command in guest.commands if android_provision.SETUP_WIZARD in command])
+        self.assertEqual(guest.state_reads, 0)
+        self.assertEqual(guest.polls, 0)
+
+    def test_a_guest_that_provisioned_itself_is_left_alone(self) -> None:
+        guest = FakeGuest("1", "1", wizard=False)
+        changed, clock = self.provision(guest)
+        self.assertFalse(changed)
+        self.assertEqual(guest.writes(), [])
+        self.assertEqual(clock.now, 0)
+        self.assertNotIn("cmd package list packages", guest.commands)
+
+    def test_a_guest_that_never_provisions_itself_is_an_error_naming_its_state(self) -> None:
+        guest = FakeGuest(wizard=False, provision_reads=10_000)
+        with self.assertRaisesRegex(android_provision.ProvisionError,
+                                    "has no setup wizard, did not provision itself within 120 s of the helper "
+                                    "starting: device_provisioned='0', user_setup_complete='0', "
+                                    "HOME='com.android.provision'"):
+            self.provision(guest)
+        self.assertEqual(guest.writes(), [])
+
+    def test_the_wait_ends_at_its_limit(self) -> None:
+        clock = Clock()
+        guest = FakeGuest(wizard=False, provision_reads=10_000)
+        with self.assertRaises(android_provision.ProvisionError):
+            android_provision.await_image_provisioning(guest, limit_seconds=7, sleep=clock.sleep, clock=clock)
+        self.assertGreaterEqual(clock.now, 7)
+        self.assertLess(clock.now, 8)
+        self.assertEqual(android_provision.IMAGE_PROVISION_LIMIT_SECONDS, 120)
+
+    def test_a_package_list_that_cannot_be_read_is_read_again(self) -> None:
+        for wizard in (True, False):
+            with self.subTest(wizard=wizard):
+                # Provision runs only after the list has failed three times.
+                guest = FakeGuest(wizard=wizard, provision_reads=20)
+                guest.package_list_unreadable = 3
+                changed, clock = self.provision(guest)
+                self.assertIs(changed, wizard)
+                self.assertTrue(android_provision.is_provisioned(guest))
+                self.assertEqual(guest.package_list_unreadable, 0)
+                self.assertGreaterEqual(clock.now, 2 * 3)
+
+    def test_a_package_list_that_never_reads_is_an_error(self) -> None:
+        guest = FakeGuest(wizard=False, provision_reads=10_000)
+        guest.package_list_unreadable = 10_000
+        with self.assertRaisesRegex(android_provision.ProvisionError,
+                                    r"did not answer within 90 s \(its package list did not read\)"):
+            self.provision(guest)
+        self.assertEqual(guest.writes(), [])
 
 
 class Clock:

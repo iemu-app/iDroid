@@ -540,18 +540,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     tool = load_tool(verifier)
     pinner_overlay_entry = tool.PINNER_OVERLAY
     statistics_apks = tool.STATISTICS_APKS
-    # The Setup Wizard overlay's artwork, as the build would carry it: the raw animation unchanged and
-    # the compiled vector holding its path data as strings.
-    wizard_art_root = verifier.parents[1] / "overlay/overlay/packages/apps/SetupWizard/app/src/main/res"
-    wizard_paths = re.findall(
-        r'android:pathData="([^"]+)"', (wizard_art_root / "drawable/logo.xml").read_text(encoding="utf-8")
-    )
-    wizard_welcome = (wizard_art_root / "raw/lottie_welcome.json").read_bytes()
-    # The two wizard scripts the overlay carries, as raw files reach the overlay: unchanged.
-    wizard_scripts = {
-        name: (wizard_art_root / "raw" / name).read_bytes() for name in tool.SETUP_WIZARD_FLOWS
-    }
-    owner_name, user_name = wizard_scripts
     launcher_apps = sorted(tool.LAUNCHER_APPS)
     launcher_removed = sorted(tool.LAUNCHER_REMOVED_APPS)
     launcher_dock = tool.LAUNCHER_DOCK
@@ -839,7 +827,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           webview_providers: tuple[str, ...] | None = None,
                           wrong_audio_defaults: bool = False,
                           wrong_product_model: bool = False,
-                          old_product_identity: bool = False,
+                          earlier_product_identity: str | None = None,
                           wrong_vendor_identity: bool = False,
                           vendor_build_identity: str | None = None,
                           fingerprint_variant: str | None = None,
@@ -854,7 +842,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           discrete_ops_variant: str | None = None,
                           pinner_overlay_variant: str | None = None,
                           statistics_variant: str | None = None,
-                          wizard_branding_variant: str | None = None,
                           navigation_variant: str | None = None,
                           launcher_variant: str | None = None,
                           easter_egg_variant: str | None = None,
@@ -962,16 +949,35 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 system_fingerprint = (
                     f"Android/generic_system/generic:17/FIXTURE/7:{build_variant}/release-keys"
                 )
+                # The product's identity, or (earlier_product_identity) the one an earlier release's
+                # product had: the Darwin UML device it first was, and the Andarium virtual device it
+                # was until the guest took iDroid's name.
                 product_identity = {
-                    "brand": "Android" if old_product_identity else "Andarium",
-                    "manufacturer": "Kernarium",
-                    "device": "darwin" if old_product_identity else "andarium",
-                    "name": "lineage_darwin" if old_product_identity else "lineage_andarium",
-                    "model": "Darwin UML" if old_product_identity else "Andarium Virtual Device",
-                }
+                    None: {
+                        "brand": "iDroid",
+                        "manufacturer": "iDroid",
+                        "device": "andarium",
+                        "name": "lineage_andarium",
+                        "model": "iDroid Emu",
+                    },
+                    "darwin": {
+                        "brand": "Android",
+                        "manufacturer": "Kernarium",
+                        "device": "darwin",
+                        "name": "lineage_darwin",
+                        "model": "Darwin UML",
+                    },
+                    "andarium": {
+                        "brand": "Andarium",
+                        "manufacturer": "Kernarium",
+                        "device": "andarium",
+                        "name": "lineage_andarium",
+                        "model": "Andarium Virtual Device",
+                    },
+                }[earlier_product_identity]
                 vendor_identity = dict(
                     product_identity,
-                    **({"model": "Android 17 on Andarium"} if wrong_vendor_identity else {}),
+                    **({"model": "Android 17 on iDroid"} if wrong_vendor_identity else {}),
                 )
                 public_fingerprint = (
                     f"{product_identity['brand']}/{product_identity['name']}/"
@@ -1050,7 +1056,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"ro.product.product.{key}={value}\n"
                         for key, value in dict(
                             product_identity,
-                            **({"model": "Android 17 on Andarium"} if wrong_product_model else {}),
+                            **({"model": "Android 17 on iDroid"} if wrong_product_model else {}),
                         ).items()
                     ),
                 )
@@ -1900,31 +1906,23 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr(f"VENDOR/etc/vintf/manifest/{vibrator}.xml",
                                  '<manifest version="1.0" type="device"/>\n')
                 def application_payload(apk: str) -> bytes:
-                    # LineageParts and the Setup Wizard are real archives, so the check that
-                    # LineageOS's statistics uploader is gone has members to search; the other
-                    # applications stay the placeholder release archive.
+                    # LineageParts is a real archive, so the check that LineageOS's statistics
+                    # uploader is gone has members to search; the other applications stay the
+                    # placeholder release archive.
                     if apk not in statistics_apks:
                         return release_apk
-                    parts = apk.endswith("/LineageParts.apk")
                     marker = ""
                     dex = b"dex\n035\0 neutral"
                     table = b"\x00config_fixture\x00"
                     catalogue = "parts_catalog"
-                    if statistics_variant == "parts-manifest" and parts:
+                    if statistics_variant == "parts-manifest":
                         marker = "org.lineageos.lineageparts.lineagestats.ReportingServiceManager"
-                    if statistics_variant == "parts-dex" and parts:
+                    if statistics_variant == "parts-dex":
                         dex += b" Lorg/lineageos/lineageparts/lineagestats/AnonymousStats;"
-                    if statistics_variant == "parts-endpoint" and parts:
+                    if statistics_variant == "parts-endpoint":
                         table += b"https://stats.lineageos.org/api/v1/stats\x00"
-                    if statistics_variant == "parts-catalogue" and parts:
+                    if statistics_variant == "parts-catalogue":
                         catalogue += " lineagestats"
-                    if statistics_variant == "wizard-setting" and not parts:
-                        dex += b" stats_collection"
-                    # R8 keeps method names, so a wizard that still forces gestural navigation
-                    # names the function in its dex.
-                    dex += b" usesGestureNavigation" if not parts else b""
-                    if navigation_variant == "dex-forces-gestural" and not parts:
-                        dex += b" enableGesturalNavigation"
                     payload = io.BytesIO()
                     with zipfile.ZipFile(payload, "w") as application:
                         # The compiled manifest's string pool is UTF-16, so a marker named there is
@@ -2005,54 +2003,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "PRODUCT/overlay/"
                         "SimpleDeviceConfig__lineage_andarium__auto_generated_rro_product.apk",
                         overlay_apk.getvalue(),
-                    )
-                if wizard_branding_variant != "missing-overlay":
-                    # The Setup Wizard's overlay: the default-locale strings are in its table, as
-                    # UTF-16 when the build packs the pool that way.
-                    wizard_table = (
-                        b"\x00os_name\x00Andarium features\x00Update Andarium Recovery\x00"
-                        b"Updates Andarium Recovery on first boot subsequent to every update.\x00"
-                    )
-                    if wizard_branding_variant == "utf16-table":
-                        wizard_table = wizard_table.decode().encode("utf-16-le")
-                    if wizard_branding_variant == "lineage-name":
-                        wizard_table += b"LineageOS features\x00"
-                    if wizard_branding_variant == "lineage-name-utf16":
-                        wizard_table += "Update Lineage Recovery".encode("utf-16-le")
-                    if wizard_branding_variant == "no-recovery-strings":
-                        wizard_table = b"\x00os_name\x00Andarium features\x00"
-                    if wizard_branding_variant == "lineage-features":
-                        wizard_table = wizard_table.replace(b"Andarium features", b"Features")
-                    wizard_logo = b"\x00".join(path.encode() for path in wizard_paths)
-                    wizard_animation = wizard_welcome
-                    if wizard_branding_variant == "stock-logo":
-                        wizard_logo = b"\x00M0,0L1,1\x00"
-                    elif wizard_branding_variant == "logo-lacks-a-path":
-                        wizard_logo = b"\x00".join(path.encode() for path in wizard_paths[:-1])
-                    elif wizard_branding_variant == "stock-animation":
-                        wizard_animation = wizard_welcome.replace(b"Andarium", b"LineageOS", 1) + b" "
-                    wizard_apk = io.BytesIO()
-                    with zipfile.ZipFile(wizard_apk, "w") as overlay:
-                        overlay.writestr("AndroidManifest.xml", release_manifest)
-                        overlay.writestr("resources.arsc", wizard_table)
-                        if wizard_branding_variant != "no-logo":
-                            overlay.writestr("res/drawable-v24/logo.xml", wizard_logo)
-                        if wizard_branding_variant != "no-animation":
-                            overlay.writestr("res/raw/lottie_welcome.json", wizard_animation)
-                        for script_name, script in wizard_scripts.items():
-                            if wizard_branding_variant == "no-script" and script_name == owner_name:
-                                continue
-                            if wizard_branding_variant == "no-user-script" and script_name == user_name:
-                                continue
-                            if wizard_branding_variant == "stock-script" and script_name == owner_name:
-                                script = script.replace(b'wizard:action="datetime"', b'wizard:action="network_setup"')
-                            if wizard_branding_variant == "stock-user-script" and script_name == user_name:
-                                script += b"\n"
-                            overlay.writestr(f"res/raw/{script_name}", script)
-                    archive.writestr(
-                        "PRODUCT/overlay/"
-                        "LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk",
-                        wizard_apk.getvalue(),
                     )
                 # The two navigation mode overlays stay in the product partition, so that Settings can
                 # switch either way; no configuration enables one.
@@ -2333,7 +2283,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             "ro.vendor.build.version.incremental=7\n"
                         ),
                         "eng": (
-                            "ro.vendor.build.fingerprint=Andarium/lineage_andarium/andarium:17/FIXTURE/eng.build:userdebug/release-keys\n"
+                            "ro.vendor.build.fingerprint=iDroid/lineage_andarium/andarium:17/FIXTURE/eng.build:userdebug/release-keys\n"
                             "ro.vendor.build.type=userdebug\n"
                             "ro.vendor.build.tags=release-keys\n"
                             "ro.vendor.build.id=FIXTURE\n"
@@ -2991,7 +2941,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("no-webview-provider", {"webview_providers": ()}),
             ("audio-defaults", {"wrong_audio_defaults": True}),
             ("product-model", {"wrong_product_model": True}),
-            ("old-product-identity", {"old_product_identity": True}),
+            ("darwin-uml-product-identity", {"earlier_product_identity": "darwin"}),
+            ("andarium-product-identity", {"earlier_product_identity": "andarium"}),
             ("wrong-vendor-identity", {"wrong_vendor_identity": True}),
             ("vendor-build-identity-of-an-eng-build", {"vendor_build_identity": "eng"}),
             ("vendor-without-a-build-identity", {"vendor_build_identity": "missing"}),
@@ -3092,21 +3043,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("pinner-overlay-target-sdk-current", {"pinner_overlay_variant": "target-sdk-current"}),
             ("pinner-overlay-no-target-sdk", {"pinner_overlay_variant": "no-target-sdk"}),
             ("pinner-overlay-named-target-sdk", {"pinner_overlay_variant": "named-target-sdk"}),
-            ("missing-setup-wizard-overlay", {"wizard_branding_variant": "missing-overlay"}),
-            ("setup-wizard-names-lineageos", {"wizard_branding_variant": "lineage-name"}),
-            ("setup-wizard-names-lineage-in-utf16", {"wizard_branding_variant": "lineage-name-utf16"}),
-            ("setup-wizard-without-recovery-strings", {"wizard_branding_variant": "no-recovery-strings"}),
-            ("setup-wizard-without-andarium-features", {"wizard_branding_variant": "lineage-features"}),
-            ("setup-wizard-without-logo", {"wizard_branding_variant": "no-logo"}),
-            ("setup-wizard-with-another-logo", {"wizard_branding_variant": "stock-logo"}),
-            ("setup-wizard-logo-lacking-a-path", {"wizard_branding_variant": "logo-lacks-a-path"}),
-            ("setup-wizard-without-animation", {"wizard_branding_variant": "no-animation"}),
-            ("setup-wizard-with-another-animation", {"wizard_branding_variant": "stock-animation"}),
-            ("setup-wizard-without-its-script", {"wizard_branding_variant": "no-script"}),
-            ("setup-wizard-without-its-user-script", {"wizard_branding_variant": "no-user-script"}),
-            ("setup-wizard-with-another-script", {"wizard_branding_variant": "stock-script"}),
-            ("setup-wizard-with-another-user-script", {"wizard_branding_variant": "stock-user-script"}),
-            ("setup-wizard-forces-gestural-navigation", {"navigation_variant": "dex-forces-gestural"}),
             ("missing-gestural-navigation-overlay", {"navigation_variant": "no-gestural-overlay"}),
             ("missing-three-button-navigation-overlay", {"navigation_variant": "no-3button-overlay"}),
             ("overlay-configuration-enables-gestural", {"navigation_variant": "config-enables-gestural"}),
@@ -3140,7 +3076,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("statistics-uploader-in-parts-dex", {"statistics_variant": "parts-dex"}),
             ("statistics-endpoint-in-parts-resources", {"statistics_variant": "parts-endpoint"}),
             ("statistics-part-in-parts-catalogue", {"statistics_variant": "parts-catalogue"}),
-            ("statistics-setting-in-setup-wizard", {"statistics_variant": "wizard-setting"}),
             ("pinner-overlay-no-resource", {"pinner_overlay_variant": "no-resource"}),
             ("missing-reclaim-script", {"reclaim_variant": "missing-script"}),
             ("missing-reclaim-rc", {"reclaim_variant": "missing-rc"}),
@@ -3220,10 +3155,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"extra_entry": "VENDOR/etc/init/init_graphics.vendor.rc"}),
             ("product-init-rc", {"extra_entry": "PRODUCT/etc/init/init.rc"}),
             ("legacy-ueventd", {"extra_entry": "VENDOR/ueventd.rc"}),
-            ("missing-setup-wizard",
-             {"entries": {"SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk": None}}),
-            ("auto-provisioner-bypasses-setup",
-             {"extra_entry": "SYSTEM/priv-app/Provision/Provision.apk"}),
+            # The product has no setup wizard: Provision provisions a fresh guest in its place.
+            ("setup-wizard-in-the-image",
+             {"entries": {"SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk":
+                          synthetic_apk(debuggable=False)}}),
+            ("setup-wizard-overlay-in-the-image",
+             {"entries": {"PRODUCT/overlay/LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk":
+                          synthetic_apk(debuggable=False)}}),
+            ("missing-provision", {"entries": {"SYSTEM_EXT/priv-app/Provision/Provision.apk": None}}),
             ("motion-probe-left-in-the-image",
              {"entries": {"SYSTEM/app/AndariumMotionProbe/AndariumMotionProbe.apk":
                           synthetic_apk(debuggable=False)}}),
@@ -3381,11 +3320,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("unsupported-abi", {"abilist32": "armeabi-v7a,armeabi,x86"}, "unexpected ABI"),
             ("no-32-bit-abi-cause", {"abilist32": ""}, "unexpected ABI"),
             ("product-model-cause", {"wrong_product_model": True},
-             "unexpected product identity ro.product.product.model: 'Android 17 on Andarium'"),
-            ("old-product-identity-cause", {"old_product_identity": True},
+             "unexpected product identity ro.product.product.model: 'Android 17 on iDroid'"),
+            ("darwin-uml-product-identity-cause", {"earlier_product_identity": "darwin"},
              "unexpected product identity ro.product.product.brand: 'Android'"),
+            ("andarium-product-identity-cause", {"earlier_product_identity": "andarium"},
+             "unexpected product identity ro.product.product.brand: 'Andarium'"),
             ("wrong-vendor-identity-cause", {"wrong_vendor_identity": True},
-             "unexpected product identity ro.product.vendor.model: 'Android 17 on Andarium'"),
+             "unexpected product identity ro.product.vendor.model: 'Android 17 on iDroid'"),
             ("vendor-build-identity-of-an-eng-build-cause", {"vendor_build_identity": "eng"},
              "the vendor partition does not carry the build's identity: ro.vendor.build.fingerprint"),
             ("vendor-without-a-build-identity-cause", {"vendor_build_identity": "missing"},
@@ -3395,7 +3336,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("generic-system-fingerprint-cause", {"fingerprint_variant": "generic-system"},
              "unexpected build fingerprint for a .* build: 'Android/generic_system/generic:"),
             ("wrong-type-fingerprint-cause", {"fingerprint_variant": "wrong-type"},
-             "unexpected build fingerprint for a .* build: 'Andarium/lineage_andarium/andarium:"),
+             "unexpected build fingerprint for a .* build: 'iDroid/lineage_andarium/andarium:"),
             ("single-zygote-cause", {"zygote": "zygote64"}, "zygote"),
             ("blocker-missing-service-cause", {"blocker_variant": "missing-service"},
              "does not declare the suspend_blocker service"),
@@ -3893,37 +3834,18 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "KernariumPinnerOverlay.apk targets SDK 29: .* 28 or lower"),
             ("pinner-overlay-target-sdk-current-cause", {"pinner_overlay_variant": "target-sdk-current"},
              "KernariumPinnerOverlay.apk targets SDK 37: .* 28 or lower"),
-            ("missing-setup-wizard-overlay-cause", {"wizard_branding_variant": "missing-overlay"},
-             "LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk is missing"),
-            ("setup-wizard-names-lineageos-cause", {"wizard_branding_variant": "lineage-name"},
-             "still names LineageOS or Lineage"),
-            ("setup-wizard-names-lineage-in-utf16-cause", {"wizard_branding_variant": "lineage-name-utf16"},
-             "still names LineageOS or Lineage"),
-            ("setup-wizard-without-recovery-strings-cause", {"wizard_branding_variant": "no-recovery-strings"},
-             "does not set the string 'Update Andarium Recovery'"),
-            ("setup-wizard-without-andarium-features-cause", {"wizard_branding_variant": "lineage-features"},
-             "does not set the string 'Andarium features'"),
-            ("setup-wizard-without-logo-cause", {"wizard_branding_variant": "no-logo"},
-             "LineageSetupWizard.* has no res/drawable/logo.xml that holds the product's logo"),
-            ("setup-wizard-with-another-logo-cause", {"wizard_branding_variant": "stock-logo"},
-             "LineageSetupWizard.* has no res/drawable/logo.xml that holds the product's logo"),
-            ("setup-wizard-logo-lacking-a-path-cause", {"wizard_branding_variant": "logo-lacks-a-path"},
-             "LineageSetupWizard.* has no res/drawable/logo.xml that holds the product's logo"),
-            ("setup-wizard-without-animation-cause", {"wizard_branding_variant": "no-animation"},
-             "LineageSetupWizard.* has no res/raw/lottie_welcome.json"),
-            ("setup-wizard-with-another-animation-cause", {"wizard_branding_variant": "stock-animation"},
-             "res/raw/lottie_welcome.json is not the product's animation"),
-            ("setup-wizard-without-its-script-cause", {"wizard_branding_variant": "no-script"},
-             "LineageSetupWizard.* has no res/raw/lineage_wizard_script.xml"),
-            ("setup-wizard-without-its-user-script-cause", {"wizard_branding_variant": "no-user-script"},
-             "LineageSetupWizard.* has no res/raw/lineage_wizard_script_user.xml"),
-            ("setup-wizard-with-another-script-cause", {"wizard_branding_variant": "stock-script"},
-             "res/raw/lineage_wizard_script.xml is not the product's script"),
-            ("setup-wizard-with-another-user-script-cause", {"wizard_branding_variant": "stock-user-script"},
-             "res/raw/lineage_wizard_script_user.xml is not the product's script"),
-            ("setup-wizard-forces-gestural-navigation-cause", {"navigation_variant": "dex-forces-gestural"},
-             "LineageSetupWizard.apk still forces gestural navigation: classes.dex contains "
-             "enableGesturalNavigation"),
+            ("setup-wizard-in-the-image-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk":
+                          synthetic_apk(debuggable=False)}},
+             "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk is in the image: "
+             "the product has no setup wizard"),
+            ("setup-wizard-overlay-in-the-image-cause",
+             {"entries": {"PRODUCT/overlay/LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk":
+                          synthetic_apk(debuggable=False)}},
+             "PRODUCT/overlay/LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk is in the "
+             "image: the product has no setup wizard"),
+            ("missing-provision-cause", {"entries": {"SYSTEM_EXT/priv-app/Provision/Provision.apk": None}},
+             "required entries are missing: SYSTEM_EXT/priv-app/Provision/Provision.apk"),
             ("missing-gestural-navigation-overlay-cause", {"navigation_variant": "no-gestural-overlay"},
              "overlay under PRODUCT/overlay/NavigationBarModeGestural/ is missing"),
             ("missing-three-button-navigation-overlay-cause", {"navigation_variant": "no-3button-overlay"},
@@ -3994,9 +3916,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("statistics-part-in-parts-catalogue-cause", {"statistics_variant": "parts-catalogue"},
              "LineageParts.apk still carries LineageOS's statistics uploader: "
              "res/xml/parts_catalog.xml contains lineagestats"),
-            ("statistics-setting-in-setup-wizard-cause", {"statistics_variant": "wizard-setting"},
-             "LineageSetupWizard.apk still carries LineageOS's statistics uploader: classes.dex "
-             "contains stats_collection"),
             ("pinner-overlay-no-target-sdk-cause", {"pinner_overlay_variant": "no-target-sdk"},
              "KernariumPinnerOverlay.apk targets SDK None: .* 28 or lower"),
             ("pinner-overlay-named-target-sdk-cause", {"pinner_overlay_variant": "named-target-sdk"},
@@ -4553,10 +4472,11 @@ def verify_product_identity(android_root: Path) -> None:
 
     The system partition is AOSP's generic system (generic_system.mk) and reports Android /
     generic / Generic System; the product and vendor partitions and the public fingerprint
-    carry the Andarium identity, which is what Build.* reports."""
+    carry the iDroid identity, which is what Build.* reports."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
     identity = verifier.PRODUCT_IDENTITY
-    if identity["brand"] != "Andarium" or identity["model"] != "Andarium Virtual Device":
+    if identity != {"brand": "iDroid", "manufacturer": "iDroid", "device": "andarium",
+                    "name": "lineage_andarium", "model": "iDroid Emu"}:
         fail(f"the product identity is {identity}")
     generic = {
         "ro.product.system.brand": "Android",
@@ -4567,7 +4487,7 @@ def verify_product_identity(android_root: Path) -> None:
         "ro.system.build.fingerprint":
             "Android/generic_system/generic:17/CP2A.260605.016/eng.build:user/test-keys",
         "ro.build.fingerprint":
-            "Andarium/lineage_andarium/andarium:17/CP2A.260605.016/eng.build:user/test-keys",
+            "iDroid/lineage_andarium/andarium:17/CP2A.260605.016/eng.build:user/test-keys",
     }
     product = {f"ro.product.product.{key}": value for key, value in identity.items()}
     # The vendor partition states the build's identity too (ro.vendor.build.*), the same as the
@@ -4594,6 +4514,10 @@ def verify_product_identity(android_root: Path) -> None:
          dict(product, **{"ro.product.product.model": "Generic System"}), vendor, "user"),
         ("a wrong product brand", generic,
          dict(product, **{"ro.product.product.brand": "Android"}), vendor, "user"),
+        ("the Andarium brand of an earlier release", generic,
+         dict(product, **{"ro.product.product.brand": "Andarium"}), vendor, "user"),
+        ("the Kernarium maker of an earlier release", generic, product,
+         dict(vendor, **{"ro.product.vendor.manufacturer": "Kernarium"}), "user"),
         ("no product identity", generic, {}, vendor, "user"),
         ("a wrong vendor device", generic, product,
          dict(vendor, **{"ro.product.vendor.device": "generic"}), "user"),
@@ -4601,7 +4525,7 @@ def verify_product_identity(android_root: Path) -> None:
         ("no vendor build identity", generic, product, vendor_product, "user"),
         ("the vendor build identity of a canary build", generic, product, dict(vendor, **{
             "ro.vendor.build.fingerprint":
-                "Andarium/lineage_andarium/andarium:17/CP2A.260605.016/eng.build:userdebug/test-keys",
+                "iDroid/lineage_andarium/andarium:17/CP2A.260605.016/eng.build:userdebug/test-keys",
             "ro.vendor.build.type": "userdebug"}), "user"),
         ("a vendor build id of another build", generic, product,
          dict(vendor, **{"ro.vendor.build.id": "CP2A.250101.001"}), "user"),
@@ -4611,6 +4535,9 @@ def verify_product_identity(android_root: Path) -> None:
          dict(vendor, **{"ro.vendor.build.tags": "release-keys"}), "user"),
         ("the generic system's fingerprint", dict(generic, **{
             "ro.build.fingerprint": generic["ro.system.build.fingerprint"]}),
+         product, vendor, "user"),
+        ("the fingerprint of an earlier release's brand", dict(generic, **{
+            "ro.build.fingerprint": generic["ro.build.fingerprint"].replace("iDroid/", "Andarium/", 1)}),
          product, vendor, "user"),
         ("no public fingerprint", {key: value for key, value in generic.items()
                                    if key != "ro.build.fingerprint"},
@@ -5413,7 +5340,7 @@ def verify_time_zone(android_root: Path) -> None:
         result, recorded, final, applied = run(zone, "1", "Asia/Tokyo", "Asia/Tokyo")
         if result.returncode != 0 or final != zone or applied != zone:
             fail(f"the time zone script did not follow the host to {zone}: {recorded} {final} {applied}")
-    # A zone the user picked (Settings' or the wizard's picker, which leave the setting on) is
+    # A zone the user picked (Settings' picker, which leaves the setting on) is
     # never replaced, whether the script had applied one before or the guest predates the marker.
     for applied in ("Asia/Tokyo", ""):
         result, recorded, final, marker_value = run("Europe/Paris", "1", "Europe/Berlin", applied)
@@ -5473,88 +5400,32 @@ def verify_time_zone(android_root: Path) -> None:
             fail(f"the time zone script passed {bad!r} to cmd: {recorded}")
 
 
-def verify_setup_wizard_flow(android_root: Path) -> None:
-    """A wizard script is the reviewed flow in order, and no page the product hides is in it.
+def verify_first_boot_provisioning(android_root: Path) -> None:
+    """The image carries Provision and neither the setup wizard nor the wizard's resource overlay.
 
-    The scripts are raw files, so the overlay carries them as they are tracked; the verifier walks
-    the tracked file from its first action. These cases rewrite the flow the way a careless
-    edit or a rebase onto LineageOS's own script would."""
+    The target-files fixtures reach the check after the required entries, which name Provision, so
+    the check is also run here on its own entries."""
     tool = load_tool(android_root / "tools/verify-target-files.py")
-    raw = android_root / "overlay/overlay/packages/apps/SetupWizard/app/src/main/res/raw"
-    namespace = tool.SETUP_WIZARD_NAMESPACE
-    for name, reviewed in tool.SETUP_WIZARD_FLOWS.items():
-        tool.check_setup_wizard_script(name, (raw / name).read_text(encoding="utf-8"), reviewed)
-    if set(tool.SETUP_WIZARD_FLOWS["lineage_wizard_script.xml"]) & set(tool.SETUP_WIZARD_HIDDEN):
-        fail("the reviewed flow names a page the product hides")
-    for page in ("network_setup", "restore", "lineage_settings", "lockscreen_settings", "navigation_settings",
-                 "location_settings"):
-        if page not in tool.SETUP_WIZARD_HIDDEN:
-            fail(f"the wizard page {page} is not on the hidden list")
-
-    def script(*actions: tuple[str, str | None], first: str | None = None, root: str = "WizardScript") -> str:
-        body = "".join(
-            f'<WizardAction id="{identifier}" wizard:uri="intent:#Intent;action=x;end">'
-            + (f'<result wizard:action="{following}" />' if following else "")
-            + "</WizardAction>"
-            for identifier, following in actions
-        )
-        start = f' wizard:firstAction="{actions[0][0] if first is None else first}"' if first != "" else ""
-        return f'<{root} xmlns:wizard="{namespace}"{start}>{body}</{root}>'
-
-    def refuses(label: str, pattern: str, name: str, text: str) -> None:
+    image = {"SYSTEM_EXT/priv-app/Provision/Provision.apk": zipfile.ZipInfo(), "SYSTEM/build.prop": zipfile.ZipInfo()}
+    tool.check_first_boot_provisioning(image)
+    for label, entries, cause in (
+        ("no Provision", {"SYSTEM/build.prop": zipfile.ZipInfo()},
+         "SYSTEM_EXT/priv-app/Provision/Provision.apk is missing: nothing would provision a fresh guest"),
+        ("the wizard", dict(image, **{"SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk":
+                                      zipfile.ZipInfo()}),
+         "LineageSetupWizard.apk is in the image: the product has no setup wizard"),
+        ("the wizard's resource overlay",
+         dict(image, **{"PRODUCT/overlay/LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk":
+                        zipfile.ZipInfo()}),
+         "auto_generated_rro_product.apk is in the image: the product has no setup wizard"),
+    ):
         try:
-            tool.check_setup_wizard_script(name, text, tool.SETUP_WIZARD_FLOWS[name])
+            tool.check_first_boot_provisioning(entries)
         except SystemExit as stop:
-            if not re.search(pattern, str(stop)):
-                fail(f"{label}: the refusal does not name its cause: {stop}")
-        else:
-            fail(f"{label}: the wizard script check accepts it")
-
-    owner = "lineage_wizard_script.xml"
-    user = "lineage_wizard_script_user.xml"
-    # Theme is the last page: its Finish button ends the wizard, so no closing page follows it.
-    flow = [("welcome", "locale"), ("locale", "datetime"), ("datetime", "theme_settings"),
-            ("theme_settings", None)]
-    tool.check_setup_wizard_script(owner, script(*flow), tool.SETUP_WIZARD_FLOWS[owner])
-    for page in tool.SETUP_WIZARD_HIDDEN:
-        inserted = [("welcome", "locale"), ("locale", page), (page, "datetime"), ("datetime", "theme_settings"),
-                    ("theme_settings", None)]
-        refuses(f"{page}-in-the-flow", f"defines pages the product hides: {page}", owner, script(*inserted))
-        refuses(f"{page}-left-unreached", f"defines pages the product hides: {page}", owner,
-                script(*flow, (page, None)))
-    refuses("a-closing-page-after-theme",
-            "reaches welcome > locale > datetime > theme_settings > finish, not the reviewed", owner,
-            script(("welcome", "locale"), ("locale", "datetime"), ("datetime", "theme_settings"),
-                   ("theme_settings", "finish"), ("finish", None)))
-    refuses("a-reviewed-page-dropped", "reaches welcome > locale > theme_settings, not the reviewed",
-            owner, script(("welcome", "locale"), ("locale", "theme_settings"), ("theme_settings", None)))
-    refuses("pages-reordered", "reaches welcome > locale > theme_settings > datetime, not the reviewed",
-            owner, script(("welcome", "locale"), ("locale", "theme_settings"), ("theme_settings", "datetime"),
-                          ("datetime", None)))
-    refuses("a-new-page", "reaches welcome > locale > about > datetime", owner,
-            script(("welcome", "locale"), ("locale", "about"), ("about", "datetime"), ("datetime", "theme_settings"),
-                   ("theme_settings", None)))
-    refuses("an-unreached-page", "defines pages its flow never reaches: about", owner, script(*flow, ("about", None)))
-    refuses("a-dangling-result", "the flow reaches 'theme_settings', which the script does not define", owner,
-            script(("welcome", "locale"), ("locale", "datetime"), ("datetime", "theme_settings")))
-    refuses("no-first-action", "names no firstAction", owner, script(*flow, first=""))
-    refuses("a-first-action-that-is-not-defined", "reaches 'start'", owner, script(*flow, first="start"))
-    refuses("a-repeated-id", "without a unique id", owner, script(*flow, ("theme_settings", None)))
-    refuses("not-a-wizard-script", "is not a WizardScript", owner, script(*flow, root="Other"))
-    refuses("not-xml", "is not well-formed XML", owner, "<WizardScript>")
-    # The secondary user's flow is welcome and theme.
-    user_flow = [("welcome", "theme_settings"), ("theme_settings", None)]
-    tool.check_setup_wizard_script(user, script(*user_flow), tool.SETUP_WIZARD_FLOWS[user])
-    refuses("a-closing-page-in-the-users-flow", "reaches welcome > theme_settings > finish, not the reviewed",
-            user, script(("welcome", "theme_settings"), ("theme_settings", "finish"), ("finish", None)))
-    refuses("the-owners-flow-for-a-secondary-user",
-            "reaches welcome > locale > datetime > theme_settings, not the reviewed welcome > theme_settings",
-            user, script(*flow))
-    refuses("the-owners-script-with-the-users-name", "not the reviewed welcome > theme_settings",
-            user, script(*flow))
-    refuses("location-in-the-users-flow", "defines pages the product hides: location_settings", user,
-            script(("welcome", "location_settings"), ("location_settings", "theme_settings"),
-                   ("theme_settings", None)))
+            if cause not in str(stop):
+                fail(f"an image with {label} is refused for another cause: {stop}")
+            continue
+        fail(f"an image with {label} passes the first-boot provisioning check")
 
 
 def verify_launcher_layouts(android_root: Path) -> None:
@@ -7137,7 +7008,7 @@ def main() -> None:
     verify_reclaim_boot_apps(android_root)
     verify_time_zone(android_root)
     verify_default_wallpaper(android_root)
-    verify_setup_wizard_flow(android_root)
+    verify_first_boot_provisioning(android_root)
     verify_launcher_layouts(android_root)
     verify_overlay_sepolicy(android_root)
     verify_lmkd_gpu_reclaim(android_root)

@@ -484,9 +484,9 @@ class BootAndroidTests(unittest.TestCase):
             )
 
     def test_provision_runs_after_boot_completed_only_when_asked(self) -> None:
-        # The product starts a fresh guest in Setup Wizard; only a harness that
-        # passes --provision gets the guest provisioned, and only once it has
-        # booted.
+        # Only a harness that passes --provision gets the guest provisioned
+        # (a release with Setup Wizard starts a fresh guest in it), and only
+        # once it has booted.
         for extra, booted, calls in (
             ([], True, 0),
             (["--provision"], True, 1),

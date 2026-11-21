@@ -1,21 +1,26 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Provision an erased Android guest from adb, for harnesses.
 
-The product starts a fresh guest in LineageOS Setup Wizard: until a person
-completes it, `device_provisioned` and `user_setup_complete` stay 0, HOME
-resolves to the wizard, and the status bar and quick settings stay restricted.
-That is the product's behavior and stays so. A harness that erases a guest and
-then measures it (cold launches that press HOME, idle memory, CTS runs) would
-measure the wizard instead, so it calls `provision` once the guest has reached
-`sys.boot_completed`. A harness that measures the first-boot experience itself
-does not call it.
+The current product has no setup wizard: AOSP's Provision is HOME until user 0
+first unlocks, a few seconds after `sys.boot_completed`, and then sets
+`device_provisioned` and `user_setup_complete` to 1 and disables its own HOME
+activity, with no UI, so HOME resolves to the launcher. On such a guest
+`provision` waits for that (`await_image_provisioning`) and changes nothing.
 
-`provision` leaves the guest provisioned the way the wizard's last step does:
-both settings are 1, and HOME resolves to the launcher. The wizard disables its
-own HOME activity and flow manager when it finishes, which the shell may not do
-to another package's components, so the helper disables the wizard package for
-user 0 instead. It changes nothing in the image, and it changes nothing in a
-guest that is already provisioned.
+A release that carries LineageOS Setup Wizard starts a fresh guest in it: until
+a person completes it, both settings stay 0, HOME resolves to the wizard, and
+the status bar and quick settings stay restricted. A harness that erases such a
+guest and then measures it (cold launches that press HOME, idle memory, CTS
+runs) would measure the wizard instead, so it calls `provision` once the guest
+has reached `sys.boot_completed`. A harness that measures the wizard itself
+does not call it. The helper tells the two images apart by the package list.
+
+On a guest with the wizard, `provision` leaves the guest provisioned the way the
+wizard's last step does: both settings are 1, and HOME resolves to the launcher.
+The wizard disables its own HOME activity and flow manager when it finishes,
+which the shell may not do to another package's components, so the helper
+disables the wizard package for user 0 instead. It changes nothing in the
+image, and it changes nothing in a guest that is already provisioned.
 
 The wizard locks the status bar while its process runs (the bar, quick settings,
 heads-up alerts, the clock and every navigation key but Back) with a disable
@@ -41,10 +46,11 @@ debugging on, and the virtual Wi-Fi that is already connected ends it at once,
 which turns it off (the framework restarts adbd where stock stops it). A
 provisioned guest never enters trade-in mode ("Not starting trade-in mode,
 device is setup"), so provisioning at `sys.boot_completed` prevents the
-restarts there; a late helper finds them under way. On any image `provision`
-returns only after adbd has stayed the same process for a few seconds with no
-trade-in mode pending, which costs those seconds and no more on the current one,
-so the harness never starts a shell that a restart would kill.
+restarts there; a late helper finds them under way. When the helper provisions
+a guest itself it returns only after adbd has stayed the same process for a few
+seconds with no trade-in mode pending, which costs those seconds and no more on
+a release without DeviceDiagnostics, so the harness never starts a shell that a
+restart would kill.
 
 The helper takes a `shell` callable: it runs one command string in the guest's
 shell and returns its standard output, so each harness keeps its own adb
@@ -65,6 +71,8 @@ import time
 from typing import Callable
 
 SETUP_WIZARD = "org.lineageos.setupwizard"
+# AOSP's provisioner, which an image without the wizard carries: HOME until it has run.
+PROVISION = "com.android.provision"
 # adbd must be one process for this long, with no trade-in mode pending, before a harness starts work.
 SETTLE_STABLE_SECONDS = 6
 # A guest that has not settled by then is not a guest to measure: the restarts end in seconds.
@@ -75,6 +83,9 @@ REACH_LIMIT_SECONDS = 90
 WIZARD_RELEASE_LIMIT_SECONDS = 30
 # The unlocked user's HOME is the wizard, and its process holds the record, within this long of boot_completed.
 WIZARD_BOUND_LIMIT_SECONDS = 120
+# An image without the wizard has provisioned itself within this long of boot_completed: user 0 unlocks,
+# and Provision runs as HOME, in a few seconds.
+IMAGE_PROVISION_LIMIT_SECONDS = 120
 SETTING_VALUES = ("0", "1", "null")
 WIZARD_RECORD = re.compile(r"\bpkg=" + re.escape(SETUP_WIZARD) + r"(\s|$)", re.MULTILINE)
 TRADE_IN_ENTER = "Enabling trade-in mode"
@@ -101,11 +112,32 @@ def home_package(shell: Shell) -> str:
 
 
 def is_provisioned(shell: Shell) -> bool:
-    """Whether both settings are set and HOME is not the setup wizard."""
+    """Whether both settings are set and HOME is neither the setup wizard nor Provision."""
     return (
         _setting(shell, "global", "device_provisioned") == "1"
         and _setting(shell, "secure", "user_setup_complete") == "1"
-        and home_package(shell) != SETUP_WIZARD
+        and home_package(shell) not in (SETUP_WIZARD, PROVISION)
+    )
+
+
+def wizard_installed(shell: Shell) -> bool | None:
+    """Whether the image carries the setup wizard, None when the package list could not be read.
+
+    The list names every package of user 0, a disabled one too; the platform's own package is
+    in every list, so a list without it is a shell that failed, not an image without the wizard.
+    """
+    packages = {line.strip() for line in shell("cmd package list packages").splitlines()}
+    if "package:android" not in packages:
+        return None
+    return f"package:{SETUP_WIZARD}" in packages
+
+
+def _state(shell: Shell) -> str:
+    """The settings and HOME, as a ProvisionError names them."""
+    return (
+        f"device_provisioned={_setting(shell, 'global', 'device_provisioned')!r}, "
+        f"user_setup_complete={_setting(shell, 'secure', 'user_setup_complete')!r}, "
+        f"HOME={home_package(shell)!r}"
     )
 
 
@@ -170,6 +202,28 @@ def await_wizard_bound(
                 seen = "HOME unresolved"
         if clock() >= deadline:
             raise ProvisionError(f"the setup wizard was not bound within {limit_seconds:g} s of the helper starting: {seen}")
+        sleep(0.5)
+
+
+def await_image_provisioning(
+    shell: Shell,
+    *,
+    limit_seconds: float = IMAGE_PROVISION_LIMIT_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Return once an image without the wizard has provisioned itself.
+
+    Provision runs as HOME when user 0 first unlocks: it sets both settings and then disables its
+    own activity, so HOME is the launcher once it is done. The helper writes nothing meanwhile.
+    """
+    deadline = clock() + limit_seconds
+    while not is_provisioned(shell):
+        if clock() >= deadline:
+            raise ProvisionError(
+                f"the guest, which has no setup wizard, did not provision itself within {limit_seconds:g} s "
+                f"of the helper starting: {_state(shell)}"
+            )
         sleep(0.5)
 
 
@@ -250,11 +304,14 @@ def provision(
     """Provision the guest; whether it changed anything.
 
     Run it after `sys.boot_completed`. A guest that is already provisioned is
-    left alone. An unprovisioned one is first waited for until the wizard is
-    bound (`await_wizard_bound`), which raises ProvisionError at its limit.
+    left alone, and so is one without the setup wizard, which is waited for
+    until it has provisioned itself (`await_image_provisioning`). An
+    unprovisioned guest with the wizard is first waited for until the wizard is
+    bound (`await_wizard_bound`); each wait raises ProvisionError at its limit.
     Raises ProvisionError when the guest is still not provisioned
     after the commands, so a harness stops instead of measuring the wizard.
-    A shell that cannot reach adbd, because it is restarting, is retried.
+    A shell that cannot reach adbd, because it is restarting, is retried, and so
+    is a package list that could not be read.
     When it provisions an unprovisioned guest it returns only after adbd has
     settled (see the module description); `settle_adbd=False` skips that wait.
     """
@@ -262,12 +319,18 @@ def provision(
     deadline = clock() + REACH_LIMIT_SECONDS
     changed = False
     while True:
-        if not _reachable(shell):
+        installed, unread = None, "adbd is not up"
+        if _reachable(shell):
+            if is_provisioned(shell):
+                break
+            installed, unread = wizard_installed(shell), "its package list did not read"
+        if installed is None:
             if clock() >= deadline:
-                raise ProvisionError(f"the guest's shell did not answer within {REACH_LIMIT_SECONDS} s (adbd is not up)")
+                raise ProvisionError(f"the guest's shell did not answer within {REACH_LIMIT_SECONDS} s ({unread})")
             sleep(2)
             continue
-        if is_provisioned(shell):
+        if not installed:
+            await_image_provisioning(shell, sleep=sleep, clock=clock)
             break
         changed = True
         await_wizard_bound(shell, sleep=sleep, clock=clock)
@@ -278,12 +341,7 @@ def provision(
             # adbd restarted under the commands: ask again whether they took.
             continue
         if not is_provisioned(shell):
-            raise ProvisionError(
-                "the guest is not provisioned after the commands: "
-                f"device_provisioned={_setting(shell, 'global', 'device_provisioned')!r}, "
-                f"user_setup_complete={_setting(shell, 'secure', 'user_setup_complete')!r}, "
-                f"HOME={home_package(shell)!r}"
-            )
+            raise ProvisionError(f"the guest is not provisioned after the commands: {_state(shell)}")
         break
     if changed:
         release_wizard(shell, sleep=sleep, clock=clock)

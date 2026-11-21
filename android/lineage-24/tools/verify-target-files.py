@@ -260,8 +260,8 @@ REQUIRED_ENTRIES = {
     "SYSTEM/bin/resize2fs",
     "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
-    "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk",
     "SYSTEM_EXT/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk",
+    "SYSTEM_EXT/priv-app/Provision/Provision.apk",
     "SYSTEM_EXT/bin/kernarium_wifi_network.sh",
     "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc",
     "SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh",
@@ -355,7 +355,7 @@ REQUIRED_PREOPT_APKS = {
     "SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk",
     "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
-    "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk",
+    "SYSTEM_EXT/priv-app/Provision/Provision.apk",
     "SYSTEM_EXT/priv-app/Settings/Settings.apk",
     "SYSTEM_EXT/priv-app/StorageManager/StorageManager.apk",
     "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk",
@@ -505,8 +505,6 @@ FORBIDDEN_APP_DIRECTORIES = {
     "AndariumStorageTests",
     "AndariumWebGLProbe",
     "Profiles",
-    # Setup Wizard owns provisioning; the AOSP auto-provisioner would bypass OOBE.
-    "Provision",
     "QuickAccessWallet",
     "QuickSearchBox",
     "Recorder",
@@ -800,9 +798,8 @@ RECLAIM_TRANSITION = re.compile(
 # user's "Set time zone automatically" (Settings.Global.auto_time_zone, which the script reads and
 # never writes) is not off, and the zone is still the one the script applied last, which it
 # records in a marker property of its own. The platform has no automatic time zone here, so
-# Settings has no switch and the zone pickers (Settings', the setup wizard's) are the only
-# choices, neither of which turns the setting off. The domain sets no time zone property:
-# system_server writes persist.sys.timezone.
+# Settings has no switch and its zone picker is the only choice, which does not turn the setting
+# off. The domain sets no time zone property: system_server writes persist.sys.timezone.
 TIME_ZONE_SERVICE = ("kernarium_time_zone", "/system_ext/bin/kernarium_time_zone.sh")
 TIME_ZONE_TRIGGER = "property:sys.boot_completed=1"
 TIME_ZONE_MARKER = "persist.sys.kernarium.timezone_applied"
@@ -1143,14 +1140,17 @@ def init_actions(payload: str) -> dict[str, list[str]]:
 
 
 # The Android product's identity: what the guest reports as its brand, maker, device,
-# product name and model, and so the prefix of its fingerprint. The product is Andarium's
-# virtual device, not a Cuttlefish or "Darwin" one; the host platform keeps the name darwin.
+# product name and model, and so the prefix of its fingerprint. The guest is iDroid's emulated
+# device and carries the application's name: brand and maker iDroid, model iDroid Emu. The
+# device and the product keep the device tree's and the lunch target's names, andarium and
+# lineage_andarium. It is not a Cuttlefish or "Darwin" device; the host platform keeps the name
+# darwin. The brand opens the fingerprint, whose fields hold no space.
 PRODUCT_IDENTITY = {
-    "brand": "Andarium",
-    "manufacturer": "Kernarium",
+    "brand": "iDroid",
+    "manufacturer": "iDroid",
     "device": "andarium",
     "name": "lineage_andarium",
-    "model": "Andarium Virtual Device",
+    "model": "iDroid Emu",
 }
 
 
@@ -1492,15 +1492,12 @@ def check_discrete_ops(
 
 
 # LineageOS's anonymous statistics uploader posts the device name, build, country, carrier and a
-# hash of the Android ID to stats.lineageos.org once its setting is on, and the Setup Wizard asks
-# for that setting. The product removes both: the two applications carry no statistics
-# components, no endpoint and no switch for the setting, so nothing can post whatever the setting
-# says. Names are searched in the compiled manifest, resource table, layouts and every dex, as
-# UTF-8 and as UTF-16 (the two string-pool encodings).
-STATISTICS_APKS = (
-    "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
-    "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk",
-)
+# hash of the Android ID to stats.lineageos.org once its setting is on. LineageParts holds the
+# uploader and the setting's switch, and the product removes the feature from it: the application
+# carries no statistics components, no endpoint and no switch for the setting, so nothing can post
+# whatever the setting says. Names are searched in the compiled manifest, resource table, layouts
+# and every dex, as UTF-8 and as UTF-16 (the two string-pool encodings).
+STATISTICS_APKS = ("SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",)
 STATISTICS_MARKERS = (
     b"lineagestats",
     b"stats.lineageos.org",
@@ -1543,164 +1540,33 @@ def check_no_statistics_uploader(
             fail(f"{entry} is not a readable application archive: {error}")
 
 
-# The Setup Wizard names the system Andarium. Its strings come from a runtime resource overlay that
-# the product's overlay directory contributes to Soong's one overlay for the application; the
-# resource table must hold the product's name and recovery strings and none of LineageOS's. The
-# table is searched as UTF-8 and as UTF-16, the two string-pool encodings.
-SETUP_WIZARD_OVERLAY = (
-    "PRODUCT/overlay/LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk"
+# A fresh guest has no setup wizard: the iOS host sets what its pages asked for, the language and the
+# appearance through the host services' configuration and the time zone on the kernel command line.
+# The product excludes LineageOS's Setup Wizard, so AOSP's Provision, which the wizard's module
+# overrides, installs in its place: when user 0 first unlocks, Provision's HOME activity sets
+# device_provisioned and user_setup_complete and disables itself, with no UI. The image carries
+# neither the wizard nor the resource overlay Soong would generate for it from the product's
+# overlays, and it carries Provision.
+SETUP_WIZARD_ENTRIES = (
+    "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk",
+    "PRODUCT/overlay/LineageSetupWizard__lineage_andarium__auto_generated_rro_product.apk",
 )
-SETUP_WIZARD_NAMES = (
-    b"Andarium features",
-    b"Update Andarium Recovery",
-    b"Updates Andarium Recovery on first boot subsequent to every update.",
-)
+PROVISION_APK = "SYSTEM_EXT/priv-app/Provision/Provision.apk"
 
 
-# The Setup Wizard's two logos are the product's: the overlay replaces the vector drawable of the
-# Finish screen and the services page header, and the Lottie animation of the Welcome screen. The
-# animation is a raw file, which the overlay carries unchanged; the compiled vector keeps its path
-# data as strings, and a vector that holds every path of the tracked one is that vector.
-SETUP_WIZARD_ART = (
-    Path(__file__).resolve().parents[1]
-    / "overlay/overlay/packages/apps/SetupWizard/app/src/main/res"
-)
-SETUP_WIZARD_WELCOME = "res/raw/lottie_welcome.json"
+def check_first_boot_provisioning(infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The image has no setup wizard, and Provision provisions a fresh guest by itself."""
+    for entry in SETUP_WIZARD_ENTRIES:
+        if entry in infos:
+            fail(f"{entry} is in the image: the product has no setup wizard (LineageSetupWizard is excluded)")
+    if PROVISION_APK not in infos:
+        fail(f"{PROVISION_APK} is missing: nothing would provision a fresh guest")
 
 
-def check_setup_wizard_art(overlay: zipfile.ZipFile) -> None:
-    paths = re.findall(
-        r'android:pathData="([^"]+)"', (SETUP_WIZARD_ART / "drawable/logo.xml").read_text(encoding="utf-8")
-    )
-    if len(paths) < 2:
-        fail(f"{SETUP_WIZARD_ART}/drawable/logo.xml has fewer than two paths: the tracked logo is not the product's")
-    logos = [name for name in overlay.namelist() if re.fullmatch(r"res/drawable[^/]*/logo\.xml", name)]
-    if not any(
-        all(path.encode() in table or path.encode("utf-16-le") in table for path in paths)
-        for table in (overlay.read(name) for name in logos)
-    ):
-        fail(f"{SETUP_WIZARD_OVERLAY} has no res/drawable/logo.xml that holds the product's logo")
-    try:
-        welcome = overlay.read(SETUP_WIZARD_WELCOME)
-    except KeyError:
-        fail(f"{SETUP_WIZARD_OVERLAY} has no {SETUP_WIZARD_WELCOME}")
-    if welcome != (SETUP_WIZARD_ART / "raw/lottie_welcome.json").read_bytes():
-        fail(f"{SETUP_WIZARD_OVERLAY}'s {SETUP_WIZARD_WELCOME} is not the product's animation")
-    check_setup_wizard_flow(overlay)
-
-
-# The Setup Wizard shows the pages the product has reviewed and no others. LineageOS's flow lists
-# eleven more: each is either decided against or can never apply to this product (the README of the
-# release names the reason for every one). The overlay carries two scripts, which are raw files and
-# so reach the overlay unchanged: the owner's flow, and the one a secondary user runs. A script is
-# reviewed as the flow its first action reaches, in order, and it may define nothing else.
-SETUP_WIZARD_NAMESPACE = "http://schemas.android.com/apk/res/com.google.android.setupwizard"
-SETUP_WIZARD_FLOWS = {
-    "lineage_wizard_script.xml": ("welcome", "locale", "datetime", "theme_settings"),
-    "lineage_wizard_script_user.xml": ("welcome", "theme_settings"),
-}
-SETUP_WIZARD_HIDDEN = (
-    "bluetooth_setup",
-    "network_setup",
-    "sim_missing",
-    "restore",
-    "location_settings",
-    "device_specific",
-    "recovery_update",
-    "lineage_settings",
-    "biometric_settings",
-    "lockscreen_settings",
-    "navigation_settings",
-)
-
-
-def check_setup_wizard_script(source: str, text: str, reviewed: tuple[str, ...]) -> None:
-    """The script's flow is the reviewed pages in order, and no hidden page is defined or reached."""
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as error:
-        fail(f"{source} is not well-formed XML: {error}")
-    if root.tag != "WizardScript":
-        fail(f"{source} is not a WizardScript")
-    first = root.get(f"{{{SETUP_WIZARD_NAMESPACE}}}firstAction")
-    if first is None:
-        fail(f"{source} names no firstAction")
-    actions: dict[str, list[str]] = {}
-    for action in root.findall("WizardAction"):
-        identifier = action.get("id")
-        if identifier is None or identifier in actions:
-            fail(f"{source} has a WizardAction without a unique id: {identifier!r}")
-        actions[identifier] = [
-            target
-            for result in action.findall("result")
-            if (target := result.get(f"{{{SETUP_WIZARD_NAMESPACE}}}action")) is not None
-        ]
-    reached: list[str] = []
-    pending = [first]
-    while pending:
-        identifier = pending.pop(0)
-        if identifier in reached:
-            continue
-        if identifier not in actions:
-            fail(f"{source}: the flow reaches {identifier!r}, which the script does not define")
-        reached.append(identifier)
-        pending.extend(actions[identifier])
-    hidden = [page for page in SETUP_WIZARD_HIDDEN if page in actions]
-    if hidden:
-        fail(f"{source} defines pages the product hides: {', '.join(hidden)}")
-    if tuple(reached) != reviewed:
-        fail(f"{source} reaches {' > '.join(reached)}, not the reviewed {' > '.join(reviewed)}")
-    unreached = sorted(set(actions) - set(reached))
-    if unreached:
-        fail(f"{source} defines pages its flow never reaches: {', '.join(unreached)}")
-
-
-def check_setup_wizard_flow(overlay: zipfile.ZipFile) -> None:
-    """The overlay's scripts are the tracked ones, and the tracked ones are the reviewed flows."""
-    for name, reviewed in SETUP_WIZARD_FLOWS.items():
-        tracked = SETUP_WIZARD_ART / "raw" / name
-        check_setup_wizard_script(str(tracked), tracked.read_text(encoding="utf-8"), reviewed)
-        member = f"res/raw/{name}"
-        try:
-            shipped = overlay.read(member)
-        except KeyError:
-            fail(f"{SETUP_WIZARD_OVERLAY} has no {member}")
-        if shipped != tracked.read_bytes():
-            fail(f"{SETUP_WIZARD_OVERLAY}'s {member} is not the product's script")
-
-
-def check_setup_wizard_branding(
-    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
-) -> None:
-    """The Setup Wizard's strings say Andarium, in the default locale, and carry no LineageOS name."""
-    info = infos.get(SETUP_WIZARD_OVERLAY)
-    if info is None:
-        fail(f"{SETUP_WIZARD_OVERLAY} is missing")
-    try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, 16 << 20))) as overlay:
-            table = overlay.read("resources.arsc")
-            check_setup_wizard_art(overlay)
-    except (KeyError, OSError, zipfile.BadZipFile) as error:
-        fail(f"{SETUP_WIZARD_OVERLAY} has no readable resource table: {error}")
-
-    def holds(text: bytes) -> bool:
-        return text in table or text.decode().encode("utf-16-le") in table
-
-    for text in SETUP_WIZARD_NAMES:
-        if not holds(text):
-            fail(f"{SETUP_WIZARD_OVERLAY} does not set the string {text.decode()!r}")
-    if holds(b"Lineage"):
-        fail(f"{SETUP_WIZARD_OVERLAY} still names LineageOS or Lineage")
-
-
-# The navigation mode is the platform's. LineageOS's Setup Wizard switched a device without an
-# app-switch key to gestural navigation when it started, before its first page; the product's
-# wizard topic (route p0026) removes that call, so a fresh guest runs the framework's default,
-# three buttons, and Settings can switch it either way: both mode overlays stay in the image. The
-# wizard's dex no longer names the function (R8 keeps method names), no overlay configuration
-# enables a mode overlay, and no property enables one at boot, which would override the default.
-SETUP_WIZARD_APK = "SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk"
-GESTURAL_FORCING = b"enableGesturalNavigation"
+# The navigation mode is the platform's. A fresh guest runs the framework's default, three buttons,
+# and Settings can switch it either way: both mode overlays stay in the image. No overlay
+# configuration enables a mode overlay, and no property enables one at boot, which would override
+# the default.
 NAVIGATION_OVERLAY_DIRECTORIES = (
     "PRODUCT/overlay/NavigationBarMode3Button/",
     "PRODUCT/overlay/NavigationBarModeGestural/",
@@ -1726,20 +1592,7 @@ def check_easter_egg(infos: dict[str, zipfile.ZipInfo]) -> None:
 
 
 def check_navigation_mode(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The wizard leaves the navigation mode alone, and both modes stay available."""
-    info = infos.get(SETUP_WIZARD_APK)
-    if info is None:
-        fail(f"{SETUP_WIZARD_APK} is missing")
-    try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, STATISTICS_APK_LIMIT))) as apk:
-            for name in apk.namelist():
-                if name.startswith("classes") and name.endswith(".dex") and GESTURAL_FORCING in apk.read(name):
-                    fail(
-                        f"{SETUP_WIZARD_APK} still forces gestural navigation: "
-                        f"{name} contains {GESTURAL_FORCING.decode()}"
-                    )
-    except (OSError, zipfile.BadZipFile) as error:
-        fail(f"{SETUP_WIZARD_APK} is not a readable application archive: {error}")
+    """Both navigation modes stay available, and no overlay configuration picks one."""
     for directory in NAVIGATION_OVERLAY_DIRECTORIES:
         if not any(name.startswith(directory) and name.endswith(".apk") for name in infos):
             fail(f"the navigation mode overlay under {directory} is missing: Settings could not switch modes")
@@ -1763,8 +1616,8 @@ def check_navigation_mode(archive: zipfile.ZipFile, infos: dict[str, zipfile.Zip
 # Gallery, Music and Calculator stay installed and reach the person through the app drawer. The tracked
 # layouts are checked as a table of reviewed components (each one's APK must be in the image) and the
 # overlay must hold every layout. The overlay compiles the layouts, so the check reads their strings
-# in the overlay's string pools, as the Setup Wizard check does, and a layout of the stock launcher
-# fails on its Google names.
+# in the overlay's string pools, as UTF-8 and as UTF-16, and a layout of the stock launcher fails on
+# its Google names.
 LAUNCHER_OVERLAY = (
     "PRODUCT/overlay/Launcher3QuickStep__lineage_andarium__auto_generated_rro_product.apk"
 )
@@ -4069,8 +3922,8 @@ def check_audio_policy(
         "ro.config.system_vol_default": "7",
         "ro.config.assistant_vol_default": "15",
         # The guest boots without a lock screen, and `locksettings set-disabled` can turn
-        # it on: LockSettingsService stores this default when it creates its database. The
-        # Setup Wizard's screen lock page is hidden, so this is the lock a fresh guest keeps.
+        # it on: LockSettingsService stores this default when it creates its database. No
+        # setup wizard asks for a screen lock, so this is the lock a fresh guest keeps.
         "ro.lockscreen.disable.default": "true",
         # Userdata is a plain ext4 mount of its partition, which the mount holds exclusively:
         # apexd's pinned APEX images (a dm-linear table over that partition) fail with EBUSY,
@@ -4319,7 +4172,7 @@ def main() -> None:
         check_discrete_ops(archive, infos)
         check_default_wallpaper(archive, infos)
         check_no_statistics_uploader(archive, infos)
-        check_setup_wizard_branding(archive, infos)
+        check_first_boot_provisioning(infos)
         check_navigation_mode(archive, infos)
         check_easter_egg(infos)
         check_launcher_workspace(archive, infos)

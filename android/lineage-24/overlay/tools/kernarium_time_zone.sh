@@ -14,9 +14,9 @@
 #    It is on by default, and this platform has nothing to detect a zone with,
 #    so Settings offers no switch for it: the user's choice is the zone picker.
 #  - The zone is still the one this script applied last (the marker), or the
-#    factory GMT of a guest that has never had one. Settings' picker and the
-#    setup wizard's both set the zone without turning the setting off, so a zone
-#    that is not the marker's was chosen by the user and is never replaced.
+#    factory GMT of a guest that has never had one. Settings' picker sets the
+#    zone without turning the setting off, so a zone that is not the marker's
+#    was chosen by the user and is never replaced.
 # A name the guest's tzdata lacks is refused by the platform, which leaves the
 # zone as it was. The script logs one line (tag kernarium_time_zone) for what it
 # did, and nothing here can fail a boot.

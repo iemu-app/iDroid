@@ -233,6 +233,10 @@ def shell(text: str) -> int:
     elif text == "dumpsys statusbar":
         print(STATUS_BAR.format(disabled="0x3a50000" if wizard_running() else "0x0",
                                 wizard=WIZARD_BAR_RECORD if wizard_running() else ""))
+    elif text == "cmd package list packages":
+        # A release with the wizard: the provisioning helper disables it on a fresh guest.
+        for package in ("android", "com.android.launcher3", "org.lineageos.setupwizard"):
+            print(f"package:{package}")
     elif text.startswith("cmd package resolve-activity --brief"):
         print("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1")
         print("org.lineageos.setupwizard/.SetupWizardActivity"

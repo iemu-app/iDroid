@@ -57,9 +57,9 @@ and run the matching regenerator under `tools/`.
 
 ## Android product
 
-The product is `lineage_andarium` (brand Andarium, manufacturer Kernarium,
-device `andarium`; lunch target `lineage_andarium-cp2a-user`): the Cuttlefish
-base with LineageOS's `common_full_tablet_wifionly` chain on top.
+The product is `lineage_andarium` (brand and manufacturer iDroid, model
+`iDroid Emu`, device `andarium`; lunch target `lineage_andarium-cp2a-user`):
+the Cuttlefish base with LineageOS's `common_full_tablet_wifionly` chain on top.
 `overlay/lineage_andarium.mk` sets the LineageOS switches and names what the
 product leaves out, chiefly the Cuttlefish virtual hardware that has no Darwin
 UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
@@ -114,31 +114,21 @@ keys and is never re-signed. Each variant builds in its own output directory and
 
 ### First boot and provisioning
 
-LineageOS Setup Wizard handles the first boot of a fresh guest; completing it
-provisions the guest (both settings 1, the wizard's HOME activity disabled), so
-later boots go straight to the launcher. The image has no trade-in mode: its
-only boot-time requester, DeviceDiagnostics, is excluded, so adbd stays one
-process through a first boot.
+A fresh guest has no setup wizard: the iOS host sets its language, appearance,
+text size and time zone, so LineageOS Setup Wizard is excluded. AOSP's
+Provision takes its place and provisions the guest without UI when user 0 first
+unlocks (both settings 1, its HOME activity disabled), so every boot goes
+straight to the launcher. The verifier requires Provision and refuses the
+wizard and its resource overlay. The image has no trade-in mode: its only
+boot-time requester, DeviceDiagnostics, is excluded, so adbd stays one process
+through a first boot.
 
-A harness that erases a guest provisions it over adb with
-[`tools/android_provision.py`](../../tools/android_provision.py): it sets both
-settings, waits until the wizard is bound, then disables the wizard package for
-user 0 and stops it, and changes nothing in the image. It returns only after the
-wizard has no process and no status bar record and adbd has been stable with no
-trade-in mode pending. A measurement of the first-boot experience itself keeps
-the wizard.
-
-The wizard shows Welcome, Language, Date and time and Theme (a secondary user
-sees Welcome and Theme). Finish on the Theme page ends the wizard and goes
-straight to the home screen: LineageOS's closing page, with its logo and home
-button, is not shown (route `p0026`); the verifier requires the two flow scripts
-in the wizard's resource overlay byte for byte. The other
-LineageOS pages are left out because a default answers them or they cannot apply
-to a virtual device: Network (the virtual Wi-Fi is already connected), Location
-(stays on), Screen lock (a fresh guest has none), Navigation (three buttons, the
-platform default; route `p0026` removes the wizard's forcing), Restore and
-Andarium features (not useful here), and Bluetooth, SIM, device-specific setup,
-biometrics and recovery update (no such hardware or script).
+A harness that erases a guest may call
+[`tools/android_provision.py`](../../tools/android_provision.py) once it has
+booted. On this image it waits for Provision and changes nothing; an earlier
+release starts a fresh guest in the wizard, and there the helper provisions the
+guest over adb the way the wizard's last step does. It changes nothing in the
+image.
 
 The home screen is one empty page with a dock of Files and Settings: no
 widget, no second page and no other item; the app drawer lists the same two. The Launcher3 resource
@@ -292,12 +282,11 @@ stays.
 
 ### Branding and diagnostics
 
-The Setup Wizard names the system Andarium through its runtime resource
-overlay; Settings, About, the boot animation, the fingerprint and the build
-properties keep LineageOS's names. LineageOS's statistics reporting is removed
-rather than disabled (route `p0025` removes LineageParts' statistics feature,
-route `p0026` the wizard's diagnostic data row), and the verifier fails an image
-that still carries the uploader.
+The build fingerprint starts with the product's brand; Settings, About, the
+boot animation and the version properties keep LineageOS's names. LineageOS's
+statistics reporting is removed rather than disabled (route `p0025` removes
+LineageParts' statistics feature), and the verifier fails an image that still
+carries the uploader.
 
 ## Graphics
 

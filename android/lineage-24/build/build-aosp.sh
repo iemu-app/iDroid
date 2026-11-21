@@ -402,8 +402,8 @@ for package in \
 	LatinIME \
 	Launcher3QuickStep \
 	LineageParts \
-	LineageSetupWizard \
 	LineageSettingsProvider \
+	Provision \
 	resize2fs \
 	ThemePicker; do
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
@@ -411,7 +411,7 @@ for package in \
 done
 # The curated LineageOS application set leaves out the updater, the apps
 # for hardware this machine lacks, and the apps the host stands in for
-# (gallery, PDF and media viewers, calendar, calculator, backup).
+# (setup wizard, gallery, PDF and media viewers, calendar, calculator, backup).
 # LineageOS's switches (no camera, no AudioFX, no charger, no fastbootd) keep
 # most out of the package set; the rest are excluded by name.
 for package in \
@@ -429,6 +429,7 @@ for package in \
 	Jelly \
 	lineage_charger_animation \
 	lineage_charger_animation_vendor \
+	LineageSetupWizard \
 	LocalContactsBackup \
 	Profiles \
 	QualifiedNetworksService \

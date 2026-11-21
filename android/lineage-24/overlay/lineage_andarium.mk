@@ -121,11 +121,24 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.accelerometer.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.accelerometer.xml \
     frameworks/native/data/etc/android.hardware.sensor.gyroscope.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.gyroscope.xml
 
+# The guest is iDroid's emulated device. The product and device names are the
+# lunch target's and the device tree's. The brand opens the build fingerprint,
+# whose fields hold no space.
 PRODUCT_NAME := lineage_andarium
 PRODUCT_DEVICE := andarium
-PRODUCT_BRAND := Andarium
-PRODUCT_MANUFACTURER := Kernarium
-PRODUCT_MODEL := Andarium Virtual Device
+PRODUCT_BRAND := iDroid
+PRODUCT_MANUFACTURER := iDroid
+PRODUCT_MODEL := iDroid Emu
+
+# A fresh guest has no setup wizard. The iOS host sets the language, the
+# appearance and the text size through the host services' configuration, and
+# the time zone on the kernel command line, so LineageOS Setup Wizard's pages
+# (welcome, language, date and time, theme) have nothing left to ask. Without
+# the wizard, AOSP's Provision (handheld_system_ext.mk), which the wizard's
+# module overrides, is installed: when user 0 first unlocks, its HOME activity
+# sets device_provisioned and user_setup_complete and disables itself, with no
+# UI. The target-files verifier requires Provision and refuses the wizard.
+PRODUCT_PACKAGES_EXCLUDE += LineageSetupWizard
 
 # LineageOS makes its debug variant not debuggable (any non-empty value of this
 # variable counts as set) and always demands ADB authorization. The diagnostics
@@ -673,8 +686,8 @@ PRODUCT_VENDOR_PROPERTIES += \
 # can then be changed with `locksettings set-disabled` or the Settings app.
 # config_disableLockscreenByDefault is false for that reason (the overlay's
 # core/res config.xml). The standalone launcher gives every release a new /data.
-# The Setup Wizard's screen lock page is hidden, so a fresh guest keeps this
-# default until a person sets a lock in Settings.
+# No setup wizard asks for a screen lock, so a fresh guest keeps this default
+# until a person sets a lock in Settings.
 PRODUCT_PRODUCT_PROPERTIES += \
     ro.lockscreen.disable.default=true
 

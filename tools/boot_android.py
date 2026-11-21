@@ -192,9 +192,11 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         action="store_true",
         help=(
             "for harnesses that measure an erased guest: once the guest has "
-            "reached sys.boot_completed, provision it over adb the way Setup "
-            "Wizard's last step does (tools/android_provision.py). The product "
-            "starts a fresh guest in Setup Wizard, and does so without this"
+            "reached sys.boot_completed, wait until it is provisioned "
+            "(tools/android_provision.py). An image without a setup wizard "
+            "provisions itself; on a release with LineageOS Setup Wizard, which "
+            "starts a fresh guest in the wizard, the helper provisions it over "
+            "adb the way the wizard's last step does"
         ),
     )
     parser.add_argument("--cpus", type=positive_integer, default=10)

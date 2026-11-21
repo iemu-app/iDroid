@@ -126,44 +126,43 @@ struct AdbOverVsockTests {
         #expect(applied == expected)
     }
 
+    /// A fresh guest has no setup wizard and provisions itself: AOSP's Provision
+    /// sets `device_provisioned` and `user_setup_complete` when user 0 first
+    /// unlocks and disables its own HOME activity, so HOME, and the activity on
+    /// screen, is the launcher, and the image has no `org.lineageos.setupwizard`.
     @MainActor
-    @Test(.timeLimit(.minutes(20))) func aFreshGuestOpensTheSetupWizard() async throws {
+    @Test(.timeLimit(.minutes(20))) func aFreshGuestProvisionsItselfAndOpensTheLauncher() async throws {
         guard Self.enabled,
             ProcessInfo.processInfo.environment["ANDARIUM_OOBE_TESTS"] == "1"
         else { return }
         try #require(ProcessInfo.processInfo.environment["ANDARIUM_GUEST_INSTANCE"] == "recovery-display")
         let operations = try await readyOperations()
-        let command = "getprop ro.setupwizard.mode; settings get global device_provisioned; settings get secure user_setup_complete; dumpsys activity activities | grep ResumedActivity"
+        let launcher = "com.android.launcher3/"
+        let command = "settings get global device_provisioned; settings get secure user_setup_complete; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1; dumpsys activity activities | grep ResumedActivity"
+        // Both settings 1, HOME the launcher, and the launcher resumed.
+        func provisioned(_ text: String) -> Bool {
+            let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            return lines.count >= 4 && lines[0] == "1" && lines[1] == "1" && lines[2].hasPrefix(launcher)
+                && lines[3...].contains { $0.contains("ResumedActivity") && $0.contains(launcher) }
+        }
         var state = try await operations.shell(command, limit: .seconds(10))
-        // sys.boot_completed can precede the first resumed activity.
-        let welcomeDeadline = ContinuousClock.now + .seconds(60)
-        while !state.text.contains("org.lineageos.setupwizard/.WelcomeActivity"), ContinuousClock.now < welcomeDeadline {
+        // sys.boot_completed precedes user 0's unlock, when Provision runs as
+        // HOME and then leaves HOME to the launcher.
+        let provisionDeadline = ContinuousClock.now + .seconds(90)
+        while !provisioned(state.text), ContinuousClock.now < provisionDeadline {
             try await Task.sleep(for: .seconds(1))
             state = try await operations.shell(command, limit: .seconds(10))
         }
         print("ANDROID_OOBE: \(state.text)")
-        #expect(state.text.hasPrefix("OPTIONAL\n0\n0\n"))
-        #expect(state.text.contains("org.lineageos.setupwizard/.WelcomeActivity"))
+        #expect(provisioned(state.text))
+        let packages = try await operations.shell("pm list packages")
+        let names = Set(packages.text.split(separator: "\n").map(String.init))
+        #expect(names.contains("package:com.android.provision"))
+        #expect(!names.contains("package:org.lineageos.setupwizard"))
         do {
-            var tree = ""
-            var lastError = "none"
-            let uiDeadline = ContinuousClock.now + .seconds(60)
-            // A user build restarts adbd when its trade-in initialization ends.
-            // Reconnect after that transient loss before reading the visible UI.
-            while !tree.contains("text=\"Start\""), ContinuousClock.now < uiDeadline {
-                do {
-                    tree = try await operations.shell(
-                        "rm -f /data/local/tmp/andarium-setup.xml; uiautomator dump /data/local/tmp/andarium-setup.xml; cat /data/local/tmp/andarium-setup.xml; rm -f /data/local/tmp/andarium-setup.xml",
-                        limit: .seconds(30)).text
-                } catch { lastError = String(describing: error) }
-                if !tree.contains("text=\"Start\"") { try await Task.sleep(for: .seconds(1)) }
-            }
-            print("ANDROID_OOBE_UI: \(tree)")
-            #expect(tree.contains("text=\"Start\""), "Last UI query error: \(lastError)")
-            #expect(tree.contains("package=\"org.lineageos.setupwizard\""))
-            try await captureGuestFrame(named: "setup-welcome.png")
+            try await captureGuestFrame(named: "fresh-guest-home.png")
         } catch {
-            Issue.record("Setup welcome screen could not be captured: \(error)")
+            Issue.record("The fresh guest's home screen could not be captured: \(error)")
         }
 
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
