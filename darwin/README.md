@@ -185,8 +185,11 @@ crossing them is neutral, and every result is a Linux errno.
   `IPV6_RECVERR`; `MSG_ERRQUEUE` reads them as Linux's ping sockets do, which
   is what ping's "time to live exceeded" and an ICMP traceroute read. UDP
   sockets have no error queue.
-- A listener bound to 0.0.0.0 or :: accepts connections from loopback only;
-  `--host-sockets=network` also accepts them from the network.
+- A listener bound to 0.0.0.0 or :: listens on the host's 127.0.0.1 and ::1
+  in its stead, so the network's connections are refused at the handshake
+  (Darwin's bound-interface options do not filter arriving IPv4); the guest
+  still sees the wildcard it bound. `--host-sockets=network` listens on the
+  wildcard itself.
 - Readiness is one-shot: an operation that would wait arms the host socket's
   direction, and the host reports events through one descriptor whose
   interrupt wakes the sockets it names. `network-host-sockets` checks the host

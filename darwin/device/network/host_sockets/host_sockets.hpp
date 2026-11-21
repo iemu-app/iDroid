@@ -28,9 +28,9 @@ namespace uml::network {
  * safe to call from any vCPU carrier at once; none blocks on the network.
  */
 struct HostSocketPolicy final {
-	/* A guest bind to 0.0.0.0 or :: binds the host's loopback unless this
-	 * is set, so a guest service is reachable from this device and not
-	 * from its network. */
+	/* A guest listener bound to 0.0.0.0 or :: listens on the host's
+	 * 127.0.0.1 and ::1 unless this is set, so a guest service is
+	 * reachable from this device and refuses its network. */
 	bool wildcard_binds_reach_network{};
 };
 
@@ -85,6 +85,14 @@ private:
 		 * unless the policy says otherwise. */
 		std::atomic<bool> wildcard{true};
 		std::atomic<bool> listening{};
+		/* A wildcard listener narrowed to loopback: the host socket
+		 * listens on 127.0.0.1 or ::1, and one of both families also on
+		 * 127.0.0.1 through loopback4. Set once loopback4 is. */
+		std::atomic<bool> narrowed{};
+		uml::platform::UniqueDescriptor loopback4;
+		/* Accepted through loopback4: an IPv4 connection that the
+		 * guest's IPv6 socket sees through IPv4-mapped addresses. */
+		bool mapped{};
 		/* A UDP socket connected to port 0, which Linux allows as a route
 		 * check: the host connects to a stand-in port and the guest is
 		 * told port 0. */
@@ -122,6 +130,8 @@ private:
 	int allocate_identifier(std::uint16_t requested) noexcept;
 	void release_identifier(std::uint16_t identifier) noexcept;
 
+	/* Moves a wildcard listener to the host's loopback addresses. */
+	int narrow(Entry &entry, int backlog) noexcept;
 	[[nodiscard]] std::shared_ptr<Entry> find(int socket) const noexcept;
 	int insert(std::shared_ptr<Entry> entry) noexcept;
 	void run() noexcept;

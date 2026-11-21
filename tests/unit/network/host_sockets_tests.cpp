@@ -226,18 +226,152 @@ void streamsConnectAcceptAndCarryData()
 	sockets.stop();
 }
 
-/* A wildcard IPv6 listener takes IPv4 too, and Darwin's narrowing to
- * loopback does not cover it: an IPv4 connection to one of this host's own
- * network addresses, which a computer on the network could make as well,
- * never reaches the guest, while one over loopback does. */
-void networkIpv4MissesANarrowedIpv6Listener()
+darwin_uml_hsock_address loopback6(std::uint16_t port)
+{
+	darwin_uml_hsock_address address{};
+	address.family = DARWIN_UML_HSOCK_INET6;
+	address.port = htons(port);
+	address.address[15] = 1;
+	return address;
+}
+
+/* Opens a stream socket of `family`, connects it to `address`, and returns 0
+ * once it is connected or the negated Linux errno the attempt ended with. */
+int connect_outcome(HostSockets &sockets, int family,
+		    const darwin_uml_hsock_address &address, int &client)
+{
+	client = sockets.open(family, DARWIN_UML_HSOCK_STREAM);
+	require(client > 0, "client open");
+	const int started = sockets.connect(client, address);
+	if (started != -l::einprogress)
+		return started;
+	require(sockets.arm(client, DARWIN_UML_HSOCK_WRITABLE) == 0, "arm connect");
+	(void)wait_for(sockets, client);
+	std::int32_t error = -1;
+	unsigned int length = sizeof(error);
+	require(sockets.get_option(client, DARWIN_UML_HSOCK_OPT_ERROR, &error,
+				   &length) == 0, "SO_ERROR");
+	return -error;
+}
+
+/* A wildcard listener listens on the host's loopback by default. A
+ * connection to one of this host's network addresses, which a computer on
+ * the network could make as well, is refused at the handshake, as Linux
+ * refuses one to a listener bound to lo; one over loopback reaches the
+ * guest. A listener of both families takes IPv4 over loopback as
+ * IPv4-mapped, and each still reports the wildcard it was bound to. */
+void narrowedListenersRefuseTheNetwork()
+{
+	darwin_uml_hsock_address network{};
+	const bool have_network = network_address4(network);
+	if (!have_network)
+		std::puts("skipped the network address: the host has none but loopback");
+	struct Shape final {
+		int family;
+		bool v6only;
+	};
+	for (const Shape shape : {Shape{DARWIN_UML_HSOCK_INET, false},
+				  Shape{DARWIN_UML_HSOCK_INET6, false},
+				  Shape{DARWIN_UML_HSOCK_INET6, true}}) {
+		HostSockets sockets;
+		require(sockets.start() == 0, "start");
+		const int listener = sockets.open(shape.family, DARWIN_UML_HSOCK_STREAM);
+		require(listener > 0, "listener open");
+		const std::int32_t on = 1;
+		require(sockets.set_option(listener, DARWIN_UML_HSOCK_OPT_REUSEADDR,
+					   &on, sizeof(on)) == 0, "SO_REUSEADDR");
+		if (shape.v6only)
+			require(sockets.set_option(listener,
+					DARWIN_UML_HSOCK_OPT_IPV6_V6ONLY, &on,
+					sizeof(on)) == 0, "IPV6_V6ONLY");
+		darwin_uml_hsock_address any{};
+		any.family = static_cast<std::uint16_t>(shape.family);
+		require(sockets.bind(listener, any) == 0, "bind the wildcard");
+		require(sockets.listen(listener, 8) == 0, "listen");
+		darwin_uml_hsock_address bound{};
+		require(sockets.name(listener, false, bound) == 0, "getsockname");
+		require(bound.family == shape.family && host::is_wildcard(bound) &&
+				bound.port != 0,
+			"the listener reports the wildcard it was bound to");
+		const auto port = ntohs(bound.port);
+		std::int32_t reuse = 0;
+		unsigned int length = sizeof(reuse);
+		require(sockets.get_option(listener, DARWIN_UML_HSOCK_OPT_REUSEADDR,
+					   &reuse, &length) == 0 && reuse != 0,
+			"the listener keeps the options set before it listened");
+
+		int client = 0;
+		if (have_network)
+			require(connect_outcome(sockets, DARWIN_UML_HSOCK_INET,
+						with_port(network, port), client) ==
+					-l::econnrefused,
+				"a connection to the network address is refused");
+		const bool takes4 = shape.family == DARWIN_UML_HSOCK_INET ||
+			!shape.v6only;
+		const bool takes6 = shape.family == DARWIN_UML_HSOCK_INET6;
+		if (!takes4)
+			require(connect_outcome(sockets, DARWIN_UML_HSOCK_INET,
+						loopback4(port), client) ==
+					-l::econnrefused,
+				"an IPv6-only listener refuses IPv4");
+		for (const bool six : {false, true}) {
+			if (six ? !takes6 : !takes4)
+				continue;
+			require(connect_outcome(sockets,
+						six ? DARWIN_UML_HSOCK_INET6 :
+						      DARWIN_UML_HSOCK_INET,
+						six ? loopback6(port) : loopback4(port),
+						client) == 0,
+				"a connection over loopback is made");
+			require(sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0,
+				"arm the listener");
+			require((wait_for(sockets, listener) &
+				 DARWIN_UML_HSOCK_READABLE) != 0,
+				"the listener reports the loopback connection");
+			darwin_uml_hsock_address peer{};
+			const int server = sockets.accept(listener, &peer);
+			require(server > 0, "loopback is accepted");
+			require(peer.family == shape.family,
+				"the peer is of the listener's family");
+			if (!six && shape.family == DARWIN_UML_HSOCK_INET6)
+				require(peer.address[10] == 0xff &&
+						peer.address[11] == 0xff &&
+						peer.address[12] == 127,
+					"IPv4 arrives IPv4-mapped");
+			darwin_uml_hsock_address local{};
+			require(sockets.name(server, false, local) == 0 &&
+					local.family == shape.family &&
+					!host::is_wildcard(local),
+				"the connection's own address is of its family");
+			constexpr std::string_view hello{"hi"};
+			require(sockets.send(client, hello.data(), hello.size(), 0,
+					     nullptr) == static_cast<long>(hello.size()),
+				"send");
+			require(sockets.arm(server, DARWIN_UML_HSOCK_READABLE) == 0,
+				"arm the connection");
+			require((wait_for(sockets, server) &
+				 DARWIN_UML_HSOCK_READABLE) != 0,
+				"the connection becomes readable");
+			std::array<char, 4> buffer{};
+			require(sockets.receive(server, buffer.data(), buffer.size(), 0,
+						nullptr, nullptr, nullptr) ==
+					static_cast<long>(hello.size()),
+				"the bytes arrive");
+		}
+		sockets.stop();
+	}
+}
+
+/* Under the network policy a wildcard listener is the host's own wildcard:
+ * a connection to one of this host's network addresses reaches it. */
+void networkPolicyListensOnTheWildcard()
 {
 	darwin_uml_hsock_address network{};
 	if (!network_address4(network)) {
 		std::puts("skipped: the host has no IPv4 address but loopback");
 		return;
 	}
-	HostSockets sockets;
+	HostSockets sockets{{.wildcard_binds_reach_network = true}};
 	require(sockets.start() == 0, "start");
 	const int listener = sockets.open(DARWIN_UML_HSOCK_INET6,
 					  DARWIN_UML_HSOCK_STREAM);
@@ -248,33 +382,19 @@ void networkIpv4MissesANarrowedIpv6Listener()
 	require(sockets.listen(listener, 8) == 0, "listen");
 	darwin_uml_hsock_address bound{};
 	require(sockets.name(listener, false, bound) == 0, "getsockname");
-	const auto port = ntohs(bound.port);
-
-	const int outsider = sockets.open(DARWIN_UML_HSOCK_INET,
-					  DARWIN_UML_HSOCK_STREAM);
-	require(outsider > 0, "client open");
-	const int reached = sockets.connect(outsider, with_port(network, port));
-	require(reached == 0 || reached == -l::einprogress, "connect over the network address");
+	int client = 0;
+	require(connect_outcome(sockets, DARWIN_UML_HSOCK_INET,
+				with_port(network, ntohs(bound.port)), client) == 0,
+		"a connection to the network address is made");
 	require(sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0, "arm");
-	(void)wait_for(sockets, listener);
-	require(sockets.accept(listener, nullptr) == -l::eagain,
-		"the listener gives the guest nothing from the network address");
-	std::array<char, 4> buffer{};
-	require(sockets.arm(outsider, DARWIN_UML_HSOCK_READABLE) == 0, "arm client");
-	(void)wait_for(sockets, outsider);
-	require(sockets.receive(outsider, buffer.data(), buffer.size(), 0, nullptr,
-				nullptr, nullptr) <= 0,
-		"the network connection is ended");
-
-	const int local = sockets.open(DARWIN_UML_HSOCK_INET,
-				       DARWIN_UML_HSOCK_STREAM);
-	require(local > 0, "loopback client open");
-	const int connected = sockets.connect(local, loopback4(port));
-	require(connected == 0 || connected == -l::einprogress, "connect over loopback");
-	require(sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0, "arm again");
 	require((wait_for(sockets, listener) & DARWIN_UML_HSOCK_READABLE) != 0,
-		"the listener reports the loopback connection");
-	require(sockets.accept(listener, nullptr) > 0, "loopback is accepted");
+		"the listener reports it");
+	darwin_uml_hsock_address peer{};
+	require(sockets.accept(listener, &peer) > 0, "it is accepted");
+	require(peer.family == DARWIN_UML_HSOCK_INET6 && peer.address[10] == 0xff &&
+			std::memcmp(peer.address + 12, network.address, 4) == 0,
+		"from the network address, IPv4-mapped");
+	sockets.stop();
 }
 
 void datagramsReportTheirWholeLength()
@@ -474,7 +594,8 @@ int main()
 	errnosAreLinuxs();
 	addressesRoundTrip();
 	streamsConnectAcceptAndCarryData();
-	networkIpv4MissesANarrowedIpv6Listener();
+	narrowedListenersRefuseTheNetwork();
+	networkPolicyListensOnTheWildcard();
 	datagramsReportTheirWholeLength();
 	udpRouteChecksConnectToPortZero();
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET);
