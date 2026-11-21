@@ -17,7 +17,7 @@ target_link_libraries(uml_network_device PRIVATE UML::RunRouting)
 # links the objects the provider does, without a socket or the system resolver.
 if(UML_BUILD_NETWORK_PROVIDER OR UML_BUILD_UNIT_TESTS)
     add_library(uml_network_dns_rules STATIC
-        slirp/dns_message.cpp
+        dns/dns_message.cpp
         slirp/dns_frames.cpp)
     add_library(UML::NetworkDnsRules ALIAS uml_network_dns_rules)
     uml_declare_architecture_target(uml_network_dns_rules device)
@@ -30,11 +30,12 @@ function(_uml_add_network_provider TARGET TESTING)
         slirp/provider.cpp
         slirp/event_loop.cpp
         slirp/frame_queue.cpp
-        slirp/dns_resolver.cpp)
+        dns/dns_resolver.cpp)
     uml_declare_architecture_target(${TARGET} device)
     if(TESTING)
         target_include_directories(${TARGET} PUBLIC
-            ${CMAKE_CURRENT_SOURCE_DIR}/slirp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/slirp
+            ${CMAKE_CURRENT_SOURCE_DIR}/dns)
         target_compile_definitions(${TARGET} PUBLIC UML_SLIRP_TESTING=1)
     else()
         target_compile_definitions(${TARGET} PRIVATE UML_SLIRP_TESTING=0)
@@ -44,7 +45,8 @@ function(_uml_add_network_provider TARGET TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/slirp/include
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/slirp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/slirp
+            ${CMAKE_CURRENT_SOURCE_DIR}/dns)
     target_link_libraries(${TARGET} PUBLIC
         UML::BridgeAbi UML::Descriptor UML::DeviceSocketPaths
         UML::NetworkDnsRules)
