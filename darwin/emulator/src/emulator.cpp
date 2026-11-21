@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "uml/emulator.h"
 #include "device.hpp"
+#include "host_network/host_network.hpp"
 #include "host_sockets/host_sockets.hpp"
 #include "host_directories.hpp"
 #include "platform/guest_timer_mask.hpp"
@@ -19,6 +20,7 @@
 #include "testing.hpp"
 #include "uml_darwin_abi.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -525,17 +527,33 @@ public:
 		/* The run's host sockets live until its route is withdrawn: the
 		 * guard below outlives the route scope declared after it. */
 		std::unique_ptr<uml::network::HostSockets> host_sockets;
+		std::unique_ptr<uml::network::HostNetwork> host_network;
+		/* The address a mirroring guest is told its name server is; the
+		 * host sockets answer it, so it is never sent anywhere. */
+		constexpr std::array<std::uint8_t, 4> mirrored_name_server{
+			10, 255, 255, 254};
 		if (prepared.host_sockets && !prepared.informational) {
 			try {
+				uml::network::HostSocketPolicy policy{
+					.wildcard_binds_reach_network =
+						prepared.host_sockets_reach_network};
+				if (prepared.host_network)
+					policy.name_server = mirrored_name_server;
 				host_sockets = std::make_unique<
-					uml::network::HostSockets>(
-					uml::network::HostSocketPolicy{
-						.wildcard_binds_reach_network =
-							prepared.host_sockets_reach_network});
+					uml::network::HostSockets>(policy);
 				const uml::platform::ScopedGuestTimerBlock
 					timer_block{"host sockets"};
 				if (host_sockets->start() != 0)
 					return -UML_EMULATOR_RUNTIME_ERROR;
+				if (prepared.host_network) {
+					host_network = std::make_unique<
+						uml::network::HostNetwork>(
+						uml::network::HostNetwork::Options{
+							.name_server =
+								mirrored_name_server});
+					if (host_network->start() != 0)
+						return -UML_EMULATOR_RUNTIME_ERROR;
+				}
 			} catch (...) {
 				return -UML_EMULATOR_RUNTIME_ERROR;
 			}
@@ -567,10 +585,12 @@ public:
 			~HostServicesPublication()
 			{
 				context.set_host_sockets(nullptr);
+				context.set_host_network(nullptr);
 				context.set_host_directories(nullptr);
 			}
 		} host_services_publication{network_context_};
 		network_context_.set_host_sockets(host_sockets.get());
+		network_context_.set_host_network(host_network.get());
 		network_context_.set_host_directories(host_directories.get());
 		/* One opaque route publishes CPU and network endpoints under one lock.
 		 * Its intrusive storage and commit are allocation-free. */

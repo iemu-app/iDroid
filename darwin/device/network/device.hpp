@@ -5,6 +5,7 @@
 
 namespace uml::network {
 
+class HostNetwork;
 class HostSockets;
 
 struct Provider final {
@@ -33,6 +34,16 @@ public:
 	{
 		return host_sockets_;
 	}
+	/* The host network the run mirrors instead of a user network, or
+	 * none. Set and cleared with the host sockets. */
+	void set_host_network(HostNetwork *network) noexcept
+	{
+		host_network_ = network;
+	}
+	[[nodiscard]] HostNetwork *host_network() const noexcept
+	{
+		return host_network_;
+	}
 	/* The run's host directories (darwin/device/files), opaque here: the
 	 * run's host services ride its one device route. */
 	void set_host_directories(void *directories) noexcept
@@ -47,6 +58,7 @@ public:
 private:
 	Provider provider_;
 	HostSockets *host_sockets_{};
+	HostNetwork *host_network_{};
 	void *host_directories_{};
 };
 
@@ -54,5 +66,7 @@ private:
 [[nodiscard]] void *resolve_host_directories() noexcept;
 
 [[nodiscard]] HostSockets *resolve_host_sockets() noexcept;
+
+[[nodiscard]] HostNetwork *resolve_host_network() noexcept;
 
 } // namespace uml::network

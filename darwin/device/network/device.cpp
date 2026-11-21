@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "device.hpp"
 
+#include "host_network/host_network.hpp"
 #include "host_sockets/host_sockets.hpp"
 
 #include "run_routing.hpp"
@@ -78,6 +79,13 @@ void *resolve_host_directories() noexcept
 	const auto route = ::uml::routing::current_route();
 	const auto *context = static_cast<const ProviderContext *>(route.network);
 	return context == nullptr ? nullptr : context->host_directories();
+}
+
+HostNetwork *resolve_host_network() noexcept
+{
+	const auto route = ::uml::routing::current_route();
+	const auto *context = static_cast<const ProviderContext *>(route.network);
+	return context == nullptr ? nullptr : context->host_network();
 }
 
 HostSockets *resolve_host_sockets() noexcept
@@ -258,4 +266,30 @@ extern "C" long darwin_uml_hsock_receive_error(
 	return with_host_sockets([&](auto &sockets) {
 		return sockets.receive_error(socket, *error, buffer, capacity);
 	});
+}
+
+/* The host network a run mirrors. */
+namespace {
+
+constexpr int linux_enodev = 19;
+
+} // namespace
+
+extern "C" int darwin_uml_hnet_irq_fd(void)
+{
+	auto *network = uml::network::resolve_host_network();
+	return network == nullptr ? -linux_enodev : network->irq_fd();
+}
+
+extern "C" int darwin_uml_hnet_read(struct darwin_uml_hnet_state *state,
+				    struct darwin_uml_hnet_interface *interfaces,
+				    unsigned int interface_capacity,
+				    struct darwin_uml_hnet_address *addresses,
+				    unsigned int address_capacity)
+{
+	auto *network = uml::network::resolve_host_network();
+	if (network == nullptr)
+		return -linux_enodev;
+	return network->read(state, interfaces, interface_capacity, addresses,
+			     address_capacity);
 }

@@ -21,3 +21,14 @@ if(TARGET uml_network_device)
         COMMAND uml_host_sockets_tests
         LABELS network)
 endif()
+
+if(TARGET uml_network_device)
+    add_executable(uml_host_network_tests host_network_tests.cpp)
+    target_include_directories(uml_host_network_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/darwin/device/network)
+    target_link_libraries(uml_host_network_tests PRIVATE
+        UML::NetworkDevice UML::RunRouting)
+    uml_add_unit_test(NAME network-host-network
+        COMMAND uml_host_network_tests
+        LABELS network)
+endif()

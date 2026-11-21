@@ -13,10 +13,12 @@ target_include_directories(uml_network_dns PUBLIC
 target_link_libraries(uml_network_dns PUBLIC
     UML::Descriptor UML::DeviceSocketPaths)
 
-# The bridge's network entries: the frame provider's and the host sockets',
-# which every product that runs a kernel resolves.
+# The bridge's network entries: the frame provider's, the host sockets' and
+# the mirrored host network's, which every product that runs a kernel
+# resolves.
 add_library(uml_network_device OBJECT
     device.cpp
+    host_network/host_network.cpp
     host_sockets/host_sockets.cpp
     host_sockets/translation.cpp)
 add_library(UML::NetworkDevice ALIAS uml_network_device)
@@ -24,7 +26,7 @@ uml_declare_architecture_target(uml_network_device device)
 target_include_directories(uml_network_device PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(uml_network_device PUBLIC
-    UML::BridgeAbi UML::Descriptor UML::NetworkDns)
+    UML::BridgeAbi UML::Descriptor UML::NetworkDns "-framework Network")
 target_link_libraries(uml_network_device PRIVATE UML::RunRouting)
 
 # The wire rules of the guest's DNS: pure functions of bytes, so a unit test

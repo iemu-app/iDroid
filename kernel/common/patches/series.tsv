@@ -125,3 +125,5 @@ patch	sysrq-report-whether-a-SysRq-operation-ran.patch
 patch	um-end-an-mconsole-console-command-with-a-status-reply.patch
 patch	um-carry-guest-TCP-UDP-and-ping-on-Darwin-host-sockets.patch
 patch	um-mount-directories-the-Darwin-host-shares-through-darwinfs.patch
+patch	virt_wifi-drop-the-connection-when-the-lower-device-loses-its-carrie.patch
+patch	um-mirror-the-Darwin-host-s-network-instead-of-a-user-network.patch

@@ -169,11 +169,12 @@ crossing them is neutral, and every result is a Linux errno.
   admit a socket, credentials, mark, cookie and every `SOL_SOCKET` option live
   there, and the guest's firewall rules apply to nothing the host carries.
 - A socket that, before it has connected, listened or moved data, addresses
-  the user network (10.0.2.0/24), a link-local, multicast or broadcast
-  address, binds a privileged UDP port, binds a device or joins a group stays
-  on the guest stack, so DHCP and the name server at 10.0.2.3 behave as on
-  Linux. A socket that is only bound can still move; the guest's socket then
-  takes the bound address. The SLiRP user network stays attached for them.
+  the user network (10.0.2.0/24, in a run that has one), a link-local,
+  multicast or broadcast address, binds a privileged UDP port, binds a device
+  or joins a group stays on the guest stack, so DHCP and the name server at
+  10.0.2.3 behave as on Linux. A socket that is only bound can still move; the
+  guest's socket then takes the bound address. The SLiRP user network stays
+  attached for them unless the run mirrors the host network.
 - A UDP connect to port 0, Linux's route check, succeeds through the host's
   routes (Darwin refuses port 0, so the host connects to a stand-in port), so
   the guest sees the host's IPv4 and IPv6 reachability. What such a socket
@@ -198,6 +199,25 @@ crossing them is neutral, and every result is a Linux errno.
   direction, and the host reports events through one descriptor whose
   interrupt wakes the sockets it names. `network-host-sockets` checks the host
   side.
+
+### Host network
+
+With `--host-network` (which needs `--host-sockets`) the guest mirrors the
+host's network instead of joining the user network: the run has no user
+network, and its host sockets answer DNS on 10.255.255.254. `network/host_network`
+takes snapshots of the host's interfaces and addresses (getifaddrs) and of the
+system's path (Network.framework), when the path changes and every 30
+seconds; the bridge entries are `darwin_uml_hnet_*`.
+
+The kernel then registers `hostlink0`, a device for a virt_wifi station to
+stack on, and no user-network device. It sends nothing on: it answers the
+station's DHCP with the IPv4 address of the path's first Wi-Fi, Ethernet or
+cellular interface, a router on its subnet, the name server, an infinite
+lease and Android's metered hint on an expensive or constrained path, and ARP
+for every address but the station's own. When that lease changes, its carrier
+drops for two seconds, so the station connects again and asks anew; while
+the host has no network the lease stays. Without an IPv4 address the lease is
+192.0.0.2/29. `network-host-network` checks the host side.
 
 ### Host directories
 

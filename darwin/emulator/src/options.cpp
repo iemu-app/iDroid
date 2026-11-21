@@ -26,6 +26,7 @@ constexpr std::string_view guest_hibernation_prefix{"--guest-hibernation="};
 constexpr std::string_view memory_limit_prefix{"--memory-limit="};
 constexpr std::string_view session_record_prefix{"--session-record="};
 constexpr std::string_view host_sockets_option{"--host-sockets"};
+constexpr std::string_view host_network_option{"--host-network"};
 constexpr std::string_view host_directory_prefix{"--host-directory="};
 constexpr std::string_view host_directory_read_only_prefix{
 	"--host-directory-read-only="};
@@ -373,6 +374,12 @@ EmulatorOptions prepare_emulator_options(
 				.read_only = read_only});
 			continue;
 		}
+		if (argument == host_network_option) {
+			/* --host-network mirrors the host's network instead of
+			 * a user network; it needs host sockets. */
+			prepared.host_network = true;
+			continue;
+		}
 		if (argument == host_sockets_option ||
 		    argument.starts_with(std::string{host_sockets_option} + "=")) {
 			/* --host-sockets carries the guest's TCP and UDP on host
@@ -452,6 +459,10 @@ EmulatorOptions prepare_emulator_options(
 	if (!has_prefix(prepared.arguments, "cgroup.memory="))
 		prepared.arguments.emplace_back("cgroup.memory=nokmem");
 #endif
+	if (prepared.host_network && !prepared.host_sockets) {
+		prepared.valid = false;
+		return prepared;
+	}
 	if (prepared.host_sockets &&
 	    !has_argument(prepared.arguments, host_sockets_kernel_argument))
 		prepared.arguments.emplace_back(host_sockets_kernel_argument);

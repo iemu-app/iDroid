@@ -78,6 +78,10 @@ struct EmulatorOptions final {
 	/* --host-sockets=network: a wildcard listener also takes connections
 	 * from the network, not only from this device. */
 	bool host_sockets_reach_network{};
+	/* --host-network: the guest mirrors the host's network
+	 * (darwin/device/network/host_network) instead of joining a user
+	 * network, and its host sockets answer DNS. */
+	bool host_network{};
 	bool informational{};
 	/* uml_dir= is the host's own, so the run prepares and removes the
 	 * console's location; a caller's directory is left to the caller. */

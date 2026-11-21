@@ -921,7 +921,10 @@ public:
 	 * fails. */
 	[[nodiscard]] bool create()
 	{
-		if (user_network_enabled()) {
+		/* A guest that mirrors the host's network has no user network. */
+		const bool host_network = std::ranges::find(prepared_.kernel,
+			std::string_view{"--host-network"}) != prepared_.kernel.end();
+		if (user_network_enabled() && !host_network) {
 			try {
 				network_ = std::make_unique<AppNetwork>();
 				network_callbacks_ = network_->callbacks();
