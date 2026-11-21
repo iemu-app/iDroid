@@ -313,10 +313,13 @@ final class GuestWebViews: NSObject {
         }
     }
 
-    /// Runs the find script in the main frame and reports what it found.
+    /// Runs the find script in the main frame and reports what it found;
+    /// clearing reports nothing, as Android's WebView does.
     private func find(_ id: Int, _ arguments: [String: Any]) {
         guard let view = entries[id]?.view else { return }
+        let reports = arguments["op"] as? String != "clear"
         view.callAsyncJavaScript(WebViewPage.find, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
+            guard reports else { return }
             let found = (try? result.get()) as? [Any]
             let active = (found?.first as? NSNumber)?.intValue ?? -1
             let count = (found?.last as? NSNumber)?.intValue ?? 0
