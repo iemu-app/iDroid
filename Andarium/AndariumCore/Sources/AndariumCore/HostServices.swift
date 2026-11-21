@@ -311,6 +311,7 @@ public enum HostServicesMessage: Equatable, Sendable {
             if let night = config.night { header["night"] = night }
             if let locales = config.locales { header["locales"] = locales.joined(separator: ",") }
             if let fontScale = config.fontScale { header["fontScale"] = fontScale }
+            if let hour24 = config.hour24 { header["hour24"] = hour24 }
         case let .share(text, subject, files):
             header = ["t": "share"]
             if let text { header["text"] = text }
@@ -497,7 +498,7 @@ public enum HostServicesMessage: Equatable, Sendable {
             }
             return .config(HostServicesConfig(
                 night: fields["night"] as? Bool, locales: locales,
-                fontScale: (fields["fontScale"] as? NSNumber)?.doubleValue))
+                fontScale: (fields["fontScale"] as? NSNumber)?.doubleValue, hour24: fields["hour24"] as? Bool))
         case "share":
             var files: [SharedFile] = []
             var offset = body.startIndex
@@ -807,11 +808,30 @@ public struct HostServicesConfig: Equatable, Sendable {
     /// BCP 47 tags, most preferred first.
     public var locales: [String]?
     public var fontScale: Double?
+    /// Whether times read 13:00 rather than 1:00 PM.
+    public var hour24: Bool?
 
-    public init(night: Bool? = nil, locales: [String]? = nil, fontScale: Double? = nil) {
+    public init(night: Bool? = nil, locales: [String]? = nil, fontScale: Double? = nil, hour24: Bool? = nil) {
         self.night = night
         self.locales = locales
         self.fontScale = fontScale
+        self.hour24 = hour24
+    }
+
+    /// Whether the host shows a 24-hour clock, from its hour format: the
+    /// localized pattern of the "j" skeleton, which follows the person's
+    /// 24-Hour Time setting. H and k are hours of 24, h and K of 12; nil for a
+    /// pattern with neither.
+    public static func hour24(hourFormat: String?) -> Bool? {
+        guard let format = hourFormat else { return nil }
+        var quoted = false
+        for character in format {
+            if character == "'" { quoted.toggle(); continue }
+            if quoted { continue }
+            if character == "H" || character == "k" { return true }
+            if character == "h" || character == "K" { return false }
+        }
+        return nil
     }
 
     /// Android's font scale for the host's body text size: the ratio to the

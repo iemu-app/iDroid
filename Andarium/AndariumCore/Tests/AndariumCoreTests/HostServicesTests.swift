@@ -16,6 +16,21 @@ struct HostServicesTests {
         return try #require(messages.first)
     }
 
+    @Test func theClockFormatFollowsTheHourPattern() {
+        #expect(HostServicesConfig.hour24(hourFormat: "HH") == true)
+        #expect(HostServicesConfig.hour24(hourFormat: "H時") == true)
+        #expect(HostServicesConfig.hour24(hourFormat: "h a") == false)
+        #expect(HostServicesConfig.hour24(hourFormat: "Bh時") == false)
+        #expect(HostServicesConfig.hour24(hourFormat: "a K") == false)
+        #expect(HostServicesConfig.hour24(hourFormat: "'h'HH") == true)
+        #expect(HostServicesConfig.hour24(hourFormat: "") == nil)
+        #expect(HostServicesConfig.hour24(hourFormat: nil) == nil)
+        let british = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: Locale(identifier: "en_GB"))
+        let american = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: Locale(identifier: "en_US"))
+        #expect(HostServicesConfig.hour24(hourFormat: british) == true)
+        #expect(HostServicesConfig.hour24(hourFormat: american) == false)
+    }
+
     @Test func aFrameIsTwoLittleEndianLengthsTheHeaderAndTheBody() throws {
         let frame = try HostServicesMessage.clipboard(text: "é", sensitive: false).frame()
         let header = #"{"mime":"text\/plain","sensitive":false,"t":"clipboard"}"#
@@ -115,6 +130,8 @@ struct HostServicesTests {
                                 files: [.init(name: "a.jpg", mime: "image/jpeg", size: 3)])),
             .shareReceive(.init(id: 4)),
             .config(HostServicesConfig(night: true, locales: ["zh-Hant-TW", "en-US"], fontScale: 1.12)),
+            .config(HostServicesConfig(night: false, locales: ["ja-JP"], fontScale: 1, hour24: true)),
+            .config(HostServicesConfig(hour24: false)),
             .config(HostServicesConfig()),
             .share(text: "https://example.org", subject: "Look", files: [
                 .init(name: "a.txt", mime: "text/plain", data: Data("one".utf8)),

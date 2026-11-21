@@ -376,9 +376,11 @@ final class HostServices {
         default: nil
         }
         let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        let hourFormat = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)
         return HostServicesConfig(
             night: night, locales: Locale.preferredLanguages,
-            fontScale: HostServicesConfig.fontScale(bodyPointSize: Double(body)))
+            fontScale: HostServicesConfig.fontScale(bodyPointSize: Double(body)),
+            hour24: HostServicesConfig.hour24(hourFormat: hourFormat))
     }
 
     /// Opens the share sheet on what Android shared. The files wait in a
