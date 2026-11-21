@@ -101,6 +101,26 @@ private:
     std::size_t dequeuePosition_ {};
 };
 
+/* macOS and iOS 27 report that the engine would not connect or the player
+ * would not play as an error. Before 27.0 the calls raise instead, which
+ * every caller catches. */
+BOOL connectNode(AVAudioEngine* engine, AVAudioNode* node,
+    AVAudioNode* destination, AVAudioFormat* format, NSError** error)
+{
+    if (@available(macOS 27.0, iOS 27.0, *))
+        return [engine connect:node to:destination format:format error:error];
+    [engine connect:node to:destination format:format];
+    return YES;
+}
+
+BOOL play(AVAudioPlayerNode* player, NSError** error)
+{
+    if (@available(macOS 27.0, iOS 27.0, *))
+        return [player playAndReturnError:error];
+    [player play];
+    return YES;
+}
+
 struct PlaybackState final {
     struct Slot final {
         AVAudioPCMBuffer* __strong buffer {};
@@ -199,44 +219,11 @@ public:
                       if (const auto flags = weakNotifications.lock())
                           flags->signal(flags->configurationChanged);
                     }];
-        /* iOS 27 replaces the interruption notification with two: the session
-         * becoming inactive, which also reports the app's own deactivations,
-         * and the system's resumption recommendation. An interruption is a
-         * deactivation that carries an interruption context. Every
-         * recommendation ends the interruption; whether the sink takes the
-         * session back at once depends on its advice (see endInterruption). */
-        deactivationObserver_ = [[NSNotificationCenter defaultCenter]
-            addObserverForName:AVAudioSessionDidBecomeInactiveNotification
-                        object:[AVAudioSession sharedInstance]
-                         queue:nil
-                    usingBlock:^(NSNotification* notification) {
-                      const auto flags = weakNotifications.lock();
-                      if (!flags)
-                          return;
-                      const AVAudioSessionDeactivationContext* context =
-                          notification.userInfo[
-                              AVAudioSessionDeactivationContextKey];
-                      if (context.interruptionContext != nil)
-                          flags->signal(flags->interruptionBegan);
-                    }];
-        resumptionObserver_ = [[NSNotificationCenter defaultCenter]
-            addObserverForName:AVAudioSessionResumptionRecommendationNotification
-                        object:[AVAudioSession sharedInstance]
-                         queue:nil
-                    usingBlock:^(NSNotification* notification) {
-                      const auto flags = weakNotifications.lock();
-                      if (!flags)
-                          return;
-                      const AVAudioSessionResumptionContext* context =
-                          notification.userInfo[
-                              AVAudioSessionResumptionContextKey];
-                      if (context.recommendation ==
-                          AVAudioSessionResumptionRecommendationShouldResume) {
-                          flags->resumeRecommended.store(
-                              true, std::memory_order_release);
-                      }
-                      flags->signal(flags->interruptionEnded);
-                    }];
+        if (@available(iOS 27.0, *)) {
+            observeSessionNotifications(weakNotifications);
+        } else {
+            observeInterruptionNotification(weakNotifications);
+        }
 #endif
     }
 
@@ -247,10 +234,11 @@ public:
                 removeObserver:configurationObserver_];
 #if TARGET_OS_IPHONE
             [[NSNotificationCenter defaultCenter] removeObserver:routeObserver_];
-            [[NSNotificationCenter defaultCenter]
-                removeObserver:deactivationObserver_];
-            [[NSNotificationCenter defaultCenter]
-                removeObserver:resumptionObserver_];
+            for (const id& observer : {deactivationObserver_,
+                     resumptionObserver_, interruptionObserver_}) {
+                if (observer != nil)
+                    [[NSNotificationCenter defaultCenter] removeObserver:observer];
+            }
 #endif
         } @catch (NSException*) {
         }
@@ -316,10 +304,8 @@ public:
             }
             [engine_ disconnectNodeOutput:player_];
             NSError* connectError = nil;
-            if (![engine_ connect:player_
-                               to:engine_.mainMixerNode
-                           format:format_
-                            error:&connectError]) {
+            if (!connectNode(engine_, player_, engine_.mainMixerNode, format_,
+                    &connectError)) {
                 configured_ = false;
                 prepared_ = false;
                 running_ = false;
@@ -401,7 +387,7 @@ public:
             // Before the player plays, so that its first completion has it.
             if (engineRuns)
                 measureOutputLatency();
-            if (!engineRuns || ![player_ playAndReturnError:&error]) {
+            if (!engineRuns || !play(player_, &error)) {
                 deactivateSession();
                 failToStart();
                 return true;
@@ -588,7 +574,7 @@ public:
                     (engine_.isRunning || [engine_ startAndReturnError:&error]);
                 if (engineRuns)
                     measureOutputLatency();
-                if (engineRuns && [player_ playAndReturnError:&error]) {
+                if (engineRuns && play(player_, &error)) {
                     faulted_ = false;
                 } else {
                     abortPending();
@@ -616,6 +602,83 @@ public:
     }
 
 private:
+#if TARGET_OS_IPHONE
+    /* iOS 27 replaces the interruption notification with two: the session
+     * becoming inactive, which also reports the app's own deactivations, and
+     * the system's resumption recommendation. An interruption is a
+     * deactivation that carries an interruption context. Every recommendation
+     * ends the interruption; whether the sink takes the session back at once
+     * depends on its advice (see endInterruption). */
+    void observeSessionNotifications(
+        const std::weak_ptr<NotificationFlags>& weakNotifications)
+        API_AVAILABLE(ios(27.0))
+    {
+        deactivationObserver_ = [[NSNotificationCenter defaultCenter]
+            addObserverForName:AVAudioSessionDidBecomeInactiveNotification
+                        object:[AVAudioSession sharedInstance]
+                         queue:nil
+                    usingBlock:^(NSNotification* notification) {
+                      const auto flags = weakNotifications.lock();
+                      if (!flags)
+                          return;
+                      const AVAudioSessionDeactivationContext* context =
+                          notification.userInfo[
+                              AVAudioSessionDeactivationContextKey];
+                      if (context.interruptionContext != nil)
+                          flags->signal(flags->interruptionBegan);
+                    }];
+        resumptionObserver_ = [[NSNotificationCenter defaultCenter]
+            addObserverForName:AVAudioSessionResumptionRecommendationNotification
+                        object:[AVAudioSession sharedInstance]
+                         queue:nil
+                    usingBlock:^(NSNotification* notification) {
+                      const auto flags = weakNotifications.lock();
+                      if (!flags)
+                          return;
+                      const AVAudioSessionResumptionContext* context =
+                          notification.userInfo[
+                              AVAudioSessionResumptionContextKey];
+                      if (context.recommendation ==
+                          AVAudioSessionResumptionRecommendationShouldResume) {
+                          flags->resumeRecommended.store(
+                              true, std::memory_order_release);
+                      }
+                      flags->signal(flags->interruptionEnded);
+                    }];
+    }
+
+    /* Before iOS 27 one notification reports both: an interruption's
+     * beginning, and its end with the same advice on resuming. */
+    void observeInterruptionNotification(
+        const std::weak_ptr<NotificationFlags>& weakNotifications)
+    {
+        interruptionObserver_ = [[NSNotificationCenter defaultCenter]
+            addObserverForName:AVAudioSessionInterruptionNotification
+                        object:[AVAudioSession sharedInstance]
+                         queue:nil
+                    usingBlock:^(NSNotification* notification) {
+                      const auto flags = weakNotifications.lock();
+                      if (!flags)
+                          return;
+                      const NSNumber* type = notification.userInfo[
+                          AVAudioSessionInterruptionTypeKey];
+                      if (type.unsignedIntegerValue ==
+                          AVAudioSessionInterruptionTypeBegan) {
+                          flags->signal(flags->interruptionBegan);
+                          return;
+                      }
+                      const NSNumber* options = notification.userInfo[
+                          AVAudioSessionInterruptionOptionKey];
+                      if ((options.unsignedIntegerValue &
+                              AVAudioSessionInterruptionOptionShouldResume) != 0) {
+                          flags->resumeRecommended.store(
+                              true, std::memory_order_release);
+                      }
+                      flags->signal(flags->interruptionEnded);
+                    }];
+    }
+#endif
+
     void schedule(
         std::shared_ptr<PlaybackState> state,
         std::size_t index,
@@ -834,7 +897,7 @@ private:
                       // the periods handed to it later start at once instead
                       // of after the player's own start-up.
                       if (running) {
-                          (void)[player playAndReturnError:&error];
+                          (void)play(player, &error);
                           // The engine reports that it runs well before the
                           // audio hardware delivers its first cycle: a fifth
                           // of a second has been measured on the iPad mini
@@ -900,7 +963,7 @@ private:
             if (engine_.isRunning || [engine_ startAndReturnError:&error]) {
                 measureOutputLatency();
                 leaveMute();
-                playing = [player_ playAndReturnError:&error];
+                playing = play(player_, &error);
             }
         } @catch (NSException*) {
         }
@@ -1272,6 +1335,7 @@ private:
     id __strong routeObserver_;
     id __strong deactivationObserver_;
     id __strong resumptionObserver_;
+    id __strong interruptionObserver_;
     // The system has the session, and no end has come yet.
     bool interrupted_ {};
     // The stream runs but plays nothing: the mute clock completes its periods.

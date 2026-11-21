@@ -27,7 +27,7 @@ script below; per-platform contracts are under [`platforms/`](platforms).
 | `x86-conformance` | none: prepared only |
 
 - `macos`: non-graphics static host libraries at
-  `.build/dependencies/macos-arm64-27`. It also carries FEXCore for the
+  `.build/dependencies/macos-arm64-26`. It also carries FEXCore for the
   macOS-only x86-64 JIT (no iOS product names it) and libslirp.
 - `apple-gpu-vulkan-experiment`: the macOS and iOS device builds, where Mesa
   supplies the KosmicKrisp Vulkan driver and the Zink Gallium OpenGL driver on
@@ -91,7 +91,7 @@ build the new one beside it. Prefix verification checks the manifest rows, the
 patched sources' trees in `share/uml-dependencies/source-trees.tsv`, platform
 and deployment target, expected payloads, framework install names, and the
 absence of undeclared or legacy providers. Every macOS and iOS product prefix
-builds and verifies at a 27.0 deployment target; the kernel host tools are the
+builds and verifies at a 26.0 deployment target; the kernel host tools are the
 exception. A prefix compares only the manifest rows its product consumes, so a
 change to another product's row does not invalidate it, while a change to one
 of its own rows requires a rebuild.

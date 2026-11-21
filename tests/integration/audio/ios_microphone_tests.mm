@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Starts the Apple microphone in the iOS Simulator and posts the audio-session
-// notifications that iOS 27 posts when another app takes the session and gives
+// notifications that iOS posts when another app takes the session and gives
 // it back. An interruption must stop the microphone and release the session.
 // The system's advice to resume must start it again; without that advice it
 // must start again only if no other app plays, because starting takes the
@@ -143,6 +143,12 @@ void installHooks()
     method_setImplementation(tap, imp_implementationWithBlock(
         ^BOOL(id, AVAudioNodeBus, AVAudioFrameCount, AVAudioFormat*,
             NSError* __autoreleasing*, AVAudioNodeTapBlock) { return YES; }));
+    // The call before iOS 27, which reports no error.
+    Method oldTap = class_getInstanceMethod([AVAudioInputNode class],
+        @selector(installTapOnBus:bufferSize:format:block:));
+    method_setImplementation(oldTap, imp_implementationWithBlock(
+        ^(id, AVAudioNodeBus, AVAudioFrameCount, AVAudioFormat*,
+            AVAudioNodeTapBlock) {}));
     Method untap = class_getInstanceMethod(
         [AVAudioInputNode class], @selector(removeTapOnBus:));
     method_setImplementation(untap,
@@ -165,13 +171,24 @@ struct Recording final {
 };
 
 // The resumption notification with no context, as a recommendation the
-// system does not give.
+// system does not give; before iOS 27, an interruption's end without
+// options.
 void postRecommendationWithoutContext()
 {
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:AVAudioSessionResumptionRecommendationNotification
-                      object:[AVAudioSession sharedInstance]
-                    userInfo:nil];
+    if (@available(iOS 27.0, *)) {
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:AVAudioSessionResumptionRecommendationNotification
+                          object:[AVAudioSession sharedInstance]
+                        userInfo:nil];
+    } else {
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:AVAudioSessionInterruptionNotification
+                          object:[AVAudioSession sharedInstance]
+                        userInfo:@{
+                            AVAudioSessionInterruptionTypeKey :
+                                @(AVAudioSessionInterruptionTypeEnded)
+                        }];
+    }
 }
 
 void startsAndStops()
@@ -190,7 +207,7 @@ void startsAndStops()
         "stopping stops the engine and releases the session", seen.text());
 }
 
-void deactivationsThatInterruptNothing()
+void deactivationsThatInterruptNothing() API_AVAILABLE(ios(27.0))
 {
     otherAudioPlaying = false;
     Recording recording;
@@ -356,8 +373,8 @@ void stoppedAndDestroyedMicrophones()
     }
 }
 
-// The notification iOS 27 deprecates is no longer observed.
-void deprecatedNotificationIsIgnored()
+// From iOS 27 the notification it deprecates is no longer observed.
+void deprecatedNotificationIsIgnored() API_AVAILABLE(ios(27.0))
 {
     otherAudioPlaying = false;
     Recording recording;
@@ -385,14 +402,16 @@ int main()
     @autoreleasepool {
         installHooks();
         startsAndStops();
-        deactivationsThatInterruptNothing();
+        if (@available(iOS 27.0, *))
+            deactivationsThatInterruptNothing();
         interruptionStopsTheMicrophone();
         adviceToResumeStartsIt();
         noAdviceWhileAnotherAppPlays();
         noAdviceWhileNoAppPlays();
         guestRestartsRecording();
         stoppedAndDestroyedMicrophones();
-        deprecatedNotificationIsIgnored();
+        if (@available(iOS 27.0, *))
+            deprecatedNotificationIsIgnored();
     }
     std::printf("%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL",
         failures);

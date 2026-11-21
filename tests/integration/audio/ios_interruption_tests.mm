@@ -609,15 +609,20 @@ void interruptionMutesAndResumes()
         "every played period reports the output's latency, and only that",
         seen.text());
 
-    postDeactivation(AVAudioSessionDeactivationSourceApp, false);
-    seen = stream.window(400ms, 1500ms);
-    check(seen.playing(), "the app's own deactivation leaves playback running",
-        seen.text());
-    postDeactivation(AVAudioSessionDeactivationSourceSystem, false);
-    seen = stream.window(400ms, 1500ms);
-    check(seen.playing(),
-        "a system deactivation that interrupts nothing leaves playback running",
-        seen.text());
+    // iOS 27 reports the session's deactivations, which interrupt nothing
+    // unless another app caused them.
+    if (@available(iOS 27.0, *)) {
+        postDeactivation(AVAudioSessionDeactivationSourceApp, false);
+        seen = stream.window(400ms, 1500ms);
+        check(seen.playing(),
+            "the app's own deactivation leaves playback running", seen.text());
+        postDeactivation(AVAudioSessionDeactivationSourceSystem, false);
+        seen = stream.window(400ms, 1500ms);
+        check(seen.playing(),
+            "a system deactivation that interrupts nothing leaves playback "
+            "running",
+            seen.text());
+    }
 
     // The interrupter plays on, so the sink must not take the session back.
     otherAudioPlaying = true;

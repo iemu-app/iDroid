@@ -118,11 +118,14 @@ bool high10Available()
 /* VP9 is a supplemental VideoToolbox decoder: `VTIsHardwareDecodeSupported`
  * answers no until the process asks for it, which is what Chromium and FFmpeg
  * do before probing. Asking once is harmless where no such decoder exists.
+ * iOS has the request from 26.2; an earlier iOS is only asked whether it
+ * decodes VP9.
  */
 bool vp9Available()
 {
     static const bool available = [] {
-        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
+        if (@available(iOS 26.2, *))
+            VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
         return bool(VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9));
     }();
     return available;

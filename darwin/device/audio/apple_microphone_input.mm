@@ -127,44 +127,56 @@ private:
             CaptureRing* destination = ring;
             const std::uint32_t frameBytes =
                 channels * protocol::bytesPerSample;
-            NSError* tapError = nil;
-            const BOOL tapped = [input
-                installTapOnBus:0
-                     bufferSize:static_cast<AVAudioFrameCount>(
-                                    inputFormat.sampleRate * tapSeconds)
-                         format:inputFormat
-                          error:&tapError
-                          block:^(AVAudioPCMBuffer* buffer, AVAudioTime*) {
-                               __block BOOL supplied = NO;
-                               converted.frameLength = 0;
-                               NSError* error = nil;
-                               const auto status = [converter
-                                   convertToBuffer:converted
-                                             error:&error
-                                withInputFromBlock:^AVAudioBuffer*(
-                                    AVAudioPacketCount,
-                                    AVAudioConverterInputStatus* inputStatus) {
-                                  if (supplied) {
-                                      *inputStatus =
-                                          AVAudioConverterInputStatus_NoDataNow;
-                                      return nil;
-                                  }
-                                  supplied = YES;
-                                  *inputStatus =
-                                      AVAudioConverterInputStatus_HaveData;
-                                  return buffer;
-                                }];
-                               if (status == AVAudioConverterOutputStatus_Error)
-                                   return;
-                               const auto* data = static_cast<const std::uint8_t*>(
-                                   converted.audioBufferList->mBuffers[0].mData);
-                               if (data != nullptr) {
-                                   (void)destination->write(std::span(
-                                       data,
-                                       std::size_t {converted.frameLength} *
-                                           frameBytes));
-                               }
-                             }];
+            const AVAudioNodeTapBlock tap =
+                ^(AVAudioPCMBuffer* buffer, AVAudioTime*) {
+                    __block BOOL supplied = NO;
+                    converted.frameLength = 0;
+                    NSError* error = nil;
+                    const auto status = [converter
+                        convertToBuffer:converted
+                                  error:&error
+                     withInputFromBlock:^AVAudioBuffer*(
+                         AVAudioPacketCount,
+                         AVAudioConverterInputStatus* inputStatus) {
+                       if (supplied) {
+                           *inputStatus =
+                               AVAudioConverterInputStatus_NoDataNow;
+                           return nil;
+                       }
+                       supplied = YES;
+                       *inputStatus =
+                           AVAudioConverterInputStatus_HaveData;
+                       return buffer;
+                     }];
+                    if (status == AVAudioConverterOutputStatus_Error)
+                        return;
+                    const auto* data = static_cast<const std::uint8_t*>(
+                        converted.audioBufferList->mBuffers[0].mData);
+                    if (data != nullptr) {
+                        (void)destination->write(std::span(
+                            data,
+                            std::size_t {converted.frameLength} *
+                                frameBytes));
+                    }
+                };
+            const auto tapFrames = static_cast<AVAudioFrameCount>(
+                inputFormat.sampleRate * tapSeconds);
+            BOOL tapped = YES;
+            if (@available(macOS 27.0, iOS 27.0, *)) {
+                NSError* tapError = nil;
+                tapped = [input installTapOnBus:0
+                                     bufferSize:tapFrames
+                                         format:inputFormat
+                                          error:&tapError
+                                          block:tap];
+            } else {
+                // Before 27.0 a tap that cannot be installed raises, which
+                // the handler below catches.
+                [input installTapOnBus:0
+                            bufferSize:tapFrames
+                                format:inputFormat
+                                 block:tap];
+            }
             if (!tapped) {
                 closeSession();
                 return false;
@@ -227,12 +239,45 @@ public:
     {
 #if TARGET_OS_IPHONE
         const std::weak_ptr<Capture> weak = capture_;
-        /* iOS 27 replaces the interruption notification with two, which the
-         * playback sink observes too: the session becoming inactive, which
-         * also reports the app's own deactivations (its release of the
-         * session when the microphone stops), and the system's resumption
-         * recommendation. An interruption is a deactivation that carries an
-         * interruption context. */
+        if (@available(iOS 27.0, *)) {
+            observeSessionNotifications(weak);
+        } else {
+            observeInterruptionNotification(weak);
+        }
+#endif
+    }
+
+    ~AppleMicrophoneInput() override
+    {
+#if TARGET_OS_IPHONE
+        for (const id& observer :
+            {deactivationObserver_, resumptionObserver_, interruptionObserver_}) {
+            if (observer != nil)
+                [NSNotificationCenter.defaultCenter removeObserver:observer];
+        }
+#endif
+        capture_->stop();
+    }
+
+    [[nodiscard]] bool start(
+        std::uint8_t channels,
+        CaptureRing& ring) noexcept override
+    {
+        return capture_->start(channels, ring);
+    }
+
+    void stop() noexcept override { capture_->stop(); }
+
+private:
+#if TARGET_OS_IPHONE
+    /* iOS 27 replaces the interruption notification with two, which the
+     * playback sink observes too: the session becoming inactive, which also
+     * reports the app's own deactivations (its release of the session when
+     * the microphone stops), and the system's resumption recommendation. An
+     * interruption is a deactivation that carries an interruption context. */
+    void observeSessionNotifications(const std::weak_ptr<Capture>& weak)
+        API_AVAILABLE(ios(27.0))
+    {
         deactivationObserver_ = [NSNotificationCenter.defaultCenter
             addObserverForName:AVAudioSessionDidBecomeInactiveNotification
                         object:[AVAudioSession sharedInstance]
@@ -261,32 +306,40 @@ public:
                       capture->resume(context.recommendation ==
                           AVAudioSessionResumptionRecommendationShouldResume);
                     }];
-#endif
     }
 
-    ~AppleMicrophoneInput() override
+    /* Before iOS 27 one notification reports both: an interruption's
+     * beginning, and its end with the same advice on resuming. */
+    void observeInterruptionNotification(const std::weak_ptr<Capture>& weak)
     {
-#if TARGET_OS_IPHONE
-        [NSNotificationCenter.defaultCenter removeObserver:deactivationObserver_];
-        [NSNotificationCenter.defaultCenter removeObserver:resumptionObserver_];
+        interruptionObserver_ = [NSNotificationCenter.defaultCenter
+            addObserverForName:AVAudioSessionInterruptionNotification
+                        object:[AVAudioSession sharedInstance]
+                         queue:nil
+                    usingBlock:^(NSNotification* notification) {
+                      const auto capture = weak.lock();
+                      if (!capture)
+                          return;
+                      const NSNumber* type = notification.userInfo
+                          [AVAudioSessionInterruptionTypeKey];
+                      if (type.unsignedIntegerValue ==
+                          AVAudioSessionInterruptionTypeBegan) {
+                          capture->interrupt();
+                          return;
+                      }
+                      const NSNumber* options = notification.userInfo
+                          [AVAudioSessionInterruptionOptionKey];
+                      capture->resume((options.unsignedIntegerValue &
+                          AVAudioSessionInterruptionOptionShouldResume) != 0);
+                    }];
+    }
 #endif
-        capture_->stop();
-    }
 
-    [[nodiscard]] bool start(
-        std::uint8_t channels,
-        CaptureRing& ring) noexcept override
-    {
-        return capture_->start(channels, ring);
-    }
-
-    void stop() noexcept override { capture_->stop(); }
-
-private:
     std::shared_ptr<Capture> capture_;
 #if TARGET_OS_IPHONE
     id __strong deactivationObserver_;
     id __strong resumptionObserver_;
+    id __strong interruptionObserver_;
 #endif
 };
 

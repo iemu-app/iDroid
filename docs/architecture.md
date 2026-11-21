@@ -236,16 +236,19 @@ translated by its engines, never loaded. Kernarium's app embeds every selectable
 runtime framework, links none at launch, and loads exactly one guest flavour for
 the process lifetime.
 
-The macOS, iOS device, and iOS Simulator products build at a 27.0 minimum
-(`cmake/toolchains/Apple.cmake`), so their code carries no availability guard or
-fallback for an older release. Apple products consume accepted kernel bundles
-and never invoke Kbuild: one mainline artifact for arm64 userspace on macOS and
-the iOS device, a separately identified 4 KiB mainline slice for macOS x86_64
-userspace, and a separate accepted 4 KiB `android-6.18` artifact (the same
-mainline tree with the Android configuration) for Android. Kernarium and
-Andarium are iOS products ([`../Kernarium/README.md`](../Kernarium/README.md),
-[`../Andarium/README.md`](../Andarium/README.md)); the device slice also runs on
-an Apple silicon Mac, and the Simulator has a UI-test variant with the
+The macOS, iOS device, and iOS Simulator products build at a 26.0 minimum
+(`cmake/toolchains/Apple.cmake`), the first release with the Metal 4 that
+KosmicKrisp needs. Their code carries no availability guard for an older
+release; an API a later release introduces is used behind an availability check
+whose fallback keeps the 26.0 behaviour. Apple products consume accepted kernel
+bundles and never invoke Kbuild: one mainline artifact for arm64 userspace on
+macOS and the iOS device, a separately identified 4 KiB mainline slice for
+macOS x86_64 userspace, and a separate accepted 4 KiB `android-6.18` artifact
+(the same mainline tree with the Android configuration) for Android. Kernarium
+and Andarium are iOS products
+([`../Kernarium/README.md`](../Kernarium/README.md),
+[`../Andarium/README.md`](../Andarium/README.md)); the device slice also runs
+on an Apple silicon Mac, and the Simulator has a UI-test variant with the
 CPU-rendering GPU prefix ([`graphics.md`](graphics.md)).
 
 ## CPU execution and scheduling

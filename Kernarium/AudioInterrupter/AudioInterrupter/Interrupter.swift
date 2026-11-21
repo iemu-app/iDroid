@@ -149,14 +149,24 @@ final class Interrupter {
     }
 
     private func play() throws {
+        // iOS 27 reports a failure to connect or to play as an error; an
+        // earlier iOS raises.
         if !connected {
-            try engine.connectNode(player, to: engine.mainMixerNode, format: silence.format)
+            if #available(iOS 27.0, *) {
+                try engine.connectNode(player, to: engine.mainMixerNode, format: silence.format)
+            } else {
+                engine.connect(player, to: engine.mainMixerNode, format: silence.format)
+            }
             connected = true
         }
         if !engine.isRunning { try engine.start() }
         player.stop()
         player.scheduleBuffer(silence, at: nil, options: .loops)
-        try player.playAudio()
+        if #available(iOS 27.0, *) {
+            try player.playAudio()
+        } else {
+            player.play()
+        }
         MPNowPlayingInfoCenter.default().playbackState = .playing
     }
 
