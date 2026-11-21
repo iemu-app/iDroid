@@ -34,6 +34,14 @@ public enum WebViewMessage: Equatable, Sendable {
     case setCookie(uid: Int, url: String, value: String)
     /// The application removes its cookies, or only those without an expiry.
     case removeCookies(uid: Int, sessionOnly: Bool)
+    /// The answer to `request`: its status, type and header fields. The body
+    /// follows in `data`, and `end` closes it.
+    case response(request: Int, status: Int, mime: String, encoding: String?, headers: [String: String])
+    /// The next part of the body of `request`'s answer.
+    case data(request: Int, bytes: Data)
+    /// The answer to `request` is complete, or there is none: the page sees a
+    /// failed load.
+    case end(request: Int, failed: Bool)
 
     // The device's reports.
     case state(WebViewState)
@@ -54,6 +62,19 @@ public enum WebViewMessage: Equatable, Sendable {
     case download(id: Int, url: String, mime: String, length: Int, disposition: String?)
     /// Every cookie of Linux user `uid`'s web views.
     case cookies(uid: Int, cookies: [WebCookie])
+    /// The page asks for a URL of one of the schemes the guest serves
+    /// (`guestSchemes`); the application answers it as its WebView would
+    /// (`response`, `data`, `end`).
+    case request(id: Int, request: Int, url: String, method: String, headers: [String: String], mainFrame: Bool)
+    /// The page no longer wants the answer to `request`.
+    case cancel(request: Int)
+
+    /// The schemes whose URLs the guest serves. Each stands for the scheme
+    /// after its prefix: the guest's WebView provider gives the device
+    /// `guest-file://localhost/android_asset/index.html` for the application's
+    /// `file:///android_asset/index.html`, and `guest-https:` for an origin
+    /// the application serves itself (`WebViewClient.shouldInterceptRequest`).
+    public static let guestSchemes = ["guest-file", "guest-content", "guest-http", "guest-https"]
 
     public enum Navigation: String, Sendable {
         case back, forward, reload, stop
@@ -94,6 +115,20 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.cookie.set", "uid": uid, "url": url, "value": value], Data())
         case let .removeCookies(uid, sessionOnly):
             return (["t": "webview.cookies.remove", "uid": uid, "session": sessionOnly], Data())
+        case let .response(request, status, mime, encoding, headers):
+            var header: [String: Any] = ["t": "webview.response", "req": request, "status": status, "mime": mime,
+                                         "headers": headers]
+            if let encoding { header["encoding"] = encoding }
+            return (header, Data())
+        case let .data(request, bytes):
+            return (["t": "webview.data", "req": request], bytes)
+        case let .end(request, failed):
+            return (["t": "webview.end", "req": request, "failed": failed], Data())
+        case let .request(id, request, url, method, headers, mainFrame):
+            return (["t": "webview.request", "id": id, "req": request, "url": url, "method": method,
+                     "headers": headers, "main": mainFrame], Data())
+        case let .cancel(request):
+            return (["t": "webview.cancel", "req": request], Data())
         case let .invoke(id, request, object, method, arguments):
             return (["t": "webview.invoke", "id": id, "req": request, "object": object, "method": method],
                     Data(arguments.utf8))
@@ -161,6 +196,18 @@ public enum WebViewMessage: Equatable, Sendable {
             return .setCookie(uid: try int("uid"), url: try string("url"), value: try string("value"))
         case "webview.cookies.remove":
             return .removeCookies(uid: try int("uid"), sessionOnly: fields["session"] as? Bool ?? false)
+        case "webview.response":
+            return .response(request: try int("req"), status: fields["status"] as? Int ?? 200,
+                             mime: fields["mime"] as? String ?? "", encoding: fields["encoding"] as? String,
+                             headers: fields["headers"] as? [String: String] ?? [:])
+        case "webview.data": return .data(request: try int("req"), bytes: body)
+        case "webview.end": return .end(request: try int("req"), failed: fields["failed"] as? Bool ?? false)
+        case "webview.request":
+            return .request(id: try int("id"), request: try int("req"), url: try string("url"),
+                            method: fields["method"] as? String ?? "GET",
+                            headers: fields["headers"] as? [String: String] ?? [:],
+                            mainFrame: fields["main"] as? Bool ?? false)
+        case "webview.cancel": return .cancel(request: try int("req"))
         case "webview.invoke":
             return .invoke(id: try int("id"), request: try int("req"), object: try string("object"),
                            method: try string("method"), arguments: try text())

@@ -47,6 +47,21 @@ final class GuestWebViews: NSObject {
     /// The applications that follow their cookies, by Linux user.
     private var cookieWatchers: [Int: CookieWatcher] = [:]
 
+    /// A page's request for a URL the guest serves, by the number the guest
+    /// answers it with.
+    private final class Load {
+        let id: Int
+        let task: any WKURLSchemeTask
+        var responded = false
+
+        init(id: Int, task: any WKURLSchemeTask) {
+            self.id = id
+            self.task = task
+        }
+    }
+
+    private var loads: [Int: Load] = [:]
+
     /// The web view of region `id`, if the guest made one.
     func view(for id: Int) -> UIView? {
         entries[id]?.view
@@ -129,7 +144,25 @@ final class GuestWebViews: NSObject {
             cookieStore.getAllCookies { cookies in
                 for cookie in cookies where !sessionOnly || cookie.isSessionOnly { cookieStore.delete(cookie) }
             }
-        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies:
+        case let .response(request, status, mime, encoding, headers):
+            guard let load = loads[request], !load.responded, let url = load.task.request.url else { return }
+            var fields = headers.filter { $0.key.caseInsensitiveCompare("Content-Type") != .orderedSame }
+            if !mime.isEmpty { fields["Content-Type"] = encoding.map { "\(mime); charset=\($0)" } ?? mime }
+            guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                                 headerFields: fields) else { return }
+            load.responded = true
+            load.task.didReceive(response)
+        case let .data(request, bytes):
+            guard let load = loads[request], load.responded else { return }
+            load.task.didReceive(bytes)
+        case let .end(request, failed):
+            guard let load = loads.removeValue(forKey: request) else { return }
+            if failed || !load.responded {
+                load.task.didFailWithError(URLError(.resourceUnavailable))
+            } else {
+                load.task.didFinish()
+            }
+        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel:
             break
         }
     }
@@ -177,6 +210,7 @@ final class GuestWebViews: NSObject {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store(uid)
         configuration.allowsInlineMediaPlayback = true
+        for scheme in WebViewMessage.guestSchemes { configuration.setURLSchemeHandler(self, forURLScheme: scheme) }
         let view = WKWebView(frame: .zero, configuration: configuration)
         // The region is a part of the guest's screen, not the device's: the
         // page takes no insets from the device's safe area.
@@ -199,6 +233,8 @@ final class GuestWebViews: NSObject {
 
     private func destroy(_ id: Int) {
         guard let entry = entries.removeValue(forKey: id) else { return }
+        // WebKit stops the view's loads; none is answered after.
+        loads = loads.filter { $0.value.id != id }
         entry.observations.forEach { $0.invalidate() }
         entry.view.stopLoading()
         entry.view.navigationDelegate = nil
@@ -442,6 +478,30 @@ extension GuestWebViews: WKUIDelegate {
 
 /// Tells the guest when an application's cookies change.
 @MainActor
+/// A page's request for a URL of a scheme the guest serves goes to the
+/// application, which answers it as its own WebView would: from its assets,
+/// its files, or its `shouldInterceptRequest`.
+extension GuestWebViews: WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let request = urlSchemeTask.request
+        guard let entry = entry(of: webView), let send, let url = request.url else {
+            urlSchemeTask.didFailWithError(URLError(.cannotConnectToHost))
+            return
+        }
+        let number = nextRequest
+        nextRequest += 1
+        loads[number] = Load(id: entry.id, task: urlSchemeTask)
+        send(.request(id: entry.id, request: number, url: url.absoluteString, method: request.httpMethod ?? "GET",
+                      headers: request.allHTTPHeaderFields ?? [:], mainFrame: request.mainDocumentURL == url))
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        guard let number = loads.first(where: { $0.value.task === urlSchemeTask })?.key else { return }
+        loads.removeValue(forKey: number)
+        send?(.cancel(request: number))
+    }
+}
+
 private final class CookieWatcher: NSObject, WKHTTPCookieStoreObserver {
     let uid: Int
     weak var owner: GuestWebViews?
