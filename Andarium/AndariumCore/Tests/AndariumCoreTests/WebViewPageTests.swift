@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+@testable import AndariumCore
+import XCTest
+
+final class WebViewPageTests: XCTestCase {
+    func testHitTestPrefersAnImageInALink() {
+        let touched: [String: Any] = ["href": "https://example.org/", "src": "https://example.org/a.png",
+                                      "title": "Example", "edit": false]
+        let hit = WebViewPage.hitTest(touched, link: nil)
+        XCTAssertEqual(hit.type, WebViewPage.hitImageAnchor)
+        XCTAssertEqual(hit.extra, "https://example.org/a.png")
+        XCTAssertEqual(hit.href, "https://example.org/")
+        XCTAssertEqual(hit.title, "Example")
+    }
+
+    func testHitTestTakesWebKitsLinkWhenTheTouchMissedIt() {
+        let hit = WebViewPage.hitTest(nil, link: URL(string: "https://example.org/next"))
+        XCTAssertEqual(hit.type, WebViewPage.hitAnchor)
+        XCTAssertEqual(hit.extra, "https://example.org/next")
+    }
+
+    func testHitTestOfAnImageAndOfAField() {
+        XCTAssertEqual(WebViewPage.hitTest(["src": "data:image/png;base64,AA"], link: nil).type, WebViewPage.hitImage)
+        XCTAssertEqual(WebViewPage.hitTest(["edit": true], link: nil).type, WebViewPage.hitEditText)
+        XCTAssertEqual(WebViewPage.hitTest([:], link: nil).type, WebViewPage.hitUnknown)
+    }
+
+    func testSslErrorsFollowTheTrustEvaluation() {
+        XCTAssertEqual(WebViewPage.sslError(-67818), WebViewPage.sslExpired)
+        XCTAssertEqual(WebViewPage.sslError(-67819), WebViewPage.sslNotYetValid)
+        XCTAssertEqual(WebViewPage.sslError(-67602), WebViewPage.sslHostMismatch)
+        XCTAssertEqual(WebViewPage.sslError(-67843), WebViewPage.sslUntrusted)
+    }
+
+    func testReasonPhrasesAreNeverEmpty() {
+        XCTAssertEqual(WebViewPage.reasonPhrase(404), "Not Found")
+        XCTAssertEqual(WebViewPage.reasonPhrase(499), "Client Error")
+        XCTAssertEqual(WebViewPage.reasonPhrase(599), "Server Error")
+    }
+
+    func testConsoleMessagesNeedAKnownLevel() {
+        let message = WebViewPage.consoleMessage(["level": "warn", "message": "注意", "source": "a.js",
+                                                  "line": NSNumber(value: 3)])
+        XCTAssertEqual(message?.level, "warn")
+        XCTAssertEqual(message?.message, "注意")
+        XCTAssertEqual(message?.line, 3)
+        XCTAssertNil(WebViewPage.consoleMessage(["level": "trace", "message": "x"]))
+        XCTAssertNil(WebViewPage.consoleMessage("text"))
+    }
+
+    func testPortMessagesNameTheirEnd() {
+        XCTAssertEqual(WebViewPage.portMessage(["port": "a1", "message": "hi"])?.port, "a1")
+        XCTAssertNil(WebViewPage.portMessage(["message": "hi"]))
+    }
+}

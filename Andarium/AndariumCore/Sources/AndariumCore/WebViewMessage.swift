@@ -21,7 +21,11 @@ public enum WebViewMessage: Equatable, Sendable {
     case navigate(id: Int, action: Navigation)
     /// JavaScript to run in the page; answered with `result`.
     case evaluate(id: Int, request: Int, script: String)
-    case settings(id: Int, javaScript: Bool, userAgent: String?)
+    /// The settings the device's view takes: whether pages may open windows
+    /// that the application then shows (`windows`, `popups`: Android's
+    /// `supportMultipleWindows` and `javaScriptCanOpenWindowsAutomatically`),
+    /// and whether the application reads the pages' console (`console`).
+    case settings(id: Int, javaScript: Bool, userAgent: String?, windows: Bool, popups: Bool, console: Bool)
     /// The application's answer to `decide`: whether it takes the navigation
     /// itself, which the view then does not make.
     case decided(request: Int, override: Bool)
@@ -61,6 +65,33 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The application's answer to the object that posted with `reply` (its
     /// `JavaScriptReplyProxy`).
     case reply(id: Int, reply: Int, message: String)
+    /// A message to the main frame's window (`postWebMessage`) for a page of
+    /// `origin` (`*` for any). Each of `ports` names the application's end
+    /// of a channel whose other end goes with the message.
+    case postFrame(id: Int, origin: String, ports: [String], message: String)
+    /// A message on the application's end `port` of a channel to the page.
+    case postPort(id: Int, port: String, ports: [String], message: String)
+    case closePort(id: Int, port: String)
+    /// The application scrolls the page to `x`, `y`, in the view's points.
+    case scrollTo(id: Int, x: Double, y: Double)
+    /// The application's answer to `auth`: nil credentials go on without them.
+    case authAnswer(request: Int, user: String?, password: String?)
+    /// The application's answer to `ssl`.
+    case sslAnswer(request: Int, proceed: Bool)
+    /// The application forgets the certificates it let through (`clearSslPreferences`).
+    case clearSSL(id: Int)
+    /// Finds `text` in the main frame (`findAllAsync`); answered with `found`.
+    case find(id: Int, text: String)
+    case findNext(id: Int, forward: Bool)
+    case clearFind(id: Int)
+    /// The page as a PDF of pages `width` by `height` points; answered with `printed`.
+    case print(id: Int, request: Int, width: Double, height: Double)
+    /// The application's WebView `id` shows the window the page opened (`window`).
+    case adoptWindow(id: Int, window: Int)
+    /// The application shows no view for the window the page opened.
+    case declineWindow(window: Int)
+    /// Whether the application took the long press of `longPress` itself.
+    case longPressAnswer(request: Int, handled: Bool)
 
     // The device's reports.
     case state(WebViewState)
@@ -90,6 +121,38 @@ public enum WebViewMessage: Equatable, Sendable {
     /// A page posted `message` on the object of listener `name` in a frame of
     /// `origin` (Android's `sourceOrigin`); `reply` names that object.
     case message(id: Int, name: String, origin: String, mainFrame: Bool, reply: Int, message: String)
+    /// The page posted `message` on its end of the channel whose application end is `port`.
+    case portMessage(id: Int, port: String, message: String)
+    /// A console message of the page (`level`: log, debug, warn or error), for
+    /// an application that reads them.
+    case console(id: Int, level: String, source: String, line: Int, message: String)
+    /// A frame's document came with an HTTP error status (`onReceivedHttpError`).
+    case httpError(id: Int, url: String, mainFrame: Bool, status: Int, reason: String, mime: String,
+                   headers: [String: String])
+    /// Where the page is scrolled to and how large it is, with the view's size, in points, and the
+    /// page's zoom (points per CSS pixel).
+    case scroll(id: Int, x: Double, y: Double, contentWidth: Double, contentHeight: Double, width: Double,
+                height: Double, zoom: Double)
+    /// A server asks for a user name and password (`onReceivedHttpAuthRequest`);
+    /// answered with `authAnswer`.
+    case auth(id: Int, request: Int, host: String, realm: String)
+    /// The server's certificate (DER) is not trusted for `url`; `error` is
+    /// one of `SslError`'s codes. Answered with `sslAnswer`.
+    case ssl(id: Int, request: Int, url: String, error: Int, certificate: Data)
+    /// The main frame's certificate (DER), empty for a page without one.
+    case certificate(id: Int, certificate: Data)
+    /// What `find` found: the active match (from 0) and how many there are.
+    case found(id: Int, active: Int, count: Int)
+    /// The PDF of `print`; nil when it could not be made.
+    case printed(request: Int, pdf: Data?)
+    /// The page opened a window; the device made a view for it, numbered
+    /// `window`, which the application shows (`adoptWindow`) or not.
+    case window(id: Int, window: Int, url: String, gesture: Bool, dialog: Bool)
+    /// The page closed its window (`onCloseWindow`).
+    case close(id: Int)
+    /// The person long-pressed the page; `type` is one of
+    /// `WebView.HitTestResult`'s types, `extra` its value. Answered with `longPressAnswer`.
+    case longPress(id: Int, request: Int, type: Int, extra: String, href: String, src: String, title: String)
 
     /// The schemes whose URLs the guest serves. Each stands for the scheme
     /// after its prefix: the guest's WebView provider gives the device
@@ -121,8 +184,9 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.navigate", "id": id, "action": action.rawValue], Data())
         case let .evaluate(id, request, script):
             return (["t": "webview.eval", "id": id, "req": request], Data(script.utf8))
-        case let .settings(id, javaScript, userAgent):
-            var header: [String: Any] = ["t": "webview.settings", "id": id, "js": javaScript]
+        case let .settings(id, javaScript, userAgent, windows, popups, console):
+            var header: [String: Any] = ["t": "webview.settings", "id": id, "js": javaScript, "windows": windows,
+                                         "popups": popups, "console": console]
             if let userAgent { header["ua"] = userAgent }
             return (header, Data())
         case let .decided(request, override):
@@ -158,6 +222,68 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.listener.remove", "id": id, "name": name], Data())
         case let .reply(id, reply, message):
             return (["t": "webview.reply", "id": id, "reply": reply], Data(message.utf8))
+        case let .postFrame(id, origin, ports, message):
+            return (["t": "webview.frame.post", "id": id, "origin": origin, "ports": ports], Data(message.utf8))
+        case let .postPort(id, port, ports, message):
+            return (["t": "webview.port.post", "id": id, "port": port, "ports": ports], Data(message.utf8))
+        case let .closePort(id, port):
+            return (["t": "webview.port.close", "id": id, "port": port], Data())
+        case let .scrollTo(id, x, y):
+            return (["t": "webview.scrollto", "id": id, "x": x, "y": y], Data())
+        case let .authAnswer(request, user, password):
+            var header: [String: Any] = ["t": "webview.auth.answer", "req": request]
+            if let user { header["user"] = user }
+            if let password { header["password"] = password }
+            return (header, Data())
+        case let .sslAnswer(request, proceed):
+            return (["t": "webview.ssl.answer", "req": request, "proceed": proceed], Data())
+        case let .clearSSL(id):
+            return (["t": "webview.ssl.clear", "id": id], Data())
+        case let .find(id, text):
+            return (["t": "webview.find", "id": id], Data(text.utf8))
+        case let .findNext(id, forward):
+            return (["t": "webview.find.next", "id": id, "forward": forward], Data())
+        case let .clearFind(id):
+            return (["t": "webview.find.clear", "id": id], Data())
+        case let .print(id, request, width, height):
+            return (["t": "webview.print", "id": id, "req": request, "width": width, "height": height], Data())
+        case let .adoptWindow(id, window):
+            return (["t": "webview.window.adopt", "id": id, "window": window], Data())
+        case let .declineWindow(window):
+            return (["t": "webview.window.decline", "window": window], Data())
+        case let .longPressAnswer(request, handled):
+            return (["t": "webview.longpress.answer", "req": request, "handled": handled], Data())
+        case let .portMessage(id, port, message):
+            return (["t": "webview.port.message", "id": id, "port": port], Data(message.utf8))
+        case let .console(id, level, source, line, message):
+            return (["t": "webview.console", "id": id, "level": level, "source": source, "line": line],
+                    Data(message.utf8))
+        case let .httpError(id, url, mainFrame, status, reason, mime, headers):
+            return (["t": "webview.httperror", "id": id, "url": url, "main": mainFrame, "status": status,
+                     "reason": reason, "mime": mime, "headers": headers], Data())
+        case let .scroll(id, x, y, contentWidth, contentHeight, width, height, zoom):
+            return (["t": "webview.scroll", "id": id, "x": x, "y": y, "cw": contentWidth, "ch": contentHeight,
+                     "w": width, "h": height, "zoom": zoom], Data())
+        case let .auth(id, request, host, realm):
+            return (["t": "webview.auth", "id": id, "req": request, "host": host, "realm": realm], Data())
+        case let .ssl(id, request, url, error, certificate):
+            return (["t": "webview.ssl", "id": id, "req": request, "url": url, "error": error], certificate)
+        case let .certificate(id, certificate):
+            return (["t": "webview.certificate", "id": id], certificate)
+        case let .found(id, active, count):
+            return (["t": "webview.found", "id": id, "active": active, "count": count], Data())
+        case let .printed(request, pdf):
+            var header: [String: Any] = ["t": "webview.printed", "req": request]
+            if pdf == nil { header["failed"] = true }
+            return (header, pdf ?? Data())
+        case let .window(id, window, url, gesture, dialog):
+            return (["t": "webview.window", "id": id, "window": window, "url": url, "gesture": gesture,
+                     "dialog": dialog], Data())
+        case let .close(id):
+            return (["t": "webview.close", "id": id], Data())
+        case let .longPress(id, request, type, extra, href, src, title):
+            return (["t": "webview.longpress", "id": id, "req": request, "type": type, "extra": extra, "href": href,
+                     "src": src, "title": title], Data())
         case let .message(id, name, origin, mainFrame, reply, message):
             return (["t": "webview.message", "id": id, "name": name, "origin": origin, "main": mainFrame,
                      "reply": reply], Data(message.utf8))
@@ -204,6 +330,11 @@ public enum WebViewMessage: Equatable, Sendable {
             guard let value = fields[key] as? String else { throw HostServicesMessage.Failure.malformed }
             return value
         }
+        func double(_ key: String) throws -> Double {
+            guard let value = (fields[key] as? NSNumber)?.doubleValue else { throw HostServicesMessage.Failure.malformed }
+            return value
+        }
+        func strings(_ key: String) -> [String] { fields[key] as? [String] ?? [] }
         func text() throws -> String {
             guard let text = String(data: body, encoding: .utf8) else { throw HostServicesMessage.Failure.malformed }
             return text
@@ -223,7 +354,8 @@ public enum WebViewMessage: Equatable, Sendable {
         case "webview.eval": return .evaluate(id: try int("id"), request: try int("req"), script: try text())
         case "webview.settings":
             return .settings(id: try int("id"), javaScript: fields["js"] as? Bool ?? true,
-                             userAgent: fields["ua"] as? String)
+                             userAgent: fields["ua"] as? String, windows: fields["windows"] as? Bool ?? false,
+                             popups: fields["popups"] as? Bool ?? false, console: fields["console"] as? Bool ?? false)
         case "webview.decided": return .decided(request: try int("req"), override: fields["override"] as? Bool ?? false)
         case "webview.interfaces":
             return .interfaces(id: try int("id"), interfaces: fields["interfaces"] as? [String: [String]] ?? [:])
@@ -248,6 +380,62 @@ public enum WebViewMessage: Equatable, Sendable {
             return .addListener(id: try int("id"), name: try string("name"), rules: fields["rules"] as? [String] ?? [])
         case "webview.listener.remove": return .removeListener(id: try int("id"), name: try string("name"))
         case "webview.reply": return .reply(id: try int("id"), reply: try int("reply"), message: try text())
+        case "webview.frame.post":
+            return .postFrame(id: try int("id"), origin: fields["origin"] as? String ?? "*", ports: strings("ports"),
+                              message: try text())
+        case "webview.port.post":
+            return .postPort(id: try int("id"), port: try string("port"), ports: strings("ports"), message: try text())
+        case "webview.port.close": return .closePort(id: try int("id"), port: try string("port"))
+        case "webview.scrollto": return .scrollTo(id: try int("id"), x: try double("x"), y: try double("y"))
+        case "webview.auth.answer":
+            return .authAnswer(request: try int("req"), user: fields["user"] as? String,
+                               password: fields["password"] as? String)
+        case "webview.ssl.answer":
+            return .sslAnswer(request: try int("req"), proceed: fields["proceed"] as? Bool ?? false)
+        case "webview.ssl.clear": return .clearSSL(id: try int("id"))
+        case "webview.find": return .find(id: try int("id"), text: try text())
+        case "webview.find.next": return .findNext(id: try int("id"), forward: fields["forward"] as? Bool ?? true)
+        case "webview.find.clear": return .clearFind(id: try int("id"))
+        case "webview.print":
+            return .print(id: try int("id"), request: try int("req"), width: try double("width"),
+                          height: try double("height"))
+        case "webview.window.adopt": return .adoptWindow(id: try int("id"), window: try int("window"))
+        case "webview.window.decline": return .declineWindow(window: try int("window"))
+        case "webview.longpress.answer":
+            return .longPressAnswer(request: try int("req"), handled: fields["handled"] as? Bool ?? false)
+        case "webview.port.message":
+            return .portMessage(id: try int("id"), port: try string("port"), message: try text())
+        case "webview.console":
+            return .console(id: try int("id"), level: fields["level"] as? String ?? "log",
+                            source: fields["source"] as? String ?? "", line: fields["line"] as? Int ?? 0,
+                            message: try text())
+        case "webview.httperror":
+            return .httpError(id: try int("id"), url: try string("url"), mainFrame: fields["main"] as? Bool ?? false,
+                              status: try int("status"), reason: fields["reason"] as? String ?? "",
+                              mime: fields["mime"] as? String ?? "", headers: fields["headers"] as? [String: String] ?? [:])
+        case "webview.scroll":
+            return .scroll(id: try int("id"), x: try double("x"), y: try double("y"), contentWidth: try double("cw"),
+                           contentHeight: try double("ch"), width: try double("w"), height: try double("h"),
+                           zoom: (fields["zoom"] as? NSNumber)?.doubleValue ?? 1)
+        case "webview.auth":
+            return .auth(id: try int("id"), request: try int("req"), host: try string("host"),
+                         realm: fields["realm"] as? String ?? "")
+        case "webview.ssl":
+            return .ssl(id: try int("id"), request: try int("req"), url: try string("url"),
+                        error: fields["error"] as? Int ?? 3, certificate: body)
+        case "webview.certificate": return .certificate(id: try int("id"), certificate: body)
+        case "webview.found":
+            return .found(id: try int("id"), active: fields["active"] as? Int ?? 0, count: fields["count"] as? Int ?? 0)
+        case "webview.printed":
+            return .printed(request: try int("req"), pdf: fields["failed"] as? Bool == true ? nil : body)
+        case "webview.window":
+            return .window(id: try int("id"), window: try int("window"), url: fields["url"] as? String ?? "",
+                           gesture: fields["gesture"] as? Bool ?? false, dialog: fields["dialog"] as? Bool ?? false)
+        case "webview.close": return .close(id: try int("id"))
+        case "webview.longpress":
+            return .longPress(id: try int("id"), request: try int("req"), type: fields["type"] as? Int ?? 0,
+                              extra: fields["extra"] as? String ?? "", href: fields["href"] as? String ?? "",
+                              src: fields["src"] as? String ?? "", title: fields["title"] as? String ?? "")
         case "webview.message":
             return .message(id: try int("id"), name: try string("name"), origin: fields["origin"] as? String ?? "null",
                             mainFrame: fields["main"] as? Bool ?? false, reply: try int("reply"), message: try text())

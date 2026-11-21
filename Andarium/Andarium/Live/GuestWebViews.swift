@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import AndariumCore
+import CryptoKit
 import UIKit
 import WebKit
 
@@ -22,8 +23,21 @@ final class GuestWebViews: NSObject {
 
     private final class Entry {
         let id: Int
-        let view: WKWebView
+        let uid: Int
+        /// What the region shows: the web view, which a window the page opened can replace.
+        let container = UIView()
+        var view: WKWebView
         var observations: [NSKeyValueObservation] = []
+        /// Settings the page's windows and console follow.
+        var windows = false
+        var console = false
+        var consoleListening = false
+        var consoleSent = 0
+        var consoleSecond: Int64 = 0
+        var scrollQueued = false
+        var sentScroll: [Double] = []
+        /// The main frame's certificate as last sent.
+        var sentCertificate: Data?
         /// A load the application asked for, which it is not asked about.
         var requested = false
         var stateQueued = false
@@ -38,9 +52,11 @@ final class GuestWebViews: NSObject {
         var replyNumbers: [String: Int] = [:]
         var replyOrder: [Int] = []
 
-        init(id: Int, view: WKWebView) {
+        init(id: Int, uid: Int, view: WKWebView) {
             self.id = id
+            self.uid = uid
             self.view = view
+            container.backgroundColor = .clear
         }
     }
 
@@ -69,6 +85,22 @@ final class GuestWebViews: NSObject {
     private static let invocationTimeout: Duration = .seconds(30)
     /// Each Android application's data store, by Linux user.
     private var stores: [Int: WKWebsiteDataStore] = [:]
+    /// Questions to the application: credentials, an untrusted certificate, a long press.
+    private var credentialAnswers: [Int: CheckedContinuation<(String, String)?, Never>] = [:]
+    private var certificateAnswers: [Int: CheckedContinuation<Bool, Never>] = [:]
+    private var pressAnswers: [Int: CheckedContinuation<Bool, Never>] = [:]
+    /// How long the device waits for the application's credentials or its word on a certificate.
+    private static let questionTimeout: Duration = .seconds(60)
+    /// How long a long press waits for the application to take it.
+    private static let pressTimeout: Duration = .seconds(1)
+    /// The untrusted certificates each application let through, by Linux user, until it clears them.
+    private var allowedCertificates: [Int: Set<String>] = [:]
+    /// Windows pages opened, until the application shows them or not.
+    private var windows: [Int: (view: WKWebView, opener: Int)] = [:]
+    /// How long a window waits for the application to show it.
+    private static let windowTimeout: Duration = .seconds(10)
+    /// The console messages a page may send each second.
+    private static let consoleLimit = 200
     /// The applications that follow their cookies, by Linux user.
     private var cookieWatchers: [Int: CookieWatcher] = [:]
 
@@ -87,9 +119,9 @@ final class GuestWebViews: NSObject {
 
     private var loads: [Int: Load] = [:]
 
-    /// The web view of region `id`, if the guest made one.
+    /// The view of region `id`, if the guest made one.
     func view(for id: Int) -> UIView? {
-        entries[id]?.view
+        entries[id]?.container
     }
 
     func handle(_ message: WebViewMessage) {
@@ -146,10 +178,17 @@ final class GuestWebViews: NSObject {
                 // returns what JSON cannot hold.
                 self?.send?(.result(request: request, value: error == nil ? Self.json(result) : "null"))
             }
-        case let .settings(id, javaScript, userAgent):
-            guard let view = entries[id]?.view else { return }
+        case let .settings(id, javaScript, userAgent, windows, popups, console):
+            guard let entry = entries[id] else { return }
+            let view = entry.view
             view.configuration.defaultWebpagePreferences.allowsContentJavaScript = javaScript
+            view.configuration.preferences.javaScriptCanOpenWindowsAutomatically = popups
             view.customUserAgent = userAgent
+            entry.windows = windows
+            if entry.console != console {
+                entry.console = console
+                installScripts(entry)
+            }
         case let .decided(request, override):
             decisions.removeValue(forKey: request)?.resume(returning: override ? .cancel : .allow)
         case let .interfaces(id, interfaces):
@@ -222,9 +261,88 @@ final class GuestWebViews: NSObject {
             } else {
                 load.task.didFinish()
             }
-        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel, .message:
+        case let .postFrame(id, origin, ports, message):
+            guard let view = entries[id]?.view else { return }
+            view.callAsyncJavaScript(WebViewPage.postToFrame, arguments: ["message": message, "origin": origin,
+                                                                          "ports": ports],
+                                     in: nil, in: .defaultClient) { _ in }
+        case let .postPort(id, port, ports, message):
+            guard let view = entries[id]?.view else { return }
+            view.callAsyncJavaScript(WebViewPage.postToPort, arguments: ["port": port, "message": message,
+                                                                         "ports": ports],
+                                     in: nil, in: .defaultClient) { _ in }
+        case let .closePort(id, port):
+            guard let view = entries[id]?.view else { return }
+            view.callAsyncJavaScript(WebViewPage.closePort, arguments: ["port": port], in: nil,
+                                     in: .defaultClient) { _ in }
+        case let .scrollTo(id, x, y):
+            guard let scrollView = entries[id]?.view.scrollView else { return }
+            let size = scrollView.contentSize
+            let bounds = scrollView.bounds.size
+            let target = CGPoint(x: min(max(0, x), max(0, size.width - bounds.width)),
+                                 y: min(max(0, y), max(0, size.height - bounds.height)))
+            scrollView.setContentOffset(target, animated: false)
+        case let .authAnswer(request, user, password):
+            credentialAnswers.removeValue(forKey: request)?.resume(returning: user.map { ($0, password ?? "") })
+        case let .sslAnswer(request, proceed):
+            certificateAnswers.removeValue(forKey: request)?.resume(returning: proceed)
+        case let .clearSSL(id):
+            guard let uid = entries[id]?.uid else { return }
+            allowedCertificates[uid] = nil
+        case let .find(id, text):
+            find(id, ["op": "find", "text": text, "forward": true])
+        case let .findNext(id, forward):
+            find(id, ["op": "next", "text": "", "forward": forward])
+        case let .clearFind(id):
+            find(id, ["op": "clear", "text": "", "forward": true])
+        case let .print(id, request, width, height):
+            let pdf = entries[id].flatMap { Self.pdf(of: $0.view, width: width, height: height) }
+            send?(.printed(request: request, pdf: pdf))
+        case let .adoptWindow(id, window):
+            guard let entry = entries[id], let opened = windows.removeValue(forKey: window) else { return }
+            adopt(entry, opened.view)
+        case let .declineWindow(window):
+            guard let opened = windows.removeValue(forKey: window) else { return }
+            Self.discard(opened.view)
+        case let .longPressAnswer(request, handled):
+            pressAnswers.removeValue(forKey: request)?.resume(returning: handled)
+        case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel, .message,
+             .portMessage, .console, .httpError, .scroll, .auth, .ssl, .certificate, .found, .printed, .window, .close,
+             .longPress:
             break
         }
+    }
+
+    /// Runs the find script in the main frame and reports what it found.
+    private func find(_ id: Int, _ arguments: [String: Any]) {
+        guard let view = entries[id]?.view else { return }
+        view.callAsyncJavaScript(WebViewPage.find, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
+            let found = (try? result.get()) as? [Any]
+            let active = (found?.first as? NSNumber)?.intValue ?? -1
+            let count = (found?.last as? NSNumber)?.intValue ?? 0
+            self?.send?(.found(id: id, active: max(0, active), count: count))
+        }
+    }
+
+    /// The page as a PDF of pages `width` by `height` points, with half-inch
+    /// margins, as the device prints it; nil for none.
+    private static func pdf(of view: WKWebView, width: Double, height: Double) -> Data? {
+        guard width > 72, height > 72 else { return nil }
+        let paper = CGRect(x: 0, y: 0, width: width, height: height)
+        let renderer = PageRenderer(paper: paper, margin: 36)
+        renderer.addPrintFormatter(view.viewPrintFormatter(), startingAtPageAt: 0)
+        let pages = renderer.numberOfPages
+        guard pages > 0 else { return nil }
+        let data = NSMutableData()
+        UIGraphicsBeginPDFContextToData(data, paper, nil)
+        renderer.prepare(forDrawingPages: NSRange(location: 0, length: pages))
+        let bounds = UIGraphicsGetPDFContextBounds()
+        for page in 0..<pages {
+            UIGraphicsBeginPDFPage()
+            renderer.drawPage(at: page, in: bounds)
+        }
+        UIGraphicsEndPDFContext()
+        return data as Data
     }
 
     /// Each document of the view gets the application's objects, its
@@ -237,6 +355,19 @@ final class GuestWebViews: NSObject {
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: false, in: .page))
         }
+        // The device's own: what a touch began on, out of the page's sight.
+        controller.addUserScript(WKUserScript(source: WebViewPage.touchScript, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: .defaultClient))
+        // The console first: the listeners' script may take window.webkit away.
+        if entry.console != entry.consoleListening {
+            if entry.console {
+                controller.add(self, contentWorld: .page, name: WebViewPage.consoleHandler)
+            } else {
+                controller.removeScriptMessageHandler(forName: WebViewPage.consoleHandler, contentWorld: .page)
+            }
+            entry.consoleListening = entry.console
+        }
+        if entry.console { add(WebViewPage.consoleScript) }
         if !entry.interfaces.isEmpty { add(WebViewBridge.script(interfaces: entry.interfaces)) }
         let listening = !entry.listeners.isEmpty
         if listening != entry.listening {
@@ -308,6 +439,14 @@ final class GuestWebViews: NSObject {
         decisions.removeAll()
         for (_, waiting) in invocations { waiting.resume(returning: nil) }
         invocations.removeAll()
+        for (_, waiting) in credentialAnswers { waiting.resume(returning: nil) }
+        credentialAnswers.removeAll()
+        for (_, waiting) in certificateAnswers { waiting.resume(returning: false) }
+        certificateAnswers.removeAll()
+        for (_, waiting) in pressAnswers { waiting.resume(returning: false) }
+        pressAnswers.removeAll()
+        for (_, opened) in windows { Self.discard(opened.view) }
+        windows.removeAll()
         for (uid, watcher) in cookieWatchers { store(uid).httpCookieStore.remove(watcher) }
         cookieWatchers.removeAll()
     }
@@ -318,15 +457,34 @@ final class GuestWebViews: NSObject {
         configuration.websiteDataStore = store(uid)
         configuration.allowsInlineMediaPlayback = true
         for scheme in WebViewMessage.guestSchemes { configuration.setURLSchemeHandler(self, forURLScheme: scheme) }
+        let entry = Entry(id: id, uid: uid, view: makeView(configuration))
+        entries[id] = entry
+        attach(entry)
+    }
+
+    /// A web view as the device shows a page of the guest's.
+    private func makeView(_ configuration: WKWebViewConfiguration) -> WKWebView {
         let view = WKWebView(frame: .zero, configuration: configuration)
         // The region is a part of the guest's screen, not the device's: the
         // page takes no insets from the device's safe area.
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.navigationDelegate = self
         view.uiDelegate = self
-        let entry = Entry(id: id, view: view)
+        // The channels' ends post from the isolated world.
+        configuration.userContentController.add(self, contentWorld: .defaultClient, name: WebViewPage.portHandler)
+        return view
+    }
+
+    /// Puts the entry's web view in its region and follows what the page does.
+    private func attach(_ entry: Entry) {
+        let id = entry.id
+        let view = entry.view
+        view.frame = entry.container.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        entry.container.addSubview(view)
         // WebKit changes these on the main thread.
         let changed: () -> Void = { [weak self] in MainActor.assumeIsolated { self?.queueState(id) } }
+        let scrolled: () -> Void = { [weak self] in MainActor.assumeIsolated { self?.queueScroll(id) } }
         entry.observations = [
             view.observe(\.url) { _, _ in changed() },
             view.observe(\.title) { _, _ in changed() },
@@ -334,20 +492,80 @@ final class GuestWebViews: NSObject {
             view.observe(\.canGoBack) { _, _ in changed() },
             view.observe(\.canGoForward) { _, _ in changed() },
             view.observe(\.isLoading) { _, _ in changed() },
+            view.scrollView.observe(\.contentOffset) { _, _ in scrolled() },
+            view.scrollView.observe(\.contentSize) { _, _ in scrolled() },
+            view.scrollView.observe(\.bounds) { _, _ in scrolled() },
         ]
-        entries[id] = entry
+        installScripts(entry)
+    }
+
+    /// Takes the entry's web view out of its region.
+    private func detach(_ entry: Entry) {
+        // WebKit stops the view's loads; none is answered after.
+        loads = loads.filter { $0.value.id != entry.id }
+        entry.observations.forEach { $0.invalidate() }
+        entry.observations = []
+        Self.discard(entry.view)
+        entry.listening = false
+        entry.consoleListening = false
+        entry.sentScroll = []
+        entry.sentCertificate = nil
+    }
+
+    private static func discard(_ view: WKWebView) {
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+        view.stopLoading()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.removeFromSuperview()
     }
 
     private func destroy(_ id: Int) {
         guard let entry = entries.removeValue(forKey: id) else { return }
-        // WebKit stops the view's loads; none is answered after.
-        loads = loads.filter { $0.value.id != id }
-        entry.view.configuration.userContentController.removeAllScriptMessageHandlers()
-        entry.observations.forEach { $0.invalidate() }
-        entry.view.stopLoading()
-        entry.view.navigationDelegate = nil
-        entry.view.uiDelegate = nil
-        entry.view.removeFromSuperview()
+        detach(entry)
+        entry.container.removeFromSuperview()
+    }
+
+    /// A window the page opened takes the place of the entry's web view.
+    private func adopt(_ entry: Entry, _ view: WKWebView) {
+        detach(entry)
+        entry.view = view
+        attach(entry)
+        sendState(entry)
+        let url = view.url?.absoluteString ?? ""
+        guard !url.isEmpty else { return }
+        send?(.page(id: entry.id, finished: false, url: url))
+        if !view.isLoading { send?(.page(id: entry.id, finished: true, url: url)) }
+    }
+
+    /// Where the page is scrolled goes to the guest at most every frame of 30 a second, when it changed.
+    private func queueScroll(_ id: Int) {
+        guard let entry = entries[id], !entry.scrollQueued else { return }
+        entry.scrollQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) { [weak self] in
+            guard let self, let entry = self.entries[id] else { return }
+            entry.scrollQueued = false
+            let scrollView = entry.view.scrollView
+            let report = [scrollView.contentOffset.x, scrollView.contentOffset.y, scrollView.contentSize.width,
+                          scrollView.contentSize.height, scrollView.bounds.width, scrollView.bounds.height,
+                          scrollView.zoomScale].map(Double.init)
+            guard report != entry.sentScroll, report[4] > 0, report[5] > 0 else { return }
+            entry.sentScroll = report
+            self.send?(.scroll(id: id, x: report[0], y: report[1], contentWidth: report[2], contentHeight: report[3],
+                               width: report[4], height: report[5], zoom: report[6]))
+        }
+    }
+
+    /// The main frame's certificate, when it changed.
+    private func sendCertificate(_ entry: Entry) {
+        var certificate = Data()
+        if let trust = entry.view.serverTrust,
+           let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first {
+            certificate = SecCertificateCopyData(leaf) as Data
+        }
+        guard certificate != entry.sentCertificate else { return }
+        entry.sentCertificate = certificate
+        send?(.certificate(id: entry.id, certificate: certificate))
     }
 
     /// The page's state goes to the guest once per turn of the main loop, and
@@ -378,6 +596,11 @@ final class GuestWebViews: NSObject {
 
     private func entry(of view: WKWebView) -> Entry? {
         entries.values.first { $0.view === view }
+    }
+
+    private func request() -> Int {
+        defer { nextRequest += 1 }
+        return nextRequest
     }
 
     /// Each Android application's data store: the same for every one of its
@@ -434,7 +657,10 @@ final class GuestWebViews: NSObject {
 extension GuestWebViews: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
         -> WKNavigationActionPolicy {
-        guard let entry = entry(of: webView) else { return .cancel }
+        guard let entry = entry(of: webView) else {
+            // A window the page opened loads while the application decides whether to show it.
+            return windows.values.contains { $0.view === webView } ? .allow : .cancel
+        }
         if entry.requested {
             entry.requested = false
             return .allow
@@ -461,8 +687,17 @@ extension GuestWebViews: WKNavigationDelegate {
     /// the application's DownloadListener instead.
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
         -> WKNavigationResponsePolicy {
-        guard navigationResponse.isForMainFrame, let entry = entry(of: webView), let send else { return .allow }
+        guard let entry = entry(of: webView), let send else { return .allow }
         let response = navigationResponse.response
+        // WebKit shows a frame's document whatever its status; Android reports an error status too.
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400, let url = http.url {
+            var headers: [String: String] = [:]
+            for (name, value) in http.allHeaderFields { headers["\(name)"] = "\(value)" }
+            send(.httpError(id: entry.id, url: url.absoluteString, mainFrame: navigationResponse.isForMainFrame,
+                            status: http.statusCode, reason: WebViewPage.reasonPhrase(http.statusCode),
+                            mime: http.mimeType ?? "", headers: headers))
+        }
+        guard navigationResponse.isForMainFrame else { return .allow }
         let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         let attachment = disposition?.lowercased().hasPrefix("attachment") ?? false
         guard attachment || !navigationResponse.canShowMIMEType else { return .allow }
@@ -482,6 +717,7 @@ extension GuestWebViews: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let entry = entry(of: webView) else { return }
         sendState(entry)
+        sendCertificate(entry)
         send?(.page(id: entry.id, finished: false, url: webView.url?.absoluteString ?? ""))
     }
 
@@ -509,17 +745,124 @@ extension GuestWebViews: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webView.reload()
     }
+
+    /// A server's request for credentials goes to the application, as does a
+    /// certificate the device does not trust (`onReceivedHttpAuthRequest`,
+    /// `onReceivedSslError`); one it let through stays allowed until it clears them.
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard let entry = entry(of: webView), let send else { return (.performDefaultHandling, nil) }
+        switch space.authenticationMethod {
+        case NSURLAuthenticationMethodServerTrust:
+            guard let trust = space.serverTrust else { return (.performDefaultHandling, nil) }
+            var failure: CFError?
+            if SecTrustEvaluateWithError(trust, &failure) { return (.performDefaultHandling, nil) }
+            guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else {
+                return (.cancelAuthenticationChallenge, nil)
+            }
+            let der = SecCertificateCopyData(leaf) as Data
+            let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+            let key = "\(space.host):\(space.port)|\(digest)"
+            if allowedCertificates[entry.uid]?.contains(key) == true {
+                return (.useCredential, URLCredential(trust: trust))
+            }
+            let number = request()
+            let port = space.port == 443 || space.port == 0 ? "" : ":\(space.port)"
+            send(.ssl(id: entry.id, request: number, url: "https://\(space.host)\(port)/",
+                      error: WebViewPage.sslError(failure.map { CFErrorGetCode($0) } ?? 0), certificate: der))
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.questionTimeout)
+                self?.certificateAnswers.removeValue(forKey: number)?.resume(returning: false)
+            }
+            let proceed = await withCheckedContinuation { certificateAnswers[number] = $0 }
+            guard proceed else { return (.cancelAuthenticationChallenge, nil) }
+            allowedCertificates[entry.uid, default: []].insert(key)
+            return (.useCredential, URLCredential(trust: trust))
+        case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM,
+             NSURLAuthenticationMethodNegotiate:
+            let number = request()
+            send(.auth(id: entry.id, request: number, host: space.host, realm: space.realm ?? ""))
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.questionTimeout)
+                self?.credentialAnswers.removeValue(forKey: number)?.resume(returning: nil)
+            }
+            guard let (user, password) = await withCheckedContinuation({ credentialAnswers[number] = $0 }) else {
+                // Without credentials the page shows what the server sent with its refusal.
+                return (.performDefaultHandling, nil)
+            }
+            return (.useCredential, URLCredential(user: user, password: password, persistence: .forSession))
+        default:
+            return (.performDefaultHandling, nil)
+        }
+    }
 }
 
 extension GuestWebViews: WKUIDelegate {
-    /// A link to a new window opens in the same view, as in an Android WebView
-    /// that does not support several windows.
+    /// A window the page opens: as in an Android WebView, it opens in the
+    /// same view unless the application supports several windows; then the
+    /// device makes a view for it at once, as WebKit wants, and the
+    /// application shows it in a WebView of its own (`onCreateWindow`), or not.
     func webView(
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
-        return nil
+        guard let entry = entry(of: webView), entry.windows, let send else {
+            if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+            return nil
+        }
+        // The window's own scripts, which its WebView gives it.
+        configuration.userContentController = WKUserContentController()
+        let view = makeView(configuration)
+        let number = request()
+        windows[number] = (view, entry.id)
+        // WebKit lets a script open a window without a gesture only when the application allows it.
+        let gesture = navigationAction.navigationType == .linkActivated
+            || !webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically
+        send(.window(id: entry.id, window: number, url: navigationAction.request.url?.absoluteString ?? "",
+                     gesture: gesture, dialog: false))
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.windowTimeout)
+            guard let self, let opened = self.windows.removeValue(forKey: number) else { return }
+            Self.discard(opened.view)
+        }
+        return view
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        guard let entry = entry(of: webView) else { return }
+        send?(.close(id: entry.id))
+    }
+
+    /// A long press on a link or an image goes to the application first, as
+    /// a long click with its hit test; the device's own menu shows only when
+    /// the application did not take it.
+    func webView(
+        _ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+        completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
+    ) {
+        guard let entry = entry(of: webView), let send else { return completionHandler(nil) }
+        webView.callAsyncJavaScript(WebViewPage.touched, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
+            guard let self else { return completionHandler(nil) }
+            let hit = WebViewPage.hitTest(try? result.get(), link: elementInfo.linkURL)
+            let number = self.request()
+            send(.longPress(id: entry.id, request: number, type: hit.type, extra: hit.extra, href: hit.href,
+                            src: hit.src, title: hit.title))
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.pressTimeout)
+                self?.pressAnswers.removeValue(forKey: number)?.resume(returning: false)
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return completionHandler(nil) }
+                let handled = await withCheckedContinuation { self.pressAnswers[number] = $0 }
+                completionHandler(handled ? Self.noMenu : nil)
+            }
+        }
+    }
+
+    /// A menu with nothing in it, which shows nothing.
+    private static var noMenu: UIContextMenuConfiguration {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: []) }
     }
 
     func webView(
@@ -598,8 +941,29 @@ extension GuestWebViews: WKUIDelegate {
 @MainActor
 extension GuestWebViews: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let webView = message.webView, let entry = entry(of: webView), let send,
-              let post = WebViewInjection.post(message.body),
+        guard let webView = message.webView, let entry = entry(of: webView), let send else { return }
+        switch message.name {
+        case WebViewPage.consoleHandler:
+            guard entry.console, let console = WebViewPage.consoleMessage(message.body) else { return }
+            // A page that floods its console is cut off for the rest of the second.
+            let second = Int64(Date().timeIntervalSince1970)
+            if second != entry.consoleSecond {
+                entry.consoleSecond = second
+                entry.consoleSent = 0
+            }
+            entry.consoleSent += 1
+            guard entry.consoleSent <= Self.consoleLimit else { return }
+            send(.console(id: entry.id, level: console.level, source: console.source, line: console.line,
+                          message: console.message))
+            return
+        case WebViewPage.portHandler:
+            guard message.frameInfo.isMainFrame, let port = WebViewPage.portMessage(message.body) else { return }
+            send(.portMessage(id: entry.id, port: port.port, message: port.message))
+            return
+        default:
+            break
+        }
+        guard let post = WebViewInjection.post(message.body),
               let listener = entry.listeners.first(where: { $0.name == post.name }), listener.serial == post.serial
         else { return }
         let frame = message.frameInfo
@@ -635,6 +999,21 @@ extension GuestWebViews: WKURLSchemeHandler {
         loads.removeValue(forKey: number)
         send?(.cancel(request: number))
     }
+}
+
+/// Lays the page out on pages of the size the guest asks for.
+private final class PageRenderer: UIPrintPageRenderer {
+    private let paper: CGRect
+    private let margin: CGFloat
+
+    init(paper: CGRect, margin: CGFloat) {
+        self.paper = paper
+        self.margin = margin
+        super.init()
+    }
+
+    override var paperRect: CGRect { paper }
+    override var printableRect: CGRect { paper.insetBy(dx: margin, dy: margin) }
 }
 
 private final class CookieWatcher: NSObject, WKHTTPCookieStoreObserver {
