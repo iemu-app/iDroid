@@ -2,6 +2,7 @@
 #pragma once
 
 #include "uml_darwin_network.h"
+#include "dns_frames.hpp"
 #include "dns_resolver.hpp"
 #include "platform/descriptor.hpp"
 
@@ -236,6 +237,9 @@ private:
 	std::array<uml::platform::UniqueDescriptor, 2> receive_pipe_;
 	HostResolver resolver_;
 	std::uint16_t next_identification_{1};
+	/* The IP identification of the resolver's replies, which only the
+	 * resolver's thread uses. */
+	std::uint16_t resolver_identification_{1};
 	/* Where SLiRP's guest forward carries DNS over TCP to the resolver;
 	 * set by open() before the worker exists. */
 	bool name_server_stream_{};

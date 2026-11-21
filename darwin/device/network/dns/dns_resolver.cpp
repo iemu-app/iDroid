@@ -27,7 +27,7 @@ using uml::platform::configureDescriptor;
 /* One guest question while the system resolver works on it. */
 struct HostResolver::Pending final {
 	HostResolver *owner{};
-	std::optional<dns::Endpoints> datagram;
+	std::optional<Datagram> datagram;
 	std::uint64_t stream{};
 	dns::Query query;
 	DNSServiceRef reference{};
@@ -144,16 +144,15 @@ HostResolver::~HostResolver()
 	stop();
 }
 
-int HostResolver::start(FrameSink sink,
-			const std::vector<std::string> &stream_paths)
+int HostResolver::start(Options options)
 {
 	if (worker_.joinable())
 		return -EBUSY;
 	if (!create_pipe(wake_pipe_))
 		return errno == 0 ? -EIO : -errno;
-	sink_ = std::move(sink);
-	int error = -ENOENT;
-	for (const auto &path : stream_paths) {
+	interface_index_ = options.interface_index;
+	int error = 0;
+	for (const auto &path : options.stream_paths) {
 		error = bind_listener(path);
 		if (error == 0) {
 			stream_path_ = path;
@@ -162,7 +161,7 @@ int HostResolver::start(FrameSink sink,
 			break;
 		}
 	}
-	if (error != 0)
+	if (error != 0 && listener_.get() < 0)
 		std::fprintf(stderr,
 			"Darwin user network: DNS over TCP is unavailable "
 			"(%s)\n", std::strerror(-error));
@@ -188,6 +187,7 @@ void HostResolver::stop() noexcept
 		std::lock_guard lock{inbox_mutex_};
 		accepting_ = false;
 		inbox_.clear();
+		adopted_.clear();
 	}
 	if (worker_.joinable()) {
 		worker_.request_stop();
@@ -199,18 +199,28 @@ void HostResolver::stop() noexcept
 	stream_path_.clear();
 	wake_pipe_[0].reset();
 	wake_pipe_[1].reset();
-	sink_ = nullptr;
 }
 
-void HostResolver::submit(const dns::Endpoints &endpoints,
-			  std::span<const std::uint8_t> message)
+void HostResolver::submit(std::uint64_t origin,
+			  std::span<const std::uint8_t> message, Reply reply)
 {
 	{
 		std::lock_guard lock{inbox_mutex_};
 		if (!accepting_ || inbox_.size() >= dns_pending_limit)
 			return; /* the guest retries, as after a lost datagram */
-		inbox_.push_back(
-			{endpoints, {message.begin(), message.end()}});
+		inbox_.push_back({{origin, std::move(reply)},
+				  {message.begin(), message.end()}});
+	}
+	wake();
+}
+
+void HostResolver::adopt_stream(UniqueDescriptor descriptor)
+{
+	{
+		std::lock_guard lock{inbox_mutex_};
+		if (!accepting_)
+			return;
+		adopted_.push_back(std::move(descriptor));
 	}
 	wake();
 }
@@ -308,13 +318,17 @@ void HostResolver::run(std::stop_token stop_token) noexcept
 				;
 		}
 		std::deque<Incoming> incoming;
+		std::vector<UniqueDescriptor> adopted;
 		{
 			std::lock_guard lock{inbox_mutex_};
 			incoming.swap(inbox_);
+			adopted.swap(adopted_);
 		}
+		for (auto &descriptor : adopted)
+			add_stream(std::move(descriptor));
 		for (const auto &query : incoming) {
 			try {
-				handle(query.endpoints, 0, query.message);
+				handle(query.datagram, 0, query.message);
 			} catch (...) {
 				/* Out of memory: the guest retries. */
 			}
@@ -376,7 +390,7 @@ void HostResolver::drop_connection() noexcept
 	complete_ready();
 }
 
-void HostResolver::handle(std::optional<dns::Endpoints> datagram,
+void HostResolver::handle(const std::optional<Datagram> &datagram,
 			  std::uint64_t stream,
 			  std::span<const std::uint8_t> message)
 {
@@ -396,10 +410,8 @@ void HostResolver::handle(std::optional<dns::Endpoints> datagram,
 		const auto duplicate = std::ranges::any_of(
 			pending_, [&](const auto &pending) {
 				return pending->datagram &&
-					pending->datagram->guest_port ==
-						datagram->guest_port &&
-					pending->datagram->server_address ==
-						datagram->server_address &&
+					pending->datagram->origin ==
+						datagram->origin &&
 					pending->query.id == parsed.query.id &&
 					pending->query.question ==
 						parsed.query.question;
@@ -542,9 +554,6 @@ void HostResolver::finish(Pending &pending) noexcept
 					    pending.answers, limit));
 	} catch (...) {
 	}
-#if UML_SLIRP_TESTING
-	resolved_for_testing_.fetch_add(1, std::memory_order_relaxed);
-#endif
 }
 
 void HostResolver::expire(Clock::time_point now) noexcept
@@ -578,14 +587,13 @@ void HostResolver::expire(Clock::time_point now) noexcept
 	}
 }
 
-void HostResolver::respond(const std::optional<dns::Endpoints> &datagram,
+void HostResolver::respond(const std::optional<Datagram> &datagram,
 			   std::uint64_t stream,
 			   std::span<const std::uint8_t> reply)
 {
 	if (datagram) {
-		if (sink_)
-			sink_(dns::udp_reply_frame(*datagram, reply,
-						   next_identification_++));
+		if (datagram->reply)
+			datagram->reply(reply);
 		return;
 	}
 	auto *owner = find_stream(stream);
@@ -608,25 +616,30 @@ void HostResolver::accept_streams() noexcept
 						     nullptr)};
 		if (descriptor.get() < 0)
 			return;
-		/* Only SLiRP, in this process, may use the resolver. */
+		/* Only this process may use the resolver. */
 		pid_t peer = -1;
 		socklen_t length = sizeof(peer);
 		if (::getsockopt(descriptor.get(), SOL_LOCAL, LOCAL_PEERPID,
 				 &peer, &length) != 0 || peer != ::getpid())
 			continue;
-		if (!configureDescriptor(descriptor.get(),
-					 {.closeOnExec = true,
-					  .nonblocking = true,
-					  .noSigpipe = true}))
-			continue;
-		try {
-			auto &stream = streams_.emplace_back();
-			stream.serial = next_stream_++;
-			stream.descriptor = std::move(descriptor);
-			stream.active = Clock::now();
-		} catch (...) {
-			return;
-		}
+		add_stream(std::move(descriptor));
+	}
+}
+
+void HostResolver::add_stream(UniqueDescriptor descriptor) noexcept
+{
+	if (streams_.size() >= dns_stream_limit ||
+	    !configureDescriptor(descriptor.get(),
+				 {.closeOnExec = true,
+				  .nonblocking = true,
+				  .noSigpipe = true}))
+		return;
+	try {
+		auto &stream = streams_.emplace_back();
+		stream.serial = next_stream_++;
+		stream.descriptor = std::move(descriptor);
+		stream.active = Clock::now();
+	} catch (...) {
 	}
 }
 
@@ -716,12 +729,5 @@ HostResolver::Stream *HostResolver::find_stream(std::uint64_t serial) noexcept
 			return stream.descriptor.get() >= 0 ? &stream : nullptr;
 	return nullptr;
 }
-
-#if UML_SLIRP_TESTING
-std::uint64_t HostResolver::resolved_for_testing() const noexcept
-{
-	return resolved_for_testing_.load(std::memory_order_relaxed);
-}
-#endif
 
 } // namespace uml::network

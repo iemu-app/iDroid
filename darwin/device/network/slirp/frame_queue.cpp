@@ -106,7 +106,27 @@ bool SlirpProvider::answer_locally(std::span<const std::byte> frame) noexcept
 		return false;
 	case dns::FrameAction::query:
 		try {
-			resolver_.submit(classified.endpoints, classified.payload);
+			/* A stub's retransmission comes from the same port to the
+			 * same server. */
+			const auto &endpoints = classified.endpoints;
+			std::uint32_t server = 0;
+			std::memcpy(&server, endpoints.server_address.data(),
+				    sizeof(server));
+			resolver_.submit(
+				(std::uint64_t{server} << 16) | endpoints.guest_port,
+				classified.payload,
+				[this, endpoints](std::span<const std::uint8_t> reply) {
+					/* On the resolver's thread, the only one
+					 * that numbers these replies. */
+					try {
+						const auto frame = dns::udp_reply_frame(
+							endpoints, reply,
+							resolver_identification_++);
+						(void)enqueue_received(std::as_bytes(
+							std::span<const std::uint8_t>{frame}));
+					} catch (...) {
+					}
+				});
 		} catch (...) {
 		}
 		return true;

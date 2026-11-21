@@ -1,5 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+# The guest's name server, answered through mDNSResponder: the SLiRP
+# provider's and the host sockets' alike. A static library keeps it one copy
+# in every final link; an emulator archive carries its objects.
+add_library(uml_network_dns STATIC
+    dns/dns_message.cpp
+    dns/dns_resolver.cpp)
+add_library(UML::NetworkDns ALIAS uml_network_dns)
+uml_declare_architecture_target(uml_network_dns device)
+target_include_directories(uml_network_dns PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/dns)
+target_link_libraries(uml_network_dns PUBLIC
+    UML::Descriptor UML::DeviceSocketPaths)
+
 # The bridge's network entries: the frame provider's and the host sockets',
 # which every product that runs a kernel resolves.
 add_library(uml_network_device OBJECT
@@ -10,17 +23,18 @@ add_library(UML::NetworkDevice ALIAS uml_network_device)
 uml_declare_architecture_target(uml_network_device device)
 target_include_directories(uml_network_device PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(uml_network_device PUBLIC UML::BridgeAbi UML::Descriptor)
+target_link_libraries(uml_network_device PUBLIC
+    UML::BridgeAbi UML::Descriptor UML::NetworkDns)
 target_link_libraries(uml_network_device PRIVATE UML::RunRouting)
 
 # The wire rules of the guest's DNS: pure functions of bytes, so a unit test
 # links the objects the provider does, without a socket or the system resolver.
 if(UML_BUILD_NETWORK_PROVIDER OR UML_BUILD_UNIT_TESTS)
     add_library(uml_network_dns_rules STATIC
-        dns/dns_message.cpp
         slirp/dns_frames.cpp)
     add_library(UML::NetworkDnsRules ALIAS uml_network_dns_rules)
     uml_declare_architecture_target(uml_network_dns_rules device)
+    target_link_libraries(uml_network_dns_rules PUBLIC UML::NetworkDns)
 endif()
 
 # The product provider builds without its test hooks. The SLiRP probes drive
@@ -29,8 +43,7 @@ function(_uml_add_network_provider TARGET TESTING)
     add_library(${TARGET} STATIC
         slirp/provider.cpp
         slirp/event_loop.cpp
-        slirp/frame_queue.cpp
-        dns/dns_resolver.cpp)
+        slirp/frame_queue.cpp)
     uml_declare_architecture_target(${TARGET} device)
     if(TESTING)
         target_include_directories(${TARGET} PUBLIC

@@ -39,14 +39,16 @@ _uml_add_emulator_boundary(uml_emulator_boundary 0)
 
 # An emulator archive is a final product, and CMake merges only object
 # libraries and interface-carried objects into it, never a linked static
-# archive. Socket-path ownership and the guest-end registry remain separate
-# archives for the in-tree device libraries, so each emulator archive also
-# carries their objects and the process-wide heap region; a link that names
-# both archives loads only one copy of each table and heap region.
+# archive. Socket-path ownership, the guest-end registry and the guest's
+# name server remain separate archives for the in-tree device libraries, so
+# each emulator archive also carries their objects and the process-wide heap
+# region; a link that names both archives loads only one copy of each table
+# and heap region.
 set(_uml_emulator_carried_objects
     $<TARGET_OBJECTS:uml_memory_heap>
     $<TARGET_OBJECTS:uml_device_socket_paths>
-    $<TARGET_OBJECTS:uml_device_guest_end>)
+    $<TARGET_OBJECTS:uml_device_guest_end>
+    $<TARGET_OBJECTS:uml_network_dns>)
 
 add_library(uml_emulator STATIC
     $<TARGET_OBJECTS:uml_emulator_boundary>

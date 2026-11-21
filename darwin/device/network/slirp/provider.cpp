@@ -172,23 +172,16 @@ int SlirpProvider::open(std::span<unsigned char, 6> mac,
 			 */
 			const uml::platform::ScopedGuestTimerBlock timer_block(
 				"blocking the UML timer around the SLiRP worker");
+			HostResolver::Options resolver_options;
 #if UML_SLIRP_TESTING
-			resolver_.set_interface_for_testing(
-				dns_interface_for_testing_);
-			const auto stream_paths = dns_streams_unavailable_for_testing_ ?
-				std::vector<std::string>{} : dns_stream_paths();
+			resolver_options.interface_index =
+				dns_interface_for_testing_;
+			if (!dns_streams_unavailable_for_testing_)
+				resolver_options.stream_paths = dns_stream_paths();
 #else
-			const auto stream_paths = dns_stream_paths();
+			resolver_options.stream_paths = dns_stream_paths();
 #endif
-			if (resolver_.start(
-				    [this](std::span<const std::uint8_t> frame) {
-					    try {
-						    (void)enqueue_received(
-							    std::as_bytes(frame));
-					    } catch (...) {
-					    }
-				    },
-				    stream_paths) != 0) {
+			if (resolver_.start(std::move(resolver_options)) != 0) {
 				slirp_.reset();
 				return -EIO;
 			}

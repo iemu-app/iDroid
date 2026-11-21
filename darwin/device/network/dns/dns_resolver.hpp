@@ -12,11 +12,12 @@
  * device's own resolver configuration (VPN split DNS, encrypted DNS profiles).
  *
  * One thread owns every dns_sd reference, the DNS-over-TCP listener and its
- * connections. SLiRP's worker hands it UDP queries; replies go to the guest
- * through the frame sink, which must be safe to call from this thread.
+ * connections. A caller hands it each UDP query with the route its reply
+ * takes, which the resolver's thread calls; a DNS-over-TCP client is a
+ * connection to the listener, or one end of a socket pair the caller hands
+ * over.
  */
 
-#include "dns_frames.hpp"
 #include "dns_message.hpp"
 #include "platform/descriptor.hpp"
 #include "socket_paths.hpp"
@@ -38,10 +39,6 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-
-#ifndef UML_SLIRP_TESTING
-#define UML_SLIRP_TESTING 0
-#endif
 
 typedef struct _DNSServiceRef_t *DNSServiceRef;
 
@@ -65,23 +62,30 @@ inline constexpr std::chrono::milliseconds dns_stream_idle{10'000};
 
 class HostResolver final {
 public:
-	using FrameSink = std::function<void(std::span<const std::uint8_t>)>;
+	/* Delivers one UDP answer; called on the resolver's thread. */
+	using Reply = std::function<void(std::span<const std::uint8_t>)>;
+
+	struct Options final {
+		/* Candidates, in order, for the Unix socket a client connects
+		 * to for DNS over TCP; the first that binds is used, and none
+		 * leaves the listener out. */
+		std::vector<std::string> stream_paths;
+		/* The interface queries go to: 0 for any, or
+		 * kDNSServiceInterfaceIndexLocalOnly to keep them off the
+		 * network. */
+		std::uint32_t interface_index{};
+	};
 
 	HostResolver();
 	HostResolver(const HostResolver &) = delete;
 	HostResolver &operator=(const HostResolver &) = delete;
 	~HostResolver();
 
-	/*
-	 * Starts the resolver thread. `stream_paths` are candidates, in order,
-	 * for the Unix socket SLiRP's guest forward connects to for DNS over
-	 * TCP; the first that binds is used, and none leaves TCP unanswered.
-	 * The caller blocks the guest timer around this call, as for any host
-	 * thread.
-	 */
-	int start(FrameSink sink, const std::vector<std::string> &stream_paths);
+	/* Starts the resolver thread. The caller blocks the guest timer
+	 * around this call, as for any host thread. */
+	int start(Options options);
 	/* Cancels every query, closes every connection and joins the thread;
-	 * no frame reaches the sink after it returns. */
+	 * no reply is delivered after it returns. */
 	void stop() noexcept;
 	[[nodiscard]] bool streams_available() const noexcept
 	{
@@ -93,18 +97,14 @@ public:
 		return stream_path_;
 	}
 
-	/* A guest UDP query. Called from SLiRP's worker; it copies `message`. */
-	void submit(const dns::Endpoints &endpoints,
-		    std::span<const std::uint8_t> message);
-
-#if UML_SLIRP_TESTING
-	/* kDNSServiceInterfaceIndexLocalOnly keeps a probe off the network. */
-	void set_interface_for_testing(std::uint32_t index) noexcept
-	{
-		interface_index_ = index;
-	}
-	[[nodiscard]] std::uint64_t resolved_for_testing() const noexcept;
-#endif
+	/* A guest UDP query; it copies `message`. `origin` names the socket
+	 * it came from: a stub that sends the same question again from the
+	 * same socket while the first is answered asks only once. */
+	void submit(std::uint64_t origin, std::span<const std::uint8_t> message,
+		    Reply reply);
+	/* A DNS-over-TCP client: one end of a connected stream socket pair,
+	 * which the resolver serves as a listener's connection. */
+	void adopt_stream(uml::platform::UniqueDescriptor descriptor);
 
 	/* Public for the dns_sd callback; not part of the interface. */
 	struct Pending;
@@ -116,8 +116,13 @@ public:
 private:
 	using Clock = std::chrono::steady_clock;
 
+	struct Datagram final {
+		std::uint64_t origin{};
+		Reply reply;
+	};
+
 	struct Incoming final {
-		dns::Endpoints endpoints;
+		Datagram datagram;
 		std::vector<std::uint8_t> message;
 	};
 
@@ -136,9 +141,9 @@ private:
 
 	void run(std::stop_token stop_token) noexcept;
 	void wake() noexcept;
-	void handle(std::optional<dns::Endpoints> datagram, std::uint64_t stream,
+	void handle(const std::optional<Datagram> &datagram, std::uint64_t stream,
 		    std::span<const std::uint8_t> message);
-	void respond(const std::optional<dns::Endpoints> &datagram,
+	void respond(const std::optional<Datagram> &datagram,
 		     std::uint64_t stream, std::span<const std::uint8_t> reply);
 	void finish(Pending &pending) noexcept;
 	void complete_ready() noexcept;
@@ -146,13 +151,13 @@ private:
 	void drop_connection() noexcept;
 	bool ensure_connection() noexcept;
 	void accept_streams() noexcept;
+	void add_stream(uml::platform::UniqueDescriptor descriptor) noexcept;
 	void read_stream(Stream &stream) noexcept;
 	void flush_stream(Stream &stream) noexcept;
 	void close_streams() noexcept;
 	int bind_listener(const std::string &path) noexcept;
 	Stream *find_stream(std::uint64_t serial) noexcept;
 
-	FrameSink sink_;
 	std::jthread worker_;
 	std::array<uml::platform::UniqueDescriptor, 2> wake_pipe_;
 	uml::platform::UniqueDescriptor listener_;
@@ -160,6 +165,7 @@ private:
 	std::string stream_path_;
 	std::mutex inbox_mutex_;
 	std::deque<Incoming> inbox_;
+	std::vector<uml::platform::UniqueDescriptor> adopted_;
 	bool accepting_{};
 
 	/* Owned by the resolver thread alone. */
@@ -167,12 +173,8 @@ private:
 	std::list<std::unique_ptr<Pending>> pending_;
 	std::list<Stream> streams_;
 	std::uint64_t next_stream_{1};
-	std::uint16_t next_identification_{1};
 	bool batch_ended_{};
 	std::uint32_t interface_index_{};
-#if UML_SLIRP_TESTING
-	std::atomic_uint64_t resolved_for_testing_{};
-#endif
 };
 
 } // namespace uml::network

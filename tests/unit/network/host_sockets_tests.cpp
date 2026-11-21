@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -587,6 +588,159 @@ void icmpErrorsAreDemultiplexed()
 	sockets.stop();
 }
 
+constexpr std::array<std::uint8_t, 4> name_server{10, 255, 255, 254};
+
+darwin_uml_hsock_address name_server4(std::uint16_t port)
+{
+	darwin_uml_hsock_address address{};
+	address.family = DARWIN_UML_HSOCK_INET;
+	address.port = htons(port);
+	std::memcpy(address.address, name_server.data(), 4);
+	return address;
+}
+
+darwin_uml_hsock_address name_server_mapped(std::uint16_t port)
+{
+	darwin_uml_hsock_address address{};
+	address.family = DARWIN_UML_HSOCK_INET6;
+	address.port = htons(port);
+	address.address[10] = 0xff;
+	address.address[11] = 0xff;
+	std::memcpy(address.address + 12, name_server.data(), 4);
+	return address;
+}
+
+bool same_endpoint(const darwin_uml_hsock_address &a,
+		   const darwin_uml_hsock_address &b)
+{
+	return a.family == b.family && a.port == b.port &&
+		std::memcmp(a.address, b.address, sizeof(a.address)) == 0;
+}
+
+/* A header without a question, which the resolver answers FORMERR itself:
+ * the test needs no system resolver and no network. */
+constexpr std::array<std::uint8_t, 12> headless_query{0x12, 0x34, 0x01, 0x00};
+
+bool formerr_for_the_query(std::span<const std::uint8_t> answer)
+{
+	return answer.size() >= 12 && answer[0] == 0x12 && answer[1] == 0x34 &&
+		(answer[2] & 0x80) != 0 && (answer[3] & 0x0f) == 1;
+}
+
+void expect_datagram_answer(HostSockets &sockets, int socket,
+			    const darwin_uml_hsock_address &server,
+			    const char *what)
+{
+	require(sockets.arm(socket, DARWIN_UML_HSOCK_READABLE) == 0, what);
+	require((wait_for(sockets, socket) & DARWIN_UML_HSOCK_READABLE) != 0,
+		what);
+	std::array<std::uint8_t, 512> answer{};
+	darwin_uml_hsock_address from{};
+	const long received = sockets.receive(socket, answer.data(),
+		answer.size(), 0, &from, nullptr, nullptr);
+	require(received > 0 &&
+		formerr_for_the_query({answer.data(),
+				       static_cast<std::size_t>(received)}),
+		what);
+	require(same_endpoint(from, server), "the answer is the name server's");
+}
+
+void nameServerSocketsReachTheResolver()
+{
+	HostSockets sockets{{.name_server = name_server}};
+	require(sockets.start() == 0, "start with a name server");
+
+	const int connected = sockets.open(DARWIN_UML_HSOCK_INET,
+					   DARWIN_UML_HSOCK_DGRAM);
+	require(sockets.connect(connected, name_server4(53)) == 0,
+		"UDP connects to the name server");
+	darwin_uml_hsock_address peer{};
+	require(sockets.name(connected, true, peer) == 0 &&
+			same_endpoint(peer, name_server4(53)),
+		"a resolver socket's peer is the name server");
+	require(sockets.send(connected, headless_query.data(),
+			     headless_query.size(), 0, nullptr) ==
+			static_cast<long>(headless_query.size()),
+		"a query goes to the resolver");
+	expect_datagram_answer(sockets, connected, name_server4(53),
+			       "a connected socket's answer");
+	const std::int32_t on = 1;
+	require(sockets.set_option(connected, DARWIN_UML_HSOCK_OPT_IP_TOS, &on,
+				   sizeof(on)) == 0,
+		"an Internet option of a resolver socket is taken");
+	sockets.close(connected);
+
+	const int unconnected = sockets.open(DARWIN_UML_HSOCK_INET,
+					     DARWIN_UML_HSOCK_DGRAM);
+	const auto server = name_server4(53);
+	require(sockets.send(unconnected, headless_query.data(),
+			     headless_query.size(), 0, &server) ==
+			static_cast<long>(headless_query.size()),
+		"a query sent to the name server goes to the resolver");
+	expect_datagram_answer(sockets, unconnected, server,
+			       "an unconnected socket's answer");
+	sockets.close(unconnected);
+
+	const int mapped = sockets.open(DARWIN_UML_HSOCK_INET6,
+					DARWIN_UML_HSOCK_DGRAM);
+	require(sockets.connect(mapped, name_server_mapped(53)) == 0,
+		"an IPv6 socket connects to the mapped name server");
+	require(sockets.send(mapped, headless_query.data(),
+			     headless_query.size(), 0, nullptr) ==
+			static_cast<long>(headless_query.size()),
+		"an IPv6 socket's query goes to the resolver");
+	expect_datagram_answer(sockets, mapped, name_server_mapped(53),
+			       "an IPv6 socket's answer");
+	sockets.close(mapped);
+
+	const int used = sockets.open(DARWIN_UML_HSOCK_INET,
+				      DARWIN_UML_HSOCK_DGRAM);
+	require(sockets.connect(used, loopback4(9)) == 0, "UDP connects");
+	require(sockets.send(used, headless_query.data(), headless_query.size(),
+			     0, &server) == -l::enetunreach,
+		"a socket that carried other traffic cannot reach the resolver");
+	sockets.close(used);
+
+	const int stream = sockets.open(DARWIN_UML_HSOCK_INET,
+					DARWIN_UML_HSOCK_STREAM);
+	require(sockets.connect(stream, name_server4(53)) == 0,
+		"TCP connects to the name server at once");
+	std::array<std::uint8_t, 2 + headless_query.size()> framed{
+		0, static_cast<std::uint8_t>(headless_query.size())};
+	std::copy(headless_query.begin(), headless_query.end(),
+		  framed.begin() + 2);
+	require(sockets.send(stream, framed.data(), framed.size(), 0, nullptr) ==
+			static_cast<long>(framed.size()),
+		"a framed query goes to the resolver");
+	std::vector<std::uint8_t> answer;
+	const auto end = std::chrono::steady_clock::now() + deadline;
+	while ((answer.size() < 2 ||
+		answer.size() < 2U + ((answer[0] << 8) | answer[1])) &&
+	       std::chrono::steady_clock::now() < end) {
+		require(sockets.arm(stream, DARWIN_UML_HSOCK_READABLE) == 0,
+			"arm the stream");
+		(void)wait_for(sockets, stream);
+		std::array<std::uint8_t, 512> chunk{};
+		const long received = sockets.receive(stream, chunk.data(),
+			chunk.size(), 0, nullptr, nullptr, nullptr);
+		if (received > 0)
+			answer.insert(answer.end(), chunk.begin(),
+				      chunk.begin() + received);
+	}
+	require(answer.size() >= 2 &&
+			formerr_for_the_query(
+				std::span{answer}.subspan(2)),
+		"a framed FORMERR comes back over TCP");
+	sockets.close(stream);
+
+	const int refused = sockets.open(DARWIN_UML_HSOCK_INET,
+					 DARWIN_UML_HSOCK_STREAM);
+	require(sockets.connect(refused, name_server4(853)) == -l::econnrefused,
+		"the name server refuses every other TCP port");
+	sockets.close(refused);
+	sockets.stop();
+}
+
 } // namespace
 
 int main()
@@ -601,5 +755,6 @@ int main()
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET);
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET6);
 	icmpErrorsAreDemultiplexed();
+	nameServerSocketsReachTheResolver();
 	return 0;
 }

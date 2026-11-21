@@ -3,6 +3,8 @@
 
 #include "translation.hpp"
 
+#include "dns_resolver.hpp"
+
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -32,6 +34,10 @@ constexpr std::size_t icmp_error_limit = 64;
 constexpr std::size_t icmp_datagram_limit = 65536;
 /* The port a UDP route check to port 0 connects to instead (discard). */
 constexpr std::uint16_t route_check_port = 9;
+constexpr std::uint16_t dns_port = 53;
+/* Room for any answer in a resolver socket pair: Darwin caps a Unix
+ * datagram at the sender's send buffer, 2 KiB by default. */
+constexpr int resolver_buffer = 256 * 1024;
 
 [[nodiscard]] int failure() noexcept
 {
@@ -206,6 +212,17 @@ int HostSockets::start()
 	EV_SET(&stop, stop_event, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);
 	if (::kevent(queue.get(), &stop, 1, nullptr, 0, nullptr) != 0)
 		return failure();
+	if (policy_.name_server != std::array<std::uint8_t, 4>{}) {
+		try {
+			resolver_ = std::make_unique<HostResolver>();
+		} catch (...) {
+			return -linux_errno::enomem;
+		}
+		if (const int error = resolver_->start({}); error != 0) {
+			resolver_.reset();
+			return -linux_errno_from_darwin(-error);
+		}
+	}
 	queue_ = std::move(queue);
 	notify_read_ = std::move(read_end);
 	notify_write_ = std::move(write_end);
@@ -223,6 +240,10 @@ void HostSockets::stop() noexcept
 		if (worker_.joinable())
 			worker_.join();
 		started_ = false;
+	}
+	if (resolver_) {
+		resolver_->stop();
+		resolver_.reset();
 	}
 	{
 		const std::lock_guard lock{table_mutex_};
@@ -498,6 +519,15 @@ int HostSockets::connect(int socket,
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	if (!entry->icmp && addresses_name_server(address)) {
+		if (ntohs(address.port) == dns_port)
+			return attach_resolver(*entry, address);
+		/* The name server serves DNS alone. */
+		if (entry->type == SOCK_STREAM)
+			return -linux_errno::econnrefused;
+	}
+	if (entry->resolver.load(std::memory_order_acquire))
+		return -linux_errno::eisconn;
 	darwin_uml_hsock_address peer = address;
 	/* Linux connects UDP to port 0 as a route check, which Darwin refuses:
 	 * the host connects to a stand-in port, which picks the same route and
@@ -512,6 +542,7 @@ int HostSockets::connect(int socket,
 	socklen_t length = 0;
 	if (!darwin_address(peer, storage, length))
 		return -linux_errno::eafnosupport;
+	entry->used = true;
 	if (::connect(entry->descriptor.get(),
 		      reinterpret_cast<const sockaddr *>(&storage), length) != 0)
 		return failure();
@@ -530,6 +561,9 @@ int HostSockets::listen(int socket, int backlog) noexcept
 		return -linux_errno::ebadf;
 	if (entry->type != SOCK_STREAM)
 		return -linux_errno::eopnotsupp;
+	if (entry->resolver.load(std::memory_order_acquire))
+		return -linux_errno::einval;
+	entry->used = true;
 	if (entry->wildcard && !policy_.wildcard_binds_reach_network &&
 	    !entry->listening) {
 		if (const int error = narrow(*entry, backlog); error != 0)
@@ -660,6 +694,25 @@ long HostSockets::send(int socket, const void *buffer, std::size_t length,
 	const auto darwin_flags = darwin_message_flags(flags);
 	if (!darwin_flags)
 		return -linux_errno::eopnotsupp;
+	const bool to_name_server = to != nullptr && to->family != 0 &&
+		!entry->icmp && entry->type == SOCK_DGRAM &&
+		addresses_name_server(*to) && ntohs(to->port) == dns_port;
+	if (to_name_server && !entry->resolver.load(std::memory_order_acquire)) {
+		if (const int error = attach_resolver(*entry, *to); error != 0)
+			return error;
+	}
+	if (entry->resolver.load(std::memory_order_acquire)) {
+		if (entry->type == SOCK_DGRAM) {
+			if (to != nullptr && to->family != 0 && !to_name_server)
+				return -linux_errno::enetunreach;
+			return resolve(*entry, socket, buffer, length);
+		}
+		/* A stream: the pair carries the guest's DNS over TCP. */
+		const ssize_t sent = ::send(entry->descriptor.get(), buffer,
+					    length, *darwin_flags);
+		return sent < 0 ? failure() : static_cast<long>(sent);
+	}
+	entry->used = true;
 	sockaddr_storage storage{};
 	socklen_t address_length = 0;
 	/* A connected stream ignores an address, as Linux's does, and one
@@ -747,8 +800,9 @@ long HostSockets::receive(int socket, void *buffer, std::size_t capacity,
 			entry->replies.pop_front();
 		return static_cast<long>(taken);
 	}
+	const bool resolver = entry->resolver.load(std::memory_order_acquire);
 	unsigned long whole = 0;
-	if (entry->type == SOCK_DGRAM) {
+	if (entry->type == SOCK_DGRAM && !resolver) {
 		/* SO_NREAD is the first datagram's length. */
 		int next = 0;
 		socklen_t size = sizeof(next);
@@ -767,7 +821,9 @@ long HostSockets::receive(int socket, void *buffer, std::size_t capacity,
 					   *darwin_flags);
 	if (received < 0)
 		return failure();
-	if (from != nullptr) {
+	if (from != nullptr && resolver) {
+		*from = entry->resolver_peer;
+	} else if (from != nullptr) {
 		*from = neutral_address(reinterpret_cast<const sockaddr *>(&storage),
 					message.msg_namelen);
 		if (entry->mapped)
@@ -802,6 +858,19 @@ int HostSockets::name(int socket, bool peer,
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	if (entry->resolver.load(std::memory_order_acquire)) {
+		/* The pair has no Internet name: the peer is the name server,
+		 * and the socket a wildcard address with a port of its own. */
+		if (peer) {
+			address = entry->resolver_peer;
+		} else {
+			address = {};
+			address.family = entry->resolver_peer.family;
+			address.port = htons(static_cast<std::uint16_t>(
+				49152 + static_cast<unsigned int>(socket) % 16384));
+		}
+		return 0;
+	}
 	sockaddr_storage storage{};
 	socklen_t length = sizeof(storage);
 	const int result = peer ?
@@ -844,6 +913,9 @@ int HostSockets::set_option(int socket, int option, const void *value,
 	const auto darwin = darwin_option(option);
 	if (!darwin || option == DARWIN_UML_HSOCK_OPT_ERROR)
 		return -linux_errno::enoprotoopt;
+	/* A resolver's pair takes no Internet option, and needs none. */
+	if (entry->resolver.load(std::memory_order_acquire))
+		return 0;
 	/* Linux keeps an IPv6 option of an IPv4-mapped connection, which its
 	 * IPv4 packets do not use; the host's IPv4 socket has no such level. */
 	if (entry->mapped && darwin->level == IPPROTO_IPV6)
@@ -919,8 +991,12 @@ int HostSockets::get_option(int socket, int option, void *value,
 	int setting = 0;
 	socklen_t size = sizeof(setting);
 	if (::getsockopt(entry->descriptor.get(), darwin->level, darwin->name,
-			 &setting, &size) != 0)
-		return failure();
+			 &setting, &size) != 0) {
+		/* A resolver's pair has no Internet level: as set, 0. */
+		if (!entry->resolver.load(std::memory_order_acquire))
+			return failure();
+		setting = 0;
+	}
 	if (option == DARWIN_UML_HSOCK_OPT_ERROR && setting != 0)
 		setting = linux_errno_from_darwin(setting);
 	const std::int32_t integer = setting;
@@ -1077,6 +1153,96 @@ int HostSockets::arm(int socket, unsigned int ready) noexcept
 		return 0;
 	return ::kevent(queue_.get(), changes.data(), count, nullptr, 0,
 			nullptr) == 0 ? 0 : failure();
+}
+
+bool HostSockets::addresses_name_server(
+	const darwin_uml_hsock_address &address) const noexcept
+{
+	const auto &server = policy_.name_server;
+	if (server == std::array<std::uint8_t, 4>{})
+		return false;
+	if (address.family == DARWIN_UML_HSOCK_INET)
+		return std::memcmp(address.address, server.data(), 4) == 0;
+	static constexpr std::array<std::uint8_t, 12> mapped_prefix{
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+	return address.family == DARWIN_UML_HSOCK_INET6 &&
+		std::memcmp(address.address, mapped_prefix.data(),
+			    mapped_prefix.size()) == 0 &&
+		std::memcmp(address.address + 12, server.data(), 4) == 0;
+}
+
+int HostSockets::attach_resolver(Entry &entry,
+				 const darwin_uml_hsock_address &peer) noexcept
+{
+	if (!resolver_)
+		return -linux_errno::enetunreach;
+	const std::lock_guard lock{entry.resolver_mutex};
+	if (entry.resolver.load(std::memory_order_acquire))
+		return 0;
+	if (entry.used || entry.listening)
+		return entry.type == SOCK_STREAM ? -linux_errno::eisconn :
+			-linux_errno::enetunreach;
+	std::array<int, 2> pair{-1, -1};
+	if (::socketpair(AF_UNIX, entry.type, 0, pair.data()) != 0)
+		return failure();
+	uml::platform::UniqueDescriptor near{pair[0]};
+	uml::platform::UniqueDescriptor far{pair[1]};
+	if (!configure(near.get()) || !configure(far.get()))
+		return failure();
+	if (entry.type == SOCK_DGRAM) {
+		(void)::setsockopt(far.get(), SOL_SOCKET, SO_SNDBUF,
+				   &resolver_buffer, sizeof(resolver_buffer));
+		(void)::setsockopt(near.get(), SOL_SOCKET, SO_RCVBUF,
+				   &resolver_buffer, sizeof(resolver_buffer));
+	}
+	std::shared_ptr<uml::platform::UniqueDescriptor> answers;
+	if (entry.type == SOCK_DGRAM) {
+		try {
+			answers = std::make_shared<uml::platform::UniqueDescriptor>(
+				std::move(far));
+		} catch (...) {
+			return -linux_errno::enomem;
+		}
+	}
+	/* The socket keeps its number, which the guest and the readiness
+	 * queue hold. */
+	if (::dup2(near.get(), entry.descriptor.get()) < 0)
+		return failure();
+	(void)::fcntl(entry.descriptor.get(), F_SETFD, FD_CLOEXEC);
+	entry.resolver_peer = peer;
+	entry.answers = std::move(answers);
+	if (entry.type == SOCK_STREAM) {
+		try {
+			resolver_->adopt_stream(std::move(far));
+		} catch (...) {
+			/* The guest's connection reads an end of file. */
+		}
+	}
+	entry.resolver.store(true, std::memory_order_release);
+	return 0;
+}
+
+long HostSockets::resolve(Entry &entry, int socket, const void *buffer,
+			  std::size_t length) noexcept
+{
+	if (length > 65535)
+		return -linux_errno::emsgsize;
+	auto answers = entry.answers;
+	if (!answers || !resolver_)
+		return -linux_errno::enetunreach;
+	try {
+		resolver_->submit(static_cast<std::uint64_t>(socket),
+			{static_cast<const std::uint8_t *>(buffer), length},
+			[answers](std::span<const std::uint8_t> answer) {
+				/* A socket the guest closed meanwhile takes
+				 * nothing; the answer is dropped. */
+				(void)::send(answers->get(), answer.data(),
+					     answer.size(), 0);
+			});
+	} catch (...) {
+		return -linux_errno::enomem;
+	}
+	return static_cast<long>(length);
 }
 
 } // namespace uml::network

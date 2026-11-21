@@ -190,6 +190,10 @@ crossing them is neutral, and every result is a Linux errno.
   (Darwin's bound-interface options do not filter arriving IPv4); the guest
   still sees the wildcard it bound. `--host-sockets=network` listens on the
   wildcard itself.
+- With a name server, a socket connected or sending to its port 53 is
+  answered by the host's resolver (the one the user network uses) over a Unix
+  socket pair, and a TCP connection to any other of its ports is refused, so
+  the guest's DNS never leaves the host.
 - Readiness is one-shot: an operation that would wait arms the host socket's
   direction, and the host reports events through one descriptor whose
   interrupt wakes the sockets it names. `network-host-sockets` checks the host

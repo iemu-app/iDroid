@@ -4,6 +4,7 @@
 #include "uml_darwin_network.h"
 #include "platform/descriptor.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,8 @@
 
 namespace uml::network {
 
+class HostResolver;
+
 /*
  * The host side of the guest's host sockets: each guest TCP or UDP socket is
  * a non-blocking Darwin socket in this table, named by an identifier the
@@ -26,12 +29,19 @@ namespace uml::network {
  *
  * Every method returns a non-negative result or a negated Linux errno and is
  * safe to call from any vCPU carrier at once; none blocks on the network.
+ *
+ * With a name server, the run's DNS stays on the host: a socket connected or
+ * sending to its port 53 is answered by the host's resolver (mDNSResponder)
+ * over a Unix socket pair, and a TCP connection to any other of its ports
+ * is refused.
  */
 struct HostSocketPolicy final {
 	/* A guest listener bound to 0.0.0.0 or :: listens on the host's
 	 * 127.0.0.1 and ::1 unless this is set, so a guest service is
 	 * reachable from this device and refuses its network. */
 	bool wildcard_binds_reach_network{};
+	/* The IPv4 address the host answers DNS on, or zero for none. */
+	std::array<std::uint8_t, 4> name_server{};
 };
 
 class HostSockets final {
@@ -97,6 +107,18 @@ private:
 		 * check: the host connects to a stand-in port and the guest is
 		 * told port 0. */
 		std::atomic<bool> peer_port_zero{};
+		/* The host has carried the socket's traffic: it can no longer
+		 * become the resolver's. */
+		std::atomic<bool> used{};
+		/* Answered by the host's resolver: the descriptor is one end
+		 * of a Unix socket pair and the guest sees `resolver_peer` at
+		 * the other. A datagram socket's answers are written into
+		 * `answers`; a stream's other end is the resolver's. Set
+		 * once, under resolver_mutex, before `resolver`. */
+		std::atomic<bool> resolver{};
+		std::mutex resolver_mutex;
+		std::shared_ptr<uml::platform::UniqueDescriptor> answers;
+		darwin_uml_hsock_address resolver_peer{};
 
 		/* ICMP echo sockets. */
 		bool icmp{};
@@ -132,12 +154,20 @@ private:
 
 	/* Moves a wildcard listener to the host's loopback addresses. */
 	int narrow(Entry &entry, int backlog) noexcept;
+	[[nodiscard]] bool addresses_name_server(
+		const darwin_uml_hsock_address &address) const noexcept;
+	/* Makes the socket the resolver's, its peer `peer`. */
+	int attach_resolver(Entry &entry,
+			    const darwin_uml_hsock_address &peer) noexcept;
+	long resolve(Entry &entry, int socket, const void *buffer,
+		     std::size_t length) noexcept;
 	[[nodiscard]] std::shared_ptr<Entry> find(int socket) const noexcept;
 	int insert(std::shared_ptr<Entry> entry) noexcept;
 	void run() noexcept;
 	void post(int socket, std::uint32_t ready) noexcept;
 
 	HostSocketPolicy policy_;
+	std::unique_ptr<HostResolver> resolver_;
 	mutable std::mutex table_mutex_;
 	std::unordered_map<int, std::shared_ptr<Entry>> table_;
 	int next_identifier_{1};
