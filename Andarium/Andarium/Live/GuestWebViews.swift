@@ -474,6 +474,14 @@ extension GuestWebViews: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard let entry = entry(of: webView) else { return }
         sendState(entry)
+    }
+
+    /// Android's onPageStarted comes when the new document commits, as in
+    /// Chromium's WebView: applications inject scripts from it with
+    /// evaluateJavascript, which must reach the new document, not the old.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let entry = entry(of: webView) else { return }
+        sendState(entry)
         send?(.page(id: entry.id, finished: false, url: webView.url?.absoluteString ?? ""))
     }
 
