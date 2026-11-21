@@ -260,7 +260,7 @@ def main() -> int:
         "--test-env", f"KERNARIUM_HOLD_REPRO_DIR={CHANNEL}",
         "--test-env", f"KERNARIUM_HOLD_REPRO_SECONDS={total}",
         "--test-env", "KERNARIUM_ANDROID_ADB_AUTH=0",
-        "--test-env", f"KERNARIUM_HOST_FORWARD=tcp:127.0.0.1:{FORWARD_PORT}-5555",
+        "--test-env", f"KERNARIUM_ANDROID_ADB_TCP={FORWARD_PORT}",
         "--test-env", "KERNARIUM_VCPU_COUNT=4",
         "--test-env", "KERNARIUM_GUEST_MEMORY_MIB=2048",
         "--test-env", "KERNARIUM_GPU_AUTO_RESIZE=1",

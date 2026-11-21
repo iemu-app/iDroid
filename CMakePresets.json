@@ -190,7 +190,8 @@
       "inherits": "kernarium-ios-device",
       "binaryDir": "${sourceDir}/.build/kernarium-runtime-ios-device-android-4k",
       "cacheVariables": {
-        "UML_KERNEL_PRODUCT": "android-17"
+        "UML_KERNEL_PRODUCT": "android-17",
+        "UML_BUILD_NETWORK_PROVIDER": false
       }
     },
     {
@@ -240,7 +241,8 @@
       "inherits": "kernarium-ios-simulator",
       "binaryDir": "${sourceDir}/.build/kernarium-runtime-ios-simulator-android-4k",
       "cacheVariables": {
-        "UML_KERNEL_PRODUCT": "android-17"
+        "UML_KERNEL_PRODUCT": "android-17",
+        "UML_BUILD_NETWORK_PROVIDER": false
       }
     },
     {

@@ -398,6 +398,17 @@ void test_host_sockets_option()
 	const char *bad[]{"uml-test", "--host-sockets=everywhere"};
 	require(!uml::emulator::prepare_emulator_options(2, bad,
 		"/tmp/rootfs.erofs").valid, "an unknown host-socket scope was accepted");
+	require(!loopback.host_network, "the host network was mirrored unasked");
+	const char *mirrored[]{"uml-test", "--host-sockets", "--host-network"};
+	const auto mirror = uml::emulator::prepare_emulator_options(3, mirrored,
+		"/tmp/rootfs.erofs");
+	require(mirror.valid && mirror.host_network && mirror.host_sockets &&
+		!contains(mirror, "--host-network"),
+		"--host-network was not consumed");
+	const char *alone[]{"uml-test", "--host-network"};
+	require(!uml::emulator::prepare_emulator_options(2, alone,
+		"/tmp/rootfs.erofs").valid,
+		"the host network was mirrored without host sockets");
 }
 
 void test_host_directory_option()

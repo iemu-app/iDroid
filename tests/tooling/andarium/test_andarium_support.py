@@ -34,7 +34,7 @@ def settings(**keywords: object) -> dict[str, str]:
 
 
 class SettingsTests(unittest.TestCase):
-    def test_the_default_launch_starts_normally_on_a_loopback_forward(
+    def test_the_default_launch_starts_normally_with_adb_on_a_loopback_port(
         self
     ) -> None:
         self.assertEqual(settings(), {
@@ -42,7 +42,7 @@ class SettingsTests(unittest.TestCase):
             "KERNARIUM_VCPU_COUNT": "2",
             "KERNARIUM_GUEST_MEMORY_MIB": "1536",
             "KERNARIUM_EXECUTION_ENGINE": "gadgets",
-            "KERNARIUM_HOST_FORWARD": "tcp:127.0.0.1:21100-5555",
+            "KERNARIUM_ANDROID_ADB_TCP": "21100",
             "KERNARIUM_ANDROID_ADB_AUTH": "0",
         })
 

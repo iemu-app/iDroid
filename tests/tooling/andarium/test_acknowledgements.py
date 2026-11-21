@@ -43,10 +43,12 @@ class AcknowledgementsTests(unittest.TestCase):
     def test_the_inputs_are_not_empty(self) -> None:
         # A checker that finds nothing to check proves nothing.
         self.assertGreaterEqual(len(self.frameworks), 5)
-        self.assertGreaterEqual(len(self.components), 13)
+        self.assertGreaterEqual(len(self.components), 7)
         self.assertIn("KRuntime_Android_6_18_4K", self.frameworks)
         self.assertIn("mesa", self.components)
-        self.assertIn("libslirp", self.components)
+        # The Android runtime mirrors the host's network and links no user
+        # network.
+        self.assertNotIn("libslirp", self.components)
 
     def test_an_unacknowledged_framework_fails(self) -> None:
         for framework in sorted(self.frameworks):

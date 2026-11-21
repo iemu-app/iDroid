@@ -41,7 +41,6 @@ PROJECT_FILE = ROOT / "Andarium/Andarium.xcodeproj/project.xcproj"
 PLATFORMS = ROOT / "dependencies/platforms"
 DEVICE_CONTRACTS = (
     "ios-device-gpu-vulkan-arm64.tsv",
-    "ios-device-network-arm64.tsv",
     "ios-device-storage-arm64.tsv",
     "ios-device-compression-arm64.tsv",
 )
@@ -61,12 +60,7 @@ SOURCES = {
     "mesa": "mesa",
     "libepoxy": "libepoxy",
     "virglrenderer": "virglrenderer",
-    "glib-ios": "glib-ios",
     "gptfdisk": "gptfdisk",
-    "libffi": "libffi",
-    "libslirp": "libslirp",
-    "pcre2": "pcre2",
-    "proxy-libintl": "proxy-libintl",
     "zstd": "zstd",
 }
 
@@ -200,11 +194,6 @@ def shared_licenses(texts: Texts) -> dict[str, dict[str, str]]:
             "LICENSES/exceptions/Linux-syscall-note",
             after="License-Text:",
         ),
-        "lgpl-2.1": license(
-            "GNU Lesser General Public License, Version 2.1",
-            "glib-ios",
-            "LICENSES/LGPL-2.1-or-later.txt",
-        ),
     }
 
 
@@ -303,69 +292,6 @@ def projects(texts: Texts) -> list[dict]:
             spdx="MIT",
             components=["venus-protocol"],
             texts=[{"text": mit_template(texts, "2020 Google LLC")}],
-        ),
-        entry(
-            id="glib",
-            group="libraries",
-            name="GLib",
-            copyright="Peter Mattis, Spencer Kimball, Josh MacDonald, Red Hat, Inc. and other GLib contributors",
-            license="GNU LGPL v2.1 or later",
-            spdx="LGPL-2.1-or-later",
-            components=["glib-ios"],
-            licenses=["lgpl-2.1"],
-        ),
-        entry(
-            id="gvdb",
-            group="libraries",
-            name="GVDB",
-            copyright="2010 Codethink Limited",
-            license="GNU LGPL v2.1 or later",
-            spdx="LGPL-2.1-or-later",
-            components=["gvdb"],
-            licenses=["lgpl-2.1"],
-        ),
-        entry(
-            id="pcre2",
-            group="libraries",
-            name="PCRE2",
-            copyright="1997-2007 University of Cambridge; 2007-2024 Philip Hazel; 2009-2024 Zoltan Herczeg",
-            license="BSD 3-Clause License with PCRE2 exception",
-            spdx="BSD-3-Clause WITH PCRE2-exception",
-            components=["pcre2"],
-            texts=[own(None, "pcre2", "LICENCE.md", drop=r"^\|")],
-        ),
-        entry(
-            id="libffi",
-            group="libraries",
-            name="libffi",
-            copyright="1996-2026 Anthony Green, Red Hat, Inc. and others",
-            license="MIT License",
-            spdx="MIT",
-            components=["libffi"],
-            texts=[own(None, "libffi", "LICENSE")],
-        ),
-        entry(
-            id="proxy-libintl",
-            group="libraries",
-            name="proxy-libintl",
-            copyright="2008 Tor Lillqvist",
-            license="GNU LGPL v2 or later",
-            spdx="LGPL-2.0-or-later",
-            components=["proxy-libintl"],
-            texts=[own("GNU Library General Public License, Version 2", "proxy-libintl", "COPYING")],
-        ),
-        entry(
-            id="libslirp",
-            group="libraries",
-            name="libslirp",
-            copyright="1995, 1996 Danny Gasparovski and other contributors",
-            license="BSD 3-Clause License",
-            spdx="BSD-3-Clause",
-            components=["libslirp"],
-            texts=[
-                own(None, "libslirp", "LICENSE"),
-                own("Other copyright holders", "libslirp", "COPYRIGHT"),
-            ],
         ),
         entry(
             id="gptfdisk",

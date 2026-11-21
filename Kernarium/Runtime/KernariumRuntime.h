@@ -110,8 +110,11 @@ enum {
  * on the host's own sockets, a guest listener reachable on the host's
  * loopback; KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK as the guest binds them, a
  * listener on a wildcard address reachable from the network too
- * (darwin/device/network/host_sockets). A launch with a host forward, whose
- * adbd listens on TCP for a test driver, keeps its listeners on loopback in
+ * (darwin/device/network/host_sockets). An Android guest always uses the
+ * host's sockets and mirrors the host's network, so it takes
+ * KERNARIUM_RUNTIME_SOCKETS_GUEST as _HOST_NETWORK. An Android launch with
+ * KERNARIUM_ANDROID_ADB_TCP, whose adbd listens on TCP for a test driver, and
+ * a Linux launch with a host forward keep their listeners on loopback in
  * either host mode. Another value fails the boot.
  *
  * android_host_media_path (runtime API 31) is a host directory, on a

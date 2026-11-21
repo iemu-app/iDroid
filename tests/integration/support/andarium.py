@@ -5,8 +5,8 @@ Andarium carries the Android guests that Kernarium used to run on a device
 (Andarium/README.md#automation). A harness launches it through
 tests/integration/support/ios_device.py with the settings ``settings_for``
 builds: ``ANDARIUM_START`` starts the guest without Home, the runtime's own
-``KERNARIUM_*`` settings size it, and a loopback forward publishes the
-guest's adbd for ``iproxy``. The guest boots the system the application
+``KERNARIUM_*`` settings size it, and the guest's adbd listens on a loopback
+port of the device for ``iproxy``. The guest boots the system the application
 carries, and nothing is written into the container. The module also reads
 the console lines a run is judged by: the runtime's result and the thermal
 state at the start and the end.
@@ -26,8 +26,6 @@ import slot_ports
 
 
 BUNDLE_ID = "com.imxieyi.andarium"
-# The guest's adbd listens here; the forward publishes it on the device.
-GUEST_ADB_PORT = 5555
 # The runtime's own lines keep their Kernarium prefix.
 RUNTIME_RESULT = re.compile(r"Andarium: runtime returned (-?[0-9]+)")
 THERMAL_STATE = re.compile(
@@ -111,11 +109,6 @@ def validate_port(port: int) -> int:
     return port
 
 
-def host_forward(port: int) -> str:
-    """The forward setting: the guest's adbd on the device's loopback."""
-    return f"tcp:127.0.0.1:{validate_port(port)}-{GUEST_ADB_PORT}"
-
-
 def settings_for(
     *,
     start: str = "normal",
@@ -130,7 +123,8 @@ def settings_for(
     """The application settings for one run, without the child prefix.
 
     The runtime's authorization setting is off because nobody is at the
-    screen to answer the prompt; ``host_forward`` keeps that on loopback.
+    screen to answer the prompt; the guest's adbd listens on ``host_port`` of
+    the device's loopback alone, where the guest's host sockets put it.
     """
     if start not in START_MODES:
         raise AndariumError(f"not a start mode: {start!r}")
@@ -147,7 +141,7 @@ def settings_for(
         "KERNARIUM_VCPU_COUNT": str(cpus),
         "KERNARIUM_GUEST_MEMORY_MIB": str(memory_mib),
         "KERNARIUM_EXECUTION_ENGINE": engine,
-        "KERNARIUM_HOST_FORWARD": host_forward(host_port),
+        "KERNARIUM_ANDROID_ADB_TCP": str(validate_port(host_port)),
         "KERNARIUM_ANDROID_ADB_AUTH": "0",
     }
     if engine == "jit":

@@ -2,9 +2,9 @@
 
 if(NOT UML_APPLE_PLATFORM MATCHES "^ios" OR
    NOT UML_BUILD_KERNEL_RUNNER OR NOT UML_BUILD_GPU OR
-   NOT UML_BUILD_AUDIO OR NOT UML_BUILD_NETWORK_PROVIDER)
+   NOT UML_BUILD_AUDIO)
     message(FATAL_ERROR
-        "KernariumRuntime requires the iOS runner, GPU, audio, and network")
+        "KernariumRuntime requires the iOS runner, GPU and audio")
 endif()
 
 if(NOT UML_ACTIVE_KERNEL_ARTIFACT_TARGET OR
@@ -28,6 +28,16 @@ elseif(_kernarium_artifact_family STREQUAL "mainline-6.18")
 else()
     message(FATAL_ERROR
         "KernariumRuntime requires the mainline-6.18 or Android 17 artifact")
+endif()
+# A Linux guest joins the SLiRP user network; an Android guest mirrors the
+# host's network and links no user network at all.
+if(KERNARIUM_RUNTIME_ANDROID_GUEST AND UML_BUILD_NETWORK_PROVIDER)
+    message(FATAL_ERROR
+        "The Android KernariumRuntime links no user network; configure it "
+        "with UML_BUILD_NETWORK_PROVIDER off")
+elseif(NOT KERNARIUM_RUNTIME_ANDROID_GUEST AND NOT UML_BUILD_NETWORK_PROVIDER)
+    message(FATAL_ERROR
+        "The Linux KernariumRuntime requires the SLiRP network provider")
 endif()
 set(KERNARIUM_KERNEL_RELEASE_COMPONENT 6_18)
 set(KERNARIUM_KERNEL_PAGE_VARIANT 4K)
@@ -108,8 +118,7 @@ target_include_directories(KernariumRuntime
         ${PROJECT_SOURCE_DIR}/darwin/device/audio
         ${PROJECT_SOURCE_DIR}/darwin/device/battery
         ${PROJECT_SOURCE_DIR}/darwin/device/gpu
-        ${PROJECT_SOURCE_DIR}/darwin/device/input/virtio
-        ${PROJECT_SOURCE_DIR}/darwin/device/network/slirp)
+        ${PROJECT_SOURCE_DIR}/darwin/device/input/virtio)
 target_link_libraries(KernariumRuntime PRIVATE
     UML::Emulator
     UML::AndroidBoot
@@ -123,7 +132,6 @@ target_link_libraries(KernariumRuntime PRIVATE
     UML::VsockDevice
     UML::AudioCodecService
     UML::VirtioInput
-    UML::NetworkProvider
     "-framework Foundation"
     "-framework Metal"
     "-framework MetalKit"
@@ -160,7 +168,12 @@ endif()
 add_dependencies(KernariumRuntime
     "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}"
     uml_dependency_prefix_verify)
-add_dependencies(KernariumRuntime uml_ios_network_prefix_verify)
+if(NOT KERNARIUM_RUNTIME_ANDROID_GUEST)
+    target_include_directories(KernariumRuntime PRIVATE
+        ${PROJECT_SOURCE_DIR}/darwin/device/network/slirp)
+    target_link_libraries(KernariumRuntime PRIVATE UML::NetworkProvider)
+    add_dependencies(KernariumRuntime uml_ios_network_prefix_verify)
+endif()
 set_property(TARGET KernariumRuntime APPEND PROPERTY LINK_DEPENDS
     "${_kernarium_kernel_image}")
 # The framework's Info.plist (Info.plist.in) names and versions it, as App

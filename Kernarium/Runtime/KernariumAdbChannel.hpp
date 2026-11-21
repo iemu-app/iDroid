@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,13 +10,20 @@
 namespace kernarium::adb {
 
 /* The kernel arguments through which the runtime tells an Android guest how
- * its adbd is reached. The launcher owns both: the release's command-line
+ * its adbd is reached. The launcher owns them: the release's command-line
  * file cannot set them (they are launcher prefixes). They become
- * ro.boot.kernarium.adb_key and ro.boot.kernarium.adb_tcp, which the guest's
- * adbd reads itself. android/lineage-24/README.md owns what the guest does
- * with them. */
+ * ro.boot.kernarium.adb_key, ro.boot.kernarium.adb_tcp and
+ * ro.boot.kernarium.adb_port, which the guest's adbd and init read.
+ * android/lineage-24/README.md owns what the guest does with them. */
 inline constexpr std::string_view keyPrefix {"androidboot.kernarium.adb_key="};
 inline constexpr std::string_view tcpPrefix {"androidboot.kernarium.adb_tcp="};
+inline constexpr std::string_view portPrefix {"androidboot.kernarium.adb_port="};
+
+/* What a launch may ask of adbd's TCP listener: the port it listens on, which
+ * the guest's host sockets put on the same port of this device's loopback.
+ * Without it adbd listens on vsock alone. Only a runtime that reads
+ * environment knobs reads it. */
+inline constexpr std::string_view tcpVariable {"KERNARIUM_ANDROID_ADB_TCP"};
 
 /* The longest adb public key the boot request may carry. adb's own 2048-bit
  * key is 700 characters. */
@@ -39,13 +47,25 @@ inline constexpr std::size_t maximumKeyLength = 1024;
     return true;
 }
 
-/* Whether a launch whose KERNARIUM_HOST_FORWARD is `forward` (null when unset)
- * asks the guest's adbd not to listen on TCP: it does so only when nothing on
- * the host can reach that port. A launch with a forward passes no
- * androidboot.kernarium.adb_tcp argument, and adbd keeps its TCP listener. */
-[[nodiscard]] inline bool tcpDisabled(const char* forward) noexcept
+/* The TCP port a KERNARIUM_ANDROID_ADB_TCP setting asks adbd to listen on:
+ * 0, no TCP listener, when it is unset or empty. Anything but a port number
+ * from 1 to 65535 is refused rather than guessed at. */
+[[nodiscard]] inline unsigned tcpPort(const char* setting)
 {
-    return forward == nullptr || forward[0] == '\0';
+    const std::string_view value {setting != nullptr ? setting : ""};
+    if (value.empty())
+        return 0;
+    unsigned port = 0;
+    for (const char character : value) {
+        if (character < '0' || character > '9' || port > 6553U)
+            throw std::invalid_argument(
+                "KERNARIUM_ANDROID_ADB_TCP must be a port from 1 to 65535");
+        port = port * 10U + static_cast<unsigned>(character - '0');
+    }
+    if (port == 0 || port > 65535U || value.front() == '0')
+        throw std::invalid_argument(
+            "KERNARIUM_ANDROID_ADB_TCP must be a port from 1 to 65535");
+    return port;
 }
 
 /* UML's COMMAND_LINE_SIZE (arch/um/include/asm/setup.h): the kernel joins its

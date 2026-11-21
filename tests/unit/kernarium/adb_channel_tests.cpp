@@ -4,6 +4,8 @@
 #include "named_tests.hpp"
 #include "require.hpp"
 
+#include <stdexcept>
+
 namespace {
 
 using namespace kernarium::adb;
@@ -30,12 +32,18 @@ void refusesAnythingElse()
     require(!validPublicKey(std::string_view("AA\0AA", 5)));
 }
 
-void turnsTcpOffOnlyWhereNothingForwardsIt()
+/* A launch names adbd's TCP port or asks for none, and anything else is
+ * refused rather than guessed at. */
+void theTcpListenerIsAPortOrNone()
 {
-    require(tcpDisabled(nullptr));
-    require(tcpDisabled(""));
-    require(!tcpDisabled("tcp:127.0.0.1:5555-5555"));
-    require(!tcpDisabled("5555-5555"));
+    require(tcpPort(nullptr) == 0 && tcpPort("") == 0, "no TCP listener");
+    require(tcpPort("5555") == 5555 && tcpPort("1") == 1 &&
+            tcpPort("65535") == 65535, "a port");
+    for (const char* setting : {"0", "65536", "99999999999", "05555", "-1",
+             "5555 ", "tcp:5555", "127.0.0.1:5555", "x"})
+        uml::testing::requireThrows<std::invalid_argument>(
+            [&] { (void)tcpPort(setting); }, setting);
+    require(tcpVariable == "KERNARIUM_ANDROID_ADB_TCP");
 }
 
 void theCommandLineIsTheArgumentsAfterTheProgramNameJoinedBySpaces()
@@ -61,8 +69,10 @@ void theArgumentPrefixesEndInAnEqualsSign()
 {
     require(keyPrefix.ends_with('='));
     require(tcpPrefix.ends_with('='));
+    require(portPrefix.ends_with('='));
     require(keyPrefix.starts_with("androidboot.kernarium."));
     require(tcpPrefix.starts_with("androidboot.kernarium."));
+    require(portPrefix.starts_with("androidboot.kernarium."));
 }
 
 } // namespace
@@ -72,8 +82,7 @@ int main()
     static constexpr uml::testing::NamedTest tests[] = {
         {"accepts-a-key-of-the-base64-alphabet", acceptsAKeyOfTheBase64Alphabet},
         {"refuses-anything-else", refusesAnythingElse},
-        {"turns-tcp-off-only-where-nothing-forwards-it",
-         turnsTcpOffOnlyWhereNothingForwardsIt},
+        {"the-tcp-listener-is-a-port-or-none", theTcpListenerIsAPortOrNone},
         {"the-command-line-is-the-arguments-after-the-program-name-joined-by-spaces",
          theCommandLineIsTheArgumentsAfterTheProgramNameJoinedBySpaces},
         {"a-command-line-must-leave-room-for-the-terminator",

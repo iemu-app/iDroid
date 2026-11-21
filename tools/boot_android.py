@@ -53,7 +53,6 @@ DEFAULT_EMULATOR = (
     REPO_ROOT / ".build/presets/macos-android17/bin/uml-darwin-android17"
 )
 DEFAULT_ADB_PORT = 5555
-GUEST_ADB_PORT = 5555
 DEFAULT_DISPLAY_WIDTH = 720
 DEFAULT_DISPLAY_HEIGHT = 1280
 DEFAULT_VNC_PORT = 5900
@@ -171,7 +170,15 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         default="adb",
         help="ADB executable name or path (default: adb from PATH or Android SDK)",
     )
-    parser.add_argument("--adb-port", type=port_number, default=DEFAULT_ADB_PORT)
+    parser.add_argument(
+        "--adb-port",
+        type=port_number,
+        default=DEFAULT_ADB_PORT,
+        help=(
+            "the TCP port the guest's adbd listens on, which the guest's "
+            "host sockets put on the Mac's loopback (default: 5555)"
+        ),
+    )
     parser.add_argument(
         "--adb-timeout",
         type=positive_integer,
@@ -274,17 +281,6 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
             "darwinfs, fstab.uml_hostdata) in place of the data disk's userdata "
             "partition; the instance must be on a case-sensitive volume. An "
             "instance that has one always uses it"
-        ),
-    )
-    parser.add_argument(
-        "--host-sockets",
-        choices=("off", "loopback", "network"),
-        default="off",
-        help=(
-            "carry the guest's TCP and UDP on the Mac's own sockets: a guest "
-            "service is then reachable at the same port on the Mac's "
-            "loopback (loopback) or also from the network (network), and "
-            "the guest's ADB listens there itself (default: off)"
         ),
     )
     parser.add_argument(
@@ -454,10 +450,12 @@ def emulator_command(
         f"--android-data-disk={data_disk}",
         *([f"--android-data-gib={data_gib}"] if data_gib is not None else []),
         f"--android-boot-mode={options.boot_mode}",
-        *([f"--net-forward=tcp:127.0.0.1:{options.adb_port}-{GUEST_ADB_PORT}"]
-          if options.host_sockets == "off" else
-          ["--host-sockets" + ("=network" if options.host_sockets == "network"
-                               else "")]),
+        # The guest mirrors the Mac's network: its sockets are the Mac's, and
+        # its listeners stay on the Mac's loopback, since this launcher turns
+        # ADB authorization off.
+        "--host-sockets",
+        "--host-network",
+        f"androidboot.kernarium.adb_port={options.adb_port}",
         "--gpu",
         f"--gpu-display={options.display}",
         *([f"--gpu-vnc-port={options.vnc_port}"]
@@ -499,7 +497,7 @@ def ensure_loopback_port_available(port: int) -> None:
             probe.bind(("127.0.0.1", port))
         except OSError as error:
             raise LauncherError(
-                f"ADB forwarding port 127.0.0.1:{port} is unavailable: {error}"
+                f"ADB port 127.0.0.1:{port} is unavailable: {error}"
             ) from error
 
 

@@ -214,13 +214,18 @@ class BootAndroidTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--audio-input", "mic"])
 
-    def test_adb_forward_is_loopback_only(self) -> None:
+    def test_the_guest_mirrors_the_host_with_adb_on_loopback(self) -> None:
         options = boot_android.parse_arguments(["--adb-port", "15555"])
         command = boot_android.emulator_command(
             options, Path("/r"), Path("/i"), Path("/e")
         )
-        self.assertIn("--net-forward=tcp:127.0.0.1:15555-5555", command)
-        self.assertFalse(any("0.0.0.0" in argument for argument in command))
+        self.assertIn("--host-sockets", command)
+        self.assertIn("--host-network", command)
+        self.assertIn("androidboot.kernarium.adb_port=15555", command)
+        self.assertFalse(any(argument.startswith(("--net-forward", "--host-sockets="))
+                             for argument in command))
+        with self.assertRaises(SystemExit):
+            boot_android.parse_arguments(["--host-sockets", "network"])
 
     def test_host_data_shares_the_directory_and_selects_its_fstab(self) -> None:
         plain = boot_android.emulator_command(

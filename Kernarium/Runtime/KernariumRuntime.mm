@@ -50,7 +50,9 @@
 #include "options.hpp"
 #include "runtime/execution_engine.hpp"
 #include "uml/emulator.h"
+#if !KERNARIUM_RUNTIME_ANDROID_GUEST
 #include "uml_slirp_net.h"
+#endif
 
 #import <Foundation/Foundation.h>
 #include <algorithm>
@@ -243,6 +245,31 @@ void publishConsoleOutput(const void* buffer, std::size_t length)
     kernarium::console::output().publish(buffer, length);
 }
 
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* An Android guest mirrors the host's network (--host-network) and joins no
+ * user network: its sockets are the host's. */
+class AppNetwork final {
+public:
+    [[nodiscard]] const uml_emulator_network_callbacks* callbacks() noexcept
+    {
+        return nullptr;
+    }
+
+    void resetLink() noexcept {}
+};
+
+/* The TCP port a launch asked adbd to listen on (KERNARIUM_ANDROID_ADB_TCP),
+ * or 0 for none. An App Store runtime reads no environment knob. */
+unsigned adbTcpPort()
+{
+#ifdef UML_APP_STORE_RUNTIME
+    return 0;
+#else
+    return kernarium::adb::tcpPort(
+        std::getenv(kernarium::adb::tcpVariable.data()));
+#endif
+}
+#else
 class AppNetwork final {
 public:
     AppNetwork()
@@ -279,9 +306,9 @@ public:
     AppNetwork(const AppNetwork&) = delete;
     AppNetwork& operator=(const AppNetwork&) = delete;
 
-    [[nodiscard]] uml_emulator_network_callbacks callbacks() noexcept
+    [[nodiscard]] const uml_emulator_network_callbacks* callbacks() noexcept
     {
-        return {
+        callbacks_ = {
             .struct_size = sizeof(uml_emulator_network_callbacks),
             .context = context_,
             .open = uml_slirp_net_open,
@@ -289,6 +316,7 @@ public:
             .read = uml_slirp_net_read,
             .write = uml_slirp_net_write,
         };
+        return &callbacks_;
     }
 
     /* The link goes down with the guest that used it: its connections end, as
@@ -314,7 +342,9 @@ public:
 
 private:
     void* context_ {};
+    uml_emulator_network_callbacks callbacks_ {};
 };
+#endif
 
 
 class ActiveRuntime final {
@@ -938,8 +968,7 @@ void appendKernelCommandLine(
 #if KERNARIUM_AUTOMATION_ADB_AUTH
     const std::string_view adbAuthorization =
         kernarium::adb::authorizationValue(
-            std::getenv(kernarium::adb::requestVariable.data()),
-            std::getenv("KERNARIUM_HOST_FORWARD"));
+            std::getenv(kernarium::adb::requestVariable.data()));
     if (adbAuthorization == "0")
         std::fputs(
             "Kernarium: ADB authorization is off for this launch\n", stderr);
@@ -949,21 +978,20 @@ void appendKernelCommandLine(
     arguments.emplace_back(std::string {adbAuthorizationPrefix} + "1");
 #endif
     /* How the app reaches adbd: the key it asks the guest to authorize this
-     * boot, and, for a launch with no host forward, which has no use for a TCP
-     * listener, the request that adbd not listen on TCP. adbd reads both as
-     * ro.boot properties itself. */
+     * boot, and either the TCP port a launch asked adbd to listen on, which
+     * the guest's host sockets put on this device's loopback, or the request
+     * that adbd not listen on TCP. adbd and init read them as ro.boot
+     * properties. */
     if (!adbPublicKey.empty()) {
         arguments.emplace_back(
             std::string {kernarium::adb::keyPrefix} + std::string {adbPublicKey});
     }
-#ifdef UML_APP_STORE_RUNTIME
-    /* An App Store runtime reads no environment knob, so it has no forward. */
-    const char* hostForward = nullptr;
-#else
-    const char* hostForward = std::getenv("KERNARIUM_HOST_FORWARD");
-#endif
-    if (kernarium::adb::tcpDisabled(hostForward)) {
+    const unsigned adbPort = adbTcpPort();
+    if (adbPort == 0) {
         arguments.emplace_back(std::string {kernarium::adb::tcpPrefix} + "0");
+    } else {
+        arguments.emplace_back(
+            std::string {kernarium::adb::portPrefix} + std::to_string(adbPort));
     }
     /* The host's time zone for this boot, which the guest's time zone script
      * applies while the person lets the guest follow the host. */
@@ -1381,26 +1409,41 @@ private:
                 std::to_string(request_.jitCacheBudget));
         }
 #endif
-        /* A launch with a host forward has adbd listen on TCP for a test
-         * driver, perhaps with ADB authorization off, so its guest listeners
-         * stay on loopback whatever the request; a launch without one has
-         * no such listener. */
+        std::uint32_t hostSockets = request_.hostSockets;
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        /* An Android guest mirrors the host's network, which its sockets
+         * need to be the host's. A launch that has adbd listen on TCP for a
+         * test driver, perhaps with ADB authorization off, keeps the guest's
+         * listeners on loopback whatever the request. */
+        if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_GUEST)
+            hostSockets = KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK;
+        const bool listenersStayOnLoopback = adbTcpPort() != 0;
+        const char* loopbackReason = "a launch with ADB over TCP";
+#else
+        /* A launch with a host forward serves a test driver, so its guest
+         * listeners stay on loopback whatever the request. */
 #ifdef UML_APP_STORE_RUNTIME
         const char* hostForward = nullptr;
 #else
         const char* hostForward = std::getenv("KERNARIUM_HOST_FORWARD");
 #endif
-        std::uint32_t hostSockets = request_.hostSockets;
+        const bool listenersStayOnLoopback =
+            hostForward != nullptr && hostForward[0] != '\0';
+        const char* loopbackReason = "a launch with a host forward";
+#endif
         if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK &&
-            !kernarium::adb::tcpDisabled(hostForward)) {
-            std::fputs("Kernarium: guest listeners stay on loopback for a "
-                       "launch with a host forward\n", stderr);
+            listenersStayOnLoopback) {
+            std::fprintf(stderr, "Kernarium: guest listeners stay on loopback "
+                         "for %s\n", loopbackReason);
             hostSockets = KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK;
         }
         if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK)
             arguments.emplace_back("--host-sockets");
         else if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
             arguments.emplace_back("--host-sockets=network");
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        arguments.emplace_back("--host-network");
+#endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* The shared storage's directory, and the property that has vold
          * mount it over /data/media/0, the primary user's shared storage. */
@@ -1937,7 +1980,7 @@ int runtimeRun(
             guestProcessorCount);
 
         AppNetwork network;
-        auto networkCallbacks = network.callbacks();
+        const auto* networkCallbacks = network.callbacks();
         const auto destroy = &uml_emulator_destroy;
         std::unique_ptr<uml_emulator, decltype(destroy)> emulator {nullptr, destroy};
         int result = 0;
@@ -2043,7 +2086,7 @@ int runtimeRun(
                 .kernel_image = uml_elf_start,
                 .kernel_image_size = static_cast<std::size_t>(
                     uml_elf_end - uml_elf_start),
-                .network = &networkCallbacks,
+                .network = networkCallbacks,
             };
             uml_emulator* created = nullptr;
             const int createResult = uml_emulator_create(&config, &created);

@@ -145,10 +145,12 @@ none of the settings below.
   starts the guest with `androidboot.kernarium.adb_auth=1`, so a fresh bundle's
   first ADB connection waits for the "Allow USB debugging" prompt. Only the
   automation runtime reads `KERNARIUM_ANDROID_ADB_AUTH`: `0` starts one launch
-  with authorization off, as the macOS launcher does. It refuses that unless
-  `KERNARIUM_HOST_FORWARD` is unset or listens on loopback, because
-  authorization off gives whatever reaches the forward an unauthenticated shell
-  (and `adb root` on a userdebug image).
+  with authorization off, as the macOS launcher does. Every runtime but the App
+  Store one reads `KERNARIUM_ANDROID_ADB_TCP=PORT`, which has adbd listen on
+  that TCP port too and keeps the guest's listeners on this device's loopback,
+  since authorization off gives whatever reaches adbd an unauthenticated shell
+  (and `adb root` on a userdebug image); without it adbd listens on vsock
+  alone.
 - Both automation runtimes also read `KERNARIUM_BACKGROUND_JOB_AT_START` and
   `KERNARIUM_BACKGROUND_HOLD_DELAY_MS`, which start a background job with the
   guest and move the GPU hold for a measurement; the packaging script refuses a
@@ -179,9 +181,12 @@ boot request carries the adb host key to authorize for that boot
 (`android_adb_public_key`, runtime API 19) and the host's time zone
 (`android_time_zone`, API 23: Kernarium sends none,
 [Andarium](../Andarium/README.md#runtime) the system's zone), and a launch with
-no `KERNARIUM_HOST_FORWARD` has adbd listen on vsock alone. Since runtime API 31 the request
+no `KERNARIUM_ANDROID_ADB_TCP` has adbd listen on vsock alone. Since runtime API 31 the request
 also chooses whether the guest's TCP and UDP use the host's own sockets
-(`host_sockets`) and whether an Android guest's shared storage is a host
+(`host_sockets`); an Android guest always does, mirrors the host's network
+([host network](../darwin/README.md#host-network)) and joins no user network,
+so the Android runtime links no SLiRP. The request also chooses whether an
+Android guest's shared storage is a host
 directory (`android_host_media_path`, through darwinfs), and since API 32
 whether its /data is (`android_host_data_path`). The runtime
 validates the values (`KernariumAdbChannel.hpp`, `KernariumGuestTimeZone.hpp`).

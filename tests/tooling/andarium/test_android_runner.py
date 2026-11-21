@@ -217,8 +217,8 @@ class AndroidRunnerTests(unittest.TestCase):
         self.assertEqual(environment["KERNARIUM_VCPU_COUNT"], "2")
         self.assertEqual(environment["KERNARIUM_GUEST_MEMORY_MIB"], "1536")
         self.assertEqual(environment["KERNARIUM_ANDROID_ADB_AUTH"], "0")
-        self.assertEqual(environment["KERNARIUM_HOST_FORWARD"],
-                         f"tcp:127.0.0.1:{port}-5555")
+        self.assertEqual(environment["KERNARIUM_ANDROID_ADB_TCP"], str(port))
+        self.assertNotIn("KERNARIUM_HOST_FORWARD", environment)
         self.assertNotIn("KERNARIUM_ROOTFS", environment)
         self.assertNotIn("ANDARIUM_ERASE", environment)
         self.assertEqual(launch["args"][-1], "com.imxieyi.andarium")
@@ -453,8 +453,8 @@ class AndroidRunnerTests(unittest.TestCase):
         outcome = self.run_android("--host-port", str(explicit), port=False)
         self.assertEqual(outcome.status, 0, outcome.err)
         (launch,) = outcome.tool("launch")
-        self.assertEqual(launch["environment"]["KERNARIUM_HOST_FORWARD"],
-                         f"tcp:127.0.0.1:{explicit}-5555")
+        self.assertEqual(launch["environment"]["KERNARIUM_ANDROID_ADB_TCP"],
+                         str(explicit))
 
     def test_a_release_runtime_is_refused_before_anything_boots(self) -> None:
         outcome = self.run_android(
