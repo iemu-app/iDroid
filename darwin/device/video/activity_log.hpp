@@ -26,6 +26,7 @@ class ActivityLog final {
 public:
     template<typename... Arguments> void advertised(const Arguments&...) noexcept {}
     template<typename... Arguments> void opened(const Arguments&...) noexcept {}
+    template<typename... Arguments> void captureAttached(const Arguments&...) noexcept {}
     template<typename... Arguments> void closed(const Arguments&...) noexcept {}
     template<typename... Arguments> void encoderAdvertised(const Arguments&...) noexcept {}
     template<typename... Arguments> void encoderOpened(const Arguments&...) noexcept {}
@@ -57,6 +58,16 @@ public:
         if (file_ == nullptr) return;
         std::fprintf(file_, "uml-video %.3f stream=%u open codec=%s profile=%s\n",
             elapsed(), stream, codec, profile);
+        std::fflush(file_);
+    }
+    /* Where a capture buffer of guest pages begins: the guest-physical
+     * address the decoder files its pictures under (video_picture_index.hpp),
+     * which a GPU resource's first page is compared with. */
+    void captureAttached(std::uint32_t stream, std::uint32_t resource, std::uint64_t address)
+    {
+        if (file_ == nullptr) return;
+        std::fprintf(file_, "uml-video %.3f stream=%u attach capture=%u address=0x%llx\n",
+            elapsed(), stream, resource, static_cast<unsigned long long>(address));
         std::fflush(file_);
     }
     /* The capture fields are appended, so a reader that only knows the older

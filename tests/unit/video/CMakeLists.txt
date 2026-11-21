@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+add_executable(uml_video_picture_index_tests video_picture_index_tests.cpp)
+target_link_libraries(uml_video_picture_index_tests PRIVATE UML::VideoPictureIndex)
+uml_add_unit_test(NAME video-picture-index COMMAND uml_video_picture_index_tests LABELS video)
+
 add_executable(uml_virtio_video_tests virtio_video_tests.cpp)
 target_link_libraries(uml_virtio_video_tests PRIVATE UML::VideoDevice)
 uml_add_unit_test(NAME virtio-video-protocol COMMAND uml_virtio_video_tests LABELS video)

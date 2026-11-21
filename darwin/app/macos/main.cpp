@@ -5,6 +5,7 @@
 #include "battery/in_process_service.hpp"
 #include "battery/protocol.hpp"
 #include "video/in_process_service.hpp"
+#include "video/video_picture_index.hpp"
 #include "video/virtio_video_device.hpp"
 #include "video/virtio_video_encoder_device.hpp"
 #include "audio_codec/protocol.hpp"
@@ -1012,6 +1013,7 @@ public:
 							.offscreen = prepared_.gpu.offscreen,
 							.sharedMemoryRegions =
 								shared_memory_regions_,
+							.videoPictures = video_pictures_,
 							.deviceMemoryLimit =
 								device_memory_limit_,
 						});
@@ -1216,13 +1218,14 @@ private:
 		/* The guest's host-visible shared-memory region belongs to the GPU
 		 * backend, and the video decoder fills capture buffers that live in
 		 * it, so both backends share one index of the ranges published
-		 * there. */
+		 * there, and one of the pictures the decoder writes. */
 		if (prepared_.video && !information_only_ &&
 		    !start_virtio_device(
 			    kernel, services_.video, uml::video::deviceId,
 			    [&] {
 				    return uml::video::makeInProcessService(
-					    gpu_service_ ? shared_memory_regions_ : nullptr);
+					    gpu_service_ ? shared_memory_regions_ : nullptr,
+					    gpu_service_ ? video_pictures_ : nullptr);
 			    },
 			    "--video", "Virtio video"))
 			return false;
@@ -1344,6 +1347,10 @@ private:
 		nullptr, uml_emulator_destroy};
 	std::shared_ptr<uml::virtio::SharedMemoryRegions> shared_memory_regions_{
 		std::make_shared<uml::virtio::SharedMemoryRegions>()};
+	/* The video decoder records the pictures it writes into guest memory
+	 * here, and the GPU device looks the guest's video layers up in it. */
+	std::shared_ptr<uml::video::VideoPictureIndex> video_pictures_{
+		std::make_shared<uml::video::VideoPictureIndex>()};
 	std::unique_ptr<uml::gpu::InProcessGpuService> gpu_service_;
 	/* After the handle and the GPU service it reads, so it ends before them. */
 	std::unique_ptr<StatsSampler> stats_;

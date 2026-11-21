@@ -5,6 +5,7 @@
 #include "scratch_backing.hpp"
 #include "scratch_directory.hpp"
 #include "shared_memory_regions.hpp"
+#include "video/video_picture_index.hpp"
 #include "video_capabilities.hpp"
 #include "wire_bytes.hpp"
 
@@ -231,8 +232,10 @@ using Planes = std::vector<std::vector<virtio_video_resource_sg_entry>>;
 struct VideoFixture final {
     VideoFixture(std::uint32_t streamId, std::size_t memorySize, VirtioVideoDevice::DecoderFactory factory,
                  std::vector<VideoDecodeCapability> capabilities =
-                     {{VideoCodec::h264, VideoProfile::h264High, 4096, 2304, 51, 8}})
-        : device(std::move(capabilities), std::move(factory)), memory(memorySize, 0xcc), stream(streamId)
+                     {{VideoCodec::h264, VideoProfile::h264High, 4096, 2304, 51, 8}},
+                 std::shared_ptr<VideoPictureIndex> pictures = {})
+        : device(std::move(capabilities), std::move(factory), std::move(pictures)), memory(memorySize, 0xcc),
+          stream(streamId)
     {
         device.setGuestMapper([this](std::uint64_t offset, std::size_t size) {
             if (offset > memory.size() || size > memory.size() - offset) return std::span<std::uint8_t>{};
@@ -366,6 +369,90 @@ void exercise(unsigned format)
     require(video.device.processQueue(1, 3000, {}, sizeof(virtio_video_event)).action == VhostUserQueueAction::retry, "full event queue did not apply backpressure");
     video.device.reset();
 
+}
+
+/* Each picture the device copies into a buffer of guest pages is filed in the
+ * picture index under the guest-physical address of the buffer's first byte,
+ * with its stream, its place in the stream, its timestamp and its layout. A
+ * picture that did not arrive whole is not, a buffer the client detaches keeps
+ * its picture, and a stream that ends, or a reset, takes its pictures away. */
+void picturesReachTheIndex()
+{
+    auto pictures = std::make_shared<VideoPictureIndex>();
+    VideoFixture video(7, 12 * page, [](auto) { return std::make_unique<Decoder>(false); },
+                       {{VideoCodec::h264, VideoProfile::h264High, 4096, 2304, 51, 8}}, pictures);
+    const auto input = VIRTIO_VIDEO_QUEUE_TYPE_INPUT;
+    const auto output = VIRTIO_VIDEO_QUEUE_TYPE_OUTPUT;
+    /* An NV12 64x64 buffer: a 4096-byte luma plane, then a 2048-byte chroma
+     * plane, the luma plane in two segments. */
+    const auto nv12 = [](std::uint64_t base) {
+        return Planes {{{base, 1000, {}}, {base + 1000, 3096, {}}}, {{base + 4096, 2048, {}}}};
+    };
+    const auto decode = [&](std::uint32_t resource, std::uint64_t timestamp, bool whole = true) {
+        const auto request = video.next;
+        require(video.command(video.queueCommand(output, resource)).action == VhostUserQueueAction::defer,
+                "a capture buffer did not wait for a picture");
+        require(load<virtio_video_resource_queue_resp>(
+                    video.command(video.queueCommand(input, 1, 5, timestamp)).response).flags == 0,
+                "a packet was refused");
+        VhostUserQueueCompletion completion;
+        bool delivered = false;
+        while (video.device.takeQueueCompletion(completion)) {
+            if (completion.requestId != request) continue;
+            const auto flags = load<virtio_video_resource_queue_resp>(completion.response).flags;
+            require(flags == (whole ? 0u : std::uint32_t(VIRTIO_VIDEO_DEQUEUE_FLAG_ERR)),
+                    "a capture buffer completed unexpectedly");
+            delivered = true;
+        }
+        require(delivered, "a capture buffer did not complete");
+    };
+    const auto expected = [](std::uint32_t stream, std::uint64_t sequence, std::uint64_t timestamp) {
+        return DecodedPicture {stream, sequence, timestamp, 64, 64, VIRTIO_VIDEO_FORMAT_NV12};
+    };
+
+    video.createStream();
+    video.setOutputFormat(VIRTIO_VIDEO_FORMAT_NV12);
+    video.attachEncodedInput();
+    require(load<virtio_video_cmd_hdr>(video.attach(output, 2, nv12(3 * page)).response).type ==
+            VIRTIO_VIDEO_RESP_OK_NODATA, "a capture attach failed");
+    require(load<virtio_video_cmd_hdr>(video.attach(output, 3, nv12(5 * page)).response).type ==
+            VIRTIO_VIDEO_RESP_OK_NODATA, "a capture attach failed");
+    /* A chroma plane too short for the picture fails the buffer after its
+     * luma plane was written. */
+    require(load<virtio_video_cmd_hdr>(video.attach(output, 4, {{{7 * page, 4096, {}}}, {{0, 100, {}}}})
+                .response).type == VIRTIO_VIDEO_RESP_OK_NODATA, "a short capture attach failed");
+    require(pictures->size() == 0, "attaching buffers filed a picture");
+
+    decode(2, 100);
+    decode(3, 200);
+    require(pictures->find(3 * page) == expected(7, 1, 100) && pictures->find(5 * page) == expected(7, 2, 200),
+            "a delivered picture was not filed under its buffer's first byte");
+    require(!pictures->find(3 * page + 1000) && !pictures->find(3 * page + 4096),
+            "a picture was filed under an address inside its buffer");
+    decode(2, 300);
+    require(pictures->find(3 * page) == expected(7, 3, 300), "a buffer written again kept its older picture");
+    decode(4, 400, false);
+    require(!pictures->find(7 * page) && pictures->size() == 2, "a picture that did not arrive was filed");
+
+    /* A client that detaches its capture buffers may still show the pictures
+     * in them. */
+    video.ok(virtio_video_queue_clear{{VIRTIO_VIDEO_CMD_QUEUE_DETACH_RESOURCES, 7}, output, {}});
+    require(pictures->find(3 * page) == expected(7, 3, 300), "detaching a buffer forgot its picture");
+
+    /* A second stream's pictures outlive the first stream. */
+    video.stream = 9;
+    video.createStream();
+    video.setOutputFormat(VIRTIO_VIDEO_FORMAT_NV12);
+    video.attachEncodedInput();
+    require(load<virtio_video_cmd_hdr>(video.attach(output, 2, nv12(9 * page)).response).type ==
+            VIRTIO_VIDEO_RESP_OK_NODATA, "the second stream's capture attach failed");
+    decode(2, 500);
+    require(pictures->find(9 * page) == expected(9, 1, 500), "the second stream's picture was not filed");
+    video.ok(virtio_video_stream_destroy{{VIRTIO_VIDEO_CMD_STREAM_DESTROY, 7}});
+    require(!pictures->find(3 * page) && !pictures->find(5 * page), "a destroyed stream kept its pictures");
+    require(pictures->find(9 * page) == expected(9, 1, 500), "destroying a stream took another's picture");
+    video.device.reset();
+    require(pictures->size() == 0, "a reset kept the streams' pictures");
 }
 
 std::vector<std::uint32_t> levelsOf(VirtioVideoDevice& device, std::uint32_t format)
@@ -1998,6 +2085,7 @@ int main()
         h264ProfileControls();
         codecLevelControls();
         decoderRejectsEncoderCommands();
+        picturesReachTheIndex();
         capabilityMasks();
         sharedMemoryCapture();
         for (const bool decoderPacks : {true, false})

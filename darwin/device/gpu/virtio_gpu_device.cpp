@@ -3,6 +3,7 @@
 #include "virtio_gpu_device.hpp"
 
 #include "display_activity_log.hpp"
+#include "video/video_picture_index.hpp"
 #include "virtio_gpu_uml.h"
 
 #if UML_GPU_DEVICE_TESTING
@@ -162,6 +163,33 @@ const Structure* readStructure(std::span<const std::uint8_t> bytes)
     if (bytes.size() < sizeof(Structure))
         return nullptr;
     return reinterpret_cast<const Structure*>(bytes.data());
+}
+
+/* Whether the device takes a display-layers record, which for version 1 is
+ * the first fields of `record` with the rest zero. Every layer has a size and
+ * at most full opacity. A version 1 layer has no flag. A version 2 layer is
+ * either a region, as in version 1, or a shadow video layer that names its
+ * resource; no other flags are defined. */
+[[nodiscard]] bool validDisplayLayer(
+    const protocol::DisplayLayerRecordV2& record, bool version2) noexcept
+{
+    if (record.width == 0 || record.height == 0 ||
+        record.alpha > protocol::maximumDisplayLayerAlpha) {
+        return false;
+    }
+    if (!version2)
+        return record.flags == 0;
+    switch (record.flags) {
+    case 0:
+        return record.resourceId == protocol::invalidResourceId &&
+            record.cropX == 0 && record.cropY == 0 && record.cropWidth == 0 &&
+            record.cropHeight == 0 && record.transform == 0;
+    case protocol::displayLayerFlagVideo | protocol::displayLayerFlagShadow:
+        return record.resourceId != protocol::invalidResourceId &&
+            (record.transform & ~protocol::displayLayerTransformMask) == 0;
+    default:
+        return false;
+    }
 }
 
 /* The size of a control command's successful reply. GET_CAPSET's reply also
@@ -516,11 +544,13 @@ VirtioGpuDevice::VirtioGpuDevice(
     testing::VirtioGpuDeviceDependencies& dependencies,
     GuestReader guestReader,
     GuestMapper guestMapper,
-    std::uint32_t dotsPerInch)
+    std::uint32_t dotsPerInch,
+    std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures)
     : dependencies_(dependencies)
     , guestReader_(std::move(guestReader))
     , guestMapper_(std::move(guestMapper))
     , dotsPerInch_(dotsPerInch)
+    , videoPictures_(std::move(videoPictures))
 {
     sharedMemoryActions_.reserve(protocol::maximumHostVisibleBlobResources);
     blobMappingOwners_.resize(protocol::maximumHostVisibleBlobResources);
@@ -530,11 +560,13 @@ VirtioGpuDevice::VirtioGpuDevice(
     Display& display,
     GuestReader guestReader,
     GuestMapper guestMapper,
-    std::uint32_t dotsPerInch)
+    std::uint32_t dotsPerInch,
+    std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures)
     : display_(display)
     , guestReader_(std::move(guestReader))
     , guestMapper_(std::move(guestMapper))
     , dotsPerInch_(dotsPerInch)
+    , videoPictures_(std::move(videoPictures))
 {
     sharedMemoryActions_.reserve(protocol::maximumHostVisibleBlobResources);
     blobMappingOwners_.resize(protocol::maximumHostVisibleBlobResources);
@@ -935,6 +967,11 @@ void VirtioGpuDevice::reset() noexcept
     UML_GPU_LEDGER.setObserver({});
     memoryPressure_.unsubscribe();
     UML_GPU_DISPLAY.setGuestReclaims(false);
+    /* The guest's lookups since the last summary are reported before they
+     * go with it. */
+    if (videoShadowLookups_.lookups % videoShadowSummaryInterval != 0)
+        reportVideoShadowLookups();
+    videoShadowLookups_ = {};
     memoryGeneration_ = 0;
     reportedMemoryGeneration_ = 0;
     clearedMemoryGeneration_ = 0;
@@ -1246,28 +1283,40 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
     if (commands.size() < sizeof(list))
         return invalid();
     std::memcpy(&list, commands.data(), sizeof(list));
+    const bool version2 = list.magic == protocol::displayLayersMagicV2;
+    const std::size_t recordSize = version2
+        ? sizeof(protocol::DisplayLayerRecordV2)
+        : sizeof(protocol::DisplayLayerRecord);
     /* The primary scanout is the device's one scanout. */
-    if (list.magic != protocol::displayLayersMagic ||
+    if ((!version2 && list.magic != protocol::displayLayersMagic) ||
         list.scanoutId != protocol::primaryScanoutId ||
         list.layerCount > protocol::maximumDisplayLayers ||
         commands.size() != sizeof(list) +
-                static_cast<std::size_t>(list.layerCount) *
-                    sizeof(protocol::DisplayLayerRecord)) {
+                static_cast<std::size_t>(list.layerCount) * recordSize) {
         return invalid();
     }
     std::array<DisplayLayer, protocol::maximumDisplayLayers> layers {};
+    std::uint32_t regionCount = 0;
+    std::array<protocol::DisplayLayerRecordV2, protocol::maximumDisplayLayers>
+        shadows {};
+    std::uint32_t shadowCount = 0;
     for (std::uint32_t index = 0; index < list.layerCount; ++index) {
-        protocol::DisplayLayerRecord record {};
+        /* A version 1 record fills a version 2 record's first fields. */
+        protocol::DisplayLayerRecordV2 record {};
         std::memcpy(
             &record,
             commands.data() + sizeof(list) +
-                static_cast<std::size_t>(index) * sizeof(record),
-            sizeof(record));
-        if (record.flags != 0 || record.width == 0 || record.height == 0 ||
-            record.alpha > protocol::maximumDisplayLayerAlpha) {
+                static_cast<std::size_t>(index) * recordSize,
+            recordSize);
+        if (!validDisplayLayer(record, version2))
             return invalid();
+        /* The guest draws a shadow layer itself, so the application never
+         * sees it. */
+        if (record.flags != 0) {
+            shadows[shadowCount++] = record;
+            continue;
         }
-        layers[index] = DisplayLayer {
+        layers[regionCount++] = DisplayLayer {
             .id = record.id,
             .x = record.x,
             .y = record.y,
@@ -1286,10 +1335,106 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
     } catch (const std::bad_alloc&) {
         return response(header, protocol::GpuResponse::errorOutOfMemory);
     }
-    displayLayers_.assign(layers.begin(), layers.begin() + list.layerCount);
+    displayLayers_.assign(layers.begin(), layers.begin() + regionCount);
     displayActivityLog().record(
-        "display layers scanout=%u count=%u", list.scanoutId, list.layerCount);
+        "display layers scanout=%u count=%u shadow=%u",
+        list.scanoutId, regionCount, shadowCount);
+    for (std::uint32_t index = 0; index < shadowCount; ++index)
+        lookUpVideoShadow(shadows[index]);
     return success;
+}
+
+void VirtioGpuDevice::lookUpVideoShadow(
+    const protocol::DisplayLayerRecordV2& record) noexcept
+{
+    auto& lookups = videoShadowLookups_;
+    ++lookups.lookups;
+    /* A video layer shows a buffer the guest gave both devices, which the
+     * decoder knows by the guest-physical address of its first byte and this
+     * device by the first entry of the resource's backing. */
+    bool known = true;
+    std::optional<std::uint64_t> address;
+    if (const auto plain = resources_.find(record.resourceId);
+        plain != resources_.end()) {
+        if (!plain->second.backing.empty())
+            address = plain->second.backing.front().address;
+    } else if (const auto virgl = virglResources_.find(record.resourceId);
+               virgl != virglResources_.end()) {
+        address = virgl->second.backingAddress;
+    } else {
+        known = blobResources_.contains(record.resourceId);
+    }
+    const std::optional<uml::video::DecodedPicture> picture =
+        address && videoPictures_ ? videoPictures_->find(*address)
+                                  : std::nullopt;
+    if (!known) {
+        ++lookups.unknownResource;
+        displayActivityLog().record(
+            "video shadow layer=%u resource=%u miss=unknown-resource",
+            record.id, record.resourceId);
+    } else if (!address) {
+        ++lookups.noBacking;
+        displayActivityLog().record(
+            "video shadow layer=%u resource=%u miss=no-backing",
+            record.id, record.resourceId);
+    } else if (!picture) {
+        ++lookups.notDecoded;
+        displayActivityLog().record(
+            "video shadow layer=%u resource=%u address=0x%llx miss=not-decoded",
+            record.id, record.resourceId,
+            static_cast<unsigned long long>(*address));
+    } else {
+        ++lookups.hits;
+        displayActivityLog().record(
+            "video shadow layer=%u resource=%u address=0x%llx hit stream=%u "
+            "sequence=%llu timestamp=%llu picture=%ux%u format=%u "
+            "crop=%ux%u+%u+%u transform=%u",
+            record.id, record.resourceId,
+            static_cast<unsigned long long>(*address), picture->stream,
+            static_cast<unsigned long long>(picture->sequence),
+            static_cast<unsigned long long>(picture->timestamp),
+            picture->width, picture->height, picture->format,
+            record.cropWidth, record.cropHeight, record.cropX, record.cropY,
+            record.transform);
+    }
+    if (lookups.lookups % videoShadowSummaryInterval == 0)
+        reportVideoShadowLookups();
+}
+
+void VirtioGpuDevice::reportVideoShadowLookups() const noexcept
+{
+    try {
+        const auto line = videoShadowSummary(videoShadowLookups_);
+        std::fprintf(stderr, "%s\n", line.c_str());
+    } catch (const std::bad_alloc&) {
+    }
+}
+
+std::string videoShadowSummary(const VideoShadowLookups& lookups)
+{
+    std::string line = "Display layers: video shadow " +
+        std::to_string(lookups.lookups) + " lookups, " +
+        std::to_string(lookups.hits) + " hits (" +
+        std::to_string(lookups.lookups == 0
+                ? 0
+                : lookups.hits * 100U / lookups.lookups) +
+        "%)";
+    const std::array<std::pair<std::uint64_t, const char*>, 3> misses {{
+        {lookups.unknownResource, "unknown resource"},
+        {lookups.noBacking, "no backing"},
+        {lookups.notDecoded, "not decoded"},
+    }};
+    const char* separator = ", misses: ";
+    for (const auto& [count, reason] : misses) {
+        if (count == 0)
+            continue;
+        line += separator;
+        line += std::to_string(count);
+        line += ' ';
+        line += reason;
+        separator = ", ";
+    }
+    return line;
 }
 
 std::vector<std::uint8_t> VirtioGpuDevice::process(
@@ -1608,10 +1753,18 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
             return response(
                 *header, protocol::GpuResponse::errorInvalidParameter);
         }
-        /* A display-layers context holds no resource. */
+        /* A display-layers context holds no resource, but the guest kernel
+         * associates one with it whenever the composer imports a buffer on
+         * the context's file to learn the buffer's resource ID, and
+         * dissociates it when the handle closes. Neither changes anything;
+         * an attach still names a resource that exists. */
         if (displayLayerContexts_.contains(header->contextId)) {
-            return response(
-                *header, protocol::GpuResponse::errorInvalidContext);
+            if (command == protocol::GpuCommand::contextAttachResource &&
+                !resourceIdInUse(contextResource->resourceId)) {
+                return response(
+                    *header, protocol::GpuResponse::errorInvalidResource);
+            }
+            return response(*header, protocol::GpuResponse::okNoData);
         }
         if (command == protocol::GpuCommand::contextAttachResource) {
             if (!contexts_.contains(header->contextId)) {
@@ -2239,6 +2392,9 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
          * attached allocation into the resource preserves that address and
          * makes the final bookkeeping commit non-throwing. */
         virgl->second.vectors.swap(vectors);
+        virgl->second.backingAddress =
+            readStructure<protocol::GpuMemoryEntry>(
+                request.subspan(sizeof(*attach)))->address;
         return success;
     }
 
@@ -2262,6 +2418,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
         auto success = response(*header, protocol::GpuResponse::okNoData);
         UML_GPU_RENDERER.detachBacking(reference->resourceId);
         virgl->second.vectors.clear();
+        virgl->second.backingAddress.reset();
         return success;
     }
 

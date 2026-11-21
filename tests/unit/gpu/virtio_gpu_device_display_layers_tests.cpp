@@ -6,26 +6,41 @@
  * the capset's contexts to itself, and every Metal presentation carries the
  * list of the last valid submit until another replaces it, and so does a
  * frame the display is given as CPU pixels; a malformed submit
- * changes nothing, and a reset ends the contexts and the list. The test drives
+ * changes nothing, and a reset ends the contexts and the list. A version 2
+ * list may also name shadow video layers, which the guest draws itself: they
+ * never reach the list, and each is looked up in the video decoder's picture
+ * index through the first page of its resource's backing. The test drives
  * the device with a renderer that records every context ID it is handed and
- * every scanout the display is given. */
+ * every scanout the display is given, and, for the lookups, the video decoder
+ * on the same guest memory. */
 
 #include "display.hpp"
 #include "protocol.hpp"
 #include "require.hpp"
+#include "video/video_picture_index.hpp"
+#include "video_decoder.hpp"
 #include "virtio_gpu_device.hpp"
 #include "virtio_gpu_device_testing.hpp"
+#include "virtio_video.h"
+#include "virtio_video_device.hpp"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace uml::gpu::testing {
 namespace {
@@ -409,6 +424,91 @@ template<typename Request>
     return layers;
 }
 
+/* A version 2 region: a version 1 layer with no resource, crop or
+ * transform. */
+[[nodiscard]] protocol::DisplayLayerRecordV2 region(std::uint32_t id,
+    std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height,
+    std::uint32_t z, std::uint32_t alpha)
+{
+    return {
+        .id = id,
+        .x = x,
+        .y = y,
+        .width = width,
+        .height = height,
+        .z = z,
+        .alpha = alpha,
+        .flags = 0,
+        .resourceId = 0,
+        .cropX = 0,
+        .cropY = 0,
+        .cropWidth = 0,
+        .cropHeight = 0,
+        .transform = 0,
+    };
+}
+
+constexpr std::uint32_t shadowVideo =
+    protocol::displayLayerFlagVideo | protocol::displayLayerFlagShadow;
+
+/* A shadow video layer showing `resourceId`, rotated and cropped as a
+ * portrait player shows a landscape picture. */
+[[nodiscard]] protocol::DisplayLayerRecordV2 videoShadow(
+    std::uint32_t id, std::uint32_t resourceId)
+{
+    auto record = region(id, 0, 8, 36, 64, 0, 65535);
+    record.flags = shadowVideo;
+    record.resourceId = resourceId;
+    record.cropX = 2;
+    record.cropY = 4;
+    record.cropWidth = 60;
+    record.cropHeight = 34;
+    record.transform = protocol::displayLayerTransformRotate90 |
+        protocol::displayLayerTransformFlipHorizontal;
+    return record;
+}
+
+/* A version 2 list: the header, with `count` layers unless it says
+ * otherwise, and the records. */
+[[nodiscard]] std::vector<std::uint8_t> layerListV2(
+    std::span<const protocol::DisplayLayerRecordV2> records,
+    std::optional<std::uint32_t> count = std::nullopt,
+    std::uint32_t magic = protocol::displayLayersMagicV2)
+{
+    std::vector<std::uint8_t> bytes;
+    append(bytes, protocol::DisplayLayersHeader {
+        .magic = magic,
+        .scanoutId = protocol::primaryScanoutId,
+        .layerCount = count.value_or(
+            static_cast<std::uint32_t>(records.size())),
+    });
+    for (const auto& record : records)
+        append(bytes, record);
+    return bytes;
+}
+
+/* What the application is given for a version 2 list: its regions, in the
+ * list's order, and none of its shadow layers. */
+[[nodiscard]] std::vector<DisplayLayer> expectedRegions(
+    std::span<const protocol::DisplayLayerRecordV2> records)
+{
+    std::vector<DisplayLayer> layers;
+    for (const auto& record : records) {
+        if (record.flags != 0)
+            continue;
+        layers.push_back({
+            .id = record.id,
+            .x = record.x,
+            .y = record.y,
+            .width = record.width,
+            .height = record.height,
+            .z = record.z,
+            .alpha = alphaOf(record.alpha),
+        });
+    }
+    return layers;
+}
+
 constexpr std::uint32_t layersContext = 7;
 constexpr std::uint32_t virglContext = 8;
 constexpr std::uint32_t virglResource = 20;
@@ -507,7 +607,7 @@ void theCapsetFollowsTheRenderersCapsets()
         require(info.header.type ==
                     static_cast<std::uint32_t>(GpuResponse::okCapsetInfo) &&
                 info.capsetId == protocol::displayLayersCapsetId &&
-                info.maximumVersion == 1 && info.maximumSize == 8,
+                info.maximumVersion == 2 && info.maximumSize == 8,
             "the capset info did not describe the display-layers capset");
         if (venus) {
             information.capsetIndex = protocol::venusCapsetIndex;
@@ -526,7 +626,7 @@ void theCapsetFollowsTheRenderersCapsets()
         auto capset =
             newRequest<protocol::GpuGetCapset>(GpuCommand::getCapset);
         capset.capsetId = protocol::displayLayersCapsetId;
-        for (const std::uint32_t version : {0U, 1U}) {
+        for (const std::uint32_t version : {0U, 1U, 2U}) {
             capset.version = version;
             const auto reply = device.process(bytesOf(capset), false);
             require(replyHeader(reply).type ==
@@ -537,10 +637,10 @@ void theCapsetFollowsTheRenderersCapsets()
             std::memcpy(&data,
                 reply.data() + sizeof(protocol::GpuControlHeader),
                 sizeof(data));
-            require(data.version == 1 && data.maximumLayers == 16,
+            require(data.version == 2 && data.maximumLayers == 16,
                 "the capset did not carry its version and layer limit");
         }
-        capset.version = 2;
+        capset.version = 3;
         require(answer(device, bytesOf(capset)) ==
                 GpuResponse::errorInvalidParameter,
             "a version past the capset's was answered");
@@ -584,21 +684,40 @@ void aDisplayLayersContextIsTheDevicesOwn()
     require(answer(device, onVirgl) == GpuResponse::errorInvalidParameter,
         "a display-layers context took a Virgl context's ID");
 
-    /* It holds no resource, and nothing that needs a renderer context
-     * accepts it. */
+    /* It holds no resource: the guest kernel associates a buffer the
+     * composer imports on the context's file, to learn its resource ID, and
+     * dissociates it when the handle closes, and both change nothing. An
+     * attach still names a resource that exists. Nothing that needs a
+     * renderer context accepts it. */
     require(answer(device, createResource3d(virglResource)) ==
             GpuResponse::okNoData,
         "a resource was refused");
-    for (const auto command : {GpuCommand::contextAttachResource,
-             GpuCommand::contextDetachResource}) {
-        auto association =
-            newRequest<protocol::GpuContextResource>(command);
-        association.header.contextId = layersContext;
-        association.resourceId = virglResource;
-        require(answer(device, bytesOf(association)) ==
-                GpuResponse::errorInvalidContext,
-            "a display-layers context took a resource");
+    const auto association = [&](GpuCommand command, std::uint32_t resource) {
+        auto request = newRequest<protocol::GpuContextResource>(command);
+        request.header.contextId = layersContext;
+        request.resourceId = resource;
+        return answer(device, bytesOf(request));
+    };
+    const auto handedBefore = renderer.contextIds.size();
+    const auto ledgerBefore = renderer.graphicsLedger().counts();
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        require(association(GpuCommand::contextAttachResource,
+                    virglResource) == GpuResponse::okNoData,
+            "a display-layers context refused an imported buffer");
+        require(association(GpuCommand::contextDetachResource,
+                    virglResource) == GpuResponse::okNoData,
+            "a display-layers context refused to let a buffer go");
     }
+    require(association(GpuCommand::contextDetachResource, blobResource) ==
+            GpuResponse::okNoData,
+        "a display-layers context refused to let an unknown buffer go");
+    require(association(GpuCommand::contextAttachResource, blobResource) ==
+            GpuResponse::errorInvalidResource,
+        "a display-layers context took a resource that does not exist");
+    require(renderer.contextIds.size() == handedBefore &&
+            renderer.graphicsLedger().counts() == ledgerBefore,
+        "associating a buffer with a display-layers context reached the "
+        "renderer or the ledger");
     auto blob = newRequest<protocol::GpuResourceCreateBlob>(
         GpuCommand::resourceCreateBlob);
     blob.header.contextId = layersContext;
@@ -841,6 +960,542 @@ void aResetEndsTheContextsAndTheList()
         "the new guest's list was not presented");
 }
 
+/* A version 2 list carries its regions to every presentation as a version 1
+ * list does; its shadow video layers, which the guest draws itself, count
+ * toward the limit and are looked up, but never reach the application. A
+ * version 1 list still replaces a version 2 one. */
+void aVersion2ListKeepsItsShadowLayersFromTheApplication()
+{
+    Guest guest;
+    const std::array records {
+        region(11, -4, 10, 20, 30, 1, 65535),
+        videoShadow(0x80000001U, virglResource),
+        region(12, 40, 50, 100, 8, 2, 0),
+    };
+    require(answer(guest.device, submit(layersContext, layerListV2(records))) ==
+            GpuResponse::okNoData,
+        "a valid version 2 list was refused");
+    require(guest.flush() == expectedRegions(records),
+        "a presentation did not carry the version 2 list's regions alone");
+    require(guest.flushReadBack() == expectedRegions(records),
+        "a read-back frame did not carry the version 2 list's regions alone");
+
+    const std::array shadowOnly {videoShadow(0x80000002U, virglResource)};
+    require(answer(guest.device,
+                submit(layersContext, layerListV2(shadowOnly))) ==
+            GpuResponse::okNoData,
+        "a list of a shadow layer alone was refused");
+    require(guest.flush().empty(), "a shadow layer reached the application");
+
+    const std::array v1 {layer(13, 0, 0, 8, 8, 0, 65535)};
+    require(guest.setLayers(v1) == GpuResponse::okNoData,
+        "a version 1 list after a version 2 one was refused");
+    require(guest.flush() == expected(v1),
+        "a version 1 list did not replace a version 2 one");
+
+    std::array<protocol::DisplayLayerRecordV2, protocol::maximumDisplayLayers>
+        longest {};
+    for (std::uint32_t index = 0; index < longest.size(); ++index) {
+        longest[index] = index % 2 == 0
+            ? region(100 + index, 1, 2, 3, 4, index, 65535)
+            : videoShadow(0x80000100U + index, virglResource);
+    }
+    require(answer(guest.device, submit(layersContext, layerListV2(longest))) ==
+            GpuResponse::okNoData,
+        "a version 2 list of the most layers was refused");
+    require(guest.flush() == expectedRegions(longest),
+        "a version 2 list of the most layers lost a region");
+
+    /* The scanout resource has no guest backing, so every lookup says so. */
+    const auto& lookups = guest.device.videoShadowLookups();
+    require(lookups.lookups == 10 && lookups.noBacking == 10 &&
+            lookups.hits == 0,
+        "the shadow layers were not each looked up once");
+    require(!guest.renderer.handed(layersContext),
+        "the renderer was handed a display-layers context");
+}
+
+/* Every case the version 2 contract refuses changes neither the list nor the
+ * lookups, and neither does a list that holds one along with valid
+ * layers. */
+void aMalformedVersion2ListIsRefusedAndChangesNothing()
+{
+    Guest guest;
+    const std::array kept {
+        region(21, 0, 0, 16, 16, 0, 65535),
+        videoShadow(0x80000021U, virglResource),
+    };
+    require(answer(guest.device, submit(layersContext, layerListV2(kept))) ==
+            GpuResponse::okNoData,
+        "a valid version 2 list was refused");
+    const auto lookups = guest.device.videoShadowLookups();
+    require(lookups.lookups == 1, "the shadow layer was not looked up");
+
+    const auto refused = [&](const std::vector<std::uint8_t>& commands,
+                             const char* what) {
+        require(answer(guest.device, submit(layersContext, commands)) ==
+                GpuResponse::errorInvalidParameter,
+            what);
+        require(guest.flush() == expectedRegions(kept), what);
+        require(guest.device.videoShadowLookups() == lookups, what);
+    };
+    const auto refusedLayer = [&](const protocol::DisplayLayerRecordV2& record,
+                                  const char* what) {
+        const std::array list {videoShadow(0x80000022U, virglResource), record};
+        refused(layerListV2(list), what);
+    };
+
+    auto shadow = videoShadow(0x80000031U, virglResource);
+    shadow.flags = protocol::displayLayerFlagShadow;
+    refusedLayer(shadow, "a shadow layer that shows no video was accepted");
+    shadow.flags = protocol::displayLayerFlagVideo;
+    refusedLayer(shadow, "a video layer for the host to show was accepted");
+    for (const std::uint32_t undefined : {1U << 2U, 1U << 31U}) {
+        shadow.flags = shadowVideo | undefined;
+        refusedLayer(shadow, "a shadow layer with an undefined flag was accepted");
+        shadow.flags = undefined;
+        refusedLayer(shadow, "a layer with only an undefined flag was accepted");
+    }
+    shadow = videoShadow(0x80000032U, protocol::invalidResourceId);
+    refusedLayer(shadow, "a video layer that names no resource was accepted");
+    shadow = videoShadow(0x80000033U, virglResource);
+    shadow.transform = 1U << 3U;
+    refusedLayer(shadow, "an undefined transform bit was accepted");
+    shadow = videoShadow(0x80000034U, virglResource);
+    shadow.width = 0;
+    refusedLayer(shadow, "a shadow layer of no width was accepted");
+    shadow = videoShadow(0x80000035U, virglResource);
+    shadow.height = 0;
+    refusedLayer(shadow, "a shadow layer of no height was accepted");
+    shadow = videoShadow(0x80000036U, virglResource);
+    shadow.alpha = protocol::maximumDisplayLayerAlpha + 1U;
+    refusedLayer(shadow, "a shadow layer past full alpha was accepted");
+
+    /* A region names nothing beyond the version 1 fields. */
+    using Field = std::uint32_t protocol::DisplayLayerRecordV2::*;
+    for (const Field field : {&protocol::DisplayLayerRecordV2::resourceId,
+             &protocol::DisplayLayerRecordV2::cropX,
+             &protocol::DisplayLayerRecordV2::cropY,
+             &protocol::DisplayLayerRecordV2::cropWidth,
+             &protocol::DisplayLayerRecordV2::cropHeight,
+             &protocol::DisplayLayerRecordV2::transform}) {
+        auto named = region(41, 0, 0, 4, 4, 0, 65535);
+        named.*field = 1;
+        refusedLayer(named, "a region with a version 2 field was accepted");
+    }
+
+    /* The records are the size the magic says. */
+    const std::array v1 {layer(51, 0, 0, 4, 4, 0, 65535)};
+    refused(layerList(v1, protocol::primaryScanoutId,
+                protocol::displayLayersMagicV2),
+        "a version 2 list of version 1 records was accepted");
+    const std::array one {videoShadow(0x80000051U, virglResource)};
+    refused(layerListV2(one, std::nullopt, protocol::displayLayersMagic),
+        "a version 1 list of version 2 records was accepted");
+    refused(layerListV2(one, 2), "a version 2 list shorter than its count was accepted");
+    refused(layerListV2(one, 0), "a version 2 list longer than its count was accepted");
+    auto padded = layerListV2(one);
+    padded.insert(padded.end(), 4, 0);
+    refused(padded, "a version 2 list with a trailing word was accepted");
+
+    /* A version 1 list still has no flags, shadow included. */
+    auto flagged = v1;
+    flagged[0].flags = shadowVideo;
+    refused(layerList(flagged), "a version 1 layer with a flag was accepted");
+
+    std::array<protocol::DisplayLayerRecordV2,
+        protocol::maximumDisplayLayers + 1U>
+        tooMany {};
+    for (std::uint32_t index = 0; index < tooMany.size(); ++index)
+        tooMany[index] = videoShadow(0x80000060U + index, virglResource);
+    refused(layerListV2(tooMany),
+        "a list of too many layers counting shadow ones was accepted");
+}
+
+/* Reads what the device prints to stderr while `work` runs. The pipe holds
+ * far more than the few summary lines a case prints. */
+template<typename Work>
+[[nodiscard]] std::string standardErrorOf(Work&& work)
+{
+    std::array<int, 2> pipe {-1, -1};
+    require(::pipe(pipe.data()) == 0, "a pipe could not be made");
+    std::fflush(stderr);
+    const int saved = ::dup(STDERR_FILENO);
+    require(saved >= 0 && ::dup2(pipe[1], STDERR_FILENO) >= 0,
+        "stderr could not be captured");
+    ::close(pipe[1]);
+    work();
+    std::fflush(stderr);
+    ::dup2(saved, STDERR_FILENO);
+    ::close(saved);
+    require(::fcntl(pipe[0], F_SETFL, O_NONBLOCK) == 0,
+        "the pipe could not be made nonblocking");
+    std::string text;
+    std::array<char, 4096> buffer {};
+    for (;;) {
+        const auto count = ::read(pipe[0], buffer.data(), buffer.size());
+        if (count <= 0)
+            break;
+        text.append(buffer.data(), static_cast<std::size_t>(count));
+    }
+    ::close(pipe[0]);
+    return text;
+}
+
+[[nodiscard]] std::size_t occurrences(
+    std::string_view text, std::string_view word)
+{
+    std::size_t count = 0;
+    for (auto at = text.find(word); at != std::string_view::npos;
+         at = text.find(word, at + word.size()))
+        ++count;
+    return count;
+}
+
+/* Guest memory both devices map: 32 pages, every one valid. */
+struct GuestMemory {
+    static constexpr std::size_t page = 4096;
+    std::vector<std::uint8_t> bytes = std::vector<std::uint8_t>(32 * page);
+
+    [[nodiscard]] std::span<std::uint8_t> map(
+        std::uint64_t address, std::size_t length)
+    {
+        if (address > bytes.size() || length > bytes.size() - address)
+            return {};
+        return std::span(bytes).subspan(address, length);
+    }
+};
+
+/* Attaches `pages` to a resource as its backing, one entry a page. */
+[[nodiscard]] std::vector<std::uint8_t> attachBacking(
+    std::uint32_t resourceId, std::initializer_list<std::uint64_t> pages)
+{
+    auto attach = newRequest<protocol::GpuAttachBacking>(
+        GpuCommand::resourceAttachBacking);
+    attach.resourceId = resourceId;
+    attach.entryCount = static_cast<std::uint32_t>(pages.size());
+    auto bytes = bytesOf(attach);
+    for (const auto page : pages) {
+        append(bytes, protocol::GpuMemoryEntry {
+            .address = page,
+            .length = static_cast<std::uint32_t>(GuestMemory::page),
+            .padding = 0,
+        });
+    }
+    return bytes;
+}
+
+[[nodiscard]] std::vector<std::uint8_t> resourceCommand(
+    GpuCommand command, std::uint32_t resourceId)
+{
+    auto reference = newRequest<protocol::GpuResourceReference>(command);
+    reference.resourceId = resourceId;
+    return bytesOf(reference);
+}
+
+[[nodiscard]] uml::video::DecodedPicture picture(std::uint64_t sequence)
+{
+    return {
+        .stream = 3,
+        .sequence = sequence,
+        .timestamp = sequence * 33U,
+        .width = 64,
+        .height = 64,
+        .format = VIRTIO_VIDEO_FORMAT_NV12,
+    };
+}
+
+/* A shadow video layer resolves its resource to the first page of the
+ * resource's backing, whether a Virgl or a 2D resource, and that page to the
+ * picture the decoder last wrote there. A lookup that cannot is counted by
+ * why: no resource, no guest backing (a host blob, or nothing attached), or
+ * no picture at that page. The device prints a summary every 300 lookups and
+ * at a reset, which starts the counts again. */
+void aShadowVideoLayerIsLookedUpByItsBacking()
+{
+    constexpr auto page = GuestMemory::page;
+    constexpr std::uint32_t virgl = 40;
+    constexpr std::uint32_t plain = 41;
+    constexpr std::uint32_t blob = 42;
+    constexpr std::uint32_t unknown = 43;
+    constexpr std::uint32_t bare = 44;
+    GuestMemory memory;
+    auto pictures = std::make_shared<uml::video::VideoPictureIndex>();
+    RecordingRenderer renderer;
+    VirtioGpuDevice device {renderer, noGuestReads,
+        [&memory](std::uint64_t address, std::size_t length) {
+            return memory.map(address, length);
+        },
+        0, pictures};
+    const auto ok = [&](const std::vector<std::uint8_t>& request,
+                        const char* what) {
+        require(answer(device, request) == GpuResponse::okNoData, what);
+    };
+    ok(createContext(layersContext, protocol::displayLayersCapsetId),
+        "a display-layers context was refused");
+    ok(createContext(virglContext, protocol::virgl2CapsetId),
+        "a Virgl context was refused");
+    ok(createResource3d(virgl), "a Virgl resource was refused");
+    ok(createResource3d(bare), "a Virgl resource was refused");
+    auto create2d = newRequest<protocol::GpuResourceCreate2d>(
+        GpuCommand::resourceCreate2d);
+    create2d.resourceId = plain;
+    create2d.format =
+        static_cast<std::uint32_t>(protocol::GpuFormat::b8g8r8a8Unorm);
+    create2d.width = 16;
+    create2d.height = 16;
+    ok(bytesOf(create2d), "a 2D resource was refused");
+    auto createBlob = newRequest<protocol::GpuResourceCreateBlob>(
+        GpuCommand::resourceCreateBlob);
+    createBlob.header.contextId = virglContext;
+    createBlob.resourceId = blob;
+    createBlob.memory = protocol::blobMemoryHost3d;
+    createBlob.size = 4096;
+    ok(bytesOf(createBlob), "a blob was refused");
+    ok(attachBacking(virgl, {5 * page, 9 * page}),
+        "a Virgl resource's backing was refused");
+    ok(attachBacking(plain, {7 * page}), "a 2D resource's backing was refused");
+
+    pictures->record(5 * page, picture(1));
+    pictures->record(9 * page, picture(2));
+    const auto look = [&](std::initializer_list<std::uint32_t> resources) {
+        std::vector<protocol::DisplayLayerRecordV2> records;
+        for (const auto resource : resources)
+            records.push_back(videoShadow(0x80000000U + resource, resource));
+        ok(submit(layersContext, layerListV2(records)),
+            "a list of shadow layers was refused");
+    };
+    const auto& lookups = device.videoShadowLookups();
+    look({virgl, plain, blob, unknown, bare});
+    require(lookups == VideoShadowLookups {.lookups = 5, .hits = 1,
+                           .unknownResource = 1, .noBacking = 2,
+                           .notDecoded = 1},
+        "the lookups were not counted by their outcome");
+
+    /* Once the decoder writes the 2D resource's first page, it is found. */
+    pictures->record(7 * page, picture(3));
+    look({plain});
+    require(lookups.hits == 2 && lookups.notDecoded == 1,
+        "a picture written at a resource's first page was not found");
+    /* A detached backing is no backing, and backing attached again is found
+     * by its own first page. */
+    ok(resourceCommand(GpuCommand::resourceDetachBacking, virgl),
+        "a backing was not detached");
+    look({virgl});
+    require(lookups.noBacking == 3, "a detached backing was still looked up");
+    ok(attachBacking(virgl, {9 * page, 5 * page}),
+        "a backing was not attached again");
+    look({virgl});
+    require(lookups.hits == 3, "a backing attached again was not looked up");
+    ok(resourceCommand(GpuCommand::resourceUnref, plain),
+        "a resource was not released");
+    look({plain});
+    require(lookups.unknownResource == 2,
+        "a released resource was still looked up");
+    require(lookups == VideoShadowLookups {.lookups = 9, .hits = 3,
+                           .unknownResource = 2, .noBacking = 3,
+                           .notDecoded = 1},
+        "the lookups did not add up");
+
+    /* A summary every 300 lookups, and none at a reset that follows one. */
+    const auto printed = standardErrorOf([&] {
+        while (lookups.lookups < 299)
+            look({virgl});
+        require(lookups.lookups == 299, "a lookup was lost");
+    });
+    require(printed.empty(), "a summary came before 300 lookups");
+    const auto summary = standardErrorOf([&] {
+        look({virgl});
+        device.reset();
+    });
+    require(summary ==
+            "Display layers: video shadow 300 lookups, 294 hits (98%), "
+            "misses: 2 unknown resource, 3 no backing, 1 not decoded\n",
+        "the 300th lookup did not print its summary alone");
+    require(lookups == VideoShadowLookups {}, "a reset kept the lookups");
+
+    /* A reset reports the lookups since the last summary. */
+    ok(createContext(layersContext, protocol::displayLayersCapsetId),
+        "a display-layers context was refused after the reset");
+    const auto atReset = standardErrorOf([&] {
+        look({unknown});
+        device.reset();
+        device.reset();
+    });
+    require(occurrences(atReset, "Display layers: video shadow") == 1 &&
+            atReset.find("1 lookups, 0 hits (0%), misses: 1 unknown resource") !=
+                std::string::npos,
+        "a reset did not report the lookups since the last summary once");
+}
+
+void theSummaryNamesEachKindOfMiss()
+{
+    require(videoShadowSummary({}) ==
+            "Display layers: video shadow 0 lookups, 0 hits (0%)",
+        "an empty summary was wrong");
+    require(videoShadowSummary({.lookups = 300, .hits = 297, .notDecoded = 3}) ==
+            "Display layers: video shadow 300 lookups, 297 hits (99%), "
+            "misses: 3 not decoded",
+        "a summary with one kind of miss was wrong");
+    require(videoShadowSummary({.lookups = 10, .hits = 10}) ==
+            "Display layers: video shadow 10 lookups, 10 hits (100%)",
+        "a summary without misses was wrong");
+}
+
+/* The decoder of the end-to-end case: every packet is one 64x64 picture. */
+class OnePictureDecoder final : public uml::platform::VideoDecoder {
+public:
+    void inspect(std::span<const std::uint8_t>) override { format_ = size; }
+    void submit(std::span<const std::uint8_t>, std::uint64_t timestamp) override
+    {
+        format_ = size;
+        uml::platform::DecodedVideoFrame frame;
+        frame.format = size;
+        frame.timestamp = timestamp;
+        frame.luma.assign(std::size_t {64} * 64, 0x51);
+        frame.chroma.assign(std::size_t {64} * 32, 0x80);
+        frames_.push_back(std::move(frame));
+    }
+    void drain() override {}
+    void discard() override { frames_.clear(); }
+    std::vector<uml::platform::DecodedVideoFrame> takeFrames() override
+    {
+        return std::exchange(frames_, {});
+    }
+    [[nodiscard]] uml::platform::VideoFormat format() const noexcept override
+    {
+        return format_;
+    }
+    void requestOutputLayout(uml::platform::VideoPixelLayout) override {}
+
+private:
+    static constexpr uml::platform::VideoFormat size {64, 64, 8};
+    uml::platform::VideoFormat format_;
+    std::vector<uml::platform::DecodedVideoFrame> frames_;
+};
+
+/* The video decoder and the GPU device on the same guest memory, sharing the
+ * picture index as the runtime makes them: the picture the decoder writes
+ * into a capture buffer is the one a shadow video layer finds through a GPU
+ * resource backed by the same pages, and a resource backed elsewhere finds
+ * none. */
+void aDecodedPictureMatchesItsVideoLayer()
+{
+    constexpr auto page = GuestMemory::page;
+    constexpr std::uint32_t stream = 5;
+    constexpr std::uint32_t shown = 60;
+    constexpr std::uint32_t other = 61;
+    GuestMemory memory;
+    auto pictures = std::make_shared<uml::video::VideoPictureIndex>();
+    const auto mapper = [&memory](std::uint64_t address, std::size_t length) {
+        return memory.map(address, length);
+    };
+
+    uml::video::VirtioVideoDevice video(
+        {{uml::platform::VideoCodec::h264, uml::platform::VideoProfile::h264High,
+            4096, 2304, 51, 8}},
+        [](uml::platform::VideoCodec) {
+            return std::make_unique<OnePictureDecoder>();
+        },
+        pictures);
+    video.setGuestMapper(mapper);
+    std::uint64_t requestId = 1;
+    const auto send = [&](const std::vector<std::uint8_t>& request) {
+        return video.processQueue(0, requestId++, request, 16384);
+    };
+    const auto videoOk = [&](const std::vector<std::uint8_t>& request,
+                             const char* what) {
+        const auto result = send(request);
+        virtio_video_cmd_hdr reply {};
+        require(result.response.size() >= sizeof(reply), what);
+        std::memcpy(&reply, result.response.data(), sizeof(reply));
+        require(reply.type == VIRTIO_VIDEO_RESP_OK_NODATA, what);
+    };
+    virtio_video_stream_create create {};
+    create.hdr = {VIRTIO_VIDEO_CMD_STREAM_CREATE, stream};
+    create.coded_format = VIRTIO_VIDEO_FORMAT_H264;
+    videoOk(bytesOf(create), "the video stream was refused");
+    virtio_video_set_params params {};
+    params.hdr = {VIRTIO_VIDEO_CMD_SET_PARAMS, stream};
+    params.params.queue_type = VIRTIO_VIDEO_QUEUE_TYPE_OUTPUT;
+    params.params.format = VIRTIO_VIDEO_FORMAT_NV12;
+    params.params.frame_width = 64;
+    params.params.frame_height = 64;
+    videoOk(bytesOf(params), "the capture format was refused");
+    const auto attach = [&](std::uint32_t queue, std::uint32_t resource,
+                            std::initializer_list<virtio_video_resource_sg_entry>
+                                planes) {
+        auto request = bytesOf(virtio_video_resource_attach {
+            VIRTIO_VIDEO_CMD_RESOURCE_ATTACH, stream, queue, resource});
+        for (const auto& plane : planes) {
+            append(request, std::uint32_t {1});
+            append(request, std::uint32_t {0});
+            append(request, plane);
+        }
+        videoOk(request, "a video buffer was refused");
+    };
+    std::memcpy(memory.bytes.data(), "packet", 5);
+    attach(VIRTIO_VIDEO_QUEUE_TYPE_INPUT, 1, {{0, 5, 0}});
+    /* An NV12 buffer in one allocation, as a gralloc buffer the decoder
+     * imports is: the chroma plane follows the luma plane. */
+    attach(VIRTIO_VIDEO_QUEUE_TYPE_OUTPUT, 2,
+        {{8 * page, 4096, 0}, {9 * page, 2048, 0}});
+    const auto queue = [&](std::uint32_t queueType, std::uint32_t resource,
+                           std::uint32_t size, std::uint64_t timestamp) {
+        virtio_video_resource_queue request {};
+        request.cmd_type = VIRTIO_VIDEO_CMD_RESOURCE_QUEUE;
+        request.stream_id = stream;
+        request.queue_type = queueType;
+        request.resource_id = resource;
+        request.timestamp = timestamp;
+        request.data_sizes[0] = size;
+        return send(bytesOf(request));
+    };
+    (void)queue(VIRTIO_VIDEO_QUEUE_TYPE_OUTPUT, 2, 0, 0);
+    (void)queue(VIRTIO_VIDEO_QUEUE_TYPE_INPUT, 1, 5, 4242);
+    require(memory.bytes[8 * page] == 0x51 && memory.bytes[9 * page] == 0x80,
+        "the decoder did not write its picture into guest memory");
+
+    RecordingRenderer renderer;
+    VirtioGpuDevice gpu {renderer, noGuestReads, mapper, 0, pictures};
+    for (const auto& request : {
+             createContext(layersContext, protocol::displayLayersCapsetId),
+             createResource3d(shown),
+             createResource3d(other),
+             attachBacking(shown, {8 * page, 9 * page}),
+             attachBacking(other, {12 * page, 13 * page}),
+         }) {
+        require(answer(gpu, request) == GpuResponse::okNoData,
+            "the GPU guest could not be set up");
+    }
+    const std::array records {
+        videoShadow(0x80000001U, shown),
+        videoShadow(0x80000002U, other),
+    };
+    require(answer(gpu, submit(layersContext, layerListV2(records))) ==
+            GpuResponse::okNoData,
+        "the video layers were refused");
+    require(gpu.videoShadowLookups() == VideoShadowLookups {.lookups = 2,
+                                            .hits = 1, .notDecoded = 1},
+        "the decoded picture did not match its video layer alone");
+    require(pictures->find(8 * page) ==
+            uml::video::DecodedPicture {.stream = stream, .sequence = 1,
+                .timestamp = 4242, .width = 64, .height = 64,
+                .format = VIRTIO_VIDEO_FORMAT_NV12},
+        "the index did not hold the decoder's picture");
+
+    /* The stream's end takes its picture away from the layer. */
+    videoOk(bytesOf(virtio_video_stream_destroy {
+                {VIRTIO_VIDEO_CMD_STREAM_DESTROY, stream}}),
+        "the video stream was not destroyed");
+    require(answer(gpu, submit(layersContext, layerListV2(records))) ==
+            GpuResponse::okNoData,
+        "the video layers were refused");
+    require(gpu.videoShadowLookups().notDecoded == 3,
+        "a destroyed stream's picture was still found");
+    (void)standardErrorOf([&] { gpu.reset(); });
+}
+
 } // namespace
 } // namespace uml::gpu::testing
 
@@ -854,5 +1509,10 @@ int main()
     aReadBackFrameCarriesTheList();
     aMalformedListIsRefusedAndChangesNothing();
     aResetEndsTheContextsAndTheList();
+    aVersion2ListKeepsItsShadowLayersFromTheApplication();
+    aMalformedVersion2ListIsRefusedAndChangesNothing();
+    aShadowVideoLayerIsLookedUpByItsBacking();
+    theSummaryNamesEachKindOfMiss();
+    aDecodedPictureMatchesItsVideoLayer();
     return 0;
 }

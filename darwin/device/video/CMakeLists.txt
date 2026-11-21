@@ -1,4 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+
+# The decoded pictures by guest address, which the decoder records and the GPU
+# device looks up (video_picture_index.hpp). Consumers name the header as
+# "video/video_picture_index.hpp", so the GPU device sees none of the
+# decoder's other headers.
+add_library(uml_video_picture_index STATIC video_picture_index.cpp)
+add_library(UML::VideoPictureIndex ALIAS uml_video_picture_index)
+uml_declare_architecture_target(uml_video_picture_index device)
+target_include_directories(uml_video_picture_index PUBLIC
+    ${PROJECT_SOURCE_DIR}/darwin/device)
+
 add_library(uml_video_device STATIC
     encoder_capabilities.cpp
     encoder_controls.cpp
@@ -15,4 +26,5 @@ target_include_directories(uml_video_device PUBLIC
     ${PROJECT_SOURCE_DIR}/kernel/common/video
     ${PROJECT_SOURCE_DIR}/darwin/device/vhost_user
     ${PROJECT_SOURCE_DIR}/darwin/platform)
+target_link_libraries(uml_video_device PUBLIC UML::VideoPictureIndex)
 target_link_libraries(uml_video_device PRIVATE UML::VhostUserTransport UML::VideoDecoder UML::VideoEncoder)

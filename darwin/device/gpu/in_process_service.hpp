@@ -12,6 +12,10 @@
 #include <string>
 #include <vector>
 
+namespace uml::video {
+class VideoPictureIndex;
+}
+
 namespace uml::gpu {
 
 struct InProcessGpuOptions {
@@ -32,6 +36,10 @@ struct InProcessGpuOptions {
      * publishes every host-visible blob range it maps there, so a device
      * whose guest names a buffer inside the region can resolve it. */
     std::shared_ptr<uml::virtio::SharedMemoryRegions> sharedMemoryRegions;
+    /* Shared with the guest's video decoder, which records there the
+     * pictures it writes into guest memory; every connection's device looks
+     * the guest's shadow video layers up in it. */
+    std::shared_ptr<uml::video::VideoPictureIndex> videoPictures;
     /* The most device memory a Venus guest may allocate, counted against
      * everything the host GPU holds for this process, or zero for no bound. */
     std::uint64_t deviceMemoryLimit {};

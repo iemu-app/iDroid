@@ -102,12 +102,32 @@ constexpr std::uint32_t venusCapsetIndex = 2;
  * the guest kernel's limit. It is the last capset offered: its index follows
  * Venus's when Venus is offered and Virgl2's otherwise. */
 constexpr std::uint32_t displayLayersCapsetId = 24;
-constexpr std::uint32_t displayLayersCapsetVersion = 1;
+/* Version 2 added the records that name a layer's resource (KDL2); a version 1
+ * submit is still accepted. */
+constexpr std::uint32_t displayLayersCapsetVersion = 2;
+/* The records of one submit, shadow ones included. */
 constexpr std::uint32_t maximumDisplayLayers = 16;
-/* "KDL1", the first word of every display-layers submit. */
+/* "KDL1", the first word of a submit of DisplayLayerRecord. */
 constexpr std::uint32_t displayLayersMagic = 0x314c444bU;
+/* "KDL2", the first word of a submit of DisplayLayerRecordV2. */
+constexpr std::uint32_t displayLayersMagicV2 = 0x324c444bU;
 /* A layer's alpha in 1/65535ths. */
 constexpr std::uint32_t maximumDisplayLayerAlpha = 65535;
+/* A version 2 layer shows a guest buffer the video decoder writes, which its
+ * resourceId names. */
+constexpr std::uint32_t displayLayerFlagVideo = 1U << 0U;
+/* The guest composites a version 2 layer itself: the host shows nothing for
+ * it and only observes it. A video layer is a shadow layer, and a shadow
+ * layer a video one. */
+constexpr std::uint32_t displayLayerFlagShadow = 1U << 1U;
+/* A version 2 layer's transform, in HWC's bits: flip horizontally, flip
+ * vertically, rotate 90 degrees clockwise. */
+constexpr std::uint32_t displayLayerTransformFlipHorizontal = 1U << 0U;
+constexpr std::uint32_t displayLayerTransformFlipVertical = 1U << 1U;
+constexpr std::uint32_t displayLayerTransformRotate90 = 1U << 2U;
+constexpr std::uint32_t displayLayerTransformMask =
+    displayLayerTransformFlipHorizontal | displayLayerTransformFlipVertical |
+    displayLayerTransformRotate90;
 [[nodiscard]] constexpr std::uint32_t displayLayersCapsetIndex(
     bool venusOffered) noexcept
 {
@@ -306,6 +326,28 @@ struct [[gnu::packed]] DisplayLayerRecord {
     std::uint32_t flags;
 };
 
+/* A version 2 record: a version 1 record's fields, then the resource the
+ * layer shows, the part of it shown in buffer pixels, and its transform. A
+ * layer with no flag is a version 1 region, and its other fields are zero. */
+struct [[gnu::packed]] DisplayLayerRecordV2 {
+    std::uint32_t id;
+    std::int32_t x;
+    std::int32_t y;
+    std::uint32_t width;
+    std::uint32_t height;
+    std::uint32_t z;
+    std::uint32_t alpha;
+    /* displayLayerFlag* bits. */
+    std::uint32_t flags;
+    std::uint32_t resourceId;
+    std::uint32_t cropX;
+    std::uint32_t cropY;
+    std::uint32_t cropWidth;
+    std::uint32_t cropHeight;
+    /* displayLayerTransform* bits. */
+    std::uint32_t transform;
+};
+
 struct [[gnu::packed]] GpuBox {
     std::uint32_t x;
     std::uint32_t y;
@@ -415,6 +457,9 @@ static_assert(sizeof(GpuContextCreate) == 96);
 static_assert(sizeof(DisplayLayersCapset) == 8);
 static_assert(sizeof(DisplayLayersHeader) == 12);
 static_assert(sizeof(DisplayLayerRecord) == 32);
+static_assert(sizeof(DisplayLayerRecordV2) == 56);
+static_assert(offsetof(DisplayLayerRecordV2, resourceId) ==
+    sizeof(DisplayLayerRecord));
 static_assert(sizeof(GpuResourceCreateBlob) == 56);
 static_assert(sizeof(GpuSetScanoutBlob) == 96);
 static_assert(sizeof(GpuResourceMapBlob) == 40);

@@ -26,6 +26,28 @@ picture's own CVPixelBuffer as its stream shows it, before the copy into the
 guest's buffer, and releases the surface right after. The hook exists for
 picture in picture, which shows the decoder's own pictures.
 
+## Decoded picture index
+
+`UML::VideoPictureIndex` (`video_picture_index.hpp`) maps the guest-physical
+address of a capture buffer's first byte to the picture the decoder last
+copied there: its stream, its sequence among the stream's delivered pictures,
+its timestamp, size and capture format. The runtime makes one index per guest
+and gives it to the decoder and the GPU service, which looks the composer's
+shadow video layers up in it
+([display layers](../../../docs/graphics.md#display-layers)).
+
+- The decoder records a picture only once the copy into the buffer
+  succeeded, and only for a buffer of guest pages: a shared-memory buffer has
+  no guest-physical address.
+- A buffer the client detaches keeps its entry, because the guest may still
+  show the picture in it; writing the buffer again replaces the entry, and a
+  stream's entries go when the stream is destroyed or the device resets.
+- The index holds 512 entries; a new address in a full index displaces the
+  entry recorded longest ago.
+
+With `UML_VIDEO_ACTIVITY_LOG` set, each capture attach of guest pages logs the
+address the buffer's pictures are filed under.
+
 ## Decoder contract
 
 - **Capture format.** A client chooses its capture format only after the
@@ -75,6 +97,8 @@ it advertised and each stream's codec and totals, since a guest that falls back
 to software decoding looks the same from inside. Unset, nothing is written.
 
 `virtio-video-protocol` drives the decoder with a synthetic decoder;
+`video-picture-index` checks the index alone, and `gpu-device-display-layers`
+matches a decoded picture to the GPU resource that shares its pages;
 `platform-video-decoder` decodes the checked-in fixtures on Apple hardware; the
 optional `guest-v4l2-decode` runs the real V4L2 driver against every advertised
 profile (see [testing](../../../docs/testing.md) for the guest probe input). The

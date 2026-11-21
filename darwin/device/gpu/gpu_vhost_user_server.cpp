@@ -52,7 +52,8 @@ public:
     GpuVhostUserDevice(
         std::shared_ptr<Display> display,
         std::string vncBindAddress,
-        std::uint32_t dotsPerInch)
+        std::uint32_t dotsPerInch,
+        std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures)
         : sharedDisplay_(std::move(display))
         , display_(*sharedDisplay_)
         , vncBindAddress_(std::move(vncBindAddress))
@@ -66,7 +67,8 @@ public:
               [this](std::uint64_t address, std::size_t length) {
                   return mapper_(address, length);
               },
-              dotsPerInch)
+              dotsPerInch,
+              std::move(videoPictures))
         , hasEdid_(dotsPerInch != 0)
         , eventQueue_(::kqueue())
     {
@@ -662,14 +664,18 @@ std::unique_ptr<VhostUserServer> makeGpuVhostUserServer(
     std::shared_ptr<Display> display,
     std::string vncBindAddress,
     std::uint32_t dotsPerInch,
-    bool selfTestPattern)
+    bool selfTestPattern,
+    std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures)
 {
     if (!display)
         throw std::invalid_argument("Virtio-GPU server requires a display");
     auto& presented = *display;
     auto server = std::make_unique<VhostUserServer>(
         std::make_unique<GpuVhostUserDevice>(
-            std::move(display), std::move(vncBindAddress), dotsPerInch));
+            std::move(display),
+            std::move(vncBindAddress),
+            dotsPerInch,
+            std::move(videoPictures)));
     if (selfTestPattern)
         presented.fillSelfTestPattern();
     return server;

@@ -223,6 +223,30 @@ The Android image's composer names a region for a sideband stream whose
 handle holds the "KHOL" magic and an id
 ([`android/lineage-24/README.md`](../android/lineage-24/README.md)).
 
+The capset is at version 2 (`protocol.hpp`). A version 2 submit (magic
+"KDL2") may also name, per layer, the virtio-gpu resource it shows, the
+source crop and the HWC transform; a version 1 submit ("KDL1") is still
+accepted unchanged.
+
+- A version 2 layer without flags is a region, exactly as in version 1, and
+  names no resource, crop or transform.
+- A shadow video layer (`VIDEO` and `SHADOW` together; either alone, or any
+  other flag, refuses the submit) shows a buffer the video decoder writes,
+  and the guest composites it itself. It counts toward the 16 but never
+  reaches the application. The device resolves its resource to the
+  guest-physical address of the backing's first entry (a Virgl or 2D
+  resource's; a host blob has none) and looks that address up in the
+  decoder's
+  [picture index](../darwin/device/video/README.md#decoded-picture-index).
+- The device counts the lookups and why each missed (unknown resource, no
+  backing, not decoded), prints a one-line summary to stderr every 300
+  lookups and at a reset, and writes each lookup to
+  `UML_GPU_DISPLAY_ACTIVITY_LOG` when it is set.
+- A display-layers context holds no resource: attaching an existing resource
+  to it, or detaching any, succeeds and changes nothing, since the guest
+  kernel does both when the composer imports a buffer to learn its resource
+  ID.
+
 ## Vulkan
 
 Every GPU build advertises guest Vulkan except the iOS Simulator's [software

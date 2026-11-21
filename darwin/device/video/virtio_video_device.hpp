@@ -2,6 +2,7 @@
 #pragma once
 
 #include "vhost_user_device.hpp"
+#include "video/video_picture_index.hpp"
 #include "video_decoder.hpp"
 
 #include <memory>
@@ -13,8 +14,11 @@ inline constexpr std::uint32_t deviceId = 31;
 class VirtioVideoDevice final : public uml::virtio::VhostUserDevice {
 public:
     using DecoderFactory = std::function<std::unique_ptr<uml::platform::VideoDecoder>(uml::platform::VideoCodec)>;
+    /* With `pictures` the device records there every picture it copies into
+     * a buffer of guest pages, and forgets a stream's pictures when the
+     * stream ends. */
     VirtioVideoDevice(std::vector<uml::platform::VideoDecodeCapability> capabilities,
-                     DecoderFactory factory);
+                     DecoderFactory factory, std::shared_ptr<VideoPictureIndex> pictures = {});
     ~VirtioVideoDevice() override;
     const char* name() const noexcept override;
     std::uint64_t features() const noexcept override;

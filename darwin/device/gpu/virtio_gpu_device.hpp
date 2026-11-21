@@ -12,8 +12,10 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_set>
 #include <unordered_map>
 #include <variant>
@@ -24,6 +26,10 @@
 #define UML_GPU_DEVICE_TESTING 0
 #endif
 
+namespace uml::video {
+class VideoPictureIndex;
+}
+
 namespace uml::gpu {
 
 #if UML_GPU_DEVICE_TESTING
@@ -31,6 +37,26 @@ namespace testing {
 class VirtioGpuDeviceDependencies;
 }
 #endif
+
+/* What became of the device's lookups of shadow video layers (display
+ * layers version 2): each resolves the layer's resource to the first page of
+ * its guest backing and that page to the picture the video decoder last
+ * wrote there. */
+struct VideoShadowLookups {
+    std::uint64_t lookups {};
+    std::uint64_t hits {};
+    /* No resource has the layer's ID. */
+    std::uint64_t unknownResource {};
+    /* The resource has no guest backing: a host blob, or nothing attached. */
+    std::uint64_t noBacking {};
+    /* The decoder has written no picture at the backing's first page. */
+    std::uint64_t notDecoded {};
+
+    [[nodiscard]] bool operator==(const VideoShadowLookups&) const = default;
+};
+
+/* The one-line summary the device prints to stderr, without a newline. */
+[[nodiscard]] std::string videoShadowSummary(const VideoShadowLookups& lookups);
 
 class VirtioGpuDevice {
 public:
@@ -63,18 +89,24 @@ public:
         bool writable {};
         UniqueDescriptor descriptor;
     };
+    /* `videoPictures` is the index the guest's video decoder records its
+     * pictures in, against which shadow video layers are looked up. */
 #if UML_GPU_DEVICE_TESTING
     VirtioGpuDevice(
         testing::VirtioGpuDeviceDependencies& dependencies,
         GuestReader guestReader,
         GuestMapper guestMapper,
-        std::uint32_t dotsPerInch = 0);
+        std::uint32_t dotsPerInch = 0,
+        std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures =
+            {});
 #else
     VirtioGpuDevice(
         Display& display,
         GuestReader guestReader,
         GuestMapper guestMapper,
-        std::uint32_t dotsPerInch = 0);
+        std::uint32_t dotsPerInch = 0,
+        std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures =
+            {});
 #endif
     ~VirtioGpuDevice();
 
@@ -159,6 +191,14 @@ public:
         std::uint64_t actionId,
         bool success) noexcept;
     void prepareReset() noexcept;
+    /* The lookups of shadow video layers since the guest connected. The
+     * device prints their summary every `videoShadowSummaryInterval` lookups
+     * and at a reset, which starts them again. */
+    [[nodiscard]] const VideoShadowLookups& videoShadowLookups() const noexcept
+    {
+        return videoShadowLookups_;
+    }
+    static constexpr std::uint64_t videoShadowSummaryInterval = 300;
 
 private:
     struct BackingEntry {
@@ -180,6 +220,9 @@ private:
         std::uint32_t width {};
         std::uint32_t height {};
         std::vector<iovec> vectors;
+        /* The guest-physical address of the attached backing's first entry,
+         * while a backing is attached. */
+        std::optional<std::uint64_t> backingAddress;
     };
 
     struct BlobResource {
@@ -236,10 +279,14 @@ private:
     [[nodiscard]] std::vector<std::uint8_t> capset(
         const protocol::GpuGetCapset& request) const;
     /* A display-layers context's SUBMIT_3D: replaces the scanout's list, or
-     * is refused and changes nothing. */
+     * is refused and changes nothing. A version 2 list's shadow layers stay
+     * out of the list: each is looked up in the video picture index. */
     [[nodiscard]] std::vector<std::uint8_t> submitDisplayLayers(
         const protocol::GpuControlHeader& header,
         std::span<const std::uint8_t> commands);
+    void lookUpVideoShadow(
+        const protocol::DisplayLayerRecordV2& record) noexcept;
+    void reportVideoShadowLookups() const noexcept;
     /* Presents a Metal scanout with the scanout's display layers. */
     [[nodiscard]] PresentOutcome presentMetal(MetalScanout scanout) noexcept;
     [[nodiscard]] std::vector<std::uint8_t> processInternal(
@@ -284,6 +331,8 @@ private:
     GuestReader guestReader_;
     GuestMapper guestMapper_;
     std::uint32_t dotsPerInch_;
+    std::shared_ptr<const uml::video::VideoPictureIndex> videoPictures_;
+    VideoShadowLookups videoShadowLookups_;
 #if !UML_GPU_DEVICE_TESTING
     VirglRenderer renderer_;
 #endif

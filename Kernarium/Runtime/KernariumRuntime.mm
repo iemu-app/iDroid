@@ -23,6 +23,7 @@
 #include "platform/microphone_authorization.hpp"
 #include "video/in_process_service.hpp"
 #include "video/video_frames.hpp"
+#include "video/video_picture_index.hpp"
 #include "video/virtio_video_device.hpp"
 #include "video/virtio_video_encoder_device.hpp"
 #include "audio_codec/protocol.hpp"
@@ -1155,10 +1156,12 @@ public:
         GuestRequest request,
         uml::gpu::InProcessGpuService& gpu,
         std::shared_ptr<uml::virtio::SharedMemoryRegions> sharedMemoryRegions,
+        std::shared_ptr<uml::video::VideoPictureIndex> videoPictures,
         AppNetwork& network)
         : request_(std::move(request))
         , gpu_(gpu)
         , sharedMemoryRegions_(std::move(sharedMemoryRegions))
+        , videoPictures_(std::move(videoPictures))
         , network_(network)
     {
     }
@@ -1342,7 +1345,7 @@ private:
             {.microphone = microphoneSwitch()});
         if (!uml::platform::videoDecodeCapabilities().empty())
             boot->video = uml::video::makeInProcessService(
-                sharedMemoryRegions_);
+                sharedMemoryRegions_, videoPictures_);
         if (!uml::platform::videoEncodeCapabilities().empty())
             boot->videoEncoder = uml::video::makeInProcessEncoderService(
                 sharedMemoryRegions_);
@@ -1556,6 +1559,7 @@ private:
     uml::gpu::InProcessGpuService& gpu_;
     const std::shared_ptr<uml::virtio::SharedMemoryRegions>
         sharedMemoryRegions_;
+    const std::shared_ptr<uml::video::VideoPictureIndex> videoPictures_;
     AppNetwork& network_;
     uml_emulator* emulator_ {};
     std::unique_ptr<Boot> boot_;
@@ -1928,6 +1932,11 @@ int runtimeRun(
              * both backends share one index of the ranges published there. */
             auto sharedMemoryRegions =
                 std::make_shared<uml::virtio::SharedMemoryRegions>();
+            /* The video decoder records the pictures it writes into guest
+             * memory, and the GPU device looks the guest's video layers up
+             * in them; like the region, the index outlives every boot. */
+            auto videoPictures =
+                std::make_shared<uml::video::VideoPictureIndex>();
             /* GPU memory is charged to the application like guest RAM: the GPU's
              * budget is what the application's memory limit leaves after the
              * guest, the gadget cache and the launch's allowances, and at least
@@ -1966,6 +1975,7 @@ int runtimeRun(
                     .nativeView = (__bridge void*)view,
                     .autoResizeGuest = boot->auto_resize_guest != 0,
                     .sharedMemoryRegions = sharedMemoryRegions,
+                    .videoPictures = videoPictures,
                     .deviceMemoryLimit = deviceMemoryLimit,
                 });
             /* Discovery of the hardware encoder takes test encodes, so it starts
@@ -2005,6 +2015,7 @@ int runtimeRun(
                 std::move(request),
                 gpuService,
                 sharedMemoryRegions,
+                videoPictures,
                 network};
             const uml_emulator_config config {
                 .abi_version = UML_EMULATOR_ABI_VERSION,

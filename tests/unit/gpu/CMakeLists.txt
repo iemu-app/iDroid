@@ -649,12 +649,13 @@ if(TARGET uml_gpu_service)
         INCLUDES ${_uml_gpu_device_directory} ${CMAKE_CURRENT_SOURCE_DIR}
         UNIT_DIRECTORY)
 
-    # The display-layers capset: the device's own contexts, and the list
-    # every Metal presentation carries.
+    # The display-layers capset: the device's own contexts, the list every
+    # Metal presentation carries, and the shadow video layers looked up in
+    # the picture index a video decoder on the same guest memory fills.
     uml_add_gpu_unit_test(gpu-device-display-layers
         uml_gpu_device_display_layers_tests
         virtio_gpu_device_display_layers_tests.cpp
-        LIBRARIES uml_gpu_protocol_device_test_variant
+        LIBRARIES uml_gpu_protocol_device_test_variant UML::VideoDevice
         INCLUDES ${_uml_gpu_device_directory} ${CMAKE_CURRENT_SOURCE_DIR}
         UNIT_DIRECTORY)
 

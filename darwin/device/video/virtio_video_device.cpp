@@ -349,6 +349,7 @@ public:
     ActivityLog log;
     std::vector<uml::platform::VideoDecodeCapability> capabilities;
     DecoderFactory factory;
+    std::shared_ptr<VideoPictureIndex> pictures;
     GuestMapper mapper;
     std::shared_ptr<const uml::virtio::SharedMemoryRegions> regions;
     std::unordered_map<std::uint32_t, Stream> streams;
@@ -387,9 +388,33 @@ public:
                    cap == capabilities.end() ? "unknown" : codecName(cap->codec));
     }
 
+    /* Every stream ends: the device is reset or goes. */
     void closeAll(const char* reason) noexcept
     {
-        for (const auto& [id, stream] : streams) record(id, stream, reason);
+        for (const auto& [id, stream] : streams) {
+            record(id, stream, reason);
+            forgetPictures(id);
+        }
+    }
+
+    /* A stream that ends takes its pictures out of the index: its identifier
+     * may name another stream next, whose sequence starts again. */
+    void forgetPictures(std::uint32_t id) noexcept
+    {
+        if (pictures) pictures->forgetStream(id);
+    }
+
+    /* Records the picture just copied into `resource`. The GPU device finds a
+     * resource by the guest-physical address of its first page, and a buffer
+     * in a shared-memory region has none, so only guest pages are recorded. */
+    void notePicture(std::uint32_t id, const Stream& stream, const Resource& resource,
+                     const uml::platform::DecodedVideoFrame& frame) noexcept
+    {
+        if (!pictures || resource.planes.empty() || resource.planes.front().empty()) return;
+        const auto& first = resource.planes.front().front();
+        if (first.shared) return;
+        pictures->record(first.address, {id, stream.delivered, frame.timestamp, frame.format.width,
+                                         frame.format.height, stream.output.format});
     }
 
     void event(std::uint32_t stream, std::uint32_t type)
@@ -680,7 +705,10 @@ public:
             bool good = resource.planes.size() == planes.size() && !planes.empty();
             for (std::size_t i = 0; good && i < planes.size(); ++i)
                 good = !planes[i].empty() && transfer(resource.planes[i], planes[i], true);
-            if (good) resource.filled = true;
+            if (good) {
+                resource.filled = true;
+                notePicture(id, stream, resource, frame);
+            }
             completions.push_back({output.request, queued(id, frame.timestamp,
                 good ? 0 : VIRTIO_VIDEO_DEQUEUE_FLAG_ERR, good ? &stream.output : nullptr)});
         }
@@ -739,6 +767,7 @@ public:
             cancelOutputs(id, stream);
             cancelHeld(id, stream);
             record(id, stream, "destroy");
+            forgetPictures(id);
             streams.erase(found);
             return done(reply(id));
         case VIRTIO_VIDEO_CMD_GET_PARAMS: {
@@ -812,6 +841,9 @@ public:
             Resource resource;
             resource.planes = parseScatterLists(request.subspan(sizeof(q)), p.num_planes, mapper,
                                                 regions.get());
+            if (q.queue_type == VIRTIO_VIDEO_QUEUE_TYPE_OUTPUT && !resource.planes.empty() &&
+                !resource.planes.front().empty() && !resource.planes.front().front().shared)
+                log.captureAttached(id, q.resource_id, resource.planes.front().front().address);
             if (previous != stream.resources.end()) previous->second = std::move(resource);
             else stream.resources.emplace(key, std::move(resource));
             return done(reply(id));
@@ -943,7 +975,8 @@ public:
     }
 };
 
-VirtioVideoDevice::VirtioVideoDevice(std::vector<uml::platform::VideoDecodeCapability> caps, DecoderFactory factory)
+VirtioVideoDevice::VirtioVideoDevice(std::vector<uml::platform::VideoDecodeCapability> caps, DecoderFactory factory,
+                                     std::shared_ptr<VideoPictureIndex> pictures)
     : implementation_(std::make_unique<Implementation>())
 {
     if (caps.empty() || !factory) throw std::invalid_argument("video capabilities and decoder factory are required");
@@ -951,6 +984,7 @@ VirtioVideoDevice::VirtioVideoDevice(std::vector<uml::platform::VideoDecodeCapab
     if (caps.empty()) throw std::invalid_argument("no video capability this protocol can name");
     implementation_->capabilities = std::move(caps);
     implementation_->factory = std::move(factory);
+    implementation_->pictures = std::move(pictures);
     for (const auto& capability : implementation_->capabilities)
         implementation_->log.advertised(codecName(capability.codec), profileName(capability.profile),
             capability.maximumWidth, capability.maximumHeight, capability.bitDepth);

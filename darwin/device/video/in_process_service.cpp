@@ -13,14 +13,15 @@
 namespace uml::video {
 
 std::unique_ptr<uml::gpu::InProcessVhostUserService> makeInProcessService(
-    std::shared_ptr<uml::virtio::SharedMemoryRegions> regions)
+    std::shared_ptr<uml::virtio::SharedMemoryRegions> regions,
+    std::shared_ptr<VideoPictureIndex> pictures)
 {
     return std::make_unique<uml::gpu::InProcessVhostUserService>(
         "Virtio video", "uml-video",
-        [] {
+        [pictures = std::move(pictures)] {
             return std::make_unique<VirtioVideoDevice>(
                 uml::platform::videoDecodeCapabilities(),
-                uml::platform::makeVideoDecoder);
+                uml::platform::makeVideoDecoder, pictures);
         },
         std::move(regions));
 }
