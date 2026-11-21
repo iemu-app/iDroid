@@ -217,7 +217,12 @@ lease and Android's metered hint on an expensive or constrained path, and ARP
 for every address but the station's own. When that lease changes, its carrier
 drops for two seconds, so the station connects again and asks anew; while
 the host has no network the lease stays. Without an IPv4 address the lease is
-192.0.0.2/29. `network-host-network` checks the host side.
+192.0.0.2/29. The host's other interfaces that are up and have an address
+beyond link-local (cellular beside Wi-Fi, a VPN's tunnel) are mirrored under
+their own names for the programs that list the guest's interfaces: the kernel
+gives each the host's addresses, and a request that would change them (an
+address, `disable_ipv6`) succeeds and changes nothing. They send nothing.
+`network-host-network` checks the host side.
 
 ### Host directories
 
