@@ -76,6 +76,26 @@ constexpr std::uint16_t route_check_port = 9;
 	return result == 0 ? 0 : failure();
 }
 
+/* IPV6_BOUND_IF narrows an IPv6 listener to loopback for IPv6 only: Darwin
+ * still hands it IPv4 connections from the network, as IPv4-mapped peers, and
+ * refuses IP_BOUND_IF on an IPv6 socket. So a narrowed listener of both
+ * families takes IPv4 only from IPv4 loopback. */
+[[nodiscard]] bool reaches_narrowed_listener(const sockaddr_storage &peer) noexcept
+{
+	if (peer.ss_family != AF_INET6)
+		return true;
+	const auto &address =
+		reinterpret_cast<const sockaddr_in6 &>(peer).sin6_addr;
+	return !IN6_IS_ADDR_V4MAPPED(&address) || address.s6_addr[12] == 127;
+}
+
+/* Closes a connection with a reset, as a refused one would end. */
+void reset(int descriptor) noexcept
+{
+	const linger now{.l_onoff = 1, .l_linger = 0};
+	(void)::setsockopt(descriptor, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+}
+
 [[nodiscard]] std::uint32_t readiness(int descriptor, int type,
 				      bool listening) noexcept
 {
@@ -472,11 +492,23 @@ int HostSockets::accept(int socket, darwin_uml_hsock_address *peer) noexcept
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	const bool narrowed = entry->family == AF_INET6 && entry->wildcard &&
+		!policy_.wildcard_binds_reach_network;
 	sockaddr_storage storage{};
 	socklen_t length = sizeof(storage);
 	uml::platform::UniqueDescriptor accepted{::accept(
 		entry->descriptor.get(), reinterpret_cast<sockaddr *>(&storage),
 		&length)};
+	/* A connection a narrowed listener should not have taken is ended
+	 * here, and the guest is given the next one, if any. */
+	while (accepted.get() >= 0 && narrowed &&
+	       !reaches_narrowed_listener(storage)) {
+		reset(accepted.get());
+		length = sizeof(storage);
+		accepted = uml::platform::UniqueDescriptor{::accept(
+			entry->descriptor.get(),
+			reinterpret_cast<sockaddr *>(&storage), &length)};
+	}
 	if (accepted.get() < 0)
 		return failure();
 	if (!configure(accepted.get()))

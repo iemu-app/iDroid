@@ -10,10 +10,12 @@
 #include "require.hpp"
 
 #include <arpa/inet.h>
+#include <ifaddrs.h>
 #include <netinet/in.h>
 #include <poll.h>
 
 #include <array>
+#include <cstdio>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -45,6 +47,36 @@ darwin_uml_hsock_address wildcard4()
 	darwin_uml_hsock_address address{};
 	address.family = DARWIN_UML_HSOCK_INET;
 	return address;
+}
+
+darwin_uml_hsock_address with_port(darwin_uml_hsock_address address,
+				   std::uint16_t port)
+{
+	address.port = htons(port);
+	return address;
+}
+
+/* An IPv4 address of this host's other than loopback, if it has one. */
+bool network_address4(darwin_uml_hsock_address &found)
+{
+	ifaddrs *list = nullptr;
+	if (::getifaddrs(&list) != 0)
+		return false;
+	bool have = false;
+	for (const ifaddrs *item = list; item != nullptr && !have; item = item->ifa_next) {
+		if (item->ifa_addr == nullptr || item->ifa_addr->sa_family != AF_INET)
+			continue;
+		const auto &address =
+			reinterpret_cast<const sockaddr_in *>(item->ifa_addr)->sin_addr;
+		if ((ntohl(address.s_addr) >> 24) == 127)
+			continue;
+		found = {};
+		found.family = DARWIN_UML_HSOCK_INET;
+		std::memcpy(found.address, &address, 4);
+		have = true;
+	}
+	::freeifaddrs(list);
+	return have;
 }
 
 /* Waits for the notification descriptor, then returns the readiness the
@@ -192,6 +224,57 @@ void streamsConnectAcceptAndCarryData()
 	require(sockets.close(listener) == -l::ebadf, "a closed socket");
 	require(sockets.open_sockets() == 0, "the table is empty");
 	sockets.stop();
+}
+
+/* A wildcard IPv6 listener takes IPv4 too, and Darwin's narrowing to
+ * loopback does not cover it: an IPv4 connection to one of this host's own
+ * network addresses, which a computer on the network could make as well,
+ * never reaches the guest, while one over loopback does. */
+void networkIpv4MissesANarrowedIpv6Listener()
+{
+	darwin_uml_hsock_address network{};
+	if (!network_address4(network)) {
+		std::puts("skipped: the host has no IPv4 address but loopback");
+		return;
+	}
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	const int listener = sockets.open(DARWIN_UML_HSOCK_INET6,
+					  DARWIN_UML_HSOCK_STREAM);
+	require(listener > 0, "listener open");
+	darwin_uml_hsock_address any6{};
+	any6.family = DARWIN_UML_HSOCK_INET6;
+	require(sockets.bind(listener, any6) == 0, "bind ::");
+	require(sockets.listen(listener, 8) == 0, "listen");
+	darwin_uml_hsock_address bound{};
+	require(sockets.name(listener, false, bound) == 0, "getsockname");
+	const auto port = ntohs(bound.port);
+
+	const int outsider = sockets.open(DARWIN_UML_HSOCK_INET,
+					  DARWIN_UML_HSOCK_STREAM);
+	require(outsider > 0, "client open");
+	const int reached = sockets.connect(outsider, with_port(network, port));
+	require(reached == 0 || reached == -l::einprogress, "connect over the network address");
+	require(sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0, "arm");
+	(void)wait_for(sockets, listener);
+	require(sockets.accept(listener, nullptr) == -l::eagain,
+		"the listener gives the guest nothing from the network address");
+	std::array<char, 4> buffer{};
+	require(sockets.arm(outsider, DARWIN_UML_HSOCK_READABLE) == 0, "arm client");
+	(void)wait_for(sockets, outsider);
+	require(sockets.receive(outsider, buffer.data(), buffer.size(), 0, nullptr,
+				nullptr, nullptr) <= 0,
+		"the network connection is ended");
+
+	const int local = sockets.open(DARWIN_UML_HSOCK_INET,
+				       DARWIN_UML_HSOCK_STREAM);
+	require(local > 0, "loopback client open");
+	const int connected = sockets.connect(local, loopback4(port));
+	require(connected == 0 || connected == -l::einprogress, "connect over loopback");
+	require(sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0, "arm again");
+	require((wait_for(sockets, listener) & DARWIN_UML_HSOCK_READABLE) != 0,
+		"the listener reports the loopback connection");
+	require(sockets.accept(listener, nullptr) > 0, "loopback is accepted");
 }
 
 void datagramsReportTheirWholeLength()
@@ -391,6 +474,7 @@ int main()
 	errnosAreLinuxs();
 	addressesRoundTrip();
 	streamsConnectAcceptAndCarryData();
+	networkIpv4MissesANarrowedIpv6Listener();
 	datagramsReportTheirWholeLength();
 	udpRouteChecksConnectToPortZero();
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET);
