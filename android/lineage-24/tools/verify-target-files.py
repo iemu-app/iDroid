@@ -252,7 +252,6 @@ REQUIRED_ENTRIES = {
     "META/misc_info.txt",
     "META/ramdisk_node_list",
     "PRODUCT/app/LatinIME/LatinIME.apk",
-    "PRODUCT/app/webview/webview.apk",
     "PRODUCT/etc/build.prop",
     "SYSTEM/build.prop",
     "RECOVERY/RAMDISK/system/bin/hw/android.hardware.health-service.example_recovery",
@@ -362,11 +361,15 @@ REQUIRED_PREOPT_APKS = {
     "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk",
     "SYSTEM_EXT/priv-app/ThemePicker/ThemePicker.apk",
 }
-# The one application whose WebView renderer and in-process library run under
-# either zygote: it carries libraries for both ABIs and declares multiArch.
-REQUIRED_ARM_PREOPT_APKS = {
+# The WebView providers an image may carry: LineageOS's Chromium WebView, and
+# iDroid's, which shows each WebView with the host's web view. An image carries
+# at least one; each runs its in-process library under either zygote, so it
+# carries libraries for both ABIs, declares multiArch and is preoptimized for
+# both.
+WEBVIEW_PROVIDER_APKS = (
     "PRODUCT/app/webview/webview.apk",
-}
+    "SYSTEM_EXT/app/IDroidWebView/IDroidWebView.apk",
+)
 APP_ISAS = {"arm64", "arm"}
 DLKM_COMPONENTS = {"system_dlkm", "vendor_dlkm", "odm_dlkm"}
 DLKM_COMPATIBILITY_ENTRIES = {
@@ -2644,9 +2647,10 @@ def check_app_dexpreopt(seen: set[str]) -> None:
                 fail(f"required application dexpreopt artifact is missing: {artifact}")
     # An application that carries libraries for both ABIs runs under either
     # zygote, so ART Service would compile its secondary ISA on first boot.
-    for apk in sorted(REQUIRED_ARM_PREOPT_APKS):
-        if apk not in seen:
-            fail(f"required multi-ABI application is missing: {apk}")
+    providers = [apk for apk in WEBVIEW_PROVIDER_APKS if apk in seen]
+    if not providers:
+        fail(f"no WebView provider: none of {', '.join(WEBVIEW_PROVIDER_APKS)}")
+    for apk in providers:
         for artifact in app_preopt_paths(apk, "arm"):
             if artifact not in seen:
                 fail(f"required 32-bit application dexpreopt artifact is missing: {artifact}")

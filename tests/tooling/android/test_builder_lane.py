@@ -576,12 +576,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     release_manifest = synthetic_compiled_manifest(None, debuggable=False)
     release_apk = synthetic_apk(debuggable=False)
     preopt_apks = sorted(tool.REQUIRED_PREOPT_APKS)
+    webview_provider_apks = tool.WEBVIEW_PROVIDER_APKS
     plain_apks = sorted(
         entry for entry in tool.REQUIRED_ENTRIES
         if entry.endswith(".apk") and entry not in tool.REQUIRED_PREOPT_APKS
         and entry != pinner_overlay_entry
     )
-    arm_preopt_apks = sorted(tool.REQUIRED_ARM_PREOPT_APKS)
     uml_fstab = tracked_fstab(verifier.parents[1])
     erofs_compressor, erofs_pcluster_size = tracked_erofs_parameters(verifier.parents[1])
     erofs_compress_hints = (
@@ -836,6 +836,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           removed_payload: bool = False,
                           missing_required_preopt: bool = False,
                           half_preopt_pair: bool = False,
+                          webview_providers: tuple[str, ...] | None = None,
                           wrong_audio_defaults: bool = False,
                           wrong_product_model: bool = False,
                           old_product_identity: bool = False,
@@ -2183,7 +2184,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "framework-res__lineage_andarium__auto_generated_rro_product.apk",
                         framework_apk.getvalue(),
                     )
-                for apk in arm_preopt_apks:
+                # The WebView providers, LineageOS's unless a case names others: each is
+                # preoptimized for both ABIs.
+                providers = (webview_provider_apks[0],) if webview_providers is None else webview_providers
+                for apk in providers:
+                    archive.writestr(apk, application_payload(apk))
                     apk_path = Path(apk)
                     for isa in ("arm64", "arm"):
                         artifact = apk_path.parent / "oat" / isa / apk_path.stem
@@ -2677,6 +2682,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     f"{result.returncode} {result.stdout}"
                 )
 
+        # iDroid's WebView provider stands in for LineageOS's.
+        fixture = root / "with-the-idroid-webview.zip"
+        write_fixture(fixture, build_variant=tracked_variant, webview_providers=(webview_provider_apks[1],))
+        result = run_tool(verifier, "--target-files", fixture, "--build-variant", tracked_variant, *kernel_options)
+        if result.returncode != 0:
+            fail(f"a build with iDroid's WebView provider in place of Chromium's failed: {result.stdout}")
+
         # Every variant refuses an application that requests the trade-in permission, and only a
         # request: an application that declares it (framework-res.apk declares every platform
         # permission) is not an application that can start the mode, and the shell package holds
@@ -2976,6 +2988,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("removed-payload", {"removed_payload": True}),
             ("missing-preopt", {"missing_required_preopt": True}),
             ("half-preopt-pair", {"half_preopt_pair": True}),
+            ("no-webview-provider", {"webview_providers": ()}),
             ("audio-defaults", {"wrong_audio_defaults": True}),
             ("product-model", {"wrong_product_model": True}),
             ("old-product-identity", {"old_product_identity": True}),
