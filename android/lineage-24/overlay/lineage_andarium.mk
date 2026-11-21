@@ -398,10 +398,10 @@ endif
 # Replace the handheld feature declaration and remove optional feature files
 # for absent hardware. This keeps PackageManager truthful for sideloaded apps.
 # The guest declares android.hardware.wifi, which virt_wifi provides, and not
-# android.hardware.ethernet: eth0 is the management NIC, and the framework would
-# otherwise start Ethernet management on it. virt_wifi is a station without
-# peer-to-peer, so android.hardware.wifi.direct stays out, and so do Aware and
-# RTT, which the interface combinations do not offer. Passpoint waits for the
+# android.hardware.ethernet: the framework manages one network device, the
+# virtual Wi-Fi station on the mirrored host network. virt_wifi is a station
+# without peer-to-peer, so android.hardware.wifi.direct stays out, and so do
+# Aware and RTT, which the interface combinations do not offer. Passpoint waits for the
 # first Wi-Fi CTS run.
 PRODUCT_COPY_FILES_EXCLUDE += \
     frameworks/native/data/etc/handheld_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
@@ -485,8 +485,8 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += kernarium_vk_present
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_vk_present
 
-# eth0 is the management NIC adb is reached on; the framework sees the virtual
-# Wi-Fi built on it. This tool configures both before the framework starts
+# The framework sees the virtual Wi-Fi built on the kernel's mirror of the
+# host's network (hostlink0). This tool creates it before the framework starts
 # (init.vendor.rc runs it at post-fs-data).
 PRODUCT_PACKAGES += kernarium_net_setup
 

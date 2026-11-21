@@ -152,16 +152,21 @@ a live input path, not a synchronized recording. Andarium's
 
 ### Networking
 
-The guest's one network device, `eth0`, is the host's user-mode network (SLiRP,
-10.0.2.0/24) and the management NIC: adb is reached through the host's forward
-to 10.0.2.15, so the framework never manages `eth0`. `kernarium_net_setup`
-(`overlay/tools`) prepares it at `post-fs-data` and stacks the `virt_wifi`
-device `wlan0` on it, and the kernel needs `CONFIG_MACVLAN`, `CONFIG_CFG80211`
-and `CONFIG_VIRT_WIFI` built in (the verifier requires them). Apps see Wi-Fi
-only, the open SSID `VirtWifi`, because the product declares
-`android.hardware.wifi` and not `android.hardware.ethernet`; turning Wi-Fi or
-airplane mode off takes apps offline while adb keeps working. There is no
-SoftAP, Wi-Fi Direct, Aware or RTT, and `wificond` is not shipped.
+The guest mirrors the host's network (`--host-network`): its TCP, UDP and ping
+sockets are the host's own, and the kernel's `hostlink0` answers DHCP with the
+address of the host's primary interface and the host's name server
+([host network](../../darwin/README.md#host-network)). `kernarium_net_setup`
+(`overlay/tools`) stacks the `virt_wifi` device `wlan0` on `hostlink0` at
+`post-fs-data`, and the kernel needs `CONFIG_UML_DARWIN_HOST_NETWORK`,
+`CONFIG_CFG80211` and `CONFIG_VIRT_WIFI` built in (the verifier requires them).
+Apps see Wi-Fi only, the open SSID `VirtWifi`, whose address is the host's and
+which is metered while the host's path is expensive or constrained, because
+the product declares `android.hardware.wifi` and not
+`android.hardware.ethernet`. Turning Wi-Fi or airplane mode off removes the
+framework's network, but apps' sockets still reach the host's. adbd listens on
+TCP at `ro.boot.kernarium.adb_port` (5555 by default), which the host's sockets
+carry to the same port of the host, in Android and in recovery alike. There is
+no SoftAP, Wi-Fi Direct, Aware or RTT, and `wificond` is not shipped.
 
 ### Audio, settings and lock screen defaults
 
@@ -190,17 +195,18 @@ off for user 0 of a fresh `/data` only.
 
 Fresh settings databases keep Developer options and USB debugging off, and
 `ro.adb.secure` keeps the build type's value (route `p0001`). adbd listens on
-TCP port 5555 and vsock port 5555 and retains the stock authorization prompt.
+TCP port `ro.boot.kernarium.adb_port` (5555 by default) and vsock port 5555 and
+retains the stock authorization prompt.
 Three immutable launch properties, which adbd reads itself (route `p0011`),
 carry host-owned choices that bundle command lines may not override:
 
 - `ro.boot.kernarium.adb_auth` can disable the authorization check for host-side
   diagnostics: iOS fixes it to one (only the automation runtime lets a test
-  launch turn it off, on a loopback forward,
+  launch turn it off, with ADB over TCP on loopback,
   [`../../Kernarium/README.md`](../../Kernarium/README.md#automation-runs)), the
   standalone macOS product fixes it to zero.
-- `ro.boot.kernarium.adb_tcp` is 0 when the launch has no host forward, as in
-  the iOS release: adbd then listens on `vsock:5555` alone.
+- `ro.boot.kernarium.adb_tcp` is 0 when the launch offers no ADB over TCP, as
+  in the iOS release: adbd then listens on `vsock:5555` alone.
 - `ro.boot.kernarium.adb_key` is the adb public key the host application
   authorizes for the boot; adbd accepts it whatever the user's setting.
 

@@ -586,7 +586,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         # The options the virtual Wi-Fi and the EROFS mounts need, and the ways a configuration
         # can lack one.
         wifi_kernel_options = {
-            "CONFIG_MACVLAN": "y", "CONFIG_CFG80211": "y", "CONFIG_VIRT_WIFI": "y",
+            "CONFIG_UML_DARWIN_HOST_NETWORK": "y", "CONFIG_CFG80211": "y", "CONFIG_VIRT_WIFI": "y",
             "CONFIG_EROFS_FS": "y", "CONFIG_EROFS_FS_ZIP": "y",
             "CONFIG_EROFS_FS_ZIP_ZSTD": "y",
         }
@@ -1237,20 +1237,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         + ("" if net_setup_variant == "not-oneshot" else "    oneshot\n")
                         + ("" if net_setup_variant == "not-disabled" else "    disabled\n")
                     )
-                sysctls = (
-                    "    write /proc/sys/net/ipv4/conf/all/arp_ignore 1\n"
-                    + ("" if net_setup_variant == "no-announce" else
-                       "    write /proc/sys/net/ipv4/conf/all/arp_announce 2\n")
-                )
                 start_tool = "    exec_start kernarium_net_setup\n"
-                if net_setup_variant == "sysctl-after-start":
-                    net_rules += "on post-fs-data\n" + start_tool + sysctls
-                elif net_setup_variant == "no-exec-start":
-                    net_rules += "on post-fs-data\n" + sysctls
+                if net_setup_variant == "no-exec-start":
+                    net_rules += "on post-fs-data\n    write /dev/kmsg setup\n"
                 elif net_setup_variant == "started-at-boot":
-                    net_rules += "on post-fs-data\n" + sysctls + "on boot\n" + start_tool
+                    net_rules += "on boot\n" + start_tool
                 else:
-                    net_rules += "on post-fs-data\n" + sysctls + start_tool
+                    net_rules += "on post-fs-data\n" + start_tool
                 online = "    exec - root system -- /system/bin/resize2fs /dev/block/by-name/userdata\n"
                 offline = "    exec -- /system/bin/resize2fs /dev/block/by-name/userdata\n"
                 forced = "    exec - root system -- /system/bin/resize2fs -f /dev/block/by-name/userdata\n"
@@ -1286,7 +1279,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "on boot\n"
                     "    setprop ro.hardware.audio.primary goldfish\n"
                     + wifi_dirs
-                    + "    setprop service.adb.tcp.port 5555\n"
+                    + "    setprop service.adb.tcp.port ${ro.boot.kernarium.adb_port:-5555}\n"
                     "    start adbd\n"
                     + rcu_restore + blocker_rules + net_rules
                     + ("" if init_variant == "no-adbd-keep-alive"
@@ -2833,10 +2826,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-mic-policy", {"missing_mic_policy": True}),
             ("extra-input-device", {"extra_input_device": True}),
             ("kernel-config", {"wrong_kernel_config": True}),
-            ("kernel-no-macvlan", {"kernel_config_variant": "missing:CONFIG_MACVLAN"}),
+            ("kernel-no-host-network", {"kernel_config_variant": "missing:CONFIG_UML_DARWIN_HOST_NETWORK"}),
             ("kernel-no-cfg80211", {"kernel_config_variant": "unset:CONFIG_CFG80211"}),
             ("kernel-no-virt-wifi", {"kernel_config_variant": "missing:CONFIG_VIRT_WIFI"}),
-            ("kernel-macvlan-module", {"kernel_config_variant": "module:CONFIG_MACVLAN"}),
+            ("kernel-host-network-module", {"kernel_config_variant": "module:CONFIG_UML_DARWIN_HOST_NETWORK"}),
             ("kernel-cfg80211-module", {"kernel_config_variant": "module:CONFIG_CFG80211"}),
             ("kernel-virt-wifi-module", {"kernel_config_variant": "module:CONFIG_VIRT_WIFI"}),
             ("kernel-no-erofs", {"kernel_config_variant": "missing:CONFIG_EROFS_FS"}),
@@ -2855,8 +2848,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("net-setup-not-oneshot", {"net_setup_variant": "not-oneshot"}),
             ("net-setup-not-disabled", {"net_setup_variant": "not-disabled"}),
             ("net-setup-no-exec-start", {"net_setup_variant": "no-exec-start"}),
-            ("net-setup-sysctl-after-start", {"net_setup_variant": "sysctl-after-start"}),
-            ("net-setup-no-announce", {"net_setup_variant": "no-announce"}),
             ("net-setup-started-at-boot", {"net_setup_variant": "started-at-boot"}),
             ("net-setup-binary", {"missing_net_setup_binary": True}),
             ("net-library", {"missing_net_library": True}),
@@ -3356,10 +3347,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "does not declare kernarium_net_setup as disabled"),
             ("net-setup-no-exec-start-cause", {"net_setup_variant": "no-exec-start"},
              "does not wait for kernarium_net_setup at post-fs-data"),
-            ("net-setup-sysctl-after-start-cause", {"net_setup_variant": "sysctl-after-start"},
-             "arp_ignore 1' before kernarium_net_setup"),
-            ("net-setup-no-announce-cause", {"net_setup_variant": "no-announce"},
-             "arp_announce 2' before kernarium_net_setup"),
             ("net-setup-started-at-boot-cause", {"net_setup_variant": "started-at-boot"},
              "starts kernarium_net_setup under 'boot'"),
             ("net-setup-binary-cause", {"missing_net_setup_binary": True},
@@ -3410,14 +3397,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "SYSTEM_EXT/bin/kernarium_wifi_network.sh"),
             ("wificond-present-cause", {"entries": {"SYSTEM/bin/wificond": synthetic_aarch64_elf()}},
              "nonstatic image or metadata is forbidden: SYSTEM/bin/wificond"),
-            ("kernel-no-macvlan-cause", {"kernel_config_variant": "missing:CONFIG_MACVLAN"},
-             "packaged kernel configuration lacks CONFIG_MACVLAN=y"),
+            ("kernel-no-host-network-cause",
+             {"kernel_config_variant": "missing:CONFIG_UML_DARWIN_HOST_NETWORK"},
+             "packaged kernel configuration lacks CONFIG_UML_DARWIN_HOST_NETWORK=y"),
             ("kernel-no-cfg80211-cause", {"kernel_config_variant": "unset:CONFIG_CFG80211"},
              "packaged kernel configuration lacks CONFIG_CFG80211=y"),
             ("kernel-no-virt-wifi-cause", {"kernel_config_variant": "missing:CONFIG_VIRT_WIFI"},
              "packaged kernel configuration lacks CONFIG_VIRT_WIFI=y"),
-            ("kernel-macvlan-module-cause", {"kernel_config_variant": "module:CONFIG_MACVLAN"},
-             "packaged kernel configuration lacks CONFIG_MACVLAN=y"),
+            ("kernel-host-network-module-cause",
+             {"kernel_config_variant": "module:CONFIG_UML_DARWIN_HOST_NETWORK"},
+             "packaged kernel configuration lacks CONFIG_UML_DARWIN_HOST_NETWORK=y"),
             ("kernel-cfg80211-module-cause", {"kernel_config_variant": "module:CONFIG_CFG80211"},
              "packaged kernel configuration lacks CONFIG_CFG80211=y"),
             ("kernel-virt-wifi-module-cause", {"kernel_config_variant": "module:CONFIG_VIRT_WIFI"},
@@ -4344,7 +4333,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
 def verify_net_setup_tool(android_root: Path) -> None:
     """RTM_NEWLINK with a flag mask replaces the new link's flags with ifi_flags, and with none
     given that clears IFF_MULTICAST (ether_setup sets it), which the IPv6 neighbour and router
-    discovery of buried_eth0 and wlan0 need. The tool leaves ifi_change at 0; the library's
+    discovery of wlan0 needs. The tool leaves ifi_change at 0; the library's
     AddIfInfo sets IFF_UP."""
     source = (android_root / "overlay/tools/kernarium_net_setup.cpp").read_text()
     if re.search(r"\bifi_change\s*=", source):
@@ -6234,7 +6223,7 @@ def synthetic_selinux_policy(
 
 def synthetic_lineage_ramdisk_for(
     fstab: bytes, *, alignment: int = 16384, omit_dependency: bool = False,
-    interface: bytes = b"eth0\0", compression: str = "lz4",
+    interface: bytes = b"", compression: str = "lz4",
     module: str | None = None, no_memfd: bool = False,
     elf_edit: tuple[str, int, int] | None = None,
     pixel_format: bytes = b"BGRX_8888",
@@ -6278,8 +6267,7 @@ def synthetic_lineage_ramdisk_for(
         ),
         newc_entry(
             "system/lib64/librecovery_ui_ext.so", 0o100644,
-            synthetic_aarch64_elf(alignment)
-            + interface + b"10.0.2.15\0" + b"255.255.255.0\0", 11,
+            synthetic_aarch64_elf(alignment) + interface, 11,
         ),
         *([] if omit_dependency else [
             newc_entry(
@@ -6439,27 +6427,10 @@ def verify_lineage_recovery_fixtures(verifier: Path, android_root: Path) -> None
              "not a readable kernel policy: policy version 29"),
             ("a truncated policy", {"policy": synthetic_selinux_policy()[:300]},
              "not a readable kernel policy: the policy ends inside a record"),
-            ("a recovery domain without the UDP socket", {"policy": synthetic_selinux_policy(udp=())},
-             r"does not let the recovery domain \['create', 'ioctl'\] on udp_socket"),
-            ("a recovery domain that cannot create the UDP socket",
-             {"policy": synthetic_selinux_policy(udp=("ioctl",))},
-             r"does not let the recovery domain \['create'\] on udp_socket"),
-            ("a recovery domain that cannot issue ioctls on the UDP socket",
-             {"policy": synthetic_selinux_policy(udp=("create",))},
-             r"does not let the recovery domain \['ioctl'\] on udp_socket"),
-            ("a UDP socket with no extended ioctl rule", {"policy": synthetic_selinux_policy(ioctls=())},
-             r"issue the ioctls \[\] on a UDP socket, not exactly \['0x8916', '0x891c'\]"),
-            ("a UDP socket that lacks the netmask ioctl",
-             {"policy": synthetic_selinux_policy(ioctls=(0x8916,))},
-             r"issue the ioctls \['0x8916'\] on a UDP socket"),
-            ("a UDP socket that allows another ioctl",
-             {"policy": synthetic_selinux_policy(ioctls=(0x8916, 0x891C, 0x8927))},
-             r"issue the ioctls \['0x8916', '0x891c', '0x8927'\] on a UDP socket"),
-            ("a recovery domain without CAP_NET_ADMIN", {"policy": synthetic_selinux_policy(capabilities=())},
-             r"does not let the recovery domain \['net_admin'\] on capability"),
-            ("a policy that grants another domain the socket",
-             {"policy": synthetic_selinux_policy(domain="other")},
-             r"does not let the recovery domain \['create', 'ioctl'\] on udp_socket"),
+            ("an Ethernet interface in the UI", {"interface": b"eth0\0"},
+             "still manages an Ethernet interface"),
+            ("the user network's address in the UI", {"interface": b"10.0.2.15\0"},
+             "still manages an Ethernet interface"),
             ("a 32-bit ELF", {"elf_edit": ("<B", 4, 1)}, "little-endian ELF64"),
             ("a big-endian ELF", {"elf_edit": ("<B", 5, 2)}, "little-endian ELF64"),
             ("a foreign machine", {"elf_edit": ("<H", 18, 62)}, "not AArch64"),

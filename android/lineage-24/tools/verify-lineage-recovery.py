@@ -46,13 +46,6 @@ DENSITY_TRIGGER = "on early-init && property:ro.boot.lcd_density=*"
 DENSITY_COMMAND = "setprop ro.sf.lcd_density ${ro.boot.lcd_density}"
 
 
-# The recovery UI gives eth0 its SLiRP address itself, with SIOCSIFADDR and SIOCSIFNETMASK on a
-# UDP socket (overlay/recovery). The recovery domain's policy is the ramdisk's own /sepolicy: the
-# stock policy gives it no UDP socket, so the UI's socket() failed with EACCES ("Failed to open
-# socket: Permission denied" on the screen) and eth0 kept no IPv4 address. The product grants
-# the socket and exactly those two ioctls (overlay/sepolicy/vendor/recovery.te).
-RECOVERY_DOMAIN = "recovery"
-ADDRESS_IOCTLS = {0x8916, 0x891C}
 
 
 # The product's own recovery artwork: the device overlay's recovery/res/images, which the build copies
@@ -244,25 +237,11 @@ def check_recovery_script(script: bytes) -> None:
 
 
 def check_recovery_policy(policy_bytes: bytes) -> None:
-    """The recovery domain may open the UDP socket the UI addresses eth0 with, and no more."""
+    """The ramdisk's policy is a kernel binary policy that recovery's init can load."""
     try:
-        policy = selinux_policy.SelinuxPolicy(policy_bytes)
+        selinux_policy.SelinuxPolicy(policy_bytes)
     except selinux_policy.PolicyError as error:
         fail(f"recovery sepolicy is not a readable kernel policy: {error}")
-    for target_class, wanted in (("udp_socket", {"create", "ioctl"}), ("capability", {"net_admin"})):
-        held = policy.permissions(RECOVERY_DOMAIN, RECOVERY_DOMAIN, target_class)
-        if not wanted <= held:
-            fail(
-                f"recovery policy does not let the {RECOVERY_DOMAIN} domain {sorted(wanted - held)} "
-                f"on {target_class}: the UI could not give eth0 its address"
-            )
-    commands = policy.ioctls(RECOVERY_DOMAIN, RECOVERY_DOMAIN, "udp_socket")
-    if commands != ADDRESS_IOCTLS:
-        fail(
-            f"recovery policy lets the {RECOVERY_DOMAIN} domain issue the ioctls "
-            f"{sorted(map(hex, commands))} on a UDP socket, not exactly "
-            f"{sorted(map(hex, ADDRESS_IOCTLS))}"
-        )
 
 
 def verify_entries(
@@ -295,11 +274,11 @@ def verify_entries(
     # the screen shows red and blue swapped.
     if b"ro.minui.pixel_format=BGRX_8888" not in properties:
         fail("recovery properties omit ro.minui.pixel_format=BGRX_8888, the dumb buffer's byte order")
+    # adbd's TCP listener is carried on the host's sockets, so the product's UI manages no network
+    # interface and addresses none.
     interface = entries["system/lib64/librecovery_ui_ext.so"].payload
-    if b"eth1" in interface or any(
-        token not in interface for token in (b"eth0\0", b"10.0.2.15\0", b"255.255.255.0\0")
-    ):
-        fail("recovery UI does not address the Virtio-net interface eth0")
+    if any(token in interface for token in (b"eth0\0", b"eth1\0", b"10.0.2.15\0")):
+        fail("recovery UI still manages an Ethernet interface")
     if "system/lib64/librecovery_ui_cuttlefish.so" in entries:
         fail("recovery retains the Cuttlefish interface policy")
 

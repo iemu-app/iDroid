@@ -704,16 +704,11 @@ PERMISSIVE_DOMAINS = {"user": frozenset(), "userdebug": frozenset({"su"})}
 DEBUG_ONLY_ENTRIES = ("SYSTEM/xbin/su", "SYSTEM/bin/remount", "SYSTEM/bin/procmem")
 DEBUG_REQUIRED_ENTRIES = ("SYSTEM/xbin/su",)
 SUSPEND_BLOCKER_SERVICE = ("suspend_blocker", "/vendor/bin/suspend_blocker")
-# eth0 is the management NIC adb is reached on and the framework sees only the
-# virtual Wi-Fi built on it. The tool that sets this up runs at post-fs-data, after
-# init has limited every interface to answering ARP for its own addresses
+# The framework sees the virtual Wi-Fi built on the kernel's mirror of the host's
+# network (hostlink0). The tool that builds it runs at post-fs-data
 # (overlay/config/init.vendor.rc, tools/kernarium_net_setup.cpp).
 NET_SETUP_SERVICE = ("kernarium_net_setup", "/vendor/bin/kernarium_net_setup")
 NET_SETUP_TRIGGER = "post-fs-data"
-NET_SETUP_SYSCTLS = (
-    "write /proc/sys/net/ipv4/conf/all/arp_ignore 1",
-    "write /proc/sys/net/ipv4/conf/all/arp_announce 2",
-)
 # The Wi-Fi HAL and the supplicant keep their sockets in these directories, which Cuttlefish's
 # own init script creates and this product's replaces.
 WIFI_DATA_DIRECTORIES = (
@@ -849,7 +844,7 @@ UML_INIT_REQUIRED = (
     "mount_all --early",
     "mount_all --late",
     "ro.hardware.audio.primary",
-    "setprop service.adb.tcp.port 5555",
+    "setprop service.adb.tcp.port ${ro.boot.kernarium.adb_port:-5555}",
     "start adbd",
 )
 # Only Kernarium passes a display density, so the product init script copies
@@ -1097,7 +1092,7 @@ def check_userdata_grow_policy(vendor_policy: bytes) -> None:
 
 
 def check_network_setup(init_payload: str, actions: dict[str, list[str]]) -> None:
-    """init limits ARP, then waits for the tool that addresses eth0 and builds the Wi-Fi."""
+    """init waits for the tool that builds the Wi-Fi on the mirrored host network."""
     name, executable = NET_SETUP_SERVICE
     service = init_services(init_payload).get(name)
     if service is None or service[0] != executable:
@@ -1112,9 +1107,6 @@ def check_network_setup(init_payload: str, actions: dict[str, list[str]]) -> Non
     commands = actions.get(NET_SETUP_TRIGGER, [])
     if start not in commands:
         fail(f"UML init policy does not wait for {name} at {NET_SETUP_TRIGGER}")
-    for sysctl in NET_SETUP_SYSCTLS:
-        if sysctl not in commands or commands.index(sysctl) > commands.index(start):
-            fail(f"UML init policy does not run '{sysctl}' before {name}")
     boot = actions.get("boot", [])
     for directory in WIFI_DATA_DIRECTORIES:
         if directory not in boot:
@@ -2529,9 +2521,12 @@ def check_app_dexpreopt(seen: set[str]) -> None:
                 fail(f"32-bit application dexpreopt artifact has no ARM64 one: {path}")
 
 
-# The virtual Wi-Fi needs these built in: kernarium_net_setup stacks a macvlan on eth0 and a
-# virt_wifi device on that, and a kernel without them leaves apps no network at all.
-WIFI_KERNEL_OPTIONS = ("CONFIG_MACVLAN=y", "CONFIG_CFG80211=y", "CONFIG_VIRT_WIFI=y")
+# The virtual Wi-Fi needs these built in: the kernel mirrors the host's network on hostlink0,
+# kernarium_net_setup stacks a virt_wifi device on it, and a kernel without them leaves the
+# framework no network at all.
+WIFI_KERNEL_OPTIONS = (
+    "CONFIG_UML_DARWIN_HOST_NETWORK=y", "CONFIG_CFG80211=y", "CONFIG_VIRT_WIFI=y"
+)
 # First-stage init mounts the five read-only partitions as compressed EROFS before any module
 # could load, so the kernel needs the file system and the product's decompressor built in.
 EROFS_KERNEL_OPTIONS = (

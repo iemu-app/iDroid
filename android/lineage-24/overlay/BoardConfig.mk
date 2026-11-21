@@ -191,7 +191,8 @@ BOARD_EXCLUDE_KERNEL_FROM_RECOVERY_IMAGE := true
 BOARD_USES_FULL_RECOVERY_IMAGE := true
 TARGET_RECOVERY_FSTAB := device/kernarium/andarium/config/recovery.fstab
 # The inherited recovery UI reaches ADB over eth1, which Cuttlefish provides and
-# this machine does not. Darwin's own UI uses eth0, the Virtio-net interface.
+# this machine does not. Darwin's own UI manages no interface: adbd's listener
+# is carried on the host's sockets.
 TARGET_RECOVERY_UI_LIB := librecovery_ui_andarium
 # Recovery draws into a dumb buffer, which the Virtio-GPU driver always creates
 # as B8G8R8X8 whatever format the framebuffer declares afterwards. The inherited

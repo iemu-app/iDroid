@@ -52,7 +52,9 @@ on boot
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
-    setprop service.adb.tcp.port 5555
+    # The host's sockets carry adbd's listener to the same port of the host,
+    # which a launch may name.
+    setprop service.adb.tcp.port ${ro.boot.kernarium.adb_port:-5555}
     start adbd
 
 # adbd is the host application's channel and has to keep running whatever the
@@ -64,21 +66,15 @@ on boot
 on property:init.svc.adbd=stopped
     start adbd
 
-# eth0, the host's user-mode network, is the management NIC adb is reached on:
-# it keeps 10.0.2.15 and the framework never manages it. The tool addresses it,
-# has the host's DHCP server reserve the address, keeps adb's replies on eth0,
-# and builds the virtual Wi-Fi interface the framework sees on top of it. init
-# waits for the tool, so adbd and the framework find the interfaces in place.
-# Every interface answers ARP only for its own addresses, so the Wi-Fi lease
-# never takes over the management address.
+# The kernel mirrors the host's network on hostlink0, and the guest's sockets
+# are the host's. The tool builds the virtual Wi-Fi interface the framework
+# sees on it; init waits for the tool, so the framework finds wlan0 in place.
 service kernarium_net_setup /vendor/bin/kernarium_net_setup
     user root
     oneshot
     disabled
 
 on post-fs-data
-    write /proc/sys/net/ipv4/conf/all/arp_ignore 1
-    write /proc/sys/net/ipv4/conf/all/arp_announce 2
     exec_start kernarium_net_setup
 
 # A phone stays awake while a USB host is connected; the host of this machine

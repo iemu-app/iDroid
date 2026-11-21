@@ -17,7 +17,7 @@
 # buffer metadata.
 /vendor/lib(64)?/hw/gralloc\.minigbm\.so  u:object_r:same_process_hal_file:s0
 
-# Addresses eth0 and builds the virtual Wi-Fi interface at post-fs-data.
+# Builds the virtual Wi-Fi interface on hostlink0 at post-fs-data.
 /vendor/bin/kernarium_net_setup  u:object_r:kernarium_net_setup_exec:s0
 
 # The Codec2 store that serves the host's hardware video encoders runs in the
