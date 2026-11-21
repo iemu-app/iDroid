@@ -83,6 +83,18 @@ final class GuestWebViews: NSObject {
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             entry.requested = true
             entry.view.load(request)
+        case let .post(id, url, body):
+            guard let entry = entries[id] else { return }
+            guard let target = URL(string: url) else {
+                send?(.error(id: id, url: url, code: Self.errorBadURL, description: "Bad URL"))
+                return
+            }
+            var request = URLRequest(url: target)
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            entry.requested = true
+            entry.view.load(request)
         case let .loadHTML(id, html, baseURL):
             guard let entry = entries[id] else { return }
             entry.requested = true

@@ -6,6 +6,11 @@
 	<false/>
 	<key>AndariumAppGroup</key>
 	<string>group.$(ANDARIUM_BUNDLE_IDENTIFIER)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

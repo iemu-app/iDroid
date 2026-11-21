@@ -13,6 +13,9 @@ public enum WebViewMessage: Equatable, Sendable {
     case create(id: Int, uid: Int)
     case destroy(id: Int)
     case load(id: Int, url: String, headers: [String: String])
+    /// A form the application posts (`postUrl`): the body is
+    /// application/x-www-form-urlencoded.
+    case post(id: Int, url: String, body: Data)
     /// A page given as text, with the URL it is taken to come from.
     case loadHTML(id: Int, html: String, baseURL: String?)
     case navigate(id: Int, action: Navigation)
@@ -89,6 +92,8 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.destroy", "id": id], Data())
         case let .load(id, url, headers):
             return (["t": "webview.load", "id": id, "url": url, "headers": headers], Data())
+        case let .post(id, url, body):
+            return (["t": "webview.post", "id": id, "url": url], body)
         case let .loadHTML(id, html, baseURL):
             var header: [String: Any] = ["t": "webview.html", "id": id]
             if let baseURL { header["base"] = baseURL }
@@ -176,6 +181,7 @@ public enum WebViewMessage: Equatable, Sendable {
         case "webview.destroy": return .destroy(id: try int("id"))
         case "webview.load":
             return .load(id: try int("id"), url: try string("url"), headers: fields["headers"] as? [String: String] ?? [:])
+        case "webview.post": return .post(id: try int("id"), url: try string("url"), body: body)
         case "webview.html": return .loadHTML(id: try int("id"), html: try text(), baseURL: fields["base"] as? String)
         case "webview.navigate":
             guard let action = Navigation(rawValue: try string("action")) else {

@@ -66,6 +66,7 @@ struct HostServicesTests {
             .webView(.load(id: 7, url: "https://example.org/", headers: [:])),
             .webView(.loadHTML(id: 7, html: "<p>你好</p>", baseURL: "https://example.org/")),
             .webView(.loadHTML(id: 7, html: "", baseURL: nil)),
+            .webView(.post(id: 7, url: "https://example.org/form", body: Data("a=1&b=%E4%BD%A0".utf8))),
             .webView(.navigate(id: 7, action: .back)),
             .webView(.navigate(id: 7, action: .stop)),
             .webView(.evaluate(id: 7, request: 3, script: "document.title")),
