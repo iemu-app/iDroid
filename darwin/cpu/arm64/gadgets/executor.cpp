@@ -7,6 +7,7 @@
 #include "cpu/arm64/aarch32/guest_validation.hpp"
 #include "cpu/arm64/detail/floating_exception.hpp"
 #include "cpu/arm64/gadgets/a32/a32_builder.hpp"
+#include "cpu/arm64/gadgets/guest_coverage.hpp"
 #include "cpu/gadget_body_arena.hpp"
 #include "cpu/gadget_cache_budget.hpp"
 #include "cpu/gadget_cache_geometry.hpp"
@@ -3110,6 +3111,11 @@ BuildResult GadgetExecutor::translate(
 			return programs_->indirect_link(source_pc);
 		},
 		build_options_);
+	if (diagnostics::guest_coverage_enabled()) {
+		diagnostics::guest_coverage_note(cache_generation_, pc,
+			window.first(std::min<std::size_t>(window.size(),
+				decoded.program.instruction_count())));
+	}
 	const auto sweeps = cache_diagnostics_.link_sweeps;
 	auto stored = programs_->store(pc, decoded, window, cache_changes_,
 		cache_diagnostics_);

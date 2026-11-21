@@ -44,7 +44,7 @@ its script own its options and its output.
 | `android_launch_suite.py`, `android_launch_apps.tsv`, `android_scenarios/` | Cold application launches in one Android guest boot, from a copy-on-write clone of a prepared source instance |
 | `run_guest_command_bench.py`, `run_guest_exec_bench.py`, `run_guest_link_bench.py` | A matched command, cold exec throughput, and cached gadget-block link throughput in a standalone guest |
 | `guest_loader_corpus.sh` | Real rootfs programs whose work resembles an application's load phase; compare arms round by round |
-| `symbolize_guest_samples.py`, `analyze_gadget_cache_census.py` | Post-processing for the profilers below |
+| `symbolize_guest_samples.py`, `locate_guest_coverage.py`, `analyze_gadget_cache_census.py` | Post-processing for the profilers below |
 | `uml-host-issue-ratio` | Host 128-bit load and vector ALU issue rates per cycle; run once on the performance cores and once under `taskpolicy -c background` for the efficiency cores |
 
 ```sh
@@ -124,6 +124,12 @@ threshold.
   sampled, so a macOS run needs `--execution-engine=gadgets`.
   `symbolize_guest_samples.py` places each block in a library and function
   from the guest's ELF files.
+- **Guest code coverage.** The same builds record every A64 block the
+  gadgets engine translates, with its address space and PC, when
+  `DARWIN_UML_GUEST_COVERAGE` names a file. `locate_guest_coverage.py` places
+  the blocks in the guest's ELF and oat files and reports the code a run
+  covered per file, with the ranges as JSON: the input for choosing what to
+  translate ahead of time.
 
 ## Cache census
 
