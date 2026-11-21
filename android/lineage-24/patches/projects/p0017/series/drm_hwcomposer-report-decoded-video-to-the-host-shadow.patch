@@ -1,0 +1,423 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sat, 21 Nov 2026 14:31:57 +0800
+Subject: [PATCH] drm_hwcomposer: report decoded video to the host (shadow)
+
+Picture in picture, phase 1: the host is to show an app's video with the
+pictures it decoded itself, so it first has to find, among the buffers
+the guest composes, those its decoder filled. A host that speaks version
+2 of the display-layers capset (capset 24, read once with GET_CAPS when
+the channel opens) now also hears, with each list, of the layers that
+SurfaceFlinger composes from an NV12 or P010 buffer: in this product only
+the video decoder makes those (there is no camera HAL).
+
+Such a layer goes in a version 2 record ("KDL2", 14 words): the eight
+words of version 1, then the virtio-gpu resource of its buffer, the
+source crop in buffer pixels and the transform. The record is flagged as
+video and as a shadow: the host only takes note of it, and nothing about
+how the layer is composed or shown changes. The resource comes from a
+PRIME import on the channel's own render-node file, whose handle is
+closed at once (closing a handle on the composer's file would drop the
+composer's own import of the buffer); it is remembered by the dma-buf's
+inode, so a buffer queue's buffers are imported once each. A layer whose
+import fails is left out.
+
+Sideband regions go first, as version 2 records without flags, then the
+video layers by z, at most 16 records (fewer if the host says so). A host
+that speaks only version 1 gets the same version 1 list as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwc/HwcDisplay.cpp | 304 ++++++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 262 insertions(+), 42 deletions(-)
+
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350cd3dd033 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -18,7 +18,9 @@
+ 
+ #include "HwcDisplay.h"
+ 
++#include <drm/drm_fourcc.h>
+ #include <fcntl.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <virtgpu_drm.h>
+ #include <xf86drm.h>
+@@ -26,6 +28,7 @@
+ #include <algorithm>
+ #include <cerrno>
+ #include <cinttypes>
++#include <cmath>
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
+@@ -33,6 +36,8 @@
+ #include <mutex>
+ #include <optional>
+ #include <sstream>
++#include <utility>
++#include <vector>
+ 
+ #include <ui/ColorSpace.h>
+ #include <ui/GraphicTypes.h>
+@@ -74,32 +79,110 @@ namespace {
+ // the frame, so the host applies it with that frame. A virtio-gpu file has one
+ // context and a PRIME import gives the composer's own file the default one, so
+ // the list goes through the device's render node.
++//
++// A host that speaks version 2 of the capset also hears of the layers that
++// show decoded video, with the virtio-gpu resource of their buffer, so that it
++// can find the picture it decoded into that resource. Version 1 records are
++// the first eight words of a version 2 record and name only the regions.
+ class HostLayerChannel {
+  public:
+   static constexpr uint32_t kCapset = 24;
+-  static constexpr uint32_t kMagic = 0x314c444b;  // "KDL1"
++  static constexpr uint32_t kMagic = 0x314c444b;    // "KDL1"
++  static constexpr uint32_t kMagicV2 = 0x324c444b;  // "KDL2"
+   static constexpr size_t kMaxLayers = 16;
+   static constexpr size_t kRecordWords = 8;
++  static constexpr size_t kRecordWordsV2 = 14;
++  // The flags of a version 2 record: the layer shows decoded video, and the
++  // guest still composes it, so the host only takes note of it.
++  static constexpr uint32_t kFlagVideo = 1U << 0;
++  static constexpr uint32_t kFlagShadow = 1U << 1;
++  // The resources that the channel remembers, by the buffer's dma-buf.
++  static constexpr size_t kMaxResources = 64;
++
++  // A layer as a version 2 record names it. A region of a sideband layer has
++  // no flags and none of the words that version 2 adds.
++  struct Layer {
++    uint32_t id = 0;
++    uint32_t x = 0;
++    uint32_t y = 0;
++    uint32_t width = 0;
++    uint32_t height = 0;
++    uint32_t z = 0;
++    uint32_t alpha = 0;
++    uint32_t flags = 0;
++    uint32_t resource_id = 0;
++    uint32_t crop_x = 0;
++    uint32_t crop_y = 0;
++    uint32_t crop_width = 0;
++    uint32_t crop_height = 0;
++    uint32_t transform = 0;
++  };
+ 
+   static HostLayerChannel &Get() {
+     static HostLayerChannel channel;
+     return channel;
+   }
+ 
+-  // Sends the records of |scanout| unless they are what it sent last.
+-  void Send(int drm_fd, uint32_t scanout, std::vector<uint32_t> records) {
++  // The version of the records that the host takes, 0 without a channel.
++  uint32_t GetVersion(int drm_fd) {
+     const std::lock_guard lock(mutex_);
+-    auto &last = last_[scanout];
+-    if (last.has_value() && *last == records) {
+-      return;
++    return Open(drm_fd) ? version_ : 0;
++  }
++
++  // The virtio-gpu resource that the buffer behind |prime_fd| is. The buffer
++  // is imported on the channel's own file and its handle closed at once: a
++  // handle closed on the composer's file would take the composer's own import
++  // of the same buffer with it. Every dma-buf has an inode of its own, so the
++  // channel remembers resources by inode and imports a buffer only the first
++  // time it sees it (an import and a close each also attach the resource to
++  // the channel's context on the host and detach it).
++  std::optional<uint32_t> GetResourceId(int prime_fd) {
++    const std::lock_guard lock(mutex_);
++    struct stat status{};
++    if (fd_ < 0 || fstat(prime_fd, &status) != 0) {
++      return std::nullopt;
++    }
++    const auto key = std::make_pair(status.st_dev, status.st_ino);
++    if (const auto it = resources_.find(key); it != resources_.end()) {
++      return it->second;
++    }
++    uint32_t handle = 0;
++    if (drmPrimeFDToHandle(fd_, prime_fd, &handle) != 0) {
++      if (!import_failed_) {
++        import_failed_ = true;
++        ALOGW("Failed to import a video buffer: %s", strerror(errno));
++      }
++      return std::nullopt;
++    }
++    drm_virtgpu_resource_info info{};
++    info.bo_handle = handle;
++    const bool found = drmIoctl(fd_, DRM_IOCTL_VIRTGPU_RESOURCE_INFO, &info) ==
++                       0;
++    drm_gem_close gem_close{};
++    gem_close.handle = handle;
++    drmIoctl(fd_, DRM_IOCTL_GEM_CLOSE, &gem_close);
++    if (!found) {
++      return std::nullopt;
++    }
++    if (resources_.size() >= kMaxResources) {
++      resources_.clear();
+     }
++    resources_.emplace(key, info.res_handle);
++    return info.res_handle;
++  }
++
++  // Sends the layers of |scanout|, the regions first, unless they are what it
++  // sent last. A version 1 host hears only of the regions.
++  void Send(int drm_fd, uint32_t scanout, const std::vector<Layer> &layers) {
++    const std::lock_guard lock(mutex_);
+     if (!Open(drm_fd)) {
+       return;
+     }
+-    std::vector<uint32_t> words = {kMagic, scanout,
+-                                   static_cast<uint32_t>(records.size() /
+-                                                         kRecordWords)};
+-    words.insert(words.end(), records.begin(), records.end());
++    auto words = Encode(scanout, layers);
++    auto &last = last_[scanout];
++    if (last.has_value() && *last == words) {
++      return;
++    }
+     drm_virtgpu_execbuffer exec{};
+     exec.size = static_cast<uint32_t>(words.size() * sizeof(uint32_t));
+     exec.command = reinterpret_cast<uintptr_t>(words.data());
+@@ -108,10 +191,17 @@ class HostLayerChannel {
+       ALOGE("Failed to send the host layers: %s", strerror(errno));
+       return;
+     }
+-    last = std::move(records);
++    last = std::move(words);
+   }
+ 
+  private:
++  // The capset's data: the version the host speaks and the most layers it
++  // takes in a submit.
++  struct Caps {
++    uint32_t version;
++    uint32_t maximum_layers;
++  };
++
+   bool Open(int drm_fd) {
+     if (fd_ >= 0 || failed_) {
+       return fd_ >= 0;
+@@ -136,16 +226,111 @@ class HostLayerChannel {
+     if (fd_ < 0) {
+       failed_ = true;
+       ALOGW("The host fills no display layers: %s", strerror(errno));
++      return false;
++    }
++    // A host that does not say otherwise takes version 1 records.
++    Caps caps{};
++    drm_virtgpu_get_caps get_caps{};
++    get_caps.cap_set_id = kCapset;
++    get_caps.cap_set_ver = 0;
++    get_caps.addr = reinterpret_cast<uintptr_t>(&caps);
++    get_caps.size = sizeof(caps);
++    if (drmIoctl(fd_, DRM_IOCTL_VIRTGPU_GET_CAPS, &get_caps) == 0 &&
++        caps.version >= 2) {
++      version_ = 2;
++      if (caps.maximum_layers != 0) {
++        max_layers_ = std::min<size_t>(kMaxLayers, caps.maximum_layers);
++      }
+     }
+-    return fd_ >= 0;
++    ALOGI("The host takes display layers version %u, at most %zu", version_,
++          max_layers_);
++    return true;
++  }
++
++  // A submit: the header and then the records.
++  std::vector<uint32_t> Encode(uint32_t scanout,
++                               const std::vector<Layer> &layers) const {
++    const bool v2 = version_ >= 2;
++    std::vector<uint32_t> words = {v2 ? kMagicV2 : kMagic, scanout, 0};
++    words.reserve(words.size() +
++                  (layers.size() * (v2 ? kRecordWordsV2 : kRecordWords)));
++    uint32_t count = 0;
++    for (const auto &layer : layers) {
++      if (count == max_layers_) {
++        break;
++      }
++      if (!v2 && layer.flags != 0) {
++        continue;
++      }
++      words.insert(words.end(),
++                   {layer.id, layer.x, layer.y, layer.width, layer.height,
++                    layer.z, layer.alpha, layer.flags});
++      if (v2) {
++        words.insert(words.end(),
++                     {layer.resource_id, layer.crop_x, layer.crop_y,
++                      layer.crop_width, layer.crop_height, layer.transform});
++      }
++      ++count;
++    }
++    words[2] = count;
++    return words;
+   }
+ 
+   std::mutex mutex_;
+   int fd_ = -1;
+   bool failed_ = false;
++  bool import_failed_ = false;
++  uint32_t version_ = 1;
++  size_t max_layers_ = kMaxLayers;
+   std::map<uint32_t, std::optional<std::vector<uint32_t>>> last_;
++  std::map<std::pair<dev_t, ino_t>, uint32_t> resources_;
+ };
+ 
++// The display frame of |layer| if it is not empty.
++std::optional<IRect> GetHostLayerFrame(const HwcLayer &layer) {
++  const auto &frame = layer.GetLayerData().pi.display_frame.i_rect;
++  if (!frame.has_value() || frame->right <= frame->left ||
++      frame->bottom <= frame->top) {
++    return std::nullopt;
++  }
++  return frame;
++}
++
++// The words that every record has.
++HostLayerChannel::Layer MakeHostLayer(uint32_t id, const HwcLayer &layer,
++                                      const IRect &frame) {
++  const float alpha = std::clamp(layer.GetLayerData().pi.alpha, 0.F, 1.F);
++  HostLayerChannel::Layer host_layer;
++  host_layer.id = id;
++  host_layer.x = static_cast<uint32_t>(frame.left);
++  host_layer.y = static_cast<uint32_t>(frame.top);
++  host_layer.width = static_cast<uint32_t>(frame.right - frame.left);
++  host_layer.height = static_cast<uint32_t>(frame.bottom - frame.top);
++  host_layer.z = layer.GetZOrder();
++  host_layer.alpha = static_cast<uint32_t>(alpha * 65535.F + 0.5F);
++  return host_layer;
++}
++
++// Whether SurfaceFlinger composes |layer| from a buffer that the video decoder
++// filled: nothing else makes NV12 or P010 buffers here (there is no camera).
++bool IsDecodedVideoLayer(const HwcLayer &layer) {
++  const auto type = layer.GetValidatedType();
++  if (type == CompositionType::kInvalid || type == CompositionType::kSideband ||
++      type == CompositionType::kSolidColor) {
++    return false;
++  }
++  const auto &bi = layer.GetLayerData().bi;
++  return bi.has_value() &&
++         (bi->format == DRM_FORMAT_NV12 || bi->format == DRM_FORMAT_P010) &&
++         bi->prime_fds[0] > 0;
++}
++
++// A coordinate of a source crop, in buffer pixels, as a word.
++uint32_t CropWord(float value) {
++  constexpr float kMaxCrop = 16777216.F;  // 2^24, far beyond any buffer
++  return value > 0.F ? static_cast<uint32_t>(std::min(value, kMaxCrop)) : 0U;
++}
++
+ }  // namespace
+ 
+ using FlattenReason = CompositionPlanner::FlattenReason;
+@@ -439,40 +624,75 @@ auto HwcDisplay::GetSidebandLayerIds() const -> std::vector<ILayerId> {
+ }
+ 
+ void HwcDisplay::SendHostLayers() {
+-  std::vector<const HwcLayer *> sideband;
+-  for (const auto &[_, layer] : layers_) {
+-    if (layer.GetValidatedType() == CompositionType::kSideband &&
+-        layer.GetSidebandId().has_value() &&
+-        layer.GetLayerData().pi.display_frame.i_rect.has_value()) {
+-      sideband.push_back(&layer);
++  auto &channel = HostLayerChannel::Get();
++  const int drm_fd = *GetPipe().device->GetFd();
++  const bool report_video = channel.GetVersion(drm_fd) >= 2;
++  // A layer that the host hears of, with the id of its record.
++  struct NamedLayer {
++    uint32_t id;
++    const HwcLayer *layer;
++    IRect frame;
++  };
++  std::vector<NamedLayer> sideband;
++  std::vector<NamedLayer> video;
++  for (const auto &[id, layer] : layers_) {
++    const auto frame = GetHostLayerFrame(layer);
++    if (!frame.has_value()) {
++      continue;
++    }
++    if (layer.GetValidatedType() == CompositionType::kSideband) {
++      if (const auto sideband_id = layer.GetSidebandId()) {
++        sideband.push_back({*sideband_id, &layer, *frame});
++      }
++    } else if (report_video && IsDecodedVideoLayer(layer)) {
++      // The top bit keeps the id apart from those of sideband regions.
++      video.push_back({0x80000000U | (static_cast<uint32_t>(id) & 0x7fffffffU),
++                       &layer, *frame});
+     }
+   }
+-  std::sort(sideband.begin(), sideband.end(),
+-            [](const HwcLayer *lhs, const HwcLayer *rhs) {
+-              return lhs->GetZOrder() < rhs->GetZOrder();
+-            });
+-  if (sideband.size() > HostLayerChannel::kMaxLayers) {
+-    sideband.resize(HostLayerChannel::kMaxLayers);
+-  }
+-  std::vector<uint32_t> records;
+-  for (const auto *layer : sideband) {
+-    const auto &pi = layer->GetLayerData().pi;
+-    const auto &frame = *pi.display_frame.i_rect;
+-    if (frame.right <= frame.left || frame.bottom <= frame.top) {
++  const auto by_z = [](const NamedLayer &lhs, const NamedLayer &rhs) {
++    return lhs.layer->GetZOrder() < rhs.layer->GetZOrder();
++  };
++  std::sort(sideband.begin(), sideband.end(), by_z);
++  std::sort(video.begin(), video.end(), by_z);
++
++  std::vector<HostLayerChannel::Layer> host_layers;
++  host_layers.reserve(sideband.size() + video.size());
++  for (const auto &named : sideband) {
++    host_layers.push_back(MakeHostLayer(named.id, *named.layer, named.frame));
++  }
++  // Video layers are only noted for now (picture in picture, phase 1): the
++  // guest composes them as before and the host finds what it decoded into
++  // their buffers.
++  for (const auto &named : video) {
++    if (host_layers.size() >= HostLayerChannel::kMaxLayers) {
++      break;
++    }
++    const auto &data = named.layer->GetLayerData();
++    const auto &bi = *data.bi;
++    const auto resource_id = channel.GetResourceId(bi.prime_fds[0]);
++    if (!resource_id.has_value()) {
+       continue;
+     }
+-    const float alpha = std::clamp(pi.alpha, 0.F, 1.F);
+-    records.insert(records.end(),
+-                   {*layer->GetSidebandId(), static_cast<uint32_t>(frame.left),
+-                    static_cast<uint32_t>(frame.top),
+-                    static_cast<uint32_t>(frame.right - frame.left),
+-                    static_cast<uint32_t>(frame.bottom - frame.top),
+-                    layer->GetZOrder(),
+-                    static_cast<uint32_t>(alpha * 65535.F + 0.5F), 0});
+-  }
+-  HostLayerChannel::Get().Send(*GetPipe().device->GetFd(),
+-                               GetPipe().crtc->Get()->GetIndexInResArray(),
+-                               std::move(records));
++    auto host_layer = MakeHostLayer(named.id, *named.layer, named.frame);
++    host_layer.flags = HostLayerChannel::kFlagVideo |
++                       HostLayerChannel::kFlagShadow;
++    host_layer.resource_id = *resource_id;
++    const auto crop = data.pi.source_crop.f_rect.value_or(
++        FRect{0.F, 0.F, static_cast<float>(bi.width),
++              static_cast<float>(bi.height)});
++    host_layer.crop_x = CropWord(std::floor(crop.left));
++    host_layer.crop_y = CropWord(std::floor(crop.top));
++    host_layer.crop_width = CropWord(std::round(crop.Width()));
++    host_layer.crop_height = CropWord(std::round(crop.Height()));
++    const auto &transform = data.pi.transform;
++    host_layer.transform = (transform.hflip ? 1U : 0U) |
++                           (transform.vflip ? 2U : 0U) |
++                           (transform.rotate90 ? 4U : 0U);
++    host_layers.push_back(host_layer);
++  }
++  channel.Send(drm_fd, GetPipe().crtc->Get()->GetIndexInResArray(),
++               host_layers);
+ }
+ 
+ auto HwcDisplay::GetDisplayBoundsMm() -> std::pair<int32_t, int32_t> {
