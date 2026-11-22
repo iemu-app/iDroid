@@ -318,6 +318,11 @@
     uml_add_arm64_unit_test(jit_top_byte_ignore WITHOUT_HARNESS
         OBJECTS ${UML_ARM64_RUNTIME_TEST_OBJECTS})
 
+    # Position-independent translations, the form ahead-of-time translation
+    # takes (cpu/arm64/jit).
+    uml_add_arm64_unit_test(jit_position_independent WITHOUT_HARNESS
+        OBJECTS ${UML_ARM64_RUNTIME_TEST_OBJECTS})
+
     # The JIT's AArch32 support (cpu/arm64/jit/a32).
     uml_add_arm64_unit_test(jit_a32_runtime WITHOUT_HARNESS
         OBJECTS ${UML_ARM64_RUNTIME_TEST_OBJECTS})

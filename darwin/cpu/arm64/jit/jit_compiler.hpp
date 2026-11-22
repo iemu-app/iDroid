@@ -43,6 +43,11 @@ public:
    * addresses keep their top byte. */
   void set_translation_mode(std::uint8_t mode) noexcept;
 
+  /* Compiles position-independent translations, whatever the environment
+   * says (jit_compiler_families.hpp): the form ahead-of-time translation
+   * takes. */
+  using jit::JitCompilerFamilies::set_position_independent;
+
   struct Result final {
     std::span<const std::uint32_t> words;
     /* The executable prefix of words, before the literal pool. */

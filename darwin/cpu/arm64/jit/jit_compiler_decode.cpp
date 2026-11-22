@@ -48,7 +48,7 @@ bool JitCompiler::emit_common_control_flow(std::uint32_t instruction, std::uint6
       const auto target =
           pc + sign_extend(instruction & 0x03ff'ffffU, 26) * 4;
       if ((instruction & 0x8000'0000U) != 0) {
-        emitter_.load_literal_constant(8, pc + 4);
+        materialize_pc(8, pc + 4);
         store_gpr(8, 30, false);
       }
       emit_direct_branch(target, resulting_count);

@@ -32,6 +32,12 @@ run_block_on_tlb_for_testing(std::uint64_t pc,
                              std::span<const std::uint32_t> instructions,
                              CpuState &cpu, ::uml::memory::Tlb &tlb,
                              std::uint8_t mode = 0);
+/* The same with the block compiled position independent for compile_pc
+ * and run where cpu's PC says the guest maps the same instructions now. */
+[[nodiscard]] ::uml::cpu::EngineEvent
+run_position_independent_block_on_tlb_for_testing(
+    std::uint64_t compile_pc, std::span<const std::uint32_t> instructions,
+    CpuState &cpu, ::uml::memory::Tlb &tlb);
 [[nodiscard]] ::uml::cpu::EngineEvent
 run_a32_block_on_tlb_for_testing(std::uint64_t key,
                                  std::span<const std::byte> bytes,
@@ -57,6 +63,10 @@ struct CompiledCode final {
 [[nodiscard]] CompiledCode
 compile_block(std::uint64_t pc,
               std::span<const std::uint32_t> instructions);
+/* compile_block() of a position-independent translation. */
+[[nodiscard]] CompiledCode
+compile_position_independent_block(std::uint64_t pc,
+                                   std::span<const std::uint32_t> instructions);
 
 /* An AArch32 block (jit/a32) compiled from the guest bytes at the key's
  * address, unlinked, with the ITSTATE the entry holds. `single` translates

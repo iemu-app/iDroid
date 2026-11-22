@@ -53,6 +53,21 @@ see the untagged address, as the semantic path reports it. Exclusives, atomics
 and ordered accesses strip before they translate and record the host address,
 so the monitor guards the location and not the pointer.
 
+## Position-independent translations
+
+An A64 translation compiled position independent holds no value its guest PC
+gives as a constant, which ahead-of-time translation needs: the guest's ASLR
+loads an image at another address each boot, always page aligned. The block's
+first PC is in x22, a callee-saved register the extended frame preserves; the
+external prologue loads it from CpuState, a direct link adds the distance to
+its target before the branch, and an indirect link moves the target in. ADR,
+ADRP, BL's link, literal addresses and every PC an exit stores are x22 plus a
+constant, so the same words serve the block wherever the image lands
+(`arm64-jit-position-independent`). `UML_JIT_POSITION_INDEPENDENT=1` compiles
+every A64 translation of the process so, which keeps one frame layout for the
+links between them; AArch32 translations use x22 themselves and never are.
+The JIT's own codegen tests describe the ordinary form.
+
 ## Streaming mode
 
 The JIT follows the streaming-mode rules that the

@@ -656,6 +656,14 @@ CompiledCode compile_block(
   return copied_code(compiler.compile(pc, instructions));
 }
 
+CompiledCode compile_position_independent_block(
+    std::uint64_t pc,
+    std::span<const std::uint32_t> instructions) {
+  JitCompiler compiler{};
+  compiler.set_position_independent(true);
+  return copied_code(compiler.compile(pc, instructions));
+}
+
 namespace {
 
 [[nodiscard]] ::uml::cpu::EngineEvent
@@ -683,6 +691,16 @@ run_block_on_tlb_for_testing(std::uint64_t pc,
   JitCompiler compiler{};
   compiler.set_translation_mode(mode);
   return run_translation_on_tlb(compiler.compile(pc, instructions), cpu, tlb);
+}
+
+::uml::cpu::EngineEvent
+run_position_independent_block_on_tlb_for_testing(
+    std::uint64_t compile_pc, std::span<const std::uint32_t> instructions,
+    CpuState &cpu, ::uml::memory::Tlb &tlb) {
+  JitCompiler compiler{};
+  compiler.set_position_independent(true);
+  return run_translation_on_tlb(compiler.compile(compile_pc, instructions), cpu,
+                                tlb);
 }
 
 ::uml::cpu::EngineEvent

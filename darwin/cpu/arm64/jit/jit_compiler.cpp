@@ -12,9 +12,27 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 
 namespace uml::cpu::arm64 {
+
+namespace {
+
+/* UML_JIT_POSITION_INDEPENDENT=1 compiles every A64 translation position
+ * independent, the form ahead-of-time translation takes, so that its cost is
+ * measured on the JIT. Every A64 translation of the process takes the same
+ * frame then, as a link between translations requires. */
+[[nodiscard]] bool position_independent_from_environment() noexcept {
+  static const bool position_independent = [] {
+    const char *value = std::getenv("UML_JIT_POSITION_INDEPENDENT");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+  }();
+  return position_independent;
+}
+
+} // namespace
 
 JitCompiler::JitCompiler(void *link_context,
                        LinkResolver link_resolver,
@@ -27,6 +45,7 @@ JitCompiler::JitCompiler(void *link_context,
         configured_indirect_link_resolver_{indirect_link_resolver},
         track_direct_stores_{track_direct_stores} {
     attach_family_emitter(&emitter_, &native_fp_, !track_direct_stores_);
+    set_position_independent(position_independent_from_environment());
     attach_link_resolver(link_context, link_resolver);
     attach_indirect_link_resolver(link_context, indirect_link_resolver);
     emitter_.attach_exit_flush(this, [](void *context) {
@@ -74,7 +93,16 @@ JitCompiler::Result JitCompiler::compile_once(std::uint64_t guest_pc,
        * register-only forms accumulate its FPSR there. */
       accesses_fp_state_ = true;
     }
+    begin_block(guest_pc);
+    /* A position-independent translation keeps its block's PC in
+     * pc_base_host, a callee-saved register the extended frame preserves.
+     * The dispatcher enters with CpuState's PC at the block; a linked
+     * predecessor sets it before the internal entry. */
+    if (position_independent())
+      emitter_.set_extended_frame(true);
     emitter_.prologue();
+    if (position_independent())
+      emitter_.load_x(pc_base_host, 15, offsetof(CpuState, pc));
     const auto internal_entry_word = emitter_.size();
     while (count_ < instructions.size()) {
       const auto pc = guest_pc + count_ * sizeof(std::uint32_t);

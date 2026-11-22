@@ -110,6 +110,13 @@ public:
                           unsigned immediate, bool shift_12 = false);
   void add_shifted(unsigned destination, unsigned left, unsigned right,
                    unsigned shift);
+  void subtract_shifted(unsigned destination, unsigned left, unsigned right,
+                        unsigned shift);
+  /* destination = source + delta, with one or two immediates while |delta|
+   * is below 2^24 and otherwise the magnitude in destination first, which
+   * must then differ from source. */
+  void add_signed_constant(unsigned destination, unsigned source,
+                           std::int64_t delta);
   void logical_shift_right_variable(unsigned destination, unsigned source,
                                     unsigned shift_register);
   void ubfm(unsigned destination, unsigned source, unsigned rotate,

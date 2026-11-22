@@ -216,7 +216,7 @@ void JitCompilerFamilies::emit_pc_relative(std::uint32_t instruction,
   const unsigned destination = instruction & 31U;
   const auto native_destination =
       write_native_gpr(destination, false, false, 8);
-  load_literal_constant(native_destination.host, value);
+  materialize_pc(native_destination.host, value);
   commit_native_gpr(native_destination, destination, false);
 }
 

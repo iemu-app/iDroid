@@ -83,6 +83,20 @@ protected:
     return (sme_mode_ & svcr_sm) != 0U;
   }
 
+  /* A position-independent translation (ahead-of-time translation, lineage
+   * docs/aot.md) holds no value the guest PC gives as a constant: the
+   * block's first PC is in pc_base_host, which its entry loads and every
+   * link into it sets, and each such value is that plus a constant. A
+   * guest maps an image at page-aligned addresses, so the constant holds
+   * wherever the image lands, ADRP's page included. */
+  void set_position_independent(bool position_independent) noexcept {
+    position_independent_ = position_independent;
+  }
+  [[nodiscard]] bool position_independent() const noexcept {
+    return position_independent_;
+  }
+  static constexpr unsigned pc_base_host = 22U;
+
   void emit(std::uint32_t instruction);
   [[nodiscard]] Label make_label();
   void bind(Label label);
@@ -184,6 +198,14 @@ protected:
   void flush_link_transition_state();
 
   void store_pc(std::uint64_t pc);
+  /* The block whose code is being compiled starts at `pc`. */
+  void begin_block(std::uint64_t pc) noexcept { block_pc_ = pc; }
+  /* destination = `pc`, a value the guest PC gives: a constant, or for a
+   * position-independent translation pc_base_host plus a constant. */
+  void materialize_pc(unsigned destination, std::uint64_t pc);
+  /* Before a branch into the translation of `target`, whose entry takes its
+   * block's PC in pc_base_host: sets it, from this block's own. */
+  void enter_pc_base(std::uint64_t target);
   enum class GuestFlagsState : unsigned char {
     memory,
     synchronized,
@@ -406,6 +428,8 @@ private:
   std::size_t indirect_link_refusals_{};
   std::uint8_t sme_mode_{};
   bool top_byte_ignore_{};
+  bool position_independent_{};
+  std::uint64_t block_pc_{};
 };
 
 } // namespace uml::cpu::arm64::jit

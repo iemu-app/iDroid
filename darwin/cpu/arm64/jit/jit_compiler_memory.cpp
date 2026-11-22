@@ -945,7 +945,10 @@ void JitCompiler::emit_sm0_spill(const detail::Sm0Spill &spill,
         sign_extend((instruction >> 5) & 0x7ffffU, 19) * 4;
     const auto address = pc + static_cast<std::uint64_t>(displacement);
     const unsigned destination = instruction & 31U;
-    emitter_.load_constant(8, address);
+    if (position_independent())
+      materialize_pc(8, address);
+    else
+      emitter_.load_constant(8, address);
     const auto fallback =
         cold_exit(instruction, pc, ColdPath::Action::memory_slow);
     const auto fault =

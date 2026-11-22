@@ -710,8 +710,34 @@ void JitCompilerFamilies::spill_gprs_for_terminal_call() {
 
 void JitCompilerFamilies::store_pc(std::uint64_t pc) {
   auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
-  emitter.load_literal_constant(8, pc);
+  materialize_pc(8, pc);
   emitter.store_x(8, 15, offsetof(arm64::CpuState, pc));
+}
+
+void JitCompilerFamilies::materialize_pc(unsigned destination,
+                                         std::uint64_t pc) {
+  auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
+  if (!position_independent_) {
+    emitter.load_literal_constant(destination, pc);
+    return;
+  }
+  emitter.add_signed_constant(destination, pc_base_host,
+                              static_cast<std::int64_t>(pc - block_pc_));
+}
+
+void JitCompilerFamilies::enter_pc_base(std::uint64_t target) {
+  if (!position_independent_)
+    return;
+  auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
+  /* x10 is free at a link of an A64 translation, whose resident registers
+   * leave it out. */
+  const auto delta = static_cast<std::int64_t>(target - block_pc_);
+  if (delta > -(std::int64_t{1} << 24) && delta < (std::int64_t{1} << 24)) {
+    emitter.add_signed_constant(pc_base_host, pc_base_host, delta);
+    return;
+  }
+  emitter.add_signed_constant(10, pc_base_host, delta);
+  emitter.move_x(pc_base_host, 10);
 }
 
 void JitCompilerFamilies::load_flags() {
@@ -842,6 +868,7 @@ void JitCompilerFamilies::emit_linked_exit(std::uint64_t target,
    * Every successor exit therefore returns through the one frame established
    * by the initial C++ entry.
    */
+  enter_pc_base(target);
   emitter.branch_register(scratch);
 
   emitter.bind(fallback);
@@ -864,8 +891,7 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
   if (writes_link) {
     const auto link_register =
         write_native_gpr(30, false, false, 9);
-    emitter.load_literal_constant(link_register.host,
-                                  source_pc + sizeof(std::uint32_t));
+    materialize_pc(link_register.host, source_pc + sizeof(std::uint32_t));
     commit_native_gpr(link_register, 30, false);
   }
 
@@ -954,6 +980,9 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
   emitter.compare_register(20, 9);
   emitter.branch_condition(fallback, 3); // LO
 
+  /* The successor's entry takes its PC, the target, in pc_base_host. */
+  if (position_independent())
+    emitter.move_x(pc_base_host, 8);
   emitter.branch_register(site_register);
 
   emitter.bind(miss);

@@ -233,6 +233,45 @@ void Arm64Emitter::add_shifted(unsigned destination, unsigned left, unsigned rig
        ((left & 31U) << 5) | (destination & 31U));
 }
 
+void Arm64Emitter::subtract_shifted(unsigned destination, unsigned left,
+                                    unsigned right, unsigned shift) {
+  emit(0xcb00'0000U | ((right & 31U) << 16) | ((shift & 63U) << 10) |
+       ((left & 31U) << 5) | (destination & 31U));
+}
+
+void Arm64Emitter::add_signed_constant(unsigned destination, unsigned source,
+                                       std::int64_t delta) {
+  const bool negative = delta < 0;
+  const auto magnitude = negative ? 0U - static_cast<std::uint64_t>(delta)
+                                  : static_cast<std::uint64_t>(delta);
+  const auto step = [&](unsigned to, unsigned from, unsigned immediate,
+                        bool shift_12) {
+    if (negative)
+      subtract_immediate(to, from, immediate, shift_12);
+    else
+      add_immediate(to, from, immediate, shift_12);
+  };
+  if (magnitude == 0) {
+    if (destination != source)
+      move_x(destination, source);
+    return;
+  }
+  if (magnitude < (std::uint64_t{1} << 24)) {
+    const auto high = static_cast<unsigned>(magnitude >> 12);
+    const auto low = static_cast<unsigned>(magnitude & 0xfffU);
+    if (high != 0)
+      step(destination, source, high, true);
+    if (low != 0)
+      step(destination, high != 0 ? destination : source, low, false);
+    return;
+  }
+  load_constant(destination, magnitude);
+  if (negative)
+    subtract_shifted(destination, source, destination, 0);
+  else
+    add_shifted(destination, source, destination, 0);
+}
+
 void Arm64Emitter::logical_shift_right_variable(
     unsigned destination, unsigned source, unsigned shift_register) {
   emit(0x9ac0'2400U | ((shift_register & 31U) << 16U) |
