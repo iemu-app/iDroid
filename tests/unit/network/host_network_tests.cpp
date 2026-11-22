@@ -64,7 +64,7 @@ void snapshotsDescribeTheList()
 	link_entry.ifa_data = &data;
 
 	sockaddr_in inet{.sin_len = sizeof(sockaddr_in), .sin_family = AF_INET};
-	inet.sin_addr.s_addr = htonl(0xc0a80105); /* 192.168.1.5 */
+	inet.sin_addr.s_addr = htonl(0xc0000205); /* 192.0.2.5 */
 	sockaddr_in inet_mask{.sin_len = sizeof(sockaddr_in),
 			      .sin_family = AF_INET};
 	inet_mask.sin_addr.s_addr = htonl(0xffffff00);
@@ -121,7 +121,7 @@ void snapshotsDescribeTheList()
 	path.interfaces.insert(path.interfaces.begin(),
 			       {index + 1000, DARWIN_UML_HNET_KIND_TUNNEL});
 	path.interfaces.back()[1] = DARWIN_UML_HNET_KIND_CELLULAR;
-	path.gateway = {192, 168, 1, 1};
+	path.gateway = {192, 0, 2, 1};
 	snapshot = uml::network::build_snapshot(&link_entry, path);
 	require(snapshot.state.primary == index,
 		"the primary is the path's first physical interface");

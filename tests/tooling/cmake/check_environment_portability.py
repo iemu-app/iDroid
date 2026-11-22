@@ -28,9 +28,10 @@ RULES = {
     "R1": "host-path: /Users/<name>, /Volumes/<name>, /home/<name> (not the "
     "guest accounts uml and debian) and /private/var/folders; placeholders "
     "(<x>, $X, {x}, NAME, Shared) pass",
-    "R2": "private-address: IPv4 in 10/8 (not SLiRP's 10.0.2.0/24), 172.16/12, "
-    "192.168/16, 100.64/10 and 169.254/16; IPv6 fdXX: unique-local; "
-    "<label>.local mDNS names",
+    "R2": "private-address: IPv4 in 10/8 (not SLiRP's 10.0.2.0/24 or the "
+    "host network's name server 10.255.255.254), 172.16/12, 192.168/16, "
+    "100.64/10 and 169.254/16; IPv6 fdXX: unique-local; <label>.local mDNS "
+    "names",
     "R3": "apple-signing: a literal DEVELOPMENT_TEAM, and a literal bundle "
     "identifier (PRODUCT_BUNDLE_IDENTIFIER, CFBundleIdentifier, "
     "MACOSX_FRAMEWORK_IDENTIFIER, MACOSX_BUNDLE_GUI_IDENTIFIER) outside the "
@@ -344,6 +345,10 @@ def scan_host_paths(scan: FileScan) -> None:
 
 def private_ipv4(octets: tuple[int, ...]) -> bool:
     first, second, third = octets[0], octets[1], octets[2]
+    # The project's own guest addresses: the address the mirrored host
+    # network's guest asks for names, and SLiRP's network.
+    if octets == (10, 255, 255, 254):
+        return False
     if first == 10:
         return not (second == 0 and third == 2)
     return (
