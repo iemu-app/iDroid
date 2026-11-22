@@ -62,6 +62,17 @@ struct DisplayLayer {
     std::uint32_t z {};
     /* 0.0 to 1.0. */
     float alpha {};
+    /* A video layer the host shows: the decoder's image of the picture (a
+     * CVPixelBuffer; null until one is known), the part of it the layer
+     * shows in the image's pixels, and the guest's transform (the protocol's
+     * displayLayerTransform bits). A region has none of these. */
+    bool video {};
+    std::shared_ptr<const void> videoImage;
+    std::uint32_t videoX {};
+    std::uint32_t videoY {};
+    std::uint32_t videoWidth {};
+    std::uint32_t videoHeight {};
+    std::uint32_t videoTransform {};
 
     [[nodiscard]] bool operator==(const DisplayLayer&) const = default;
 };

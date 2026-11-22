@@ -4,3 +4,4 @@
 patch	drm_hwcomposer-rebind-a-connected-display-whose-modes-changed.patch
 patch	drm_hwcomposer-let-the-host-fill-sideband-layers.patch
 patch	drm_hwcomposer-report-decoded-video-to-the-host-shadow.patch
+patch	drm_hwcomposer-leave-decoded-video-to-a-host-that-shows-it.patch

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 34U
+#define KERNARIUM_RUNTIME_API_VERSION 35U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -128,7 +128,14 @@ enum {
  * in place of the data disk's userdata partition; the data disk keeps
  * /metadata. Only the guest may change the directory. Null keeps /data on the
  * data disk. A Linux guest ignores it, and the runtime reads it only from a
- * request whose struct_size covers it. */
+ * request whose struct_size covers it.
+ *
+ * host_video_layers (runtime API 35), when nonzero, has the host show the
+ * guest's video layers itself: an Android guest then leaves a layer that shows
+ * hardware-decoded video to the host, and the application shows each one, with
+ * the decoder's own picture, through set_video_layers_callback. A launch that
+ * sets it must set that callback before the guest runs, or the video is not
+ * shown. The runtime reads it only from a request whose struct_size covers it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
@@ -161,6 +168,8 @@ typedef struct kernarium_runtime_boot {
     uint32_t reserved_host_sockets;
     const char* android_host_media_path;
     const char* android_host_data_path;
+    uint32_t host_video_layers;
+    uint32_t reserved_host_video_layers;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for
@@ -382,6 +391,44 @@ typedef void (*kernarium_runtime_video_frames_callback)(
  * called from the callback. */
 typedef void (*kernarium_runtime_set_video_frames_callback_function)(
     kernarium_runtime_video_frames_callback callback,
+    void* context);
+/* A layer of the guest's display that shows decoded video the host shows
+ * itself (host_video_layers), in the guest display's pixels like a region,
+ * under the guest's own frame, which is transparent there: its id, frame,
+ * order among the regions and video layers (lowest first) and opacity; the
+ * decoder's picture (a CVPixelBufferRef, borrowed for the call: retain it to
+ * keep it; null until the layer's first picture is known); the part of the
+ * picture the layer shows, in its pixels; and the guest's transform, bit 0
+ * flip horizontally, bit 1 flip vertically, bit 2 rotate 90 degrees
+ * clockwise, applied in that order. */
+typedef struct kernarium_runtime_video_layer {
+    uint32_t id;
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t z;
+    float alpha;
+    uint32_t transform;
+    const void* pixel_buffer;
+    uint32_t source_x;
+    uint32_t source_y;
+    uint32_t source_width;
+    uint32_t source_height;
+} kernarium_runtime_video_layer;
+/* Receives the video layers of each frame that has regions or video layers,
+ * on the main thread, right after the display layers callback for the same
+ * frame and in the same Core Animation transaction. The first such frame
+ * without video layers after one with them arrives with a count of 0. The
+ * array is borrowed for the call. */
+typedef void (*kernarium_runtime_video_layers_callback)(
+    void* context,
+    const kernarium_runtime_video_layer* layers,
+    uint32_t count);
+/* Sets the receiver of the display's video layers; a null callback removes
+ * it. It must not be called from the callback. */
+typedef void (*kernarium_runtime_set_video_layers_callback_function)(
+    kernarium_runtime_video_layers_callback callback,
     void* context);
 typedef int (*kernarium_runtime_set_frame_sink_function)(
     kernarium_runtime_frame_sink sink,
@@ -660,6 +707,8 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_display_alpha_at_function display_alpha_at;
     kernarium_runtime_set_video_frames_callback_function
         set_video_frames_callback;
+    kernarium_runtime_set_video_layers_callback_function
+        set_video_layers_callback;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

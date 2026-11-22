@@ -407,7 +407,7 @@ void picturesReachTheIndex()
         require(delivered, "a capture buffer did not complete");
     };
     const auto expected = [](std::uint32_t stream, std::uint64_t sequence, std::uint64_t timestamp) {
-        return DecodedPicture {stream, sequence, timestamp, 64, 64, VIRTIO_VIDEO_FORMAT_NV12};
+        return DecodedPicture {stream, sequence, timestamp, 64, 64, VIRTIO_VIDEO_FORMAT_NV12, {}, 0, 0};
     };
 
     video.createStream();

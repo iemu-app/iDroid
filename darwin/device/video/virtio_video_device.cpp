@@ -414,7 +414,8 @@ public:
         const auto& first = resource.planes.front().front();
         if (first.shared) return;
         pictures->record(first.address, {id, stream.delivered, frame.timestamp, frame.format.width,
-                                         frame.format.height, stream.output.format});
+                                         frame.format.height, stream.output.format, frame.image,
+                                         frame.imageX, frame.imageY});
     }
 
     void event(std::uint32_t stream, std::uint32_t type)

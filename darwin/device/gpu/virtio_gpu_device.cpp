@@ -169,9 +169,11 @@ const Structure* readStructure(std::span<const std::uint8_t> bytes)
  * the first fields of `record` with the rest zero. Every layer has a size and
  * at most full opacity. A version 1 layer has no flag. A version 2 layer is
  * either a region, as in version 1, or a shadow video layer that names its
- * resource; no other flags are defined. */
+ * resource, or, from a guest a host of version 3 told so, a video layer the
+ * host shows; no other flags are defined. */
 [[nodiscard]] bool validDisplayLayer(
-    const protocol::DisplayLayerRecordV2& record, bool version2) noexcept
+    const protocol::DisplayLayerRecordV2& record, bool version2,
+    bool hostVideo) noexcept
 {
     if (record.width == 0 || record.height == 0 ||
         record.alpha > protocol::maximumDisplayLayerAlpha) {
@@ -184,6 +186,10 @@ const Structure* readStructure(std::span<const std::uint8_t> bytes)
         return record.resourceId == protocol::invalidResourceId &&
             record.cropX == 0 && record.cropY == 0 && record.cropWidth == 0 &&
             record.cropHeight == 0 && record.transform == 0;
+    case protocol::displayLayerFlagVideo:
+        if (!hostVideo)
+            return false;
+        [[fallthrough]];
     case protocol::displayLayerFlagVideo | protocol::displayLayerFlagShadow:
         return record.resourceId != protocol::invalidResourceId &&
             (record.transform & ~protocol::displayLayerTransformMask) == 0;
@@ -992,6 +998,7 @@ void VirtioGpuDevice::reset() noexcept
     venusContexts_.clear();
     displayLayerContexts_.clear();
     displayLayers_.clear();
+    hostVideoLayers_.clear();
     virglResources_.clear();
     blobResources_.clear();
     std::fill(blobMappingOwners_.begin(), blobMappingOwners_.end(),
@@ -1196,7 +1203,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::capsetInfo(
     if (request.capsetIndex ==
         protocol::displayLayersCapsetIndex(UML_GPU_VENUS_OFFERED)) {
         information.capsetId = protocol::displayLayersCapsetId;
-        information.maximumVersion = protocol::displayLayersCapsetVersion;
+        information.maximumVersion = displayLayersVersion();
         information.maximumSize = sizeof(protocol::DisplayLayersCapset);
     } else if (request.capsetIndex == protocol::virglCapsetIndex ||
         request.capsetIndex == protocol::virgl2CapsetIndex ||
@@ -1225,7 +1232,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::capset(
     const protocol::GpuGetCapset& request) const
 {
     if (request.capsetId == protocol::displayLayersCapsetId) {
-        if (request.version > protocol::displayLayersCapsetVersion) {
+        if (request.version > displayLayersVersion()) {
             return response(
                 request.header, protocol::GpuResponse::errorInvalidParameter);
         }
@@ -1235,7 +1242,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::capset(
         header.flags &=
             protocol::gpuFlagFence | protocol::gpuFlagInfoRingIndex;
         const protocol::DisplayLayersCapset data {
-            .version = protocol::displayLayersCapsetVersion,
+            .version = displayLayersVersion(),
             .maximumLayers = protocol::maximumDisplayLayers,
         };
         std::vector<std::uint8_t> bytes(sizeof(header) + sizeof(data));
@@ -1300,6 +1307,14 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
     std::array<protocol::DisplayLayerRecordV2, protocol::maximumDisplayLayers>
         shadows {};
     std::uint32_t shadowCount = 0;
+    /* The host video records and where each goes in `layers`, resolved once
+     * the whole list is valid: resolving one lets go of decoder images. */
+    std::array<std::pair<std::uint32_t, protocol::DisplayLayerRecordV2>,
+        protocol::maximumDisplayLayers>
+        hostVideos {};
+    std::uint32_t hostVideoCount = 0;
+    const bool hostVideo =
+        displayLayersVersion() >= protocol::displayLayersCapsetHostVideoVersion;
     for (std::uint32_t index = 0; index < list.layerCount; ++index) {
         /* A version 1 record fills a version 2 record's first fields. */
         protocol::DisplayLayerRecordV2 record {};
@@ -1308,12 +1323,16 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
             commands.data() + sizeof(list) +
                 static_cast<std::size_t>(index) * recordSize,
             recordSize);
-        if (!validDisplayLayer(record, version2))
+        if (!validDisplayLayer(record, version2, hostVideo))
             return invalid();
         /* The guest draws a shadow layer itself, so the application never
          * sees it. */
-        if (record.flags != 0) {
+        if ((record.flags & protocol::displayLayerFlagShadow) != 0) {
             shadows[shadowCount++] = record;
+            continue;
+        }
+        if (record.flags == protocol::displayLayerFlagVideo) {
+            hostVideos[hostVideoCount++] = {regionCount++, record};
             continue;
         }
         layers[regionCount++] = DisplayLayer {
@@ -1335,13 +1354,101 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
     } catch (const std::bad_alloc&) {
         return response(header, protocol::GpuResponse::errorOutOfMemory);
     }
+    for (std::uint32_t index = 0; index < hostVideoCount; ++index) {
+        const auto& [position, record] = hostVideos[index];
+        layers[position] = hostVideoLayer(record);
+    }
     displayLayers_.assign(layers.begin(), layers.begin() + regionCount);
+    /* A layer the list no longer names takes its last picture with it. */
+    std::erase_if(hostVideoLayers_, [&](const auto& entry) {
+        return std::none_of(layers.begin(), layers.begin() + regionCount,
+            [&](const DisplayLayer& layer) {
+                return layer.video && layer.id == entry.first;
+            });
+    });
     displayActivityLog().record(
         "display layers scanout=%u count=%u shadow=%u",
         list.scanoutId, regionCount, shadowCount);
     for (std::uint32_t index = 0; index < shadowCount; ++index)
         lookUpVideoShadow(shadows[index]);
     return success;
+}
+
+std::uint32_t VirtioGpuDevice::displayLayersVersion() const noexcept
+{
+    return videoPictures_ && videoPictures_->hostShows()
+        ? protocol::displayLayersCapsetHostVideoVersion
+        : protocol::displayLayersCapsetVersion;
+}
+
+std::optional<std::uint64_t> VirtioGpuDevice::firstBackingAddress(
+    std::uint32_t resourceId) const noexcept
+{
+    if (const auto plain = resources_.find(resourceId);
+        plain != resources_.end()) {
+        if (plain->second.backing.empty())
+            return std::nullopt;
+        return plain->second.backing.front().address;
+    }
+    if (const auto virgl = virglResources_.find(resourceId);
+        virgl != virglResources_.end())
+        return virgl->second.backingAddress;
+    return std::nullopt;
+}
+
+DisplayLayer VirtioGpuDevice::hostVideoLayer(
+    const protocol::DisplayLayerRecordV2& record) noexcept
+{
+    DisplayLayer layer {
+        .id = record.id,
+        .x = record.x,
+        .y = record.y,
+        .width = record.width,
+        .height = record.height,
+        .z = record.z,
+        .alpha = static_cast<float>(record.alpha) /
+            static_cast<float>(protocol::maximumDisplayLayerAlpha),
+        .video = true,
+        .videoTransform = record.transform,
+    };
+    const auto address = firstBackingAddress(record.resourceId);
+    const auto picture = address && videoPictures_
+        ? videoPictures_->find(*address)
+        : std::nullopt;
+    if (!picture || !picture->image) {
+        /* The picture is not known yet, or gone: the layer keeps showing its
+         * last one, as a plane keeps scanning out its last buffer. */
+        displayActivityLog().record(
+            "host video layer=%u resource=%u miss", record.id,
+            record.resourceId);
+        if (const auto last = hostVideoLayers_.find(record.id);
+            last != hostVideoLayers_.end()) {
+            auto kept = last->second;
+            kept.x = layer.x;
+            kept.y = layer.y;
+            kept.width = layer.width;
+            kept.height = layer.height;
+            kept.z = layer.z;
+            kept.alpha = layer.alpha;
+            kept.videoTransform = layer.videoTransform;
+            return kept;
+        }
+        return layer;
+    }
+    /* The record's crop is in the guest buffer's pixels, which are the
+     * picture's; the picture starts at (imageX, imageY) in the image. */
+    const bool cropped = record.cropWidth != 0 && record.cropHeight != 0;
+    layer.videoImage = picture->image;
+    layer.videoX = picture->imageX + (cropped ? record.cropX : 0);
+    layer.videoY = picture->imageY + (cropped ? record.cropY : 0);
+    layer.videoWidth = cropped ? record.cropWidth : picture->width;
+    layer.videoHeight = cropped ? record.cropHeight : picture->height;
+    videoPictures_->releaseShown(picture->stream, picture->sequence);
+    try {
+        hostVideoLayers_.insert_or_assign(record.id, layer);
+    } catch (const std::bad_alloc&) {
+    }
+    return layer;
 }
 
 void VirtioGpuDevice::lookUpVideoShadow(
@@ -1352,18 +1459,10 @@ void VirtioGpuDevice::lookUpVideoShadow(
     /* A video layer shows a buffer the guest gave both devices, which the
      * decoder knows by the guest-physical address of its first byte and this
      * device by the first entry of the resource's backing. */
-    bool known = true;
-    std::optional<std::uint64_t> address;
-    if (const auto plain = resources_.find(record.resourceId);
-        plain != resources_.end()) {
-        if (!plain->second.backing.empty())
-            address = plain->second.backing.front().address;
-    } else if (const auto virgl = virglResources_.find(record.resourceId);
-               virgl != virglResources_.end()) {
-        address = virgl->second.backingAddress;
-    } else {
-        known = blobResources_.contains(record.resourceId);
-    }
+    const bool known = resources_.contains(record.resourceId) ||
+        virglResources_.contains(record.resourceId) ||
+        blobResources_.contains(record.resourceId);
+    const auto address = firstBackingAddress(record.resourceId);
     const std::optional<uml::video::DecodedPicture> picture =
         address && videoPictures_ ? videoPictures_->find(*address)
                                   : std::nullopt;

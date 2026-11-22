@@ -9,7 +9,9 @@
  * changes nothing, and a reset ends the contexts and the list. A version 2
  * list may also name shadow video layers, which the guest draws itself: they
  * never reach the list, and each is looked up in the video decoder's picture
- * index through the first page of its resource's backing. The test drives
+ * index through the first page of its resource's backing. A host that shows
+ * decoded video itself offers version 3, whose video layers reach the list
+ * with the decoder's image of their picture. The test drives
  * the device with a renderer that records every context ID it is handed and
  * every scanout the display is given, and, for the lookups, the video decoder
  * on the same guest memory. */
@@ -515,12 +517,19 @@ constexpr std::uint32_t virglResource = 20;
 constexpr std::uint32_t blobResource = 30;
 
 /* A guest with a display-layers context and a classic Virgl scanout that the
- * display takes as a Metal texture. */
+ * display takes as a Metal texture, and the device's guest memory and video
+ * picture index when a case needs them. */
 struct Guest {
     RecordingRenderer renderer;
-    VirtioGpuDevice device {renderer, noGuestReads, noGuestMappings};
+    VirtioGpuDevice device;
 
-    Guest() { start(); }
+    explicit Guest(VirtioGpuDevice::GuestMapper mapper = noGuestMappings,
+        std::shared_ptr<const uml::video::VideoPictureIndex> pictures = {})
+        : device {renderer, noGuestReads, std::move(mapper), 0,
+              std::move(pictures)}
+    {
+        start();
+    }
 
     void start()
     {
@@ -1496,6 +1505,175 @@ void aDecodedPictureMatchesItsVideoLayer()
     (void)standardErrorOf([&] { gpu.reset(); });
 }
 
+
+/* A host that shows decoded video itself (its picture index says so) offers
+ * version 3, and takes a version 2 record whose flags are video alone as a
+ * layer it shows: the list carries it in its place, with the image of the
+ * picture the decoder last wrote into the layer's resource and the record's
+ * crop moved to where the picture starts in that image. Showing a picture
+ * lets the stream's older images go. A layer whose picture is not known
+ * keeps its last one until a list leaves the layer out or the device resets,
+ * and a list refused for another record changes neither. */
+void aHostThatShowsVideoTakesItsVideoLayers()
+{
+    constexpr auto page = GuestMemory::page;
+    constexpr std::uint32_t video = 50;
+    GuestMemory memory;
+    auto pictures = std::make_shared<uml::video::VideoPictureIndex>(true);
+    Guest guest {[&memory](std::uint64_t address, std::size_t length) {
+                     return memory.map(address, length);
+                 },
+        pictures};
+
+    auto information =
+        newRequest<protocol::GpuGetCapsetInfo>(GpuCommand::getCapsetInfo);
+    information.capsetIndex = protocol::displayLayersCapsetIndex(true);
+    protocol::GpuCapsetInfo info {};
+    std::memcpy(&info,
+        guest.device.process(bytesOf(information), false).data(),
+        sizeof(info));
+    require(info.capsetId == protocol::displayLayersCapsetId &&
+            info.maximumVersion == 3,
+        "a host that shows video did not offer version 3");
+    auto capset = newRequest<protocol::GpuGetCapset>(GpuCommand::getCapset);
+    capset.capsetId = protocol::displayLayersCapsetId;
+    capset.version = 3;
+    const auto reply = guest.device.process(bytesOf(capset), false);
+    protocol::DisplayLayersCapset data {};
+    require(reply.size() == sizeof(protocol::GpuControlHeader) + sizeof(data),
+        "version 3 of the capset was not answered");
+    std::memcpy(&data, reply.data() + sizeof(protocol::GpuControlHeader),
+        sizeof(data));
+    require(data.version == 3, "the capset did not carry version 3");
+    capset.version = 4;
+    require(answer(guest.device, bytesOf(capset)) ==
+            GpuResponse::errorInvalidParameter,
+        "a version past 3 was answered");
+
+    const auto setUp = [&] {
+        require(answer(guest.device, createResource3d(video)) ==
+                    GpuResponse::okNoData &&
+                answer(guest.device, attachBacking(video, {5 * page, 6 * page})) ==
+                    GpuResponse::okNoData,
+            "the video resource was refused");
+    };
+    setUp();
+    auto shown = videoShadow(0x80000041U, video);
+    shown.flags = protocol::displayLayerFlagVideo;
+    const auto above = region(1, 0, 0, 64, 8, 1, 65535);
+    const auto set = [&](std::initializer_list<protocol::DisplayLayerRecordV2>
+                             records) {
+        const std::vector list(records);
+        return answer(guest.device, submit(layersContext, layerListV2(list)));
+    };
+    const auto image = [](int value) -> std::shared_ptr<const void> {
+        return std::make_shared<const int>(value);
+    };
+    /* Each picture starts at (2, 4) in its image. */
+    const auto decoded = [](std::uint64_t sequence,
+                             std::shared_ptr<const void> held) {
+        auto decodedPicture = picture(sequence);
+        decodedPicture.image = std::move(held);
+        decodedPicture.imageX = 2;
+        decodedPicture.imageY = 4;
+        return decodedPicture;
+    };
+    const auto expectedVideo = [&](std::shared_ptr<const void> held,
+                                   std::int32_t x = 0) {
+        const bool known = held != nullptr;
+        return DisplayLayer {
+            .id = shown.id,
+            .x = x,
+            .y = shown.y,
+            .width = shown.width,
+            .height = shown.height,
+            .z = shown.z,
+            .alpha = alphaOf(shown.alpha),
+            .video = true,
+            .videoImage = std::move(held),
+            .videoX = known ? 2U + shown.cropX : 0U,
+            .videoY = known ? 4U + shown.cropY : 0U,
+            .videoWidth = known ? shown.cropWidth : 0U,
+            .videoHeight = known ? shown.cropHeight : 0U,
+            .videoTransform = shown.transform,
+        };
+    };
+    const auto regionLayer = expectedRegions(std::array {above}).front();
+
+    /* Before the decoder writes the resource, the layer has no image. */
+    require(set({above, shown}) == GpuResponse::okNoData,
+        "a version 3 video layer was refused");
+    require(guest.flush() ==
+            std::vector {regionLayer, expectedVideo(nullptr)},
+        "a video layer without a picture was not listed in its place");
+
+    const auto first = image(1);
+    pictures->record(5 * page, decoded(1, first));
+    require(set({above, shown}) == GpuResponse::okNoData,
+        "a version 3 video layer was refused");
+    require(guest.flush() == std::vector {regionLayer, expectedVideo(first)},
+        "a video layer did not carry its picture's image and crop");
+    require(guest.device.videoShadowLookups() == VideoShadowLookups {},
+        "a video layer the host shows was counted as a shadow lookup");
+
+    /* Showing the third picture lets the second, in another buffer, go. */
+    const auto second = image(2);
+    const auto third = image(3);
+    pictures->record(9 * page, decoded(2, second));
+    pictures->record(5 * page, decoded(3, third));
+    require(set({shown}) == GpuResponse::okNoData,
+        "a version 3 video layer was refused");
+    require(guest.flush() == std::vector {expectedVideo(third)},
+        "a video layer did not follow the decoder");
+    require(!pictures->find(9 * page)->image &&
+            pictures->find(5 * page)->image == third,
+        "showing a picture did not let only the older images go");
+
+    /* A refused list neither shows the next picture nor lets images go. */
+    const auto fourth = image(4);
+    const auto fifth = image(5);
+    pictures->record(9 * page, decoded(4, fourth));
+    pictures->record(5 * page, decoded(5, fifth));
+    auto malformed = above;
+    malformed.width = 0;
+    require(set({shown, malformed}) == GpuResponse::errorInvalidParameter,
+        "a list with a malformed region was accepted");
+    require(guest.flush() == std::vector {expectedVideo(third)} &&
+            pictures->find(9 * page)->image == fourth,
+        "a refused list changed the shown picture or the decoder's images");
+    require(set({shown}) == GpuResponse::okNoData &&
+            guest.flush() == std::vector {expectedVideo(fifth)} &&
+            !pictures->find(9 * page)->image,
+        "the list after a refused one did not show the newest picture");
+
+    /* With the picture gone, the layer keeps its last one where the list
+     * now puts it, until a list leaves the layer out. */
+    pictures->forgetStream(3);
+    auto moved = shown;
+    moved.x = 4;
+    require(set({moved}) == GpuResponse::okNoData &&
+            guest.flush() == std::vector {expectedVideo(fifth, 4)},
+        "a video layer whose picture went did not keep its last one");
+    require(set({above}) == GpuResponse::okNoData &&
+            guest.flush() == std::vector {regionLayer},
+        "a list without the video layer still listed it");
+    require(set({shown}) == GpuResponse::okNoData &&
+            guest.flush() == std::vector {expectedVideo(nullptr)},
+        "a video layer a list left out kept its last picture");
+
+    /* A reset forgets the last pictures too. */
+    pictures->record(5 * page, decoded(6, image(6)));
+    require(set({shown}) == GpuResponse::okNoData,
+        "a version 3 video layer was refused");
+    (void)standardErrorOf([&] { guest.device.reset(); });
+    pictures->forgetStream(3);
+    guest.start();
+    setUp();
+    require(set({shown}) == GpuResponse::okNoData &&
+            guest.flush() == std::vector {expectedVideo(nullptr)},
+        "a reset kept a video layer's last picture");
+}
+
 } // namespace
 } // namespace uml::gpu::testing
 
@@ -1514,5 +1692,6 @@ int main()
     aShadowVideoLayerIsLookedUpByItsBacking();
     theSummaryNamesEachKindOfMiss();
     aDecodedPictureMatchesItsVideoLayer();
+    aHostThatShowsVideoTakesItsVideoLayers();
     return 0;
 }

@@ -1128,6 +1128,8 @@ struct GuestRequest final {
     /* How the guest's TCP and UDP reach the network, a
      * KERNARIUM_RUNTIME_SOCKETS_ value. */
     std::uint32_t hostSockets {KERNARIUM_RUNTIME_SOCKETS_GUEST};
+    /* The host shows the guest's video layers itself (host_video_layers). */
+    bool hostVideoLayers {};
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
     /* The host directory that holds Android's shared storage, empty for the
      * data disk. */
@@ -1737,6 +1739,11 @@ constexpr std::size_t bootSizeWithHostData =
     offsetof(kernarium_runtime_boot, android_host_data_path) +
     sizeof(kernarium_runtime_boot::android_host_data_path);
 
+/* What a request of runtime API 35 states: the host shows video layers. */
+constexpr std::size_t bootSizeWithHostVideoLayers =
+    offsetof(kernarium_runtime_boot, host_video_layers) +
+    sizeof(kernarium_runtime_boot::host_video_layers);
+
 #ifndef UML_APP_STORE_RUNTIME
 /* The JIT cache budget a boot that asks for the JIT runs with, or zero when it
  * runs on gadgets. Preparing again is cheap when an earlier prepare_jit
@@ -1896,6 +1903,9 @@ int runtimeRun(
             }
 #endif
         }
+        request.hostVideoLayers =
+            boot->struct_size >= bootSizeWithHostVideoLayers &&
+            boot->host_video_layers != 0;
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         if (boot->struct_size >= bootSizeWithHostData &&
             boot->android_host_data_path != nullptr) {
@@ -1994,7 +2004,14 @@ int runtimeRun(
              * memory, and the GPU device looks the guest's video layers up
              * in them; like the region, the index outlives every boot. */
             auto videoPictures =
-                std::make_shared<uml::video::VideoPictureIndex>();
+                std::make_shared<uml::video::VideoPictureIndex>(
+                    request.hostVideoLayers);
+            /* The decoder keeps its pictures' images for a host that shows
+             * them, and none past its copy otherwise. */
+            uml::video::keepVideoFrameImages(request.hostVideoLayers);
+            struct ImagesKept final {
+                ~ImagesKept() { uml::video::keepVideoFrameImages(false); }
+            } imagesKept;
             /* GPU memory is charged to the application like guest RAM: the GPU's
              * budget is what the application's memory limit leaves after the
              * guest, the gadget cache and the launch's allowances, and at least
@@ -2536,12 +2553,15 @@ int runtimeSetFrameSink(
 }
 #endif
 
-/* The application's receiver of the display's regions. The display calls the
- * thunk on the main thread, which also sets the receiver, so the pair needs no
- * lock of its own: the display holds its observer under its lock. */
+/* The application's receivers of the display's regions and video layers. The
+ * display calls the thunk on the main thread, which also sets the receivers,
+ * so they need no lock of their own: the display holds its observer under its
+ * lock. */
 struct DisplayLayersReceiver final {
     kernarium_runtime_display_layers_callback callback {};
     void* context {};
+    kernarium_runtime_video_layers_callback videoCallback {};
+    void* videoContext {};
 };
 DisplayLayersReceiver displayLayersReceiver;
 
@@ -2549,12 +2569,35 @@ void displayLayersThunk(
     void* context, const uml::gpu::DisplayLayer* layers, std::uint32_t count)
 {
     const auto* receiver = static_cast<const DisplayLayersReceiver*>(context);
-    std::array<kernarium_runtime_display_layer, 16> copies {};
-    const std::uint32_t copied =
-        std::min<std::uint32_t>(count, copies.size());
-    for (std::uint32_t index = 0; index < copied; ++index) {
+    std::array<kernarium_runtime_display_layer, 16> regions {};
+    std::array<kernarium_runtime_video_layer, 16> videos {};
+    std::uint32_t regionCount = 0;
+    std::uint32_t videoCount = 0;
+    for (std::uint32_t index = 0; index < count; ++index) {
         const auto& layer = layers[index];
-        copies[index] = {
+        if (layer.video) {
+            if (videoCount == videos.size())
+                continue;
+            videos[videoCount++] = {
+                .id = layer.id,
+                .x = layer.x,
+                .y = layer.y,
+                .width = layer.width,
+                .height = layer.height,
+                .z = layer.z,
+                .alpha = layer.alpha,
+                .transform = layer.videoTransform,
+                .pixel_buffer = layer.videoImage.get(),
+                .source_x = layer.videoX,
+                .source_y = layer.videoY,
+                .source_width = layer.videoWidth,
+                .source_height = layer.videoHeight,
+            };
+            continue;
+        }
+        if (regionCount == regions.size())
+            continue;
+        regions[regionCount++] = {
             .id = layer.id,
             .x = layer.x,
             .y = layer.y,
@@ -2564,22 +2607,41 @@ void displayLayersThunk(
             .alpha = layer.alpha,
         };
     }
-    receiver->callback(receiver->context, copies.data(), copied);
+    if (receiver->callback != nullptr)
+        receiver->callback(receiver->context, regions.data(), regionCount);
+    if (receiver->videoCallback != nullptr)
+        receiver->videoCallback(receiver->videoContext, videos.data(),
+            videoCount);
+}
+
+/* Observes the display while either receiver is set. */
+void updateDisplayLayersObserver()
+{
+    uml::gpu::setDisplayLayersObserver(nullptr, nullptr);
+    if (displayLayersReceiver.callback != nullptr ||
+        displayLayersReceiver.videoCallback != nullptr)
+        uml::gpu::setDisplayLayersObserver(
+            displayLayersThunk, &displayLayersReceiver);
 }
 
 void runtimeSetDisplayLayersCallback(
     kernarium_runtime_display_layers_callback callback,
     void* context)
 {
-    if (callback == nullptr) {
-        uml::gpu::setDisplayLayersObserver(nullptr, nullptr);
-        displayLayersReceiver = {};
-        return;
-    }
     uml::gpu::setDisplayLayersObserver(nullptr, nullptr);
-    displayLayersReceiver = {.callback = callback, .context = context};
-    uml::gpu::setDisplayLayersObserver(
-        displayLayersThunk, &displayLayersReceiver);
+    displayLayersReceiver.callback = callback;
+    displayLayersReceiver.context = callback != nullptr ? context : nullptr;
+    updateDisplayLayersObserver();
+}
+
+void runtimeSetVideoLayersCallback(
+    kernarium_runtime_video_layers_callback callback,
+    void* context)
+{
+    uml::gpu::setDisplayLayersObserver(nullptr, nullptr);
+    displayLayersReceiver.videoCallback = callback;
+    displayLayersReceiver.videoContext = callback != nullptr ? context : nullptr;
+    updateDisplayLayersObserver();
 }
 
 int runtimeDisplayAlphaAt(std::int32_t x, std::int32_t y)
@@ -2734,6 +2796,7 @@ const kernarium_runtime_api runtimeApi {
     .set_display_layers_callback = runtimeSetDisplayLayersCallback,
     .display_alpha_at = runtimeDisplayAlphaAt,
     .set_video_frames_callback = runtimeSetVideoFramesCallback,
+    .set_video_layers_callback = runtimeSetVideoLayersCallback,
 };
 
 } // namespace

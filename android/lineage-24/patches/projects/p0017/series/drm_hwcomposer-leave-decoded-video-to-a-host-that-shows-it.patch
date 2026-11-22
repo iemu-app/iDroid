@@ -1,0 +1,307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sun, 22 Nov 2026 10:51:06 +0800
+Subject: [PATCH] drm_hwcomposer: leave decoded video to a host that shows it
+
+A host that speaks version 3 of the display-layers capset shows a video
+layer itself, from its own picture of what the decoder wrote into the
+buffer, under the guest's frame, as a phone's overlay plane would. Its
+GPU no longer composes the video, and its picture in picture can show
+video while the guest's GPU work waits.
+
+Before planning a frame, a layer that SurfaceFlinger asks to compose on
+the device, whose buffer is NV12 or P010 with a known virtio-gpu
+resource and whose frame is not empty, becomes kHostVideo: it is
+planned like a sideband layer, taking neither a plane nor client
+composition, the client target is cleared where it lies, and
+SurfaceFlinger still sees device composition. Its record goes to the
+host with the video flag alone. A layer SurfaceFlinger must draw itself
+(rounded corners, a shadow) comes as client composition and stays the
+guest's; so does every video layer on a host of version 2.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compositor/CompositionPlanner.cpp         |  4 +-
+ compositor/GenericCompositionPlanner.cpp  |  7 ++-
+ compositor/LayerData.h                    |  6 ++-
+ compositor/mapper/LeftoverLayerMapper.cpp |  1 +
+ hwc/HwcDisplay.cpp                        | 60 +++++++++++++++++++----
+ hwc/HwcLayer.h                            | 17 +++++--
+ hwc3/ComposerClient.cpp                   |  9 +++-
+ 7 files changed, 85 insertions(+), 19 deletions(-)
+
+diff --git a/compositor/CompositionPlanner.cpp b/compositor/CompositionPlanner.cpp
+index 09db3b15a916b31338697cb4987470ec39b30336..2874717c429394a0d81c1931f2b3044d69d2fcca 100644
+--- a/compositor/CompositionPlanner.cpp
++++ b/compositor/CompositionPlanner.cpp
+@@ -26,7 +26,9 @@ auto GetFlattenedCompositionTypes(const std::vector<const HwcLayer*>& layers)
+     -> CompositionPlanner::CompositionTypeMap {
+   CompositionPlanner::CompositionTypeMap composition_types;
+   for (const auto* layer : layers) {
+-    composition_types[layer] = layer->GetSfType() == CompositionType::kSideband
++    composition_types[layer] = layer->IsHostVideo()
++                                   ? CompositionType::kHostVideo
++                               : layer->GetSfType() == CompositionType::kSideband
+                                    ? CompositionType::kSideband
+                                    : CompositionType::kClient;
+   }
+diff --git a/compositor/GenericCompositionPlanner.cpp b/compositor/GenericCompositionPlanner.cpp
+index 131036f9955f7c141804893cd7e892f89151174e..fc1a2921d389a3d5f2c0f9dfffcb7de97f4fed97 100644
+--- a/compositor/GenericCompositionPlanner.cpp
++++ b/compositor/GenericCompositionPlanner.cpp
+@@ -46,7 +46,8 @@ const HwcLayer* GetCursorLayer(const std::vector<const HwcLayer*>& layers) {
+ void AddSidebandLayers(const std::vector<const HwcLayer*>& sideband,
+                        CompositionPlanner::CompositionTypeMap& types) {
+   for (const auto* layer : sideband) {
+-    types[layer] = CompositionType::kSideband;
++    types[layer] = layer->IsHostVideo() ? CompositionType::kHostVideo
++                                        : CompositionType::kSideband;
+   }
+ }
+ 
+@@ -57,7 +58,9 @@ auto GenericCompositionPlanner::ValidateDisplay(
+   std::vector<const HwcLayer*> layers;
+   std::vector<const HwcLayer*> sideband;
+   for (const auto* layer : display->GetOrderLayersByZPos()) {
+-    (layer->GetSfType() == CompositionType::kSideband ? sideband : layers)
++    (layer->GetSfType() == CompositionType::kSideband || layer->IsHostVideo()
++         ? sideband
++         : layers)
+         .push_back(layer);
+   }
+   auto with_sideband = [&sideband](ValidatedComposition composition) {
+diff --git a/compositor/LayerData.h b/compositor/LayerData.h
+index 2171e15f68e7b469838d732843799ba71b48bf00..580f90e96ce4923b8c04f90acb113965ee63e8bd 100644
+--- a/compositor/LayerData.h
++++ b/compositor/LayerData.h
+@@ -41,7 +41,11 @@ enum class CompositionType {
+   kDeviceOccluded,
+   // A sideband stream: neither a plane nor client composition. The client
+   // target is cleared where it lies and the display shows something else there.
+-  kSideband
++  kSideband,
++  // A buffer of decoded video that the display shows itself, from its own
++  // picture of what the decoder wrote: composed like a sideband layer, and
++  // device composition to SurfaceFlinger.
++  kHostVideo
+ };
+ 
+ enum class TransferFunction : int32_t {
+diff --git a/compositor/mapper/LeftoverLayerMapper.cpp b/compositor/mapper/LeftoverLayerMapper.cpp
+index 47edfe8da0e1ccb976125676898cb1207db78fe4..80c3843f697cbfc5d60e7a7d398ccaefc1479dcf 100644
+--- a/compositor/mapper/LeftoverLayerMapper.cpp
++++ b/compositor/mapper/LeftoverLayerMapper.cpp
+@@ -38,6 +38,7 @@ std::vector<LayerMapping> LeftoverLayerMapper::AssignLayers(
+       case CompositionType::kDeviceOccluded:
+       case CompositionType::kCursor:
+       case CompositionType::kSideband:
++      case CompositionType::kHostVideo:
+         continue;
+       case CompositionType::kClient:
+       // Solid color is not supported right now, assume client composition.
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac40bc7c596 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -83,17 +83,22 @@ namespace {
+ // A host that speaks version 2 of the capset also hears of the layers that
+ // show decoded video, with the virtio-gpu resource of their buffer, so that it
+ // can find the picture it decoded into that resource. Version 1 records are
+-// the first eight words of a version 2 record and name only the regions.
++// the first eight words of a version 2 record and name only the regions. A
++// host of version 3 shows such a layer itself, from its own picture: the
++// composer then leaves the layer to it, as a sideband layer's region.
+ class HostLayerChannel {
+  public:
+   static constexpr uint32_t kCapset = 24;
+   static constexpr uint32_t kMagic = 0x314c444b;    // "KDL1"
+   static constexpr uint32_t kMagicV2 = 0x324c444b;  // "KDL2"
++  // The version whose host shows video layers itself.
++  static constexpr uint32_t kHostVideoVersion = 3;
+   static constexpr size_t kMaxLayers = 16;
+   static constexpr size_t kRecordWords = 8;
+   static constexpr size_t kRecordWordsV2 = 14;
+   // The flags of a version 2 record: the layer shows decoded video, and the
+-  // guest still composes it, so the host only takes note of it.
++  // guest still composes it, so the host only takes note of it. A video
++  // layer without kFlagShadow is the host's to show.
+   static constexpr uint32_t kFlagVideo = 1U << 0;
+   static constexpr uint32_t kFlagShadow = 1U << 1;
+   // The resources that the channel remembers, by the buffer's dma-buf.
+@@ -237,7 +242,7 @@ class HostLayerChannel {
+     get_caps.size = sizeof(caps);
+     if (drmIoctl(fd_, DRM_IOCTL_VIRTGPU_GET_CAPS, &get_caps) == 0 &&
+         caps.version >= 2) {
+-      version_ = 2;
++      version_ = std::min<uint32_t>(caps.version, kHostVideoVersion);
+       if (caps.maximum_layers != 0) {
+         max_layers_ = std::min<size_t>(kMaxLayers, caps.maximum_layers);
+       }
+@@ -325,6 +330,21 @@ bool IsDecodedVideoLayer(const HwcLayer &layer) {
+          bi->prime_fds[0] > 0;
+ }
+ 
++// Whether the display could show |layer| itself: SurfaceFlinger asks for
++// device composition (or took the host's showing of the last frame) of a
++// decoded-video buffer with a frame. SurfaceFlinger composes a layer it must
++// draw itself (rounded corners, a shadow) on the client.
++bool IsHostVideoCandidate(const HwcLayer &layer) {
++  const auto type = layer.GetSfType();
++  if (type != CompositionType::kDevice && type != CompositionType::kHostVideo) {
++    return false;
++  }
++  const auto &bi = layer.GetLayerData().bi;
++  return bi.has_value() &&
++         (bi->format == DRM_FORMAT_NV12 || bi->format == DRM_FORMAT_P010) &&
++         bi->prime_fds[0] > 0 && GetHostLayerFrame(layer).has_value();
++}
++
+ // A coordinate of a source crop, in buffer pixels, as a word.
+ uint32_t CropWord(float value) {
+   constexpr float kMaxCrop = 16777216.F;  // 2^24, far beyond any buffer
+@@ -593,6 +613,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+     flatcon_->NewFrame();
+   }
+ 
++  // Video the host shows itself takes no part in the planning: a layer is
++  // the host's when the host shows video and knows the buffer's resource.
++  {
++    auto &channel = HostLayerChannel::Get();
++    const bool host_video = channel.GetVersion(*GetPipe().device->GetFd()) >=
++                            HostLayerChannel::kHostVideoVersion;
++    for (auto &[id, layer] : layers_) {
++      layer.SetHostVideo(
++          host_video && IsHostVideoCandidate(layer) &&
++          channel.GetResourceId(layer.GetLayerData().bi->prime_fds[0])
++              .has_value());
++    }
++  }
++
+   validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
+ 
+   // Iterate through the layers to find which layers actually changed.
+@@ -616,7 +650,8 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+ auto HwcDisplay::GetSidebandLayerIds() const -> std::vector<ILayerId> {
+   std::vector<ILayerId> ids;
+   for (const auto &[id, layer] : layers_) {
+-    if (layer.GetValidatedType() == CompositionType::kSideband) {
++    if (layer.GetValidatedType() == CompositionType::kSideband ||
++        layer.GetValidatedType() == CompositionType::kHostVideo) {
+       ids.push_back(id);
+     }
+   }
+@@ -661,9 +696,8 @@ void HwcDisplay::SendHostLayers() {
+   for (const auto &named : sideband) {
+     host_layers.push_back(MakeHostLayer(named.id, *named.layer, named.frame));
+   }
+-  // Video layers are only noted for now (picture in picture, phase 1): the
+-  // guest composes them as before and the host finds what it decoded into
+-  // their buffers.
++  // A video layer the host shows is its own record; any other is noted only:
++  // the guest composes it and the host finds what it decoded into its buffer.
+   for (const auto &named : video) {
+     if (host_layers.size() >= HostLayerChannel::kMaxLayers) {
+       break;
+@@ -675,8 +709,11 @@ void HwcDisplay::SendHostLayers() {
+       continue;
+     }
+     auto host_layer = MakeHostLayer(named.id, *named.layer, named.frame);
+-    host_layer.flags = HostLayerChannel::kFlagVideo |
+-                       HostLayerChannel::kFlagShadow;
++    host_layer.flags = named.layer->GetValidatedType() ==
++                               CompositionType::kHostVideo
++                           ? HostLayerChannel::kFlagVideo
++                           : HostLayerChannel::kFlagVideo |
++                                 HostLayerChannel::kFlagShadow;
+     host_layer.resource_id = *resource_id;
+     const auto crop = data.pi.source_crop.f_rect.value_or(
+         FRect{0.F, 0.F, static_cast<float>(bi.width),
+@@ -798,6 +835,7 @@ auto HwcDisplay::PresentStagedComposition(
+         break;
+       case CompositionType::kSolidColor:
+       case CompositionType::kSideband:
++      case CompositionType::kHostVideo:
+         break;
+       case CompositionType::kInvalid:
+         ALOGE("Invalid layer type: %d",
+@@ -1513,7 +1551,9 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
+         // Skip solid color layers
+         continue;
+       case CompositionType::kSideband:
+-        // The display fills a sideband layer's region itself.
++      case CompositionType::kHostVideo:
++        // The display fills a sideband layer's region, and shows the video,
++        // itself.
+         continue;
+       case CompositionType::kInvalid:
+         ALOGE("Invalid layer type: %d", static_cast<int>(type));
+diff --git a/hwc/HwcLayer.h b/hwc/HwcLayer.h
+index 80a48a1230fe97ea7b6668f6040394b5aac349f8..dbd34da5a37ca78511b034bff6d47cf0ef6c06a8 100644
+--- a/hwc/HwcLayer.h
++++ b/hwc/HwcLayer.h
+@@ -75,10 +75,11 @@ class HwcLayer {
+     validated_type_ = type;
+   }
+   bool IsTypeChanged() const {
+-    // Device occluded layers are exposed as device composited to
+-    // SurfaceFlinger.
++    // Device occluded layers, and the video the display shows itself, are
++    // exposed as device composited to SurfaceFlinger.
+     if (sf_type_ == CompositionType::kDevice &&
+-        validated_type_ == CompositionType::kDeviceOccluded) {
++        (validated_type_ == CompositionType::kDeviceOccluded ||
++         validated_type_ == CompositionType::kHostVideo)) {
+       return false;
+     }
+ 
+@@ -97,6 +98,15 @@ class HwcLayer {
+     return z_order_;
+   }
+ 
++  // Whether the display shows this frame's buffer itself (kHostVideo), as
++  // the composer decided before planning the frame.
++  bool IsHostVideo() const {
++    return host_video_;
++  }
++  void SetHostVideo(bool host_video) {
++    host_video_ = host_video;
++  }
++
+   // The name a sideband stream gives the region that the display fills.
+   std::optional<uint32_t> GetSidebandId() const {
+     return sideband_id_;
+@@ -133,6 +143,7 @@ class HwcLayer {
+ 
+   uint32_t z_order_ = 0;
+   std::optional<uint32_t> sideband_id_;
++  bool host_video_ = false;
+   LayerData layer_data_;
+ 
+   /* The following buffer data can have 2 sources:
+diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
+index 43544ec6ccc416d68f1662aaa0c2ccb75971d61e..cfec0044cca9530208c45b3e7e53c86d5b786c63 100644
+--- a/hwc3/ComposerClient.cpp
++++ b/hwc3/ComposerClient.cpp
+@@ -803,6 +803,11 @@ void ComposerClient::ExecuteDisplayCommand(const DisplayCommand& command) {
+         composition_type = CompositionType::kDevice;
+       }
+ 
++      // So is the video the display shows itself.
++      if (composition_type == CompositionType::kHostVideo) {
++        composition_type = CompositionType::kDevice;
++      }
++
+       changes.AddLayerCompositionChange(command.display, layer_id,
+                                         composition_type ==
+                                                 CompositionType::kSideband
+@@ -810,8 +815,8 @@ void ComposerClient::ExecuteDisplayCommand(const DisplayCommand& command) {
+                                             : static_cast<Composition>(
+                                                   composition_type));
+     }
+-    // The client target is cleared where a sideband layer lies, so that the
+-    // region the display fills shows through.
++    // The client target is cleared where a sideband layer or video the
++    // display shows lies, so that what the display shows there shows through.
+     const auto sideband_layers = display->GetSidebandLayerIds();
+     if (!sideband_layers.empty()) {
+       DisplayRequest request;

@@ -80,6 +80,20 @@ void updateDisplayLayers(const kernarium_runtime_api* runtime)
         displayLayers.callback, displayLayers.context);
 }
 
+/* The application's video-layers receiver, set before or after a runtime
+ * loads; the main thread sets it and the runtime calls it there. */
+struct VideoLayersReceiver final {
+    kernarium_runtime_video_layers_callback callback {};
+    void* context {};
+};
+VideoLayersReceiver videoLayers;
+
+void updateVideoLayers(const kernarium_runtime_api* runtime)
+{
+    runtime->set_video_layers_callback(
+        videoLayers.callback, videoLayers.context);
+}
+
 /* The application's receiver of decoded video pictures, set before or after a
  * runtime loads, on the main thread. */
 struct VideoFramesReceiver final {
@@ -321,6 +335,7 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
     updateRestartForwarder(api);
     updateDisplayLayers(api);
     updateVideoFrames(api);
+    updateVideoLayers(api);
 #ifndef UML_APP_STORE_APPLICATION
     /* Optional: only a runtime built for automation has it. */
     automationJobAtStart = reinterpret_cast<int (*)(void)>(
@@ -731,6 +746,16 @@ extern "C" void kernarium_runtime_loader_set_display_layers_callback(
     const kernarium_runtime_api* runtime = api();
     if (runtime != nullptr)
         updateDisplayLayers(runtime);
+}
+
+extern "C" void kernarium_runtime_loader_set_video_layers_callback(
+    kernarium_runtime_video_layers_callback _Nullable callback,
+    void* _Nullable context)
+{
+    videoLayers = {.callback = callback, .context = context};
+    const kernarium_runtime_api* runtime = api();
+    if (runtime != nullptr)
+        updateVideoLayers(runtime);
 }
 
 extern "C" void kernarium_runtime_loader_set_video_frames_callback(

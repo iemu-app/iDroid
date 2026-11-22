@@ -17,4 +17,8 @@ using VideoFramesObserver = void (*)(void* context, std::uint64_t stream,
 
 void setVideoFramesObserver(VideoFramesObserver observer, void* context) noexcept;
 
+/* Whether the decoders keep each picture's surface for the GPU, which shows
+ * the guest's video layers itself (VideoPictureIndex's hostShows). */
+void keepVideoFrameImages(bool keep) noexcept;
+
 } // namespace uml::video

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import AVFoundation
 import Combine
+import CoreMedia
 import Foundation
 import MetalKit
 import SwiftUI
@@ -19,6 +21,127 @@ struct GuestDisplayLayer: Equatable {
     let rect: CGRect
     let z: UInt32
     let alpha: CGFloat
+}
+
+/// A layer of the guest's display that shows hardware-decoded video, which
+/// the application shows under the guest's display with the decoder's own
+/// picture: its frame in guest pixels, order (among the regions too) and
+/// opacity, the picture (nil until one is known), the part of it shown in its
+/// pixels, and the guest's transform (bit 0 flip horizontally, bit 1 flip
+/// vertically, bit 2 rotate 90 degrees clockwise, in that order).
+struct GuestVideoLayer: Equatable {
+    let id: UInt32
+    let rect: CGRect
+    let z: UInt32
+    let alpha: CGFloat
+    let transform: UInt32
+    let pixelBuffer: CVPixelBuffer?
+    let source: CGRect
+
+    static func == (lhs: GuestVideoLayer, rhs: GuestVideoLayer) -> Bool {
+        lhs.id == rhs.id && lhs.rect == rhs.rect && lhs.z == rhs.z
+            && lhs.alpha == rhs.alpha && lhs.transform == rhs.transform
+            && lhs.pixelBuffer === rhs.pixelBuffer && lhs.source == rhs.source
+    }
+}
+
+/// Shows a video layer's pictures, cropped and transformed as the guest asks,
+/// each as it arrives.
+final class GuestVideoView: UIView {
+    private let holder = CALayer()
+    private let display = AVSampleBufferDisplayLayer()
+    private var shown: CVPixelBuffer?
+    private var format: CMVideoFormatDescription?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .black
+        holder.masksToBounds = true
+        display.videoGravity = .resize
+        holder.addSublayer(display)
+        layer.addSublayer(holder)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func show(_ video: GuestVideoLayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let rotated = video.transform & 4 != 0
+        let size = rotated
+            ? CGSize(width: bounds.height, height: bounds.width)
+            : bounds.size
+        holder.bounds = CGRect(origin: .zero, size: size)
+        holder.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        var transform = CATransform3DIdentity
+        if video.transform & 1 != 0 { transform = CATransform3DScale(transform, -1, 1, 1) }
+        if video.transform & 2 != 0 { transform = CATransform3DScale(transform, 1, -1, 1) }
+        if rotated {
+            transform = CATransform3DConcat(transform, CATransform3DMakeRotation(.pi / 2, 0, 0, 1))
+        }
+        holder.transform = transform
+        guard let buffer = video.pixelBuffer, video.source.width > 0, video.source.height > 0 else {
+            return
+        }
+        // The display layer shows the buffer's clean aperture, which is the
+        // whole buffer when the decoder attached none.
+        let clean = CVImageBufferGetCleanRect(buffer)
+        let scaleX = size.width / video.source.width
+        let scaleY = size.height / video.source.height
+        display.frame = CGRect(
+            x: (clean.minX - video.source.minX) * scaleX,
+            y: (clean.minY - video.source.minY) * scaleY,
+            width: clean.width * scaleX, height: clean.height * scaleY
+        )
+        guard buffer !== shown else { return }
+        shown = buffer
+        enqueue(buffer)
+    }
+
+    private func enqueue(_ buffer: CVPixelBuffer) {
+        if let current = format,
+           !CMVideoFormatDescriptionMatchesImageBuffer(current, imageBuffer: buffer) {
+            format = nil
+        }
+        if format == nil {
+            var made: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreateForImageBuffer(
+                allocator: kCFAllocatorDefault, imageBuffer: buffer,
+                formatDescriptionOut: &made
+            )
+            format = made
+        }
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+            decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault, imageBuffer: buffer,
+            formatDescription: format, sampleTiming: &timing,
+            sampleBufferOut: &sample
+        )
+        guard let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+           CFArrayGetCount(attachments) > 0 {
+            let first = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(
+                first,
+                Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+            )
+        }
+        let renderer = display.sampleBufferRenderer
+        if renderer.status == .failed { renderer.flush() }
+        renderer.enqueue(sample)
+    }
 }
 
 struct GuestDisplayView: UIViewControllerRepresentable {
@@ -80,9 +203,13 @@ struct GuestDisplayView: UIViewControllerRepresentable {
 final class GuestDisplayViewController: UIViewController {
     let metalView: GuestMetalView
     var displayLayerView: (@MainActor (UInt32) -> UIView?)?
-    /// The views of the display's regions, under the guest's display.
+    /// The views of the display's regions and video layers, under the guest's
+    /// display.
     private let layerHost = UIView()
     private var layerViews: [UInt32: UIView] = [:]
+    private var videoViews: [UInt32: GuestVideoView] = [:]
+    private var regions: [GuestDisplayLayer] = []
+    private var videos: [GuestVideoLayer] = []
     private var resizeHold = GuestResizeHold()
     private var sceneGeometryObservation: NSKeyValueObservation?
 
@@ -108,35 +235,69 @@ final class GuestDisplayViewController: UIViewController {
         container.addSubview(metalView)
         view = container
         metalView.displayLayersDidChange = { [weak self] view, layers in
-            self?.place(layers, in: view)
+            self?.regions = layers
+            self?.place(in: view)
+        }
+        metalView.videoLayersDidChange = { [weak self] view, layers in
+            self?.videos = layers
+            self?.place(in: view)
         }
     }
 
-    /// Puts each region's view under its region, in the regions' order, and
-    /// takes out the views of the regions that went. It runs in the
+    /// Puts each region's and video layer's view under it, in their order,
+    /// and takes out the views of those that went. It runs in the
     /// transaction that shows the frame, so the views move with it.
-    private func place(_ layers: [GuestDisplayLayer], in metalView: GuestMetalView) {
-        var shown = Set<UInt32>()
-        for layer in layers.sorted(by: { $0.z < $1.z }) {
-            guard let frame = metalView.viewRect(forGuestPixels: layer.rect) else { continue }
-            let view: UIView
-            if let existing = layerViews[layer.id] {
-                view = existing
-            } else if let made = displayLayerView?(layer.id) {
-                view = made
-                layerViews[layer.id] = made
-            } else {
-                continue
+    private func place(in metalView: GuestMetalView) {
+        enum Item {
+            case region(GuestDisplayLayer)
+            case video(GuestVideoLayer)
+            var z: UInt32 {
+                switch self {
+                case .region(let layer): return layer.z
+                case .video(let layer): return layer.z
+                }
             }
-            shown.insert(layer.id)
-            if view.superview !== layerHost { layerHost.addSubview(view) }
-            layerHost.bringSubviewToFront(view)
-            view.frame = layerHost.convert(frame, from: metalView)
-            view.alpha = layer.alpha
         }
-        for (id, view) in layerViews where !shown.contains(id) {
+        let items = (regions.map(Item.region) + videos.map(Item.video)).sorted { $0.z < $1.z }
+        var shownRegions = Set<UInt32>()
+        var shownVideos = Set<UInt32>()
+        for item in items {
+            switch item {
+            case .region(let layer):
+                guard let frame = metalView.viewRect(forGuestPixels: layer.rect) else { continue }
+                let view: UIView
+                if let existing = layerViews[layer.id] {
+                    view = existing
+                } else if let made = displayLayerView?(layer.id) {
+                    view = made
+                    layerViews[layer.id] = made
+                } else {
+                    continue
+                }
+                shownRegions.insert(layer.id)
+                if view.superview !== layerHost { layerHost.addSubview(view) }
+                layerHost.bringSubviewToFront(view)
+                view.frame = layerHost.convert(frame, from: metalView)
+                view.alpha = layer.alpha
+            case .video(let layer):
+                guard let frame = metalView.viewRect(forGuestPixels: layer.rect) else { continue }
+                let view = videoViews[layer.id] ?? GuestVideoView(frame: .zero)
+                videoViews[layer.id] = view
+                shownVideos.insert(layer.id)
+                if view.superview !== layerHost { layerHost.addSubview(view) }
+                layerHost.bringSubviewToFront(view)
+                view.frame = layerHost.convert(frame, from: metalView)
+                view.alpha = layer.alpha
+                view.show(layer)
+            }
+        }
+        for (id, view) in layerViews where !shownRegions.contains(id) {
             view.removeFromSuperview()
             layerViews[id] = nil
+        }
+        for (id, view) in videoViews where !shownVideos.contains(id) {
+            view.removeFromSuperview()
+            videoViews[id] = nil
         }
     }
 
@@ -206,6 +367,10 @@ final class GuestMetalView: MTKView, UIKeyInput {
     var displayLayersDidChange: (@MainActor (GuestMetalView, [GuestDisplayLayer]) -> Void)?
     /// The regions of the frame last shown.
     private(set) var displayLayers: [GuestDisplayLayer] = []
+    /// Told, in the same transaction, where the display's video layers are.
+    /// They stay the guest's for touches.
+    var videoLayersDidChange: (@MainActor (GuestMetalView, [GuestVideoLayer]) -> Void)?
+    private var videoLayers: [GuestVideoLayer] = []
     private var receivesDisplayLayers = false
 
     override var canBecomeFirstResponder: Bool { true }
@@ -303,19 +468,31 @@ final class GuestMetalView: MTKView, UIKeyInput {
             guestDisplayLayersCallback,
             Unmanaged.passUnretained(self).toOpaque()
         )
+        kernarium_runtime_loader_set_video_layers_callback(
+            guestVideoLayersCallback,
+            Unmanaged.passUnretained(self).toOpaque()
+        )
     }
 
     func stopDisplayLayers() {
         guard receivesDisplayLayers else { return }
         receivesDisplayLayers = false
         kernarium_runtime_loader_set_display_layers_callback(nil, nil)
+        kernarium_runtime_loader_set_video_layers_callback(nil, nil)
         receiveDisplayLayers([])
+        receiveVideoLayers([])
     }
 
     fileprivate func receiveDisplayLayers(_ layers: [GuestDisplayLayer]) {
         guard layers != displayLayers else { return }
         displayLayers = layers
         displayLayersDidChange?(self, layers)
+    }
+
+    fileprivate func receiveVideoLayers(_ layers: [GuestVideoLayer]) {
+        guard layers != videoLayers else { return }
+        videoLayers = layers
+        videoLayersDidChange?(self, layers)
     }
 
     /// A point of this view in the guest's pixels, or nil outside the guest's
@@ -514,5 +691,42 @@ private let guestDisplayLayersCallback: kernarium_runtime_display_layers_callbac
     MainActor.assumeIsolated {
         Unmanaged<GuestMetalView>.fromOpaque(context).takeUnretainedValue()
             .receiveDisplayLayers(list)
+    }
+}
+
+/// The runtime's video-layers callback: on the main thread, with the view
+/// that registered it. The pictures are borrowed for the call, so each is
+/// retained here.
+private let guestVideoLayersCallback: kernarium_runtime_video_layers_callback = {
+    context, layers, count in
+    guard let context else { return }
+    var list: [GuestVideoLayer] = []
+    if let layers {
+        list.reserveCapacity(Int(count))
+        for index in 0..<Int(count) {
+            let layer = layers[index]
+            let buffer = layer.pixel_buffer.map {
+                Unmanaged<CVPixelBuffer>.fromOpaque($0).takeUnretainedValue()
+            }
+            list.append(GuestVideoLayer(
+                id: layer.id,
+                rect: CGRect(
+                    x: CGFloat(layer.x), y: CGFloat(layer.y),
+                    width: CGFloat(layer.width), height: CGFloat(layer.height)
+                ),
+                z: layer.z,
+                alpha: CGFloat(layer.alpha),
+                transform: layer.transform,
+                pixelBuffer: buffer,
+                source: CGRect(
+                    x: CGFloat(layer.source_x), y: CGFloat(layer.source_y),
+                    width: CGFloat(layer.source_width), height: CGFloat(layer.source_height)
+                )
+            ))
+        }
+    }
+    MainActor.assumeIsolated {
+        Unmanaged<GuestMetalView>.fromOpaque(context).takeUnretainedValue()
+            .receiveVideoLayers(list)
     }
 }

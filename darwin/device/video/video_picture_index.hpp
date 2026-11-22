@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -20,6 +21,12 @@ struct DecodedPicture {
     std::uint32_t height {};
     /* The capture format, a VIRTIO_VIDEO_FORMAT_* value. */
     std::uint32_t format {};
+    /* The platform's own image of the picture (a CVPixelBuffer) and where
+     * the picture starts in it, while the decoder keeps images
+     * (uml::platform::keepVideoFrameImages); null otherwise. */
+    std::shared_ptr<const void> image;
+    std::uint32_t imageX {};
+    std::uint32_t imageY {};
 
     [[nodiscard]] bool operator==(const DecodedPicture&) const = default;
 };
@@ -40,8 +47,16 @@ public:
      * streams can hold at once (16 streams of 32). When a new address finds
      * the index full, the entry recorded longest ago goes. */
     static constexpr std::size_t capacity = 512;
+    /* The pictures of a stream, the newest included, that keep their image:
+     * a display shows a picture a few frames after it is decoded. */
+    static constexpr std::uint64_t imageDepth = 6;
 
-    VideoPictureIndex();
+    /* `hostShows`: the host shows the pictures of the guest's video layers
+     * itself, from the images the decoder keeps, and the GPU tells the guest
+     * so. Fixed for the index's life, since the guest learns it once. */
+    explicit VideoPictureIndex(bool hostShows = false);
+
+    [[nodiscard]] bool hostShows() const noexcept { return hostShows_; }
 
     VideoPictureIndex(const VideoPictureIndex&) = delete;
     VideoPictureIndex& operator=(const VideoPictureIndex&) = delete;
@@ -53,6 +68,10 @@ public:
         std::uint64_t address) const noexcept;
     /* Drops every entry of the stream. */
     void forgetStream(std::uint32_t stream) noexcept;
+    /* Lets go of the images of the stream's pictures before `sequence`,
+     * which a display has shown past: only the pictures the guest may still
+     * show hold the decoder's surfaces. */
+    void releaseShown(std::uint32_t stream, std::uint64_t sequence) const noexcept;
     [[nodiscard]] std::size_t size() const noexcept;
 
 private:
@@ -62,8 +81,10 @@ private:
         std::uint64_t recorded {};
     };
 
+    const bool hostShows_;
     mutable std::mutex mutex_;
-    std::unordered_map<std::uint64_t, Entry> entries_;
+    /* A reader lets go of images, which changes no picture it reports. */
+    mutable std::unordered_map<std::uint64_t, Entry> entries_;
     std::uint64_t records_ {};
 };
 

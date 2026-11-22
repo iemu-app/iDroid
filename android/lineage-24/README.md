@@ -375,6 +375,14 @@ sends the regions to the host before each commit through the display-layers
 context on the GPU's render node, which the composer's policy lets it open.
 SurfaceFlinger clears only under an opaque layer, so the surface is opaque.
 
+The same topic names hardware-decoded video layers (NV12 or P010 with a
+virtio-gpu resource) to the host. On a host whose capset is at version 3, a
+video layer that SurfaceFlinger asks to compose on the device is planned like
+a sideband region and left to the host, which shows the decoder's own picture
+there; SurfaceFlinger still sees device composition. On a version 2 host, and
+for a layer SurfaceFlinger must draw itself, the guest composes the video and
+the host only observes it.
+
 ## Hardware video encoding and decoding
 
 The host's VideoToolbox encoders and decoders reach the guest as V4L2 stateful

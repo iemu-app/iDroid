@@ -6,7 +6,7 @@
 
 namespace uml::video {
 
-VideoPictureIndex::VideoPictureIndex()
+VideoPictureIndex::VideoPictureIndex(bool hostShows) : hostShows_(hostShows)
 {
     entries_.reserve(capacity);
 }
@@ -16,6 +16,16 @@ void VideoPictureIndex::record(
 {
     std::lock_guard lock(mutex_);
     const auto recorded = ++records_;
+    /* A picture the stream decoded this long before the newest is shown or
+     * skipped already, whatever displays it: its surface goes back to the
+     * decoder, so a stream nobody shows holds few. */
+    if (picture.image && picture.sequence > imageDepth) {
+        for (auto& [held, entry] : entries_) {
+            if (entry.picture.stream == picture.stream &&
+                entry.picture.sequence + imageDepth <= picture.sequence)
+                entry.picture.image.reset();
+        }
+    }
     if (const auto found = entries_.find(address); found != entries_.end()) {
         found->second = {picture, recorded};
         return;
@@ -43,6 +53,17 @@ std::optional<DecodedPicture> VideoPictureIndex::find(
     if (found == entries_.end())
         return std::nullopt;
     return found->second.picture;
+}
+
+void VideoPictureIndex::releaseShown(
+    std::uint32_t stream, std::uint64_t sequence) const noexcept
+{
+    std::lock_guard lock(mutex_);
+    for (auto& [address, entry] : entries_) {
+        if (entry.picture.stream == stream &&
+            entry.picture.sequence < sequence)
+            entry.picture.image.reset();
+    }
 }
 
 void VideoPictureIndex::forgetStream(std::uint32_t stream) noexcept

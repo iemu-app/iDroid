@@ -397,6 +397,10 @@ final class LiveRuntime: RuntimeDriver {
                             // Android binds them: a listener on 127.0.0.1 serves this device,
                             // one on 0.0.0.0 or :: the network too, as on a phone.
                             request.host_sockets = UInt32(KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
+                            // Hardware-decoded video in a SurfaceView is the
+                            // device's to show, with the decoder's own
+                            // pictures, under the guest's display.
+                            request.host_video_layers = 1
                             // Android's shared storage in the Files app, for a guest that
                             // keeps it there.
                             request.android_host_media_path = shared

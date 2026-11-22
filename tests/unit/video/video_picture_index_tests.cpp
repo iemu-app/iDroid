@@ -3,13 +3,15 @@
 /* The decoded-picture index (video/video_picture_index.hpp): a picture is
  * found by the address it was recorded under until the buffer is written
  * again or its stream ends, a full index lets the entry recorded longest ago
- * go, and the decoder's thread and the GPU device's may use it at once. */
+ * go, the decoder's images stay only with the pictures a display may still
+ * show, and the decoder's thread and the GPU device's may use it at once. */
 
 #include "require.hpp"
 #include "video/video_picture_index.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <thread>
 
 namespace {
@@ -88,6 +90,53 @@ void aFullIndexLetsTheOldestEntryGo()
         "a full index let a newer entry go");
 }
 
+/* A picture keeps its image until the stream decodes `imageDepth` pictures
+ * past it or a display shows a later one; either lets go of that stream's
+ * images alone, and the pictures stay found without them. */
+void imagesStayOnlyWithPicturesStillToShow()
+{
+    require(!VideoPictureIndex {}.hostShows() &&
+            VideoPictureIndex {true}.hostShows(),
+        "the index did not keep whether the host shows its pictures");
+    VideoPictureIndex index;
+    const auto withImage = [](std::uint32_t stream, std::uint64_t sequence) {
+        auto held = picture(stream, sequence);
+        held.image = std::make_shared<const std::uint64_t>(sequence);
+        return held;
+    };
+    const auto imageAt = [&](std::uint64_t buffer) {
+        return index.find(buffer * page)->image != nullptr;
+    };
+    /* Stream 1 writes buffers 0 to 7 in turn; stream 2 holds buffer 20. */
+    index.record(20 * page, withImage(2, 1));
+    for (std::uint64_t sequence = 1; sequence <= VideoPictureIndex::imageDepth;
+         ++sequence)
+        index.record((sequence - 1) * page, withImage(1, sequence));
+    for (std::uint64_t buffer = 0; buffer < VideoPictureIndex::imageDepth;
+         ++buffer)
+        require(imageAt(buffer), "a picture within the depth lost its image");
+
+    /* One picture past the depth lets the oldest image go. */
+    index.record(VideoPictureIndex::imageDepth * page,
+        withImage(1, VideoPictureIndex::imageDepth + 1));
+    require(!imageAt(0) && imageAt(1) && imageAt(VideoPictureIndex::imageDepth),
+        "the picture past the depth did not let only the oldest image go");
+    require(index.find(0)->sequence == 1,
+        "a picture without its image was not found");
+
+    /* A display showing the fifth picture lets the ones before it go. */
+    index.releaseShown(1, 5);
+    for (std::uint64_t buffer = 1; buffer < 4; ++buffer)
+        require(!imageAt(buffer), "a picture before the shown one kept its image");
+    require(imageAt(4) && imageAt(5) && imageAt(VideoPictureIndex::imageDepth),
+        "the shown picture or a later one lost its image");
+    require(imageAt(20), "another stream's image went");
+
+    /* A picture without an image lets nothing go. */
+    index.record(7 * page, picture(1, 100));
+    require(imageAt(4), "a picture without an image let images go");
+}
+
 void theDecoderAndTheGpuDeviceUseItAtOnce()
 {
     VideoPictureIndex index;
@@ -116,6 +165,7 @@ int main()
     aPictureIsFoundWhereItWasWritten();
     aStreamThatEndsTakesItsPictures();
     aFullIndexLetsTheOldestEntryGo();
+    imagesStayOnlyWithPicturesStillToShow();
     theDecoderAndTheGpuDeviceUseItAtOnce();
     return 0;
 }

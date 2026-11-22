@@ -223,24 +223,35 @@ The Android image's composer names a region for a sideband stream whose
 handle holds the "KHOL" magic and an id
 ([`android/lineage-24/README.md`](../android/lineage-24/README.md)).
 
-The capset is at version 2 (`protocol.hpp`). A version 2 submit (magic
-"KDL2") may also name, per layer, the virtio-gpu resource it shows, the
-source crop and the HWC transform; a version 1 submit ("KDL1") is still
-accepted unchanged.
+The capset is at version 2, or 3 on a host that shows decoded video itself
+(`protocol.hpp`). A version 2 submit (magic "KDL2") may also name, per layer,
+the virtio-gpu resource it shows, the source crop and the HWC transform; a
+version 1 submit ("KDL1") is still accepted unchanged.
 
 - A version 2 layer without flags is a region, exactly as in version 1, and
   names no resource, crop or transform.
-- A shadow video layer (`VIDEO` and `SHADOW` together; either alone, or any
-  other flag, refuses the submit) shows a buffer the video decoder writes,
-  and the guest composites it itself. It counts toward the 16 but never
-  reaches the application. The device resolves its resource to the
-  guest-physical address of the backing's first entry (a Virgl or 2D
-  resource's; a host blob has none) and looks that address up in the
-  decoder's
+- A shadow video layer (`VIDEO` and `SHADOW` together; `SHADOW` alone or any
+  other flag refuses the submit, and so does `VIDEO` alone below version 3)
+  shows a buffer the video decoder writes, and the guest composites it
+  itself. It counts toward the 16 but never reaches the application. The
+  device resolves its resource to the guest-physical address of the
+  backing's first entry (a Virgl or 2D resource's; a host blob has none) and
+  looks that address up in the decoder's
   [picture index](../darwin/device/video/README.md#decoded-picture-index).
-- The device counts the lookups and why each missed (unknown resource, no
-  backing, not decoded), prints a one-line summary to stderr every 300
-  lookups and at a reset, and writes each lookup to
+- On a version 3 host, a video layer (`VIDEO` alone) is the host's to show.
+  Once the whole submit is valid, the device resolves it the same way and
+  gives it to the application in its place in the list, with the decoder's
+  CVPixelBuffer of the picture and the layer's crop in that image's pixels.
+  A layer whose picture is not known keeps its last one until a list leaves
+  it out or the device resets. The runtime tells the application each
+  frame's video layers right after its regions, in the same transaction
+  (`set_video_layers_callback`, runtime API 35, on when the boot sets
+  `host_video_layers`). GuestHost shows each with an
+  AVSampleBufferDisplayLayer under the guest's display, cropped and
+  transformed as the guest asks, and touches there stay the guest's.
+- The device counts the shadow lookups and why each missed (unknown
+  resource, no backing, not decoded), prints a one-line summary to stderr
+  every 300 lookups and at a reset, and writes each lookup to
   `UML_GPU_DISPLAY_ACTIVITY_LOG` when it is set.
 - A display-layers context holds no resource: attaching an existing resource
   to it, or detaching any, succeeds and changes nothing, since the guest

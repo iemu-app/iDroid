@@ -270,6 +270,13 @@ int kernarium_runtime_loader_connect_vsock(
 void kernarium_runtime_loader_set_display_layers_callback(
     kernarium_runtime_display_layers_callback _Nullable callback,
     void* _Nullable context);
+/* The layers of the guest's display that show decoded video the host shows;
+ * see kernarium_runtime_set_video_layers_callback_function. Set before a
+ * runtime loads, the receiver is given to the runtime as it loads. Main
+ * thread. */
+void kernarium_runtime_loader_set_video_layers_callback(
+    kernarium_runtime_video_layers_callback _Nullable callback,
+    void* _Nullable context);
 /* See kernarium_runtime_display_alpha_at_function; -1 without a runtime. */
 int kernarium_runtime_loader_display_alpha_at(int32_t x, int32_t y);
 

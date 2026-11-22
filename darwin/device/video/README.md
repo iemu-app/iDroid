@@ -24,7 +24,10 @@ An application may observe the decoded pictures (runtime API 34,
 `set_video_frames_callback`): while it does, each decoder hands it every
 picture's own CVPixelBuffer as its stream shows it, before the copy into the
 guest's buffer, and releases the surface right after. The hook exists for
-picture in picture, which shows the decoder's own pictures.
+picture in picture, which shows the decoder's own pictures. A runtime whose
+application shows the guest's video layers itself (`host_video_layers`) has
+the decoders keep each picture's CVPixelBuffer past the copy instead
+(`keepVideoFrameImages`), for the picture index to hold.
 
 ## Decoded picture index
 
@@ -44,6 +47,9 @@ shadow video layers up in it
   stream's entries go when the stream is destroyed or the device resets.
 - The index holds 512 entries; a new address in a full index displaces the
   entry recorded longest ago.
+- With images kept, an entry holds its picture's CVPixelBuffer until the
+  stream has decoded 6 pictures past it or a display shows a later picture of
+  the stream, so a stream nobody shows holds few decoder surfaces.
 
 With `UML_VIDEO_ACTIVITY_LOG` set, each capture attach of guest pages logs the
 address the buffer's pictures are filed under.

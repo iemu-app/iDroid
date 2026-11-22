@@ -71,7 +71,8 @@ struct DecodedVideoFrame {
     std::vector<std::uint8_t> pixels;
     // The platform's own image of the picture (a CVPixelBuffer on Apple
     // platforms) and where the picture starts in it, kept only while a frame
-    // observer is set (setVideoFrameObserver); null otherwise.
+    // observer is set (setVideoFrameObserver) or images are kept
+    // (keepVideoFrameImages); null otherwise.
     std::shared_ptr<const void> image;
     std::uint32_t imageX {};
     std::uint32_t imageY {};
@@ -86,6 +87,10 @@ using VideoFrameObserver = void (*)(void* context, std::uint64_t stream,
     const void* image, std::uint32_t x, std::uint32_t y, std::uint32_t width,
     std::uint32_t height, std::uint64_t timestamp);
 void setVideoFrameObserver(VideoFrameObserver observer, void* context) noexcept;
+// Whether each decoded frame carries its image past the observer to whoever
+// takes the frame (the GPU shows the host's own pictures of video layers).
+// While neither this nor an observer is set, a frame carries none.
+void keepVideoFrameImages(bool keep) noexcept;
 
 class VideoDecoder {
 public:

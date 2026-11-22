@@ -11,4 +11,9 @@ void setVideoFramesObserver(VideoFramesObserver observer, void* context) noexcep
     uml::platform::setVideoFrameObserver(observer, context);
 }
 
+void keepVideoFrameImages(bool keep) noexcept
+{
+    uml::platform::keepVideoFrameImages(keep);
+}
+
 } // namespace uml::video

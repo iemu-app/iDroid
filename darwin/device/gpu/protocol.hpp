@@ -103,8 +103,11 @@ constexpr std::uint32_t venusCapsetIndex = 2;
  * Venus's when Venus is offered and Virgl2's otherwise. */
 constexpr std::uint32_t displayLayersCapsetId = 24;
 /* Version 2 added the records that name a layer's resource (KDL2); a version 1
- * submit is still accepted. */
+ * submit is still accepted. Version 3, offered only by a host that shows
+ * decoded video itself, lets the guest leave a video layer to the host: a
+ * version 2 record whose flags are video alone. */
 constexpr std::uint32_t displayLayersCapsetVersion = 2;
+constexpr std::uint32_t displayLayersCapsetHostVideoVersion = 3;
 /* The records of one submit, shadow ones included. */
 constexpr std::uint32_t maximumDisplayLayers = 16;
 /* "KDL1", the first word of a submit of DisplayLayerRecord. */
@@ -117,8 +120,8 @@ constexpr std::uint32_t maximumDisplayLayerAlpha = 65535;
  * resourceId names. */
 constexpr std::uint32_t displayLayerFlagVideo = 1U << 0U;
 /* The guest composites a version 2 layer itself: the host shows nothing for
- * it and only observes it. A video layer is a shadow layer, and a shadow
- * layer a video one. */
+ * it and only observes it. A shadow layer is a video one; a video layer
+ * without it is the host's to show, on a version 3 host. */
 constexpr std::uint32_t displayLayerFlagShadow = 1U << 1U;
 /* A version 2 layer's transform, in HWC's bits: flip horizontally, flip
  * vertically, rotate 90 degrees clockwise. */

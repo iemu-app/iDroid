@@ -28,6 +28,8 @@ struct FrameObserver {
     VideoFrameObserver observer {};
     void* context {};
     std::atomic<bool> set {false};
+    /* The frames keep their surface past the observer. */
+    std::atomic<bool> keep {false};
 };
 
 FrameObserver& frameObserver()
@@ -323,7 +325,8 @@ DecodedVideoFrame copyPicture(CVImageBufferRef image, const Picture& picture, st
         crop.y > surfaceHeight || crop.height > surfaceHeight - crop.y)
         throw std::runtime_error("hardware video surface is smaller than the picture it carries");
     DecodedVideoFrame frame;
-    if (frameObserver().set.load(std::memory_order_acquire)) {
+    if (frameObserver().set.load(std::memory_order_acquire) ||
+        frameObserver().keep.load(std::memory_order_acquire)) {
         CFRetain(image);
         frame.image = std::shared_ptr<const void>(image, [](const void* kept) { CFRelease(kept); });
         frame.imageX = crop.x;
@@ -804,7 +807,8 @@ private:
                                    frame.imageX, frame.imageY, frame.format.width, frame.format.height,
                                    frame.timestamp);
             }
-            frame.image.reset();
+            if (!observing.keep.load(std::memory_order_acquire))
+                frame.image.reset();
         }
         std::lock_guard lock(mutex_);
         if (frames_.size() >= 32) throw std::runtime_error("decoded video queue is full");
@@ -1025,6 +1029,11 @@ void setVideoFrameObserver(VideoFrameObserver observer, void* context) noexcept
     observing.observer = observer;
     observing.context = context;
     observing.set.store(observer != nullptr, std::memory_order_release);
+}
+
+void keepVideoFrameImages(bool keep) noexcept
+{
+    frameObserver().keep.store(keep, std::memory_order_release);
 }
 
 std::unique_ptr<VideoDecoder> makeVideoDecoder(VideoCodec codec)
