@@ -45,6 +45,9 @@
 #if UML_APP_EDGE_TEST
 #include "edge_test/background_edge_control.hpp"
 #endif
+#if UML_APP_GNSS_TEST_SOURCE
+#include "gnss/test_source.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -87,6 +90,18 @@ extern const unsigned char uml_elf_end[]
 }
 
 namespace {
+
+/* The source a `--location` value names. The test launcher alone adds forms
+ * (gnss/test_source.hpp); no product launcher compiles them. */
+[[nodiscard]] std::unique_ptr<uml::gnss::FixSource>
+make_location_source(std::string_view specification, std::string &error)
+{
+#if UML_APP_GNSS_TEST_SOURCE
+	return uml::gnss::makeTestLocationSource(specification, error);
+#else
+	return uml::gnss::makeSyntheticSource(specification, error);
+#endif
+}
 
 constexpr char host_fault_prefix[] = "Darwin UML host signal ";
 constexpr char host_fault_pc_prefix[] = " at pc=0x";
@@ -639,7 +654,7 @@ PreparedArguments prepare_host_arguments(
 			prepared.gnss = true;
 		} else if (valued("--location=")) {
 			std::string error;
-			if (uml::gnss::makeSyntheticSource(value, error) == nullptr)
+			if (make_location_source(value, error) == nullptr)
 				throw std::invalid_argument(
 					"invalid --location '" + std::string(value) +
 					"': " + error);
@@ -1779,7 +1794,7 @@ private:
 				    std::unique_ptr<uml::gnss::FixSource> source;
 				    if (!prepared_.location.empty()) {
 					    std::string error;
-					    source = uml::gnss::makeSyntheticSource(
+					    source = make_location_source(
 						    prepared_.location, error);
 					    if (source == nullptr)
 						    throw std::runtime_error(
