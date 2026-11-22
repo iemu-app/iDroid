@@ -423,7 +423,7 @@ add_executable(uml-aot-translate EXCLUDE_FROM_ALL
     arm64/aot/aot_translate.cpp
     $<TARGET_OBJECTS:uml_static_mmu>
     $<TARGET_OBJECTS:uml_static_guest_memory>)
-uml_declare_architecture_target(uml-aot-translate cpu native)
+uml_declare_architecture_target(uml-aot-translate cpu mixed)
 target_include_directories(uml-aot-translate PRIVATE ${PROJECT_SOURCE_DIR}/darwin)
 target_link_libraries(uml-aot-translate PRIVATE
     UML::BridgeAbi UML::CpuEngineObjects uml_memory_shared_backing)
