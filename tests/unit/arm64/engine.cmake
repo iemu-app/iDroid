@@ -176,13 +176,15 @@
     uml_add_unit_test(NAME arm64-instruction-corpus-aot-pack
         COMMAND uml_arm64_instruction_corpus_tests
             ${UML_ARM64_INSTRUCTION_CORPUS} --engine jit
-            --aot-pack ${_uml_aot_corpus}.dylib --aot-pack-blocks 80)
+            --aot-pack ${_uml_aot_corpus}.dylib --aot-pack-blocks 80
+        DEPENDS uml_arm64_aot_corpus_pack)
     # The gadget engine of a process with a pack runs the pack's blocks on a
     # JIT executor that compiles nothing, and the rest itself.
     uml_add_unit_test(NAME arm64-instruction-corpus-packed-gadgets
         COMMAND uml_arm64_instruction_corpus_tests
             ${UML_ARM64_INSTRUCTION_CORPUS} --engine gadgets
-            --aot-pack ${_uml_aot_corpus}.dylib --aot-pack-blocks 80)
+            --aot-pack ${_uml_aot_corpus}.dylib --aot-pack-blocks 80
+        DEPENDS uml_arm64_aot_corpus_pack)
 
     # Neither the gadget region nor a JIT translation of the corpus names
     # x18, which Darwin clears when it interrupts a thread. The scan

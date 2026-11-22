@@ -203,11 +203,12 @@ endfunction()
 
 # Registers one test in SUITE (unit, tooling or integration). Its labels are
 # the suite, then rootfs for a ROOTFS integration test, then the caller's
-# LABELS, and must name exactly one primary suite. Its command targets join
-# the suite's binary aggregate.
+# LABELS, and must name exactly one primary suite. Its command targets, and
+# the DEPENDS targets that make files its command names, join the suite's
+# binary aggregate.
 function(_uml_add_suite_test SUITE)
     cmake_parse_arguments(TEST "ROOTFS" "NAME;WORKING_DIRECTORY;TIMEOUT;PROCESSORS"
-        "COMMAND;LABELS;RESOURCE_GROUPS" ${ARGN})
+        "COMMAND;LABELS;RESOURCE_GROUPS;DEPENDS" ${ARGN})
     if(NOT TEST_NAME OR NOT TEST_COMMAND)
         message(FATAL_ERROR
             "uml_add_${SUITE}_test requires NAME and COMMAND")
@@ -298,7 +299,14 @@ function(_uml_add_suite_test SUITE)
         endif()
     endforeach()
     set_property(TEST "${TEST_NAME}" APPEND PROPERTY ENVIRONMENT ${_environment})
-    uml_record_registered_test(${SUITE} "${TEST_NAME}" ${TEST_COMMAND})
+    foreach(_dependency IN LISTS TEST_DEPENDS)
+        if(NOT TARGET "${_dependency}")
+            message(FATAL_ERROR
+                "${TEST_NAME}: DEPENDS names no target: ${_dependency}")
+        endif()
+    endforeach()
+    uml_record_registered_test(${SUITE} "${TEST_NAME}" ${TEST_COMMAND}
+        ${TEST_DEPENDS})
 endfunction()
 
 function(uml_add_unit_test)
