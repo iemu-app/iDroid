@@ -426,8 +426,7 @@ add_executable(uml-aot-translate EXCLUDE_FROM_ALL
 uml_declare_architecture_target(uml-aot-translate cpu native)
 target_include_directories(uml-aot-translate PRIVATE ${PROJECT_SOURCE_DIR}/darwin)
 target_link_libraries(uml-aot-translate PRIVATE
-    UML::BridgeAbi UML::CpuEngineObjects uml_memory_heap
-    uml_memory_shared_backing)
+    UML::BridgeAbi UML::CpuEngineObjects uml_memory_shared_backing)
 
 if(UML_BUILD_UNIT_TESTS)
     # Counter-heavy cache/link diagnostics are useful for focused unit tests,

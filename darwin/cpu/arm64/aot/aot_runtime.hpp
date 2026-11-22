@@ -13,7 +13,7 @@ namespace uml::cpu::arm64::aot {
 
 /* A translation pack (aot_pack.hpp) as the JIT's executor runs it: it finds
  * the block of guest words at a PC, and enters a block through the pack's
- * enter routine. */
+ * enter routine. A lookup reads one bucket and the few entries in it. */
 class Pack final {
 public:
     /* The pack whose header is at `header`, or none when it is not a pack
@@ -42,14 +42,18 @@ public:
     [[nodiscard]] std::uint64_t profile() const noexcept { return header_->profile; }
 
 private:
-    Pack(const PackHeader *header, std::span<const PackEntry> entries) noexcept
-        : header_{header}, base_{reinterpret_cast<const std::byte *>(header)}, entries_{entries}
+    Pack(const PackHeader *header, std::span<const PackEntry> entries,
+         std::span<const std::uint32_t> buckets) noexcept
+        : header_{header}, base_{reinterpret_cast<const std::byte *>(header)}, entries_{entries},
+          buckets_{buckets}
     {
     }
 
     const PackHeader *header_;
     const std::byte *base_;
     std::span<const PackEntry> entries_;
+    /* One more than there are buckets: the last is the entry count. */
+    std::span<const std::uint32_t> buckets_;
 };
 
 /* What a virtual CPU's profile gives the JIT's code: equal profiles

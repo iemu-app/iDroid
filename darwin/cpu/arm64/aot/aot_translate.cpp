@@ -3,14 +3,14 @@
 /* uml-aot-translate: compiles the A64 blocks of a guest coverage recording
  * (DARWIN_UML_GUEST_COVERAGE, cpu/arm64/gadgets/guest_coverage.hpp) ahead of
  * time into a translation pack (aot_pack.hpp) for the application's link.
- * Each distinct block is compiled once for every low 12 bits of PC it ran
- * at, position independent and with table links, in the translation mode of
- * an Android guest (top-byte ignore, no SME), for the virtual CPU an engine
- * of the host it runs on presents (--profile: the JIT's, the gadget
- * engine's, what both implement, which is the default, or the host's
- * whole). A block the JIT refuses or whose code would still hold a
- * host address stays out. The blocks share one external prologue, the pack's
- * enter routine.
+ * Each distinct block is compiled, as the blocks of the JIT's that begin in
+ * it, once for every low 12 bits of PC it ran at, position independent and
+ * with table links, in the translation mode of an Android guest (top-byte
+ * ignore, no SME), for the virtual CPU an engine of the host it runs on
+ * presents (--profile: the JIT's, the gadget engine's, what both implement,
+ * which is the default, or the host's whole). A block the JIT refuses or
+ * whose code would still hold a host address stays out. The blocks share
+ * one external prologue, the pack's enter routine.
  *
  * usage: uml-aot-translate COVERAGE OUTPUT [--symbol NAME] [--no-tbi]
  *                          [--limit BLOCKS] [--profile jit|gadgets|common|host]
@@ -155,15 +155,24 @@ int main(int argc, char **argv) {
     std::size_t considered = 0;
     std::size_t hot_words = 0, executable_words = 0, all_words = 0;
     std::vector<std::uint32_t> prologue;
+    /* Each block's words are translated as the JIT's blocks that begin
+     * there, one after another to the end of what the recording saw: the
+     * recording's blocks run past a conditional branch, where the JIT's
+     * end, and a block of the JIT's begins at the branch's fall-through.
+     * Two recorded blocks may hold the same block of the JIT's. */
+    std::set<std::pair<std::uint32_t, std::vector<std::uint32_t>>> seen;
     for (std::size_t block = 0; block < std::min(limit, coverage.blocks.size()); ++block) {
         const auto &words = coverage.blocks[block];
-        for (const auto low : coverage.placements[block]) {
+        for (const auto first_low : coverage.placements[block]) {
+          for (std::size_t offset = 0; offset < words.size();) {
+            const auto low = static_cast<std::uint32_t>((first_low + offset * 4) & 0xfffU);
+            const std::span<const std::uint32_t> rest{words.data() + offset, words.size() - offset};
             ++considered;
             arm64::JitCompiler compiler{};
             compiler.set_translation_mode(tbi ? arm64::translation_mode_tbi : 0U);
             compiler.set_position_independent(true);
             compiler.set_table_links(true);
-            const auto compiled = compiler.compile(canonical_base | low, words);
+            const auto compiled = compiler.compile(canonical_base | low, rest);
             const char *reason = nullptr;
             if (compiled.words.empty() || compiled.guest_instructions == 0)
                 reason = "not compiled";
@@ -181,14 +190,19 @@ int main(int argc, char **argv) {
                 reason = "has another prologue";
             if (reason != nullptr) {
                 ++refused[reason];
+                break;
+            }
+            offset += compiled.guest_instructions;
+            Translated out;
+            out.guest.assign(rest.begin(),
+                             rest.begin() + static_cast<std::ptrdiff_t>(compiled.guest_instructions));
+            if (!seen.emplace(aot::placement(low, tbi), out.guest).second) {
+                ++refused["the same as another"];
                 continue;
             }
             hot_words += compiled.hot_words - head.size();
             executable_words += compiled.executable_words - head.size();
             all_words += compiled.words.size() - head.size();
-            Translated out;
-            out.guest.assign(words.begin(),
-                             words.begin() + static_cast<std::ptrdiff_t>(compiled.guest_instructions));
             out.code.assign(compiled.words.begin() + static_cast<std::ptrdiff_t>(head.size()),
                             compiled.words.end());
             out.entry.placement = aot::placement(low, tbi);
@@ -202,11 +216,9 @@ int main(int argc, char **argv) {
                                            aot::key_words(out.entry.guest_word_count),
                                            out.entry.placement);
             translated.push_back(std::move(out));
+          }
         }
     }
-    std::sort(translated.begin(), translated.end(), [](const auto &a, const auto &b) {
-        return a.entry.key < b.entry.key;
-    });
     if (std::strcmp(argv[2], "-") == 0) {
         std::size_t guest_words = 0;
         for (const auto &block : translated)
@@ -235,6 +247,11 @@ int main(int argc, char **argv) {
     header.version = aot::pack_version;
     header.host_routines = static_cast<std::uint32_t>(uml::cpu::arm64::jit::host_routine_count);
     header.entry_count = static_cast<std::uint32_t>(translated.size());
+    /* About one entry a bucket. */
+    header.bucket_bits = 1;
+    while (header.bucket_bits < aot::maximum_bucket_bits &&
+           (std::size_t{1} << header.bucket_bits) < translated.size())
+        ++header.bucket_bits;
     header.profile = aot::profile_fingerprint(profile);
     align(8);
     header.entries = static_cast<std::uint32_t>(pack.size());
@@ -270,14 +287,30 @@ int main(int argc, char **argv) {
         append(block.code.data(), block.code.size() * 4);
         code_bytes += block.code.size() * 4;
     }
+    /* The entries by key, and the first of each bucket's. */
+    std::vector<aot::PackEntry> entries;
+    entries.reserve(translated.size());
+    for (const auto &block : translated)
+        entries.push_back(block.entry);
+    std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) { return a.key < b.key; });
+    align(4);
+    header.buckets = static_cast<std::uint32_t>(pack.size());
+    const std::size_t bucket_count = std::size_t{1} << header.bucket_bits;
+    std::vector<std::uint32_t> buckets(bucket_count + 1);
+    std::size_t next = 0;
+    for (std::size_t bucket = 0; bucket < bucket_count; ++bucket) {
+        while (next < entries.size() && (entries[next].key >> (64U - header.bucket_bits)) < bucket)
+            ++next;
+        buckets[bucket] = static_cast<std::uint32_t>(next);
+    }
+    buckets[bucket_count] = static_cast<std::uint32_t>(entries.size());
+    append(buckets.data(), buckets.size() * sizeof(std::uint32_t));
     align(16);
     if (pack.size() > UINT32_MAX)
         fail("the pack outgrew 4 GiB");
     header.size = static_cast<std::uint32_t>(pack.size());
     std::memcpy(pack.data(), &header, sizeof(header));
-    for (std::size_t index = 0; index < translated.size(); ++index)
-        std::memcpy(pack.data() + header.entries + index * sizeof(aot::PackEntry),
-                    &translated[index].entry, sizeof(aot::PackEntry));
+    std::memcpy(pack.data() + header.entries, entries.data(), entries.size() * sizeof(aot::PackEntry));
 
     const std::string binary = std::string(argv[2]) + ".kaot";
     if (std::FILE *out = std::fopen(binary.c_str(), "wb");
