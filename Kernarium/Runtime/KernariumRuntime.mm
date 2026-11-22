@@ -38,8 +38,8 @@
 #include "gpu/display_layers.hpp"
 #ifndef UML_APP_STORE_RUNTIME
 #include "gpu/frame_tap.hpp"
-#include "gpu/held_layer_reader.hpp"
 #endif
+#include "gpu/held_layer_reader.hpp"
 #include "gpu/in_process_service.hpp"
 #include "gpu/protocol.hpp"
 #include "input/virtio/in_process_service.hpp"
