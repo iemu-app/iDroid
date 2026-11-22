@@ -137,6 +137,33 @@ jit_indirect_target_index(std::uint64_t key) noexcept {
                                   (jit_indirect_target_count - 1U));
 }
 
+/* A translation compiled with table links (JitCompilerFamilies::
+ * set_table_links) leaves through this direct-mapped table of the
+ * executor's, by its target's translation key, for every direct and indirect
+ * exit: an entry names the link record of the block at the key, trained in
+ * the link context of `epoch`, and the record's own checks follow. The
+ * generated code and the executor compute the index the same way. */
+struct JitLinkTarget final {
+  std::uint64_t key{};
+  std::uint64_t epoch{};
+  const JitBlockLink *link{};
+  std::uint64_t reserved{};
+};
+static_assert(offsetof(JitLinkTarget, key) == 0);
+static_assert(offsetof(JitLinkTarget, epoch) == 8);
+static_assert(offsetof(JitLinkTarget, link) == 16);
+static_assert(sizeof(JitLinkTarget) == 32);
+
+inline constexpr std::size_t jit_link_target_bits = 12;
+inline constexpr std::size_t jit_link_target_count = std::size_t{1}
+                                                     << jit_link_target_bits;
+
+[[nodiscard]] constexpr std::size_t
+jit_link_target_index(std::uint64_t pc) noexcept {
+  return static_cast<std::size_t>(((pc ^ (pc >> 14)) >> 2) &
+                                  (jit_link_target_count - 1U));
+}
+
 struct JitIndirectLink final {
   std::array<JitIndirectLinkEntry, 2> entries{};
   std::uint64_t source_pc{};

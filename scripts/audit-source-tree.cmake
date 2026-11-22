@@ -377,22 +377,23 @@ foreach(PATH IN LISTS LAYER_SOURCES)
         endif()
     endif()
     # Engines do not include one another and shared CPU code includes neither.
-    # The JITs own arm64/jit/ and x86_64/jit/, the gadget engines own
+    # The JITs own arm64/jit/ and x86_64/jit/, and the arm64 JIT also
+    # arm64/aot/, its ahead-of-time form; the gadget engines own
     # arm64/gadgets/ and x86_64/gadgets/, the rest of x86_64/ is what the x86
     # engines share, and the engine factory is the one source that composes
     # the arm64 engines.
     set(FOREIGN_ENGINE_INCLUDE "")
-    if(SOURCE_PATH MATCHES "^darwin/cpu/arm64/jit/")
+    if(SOURCE_PATH MATCHES "^darwin/cpu/arm64/(jit|aot)/")
         set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/gadgets|x86_64)/")
     elseif(SOURCE_PATH MATCHES "^darwin/cpu/x86_64/jit/")
-        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/jit|arm64/gadgets|x86_64/gadgets)/")
+        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/jit|arm64/aot|arm64/gadgets|x86_64/gadgets)/")
     elseif(SOURCE_PATH MATCHES "^darwin/cpu/(arm64|x86_64)/gadgets/")
-        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64|x86_64)/jit/")
+        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/aot|arm64/jit|x86_64/jit)/")
     elseif(SOURCE_PATH MATCHES "^darwin/cpu/x86_64/")
-        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/jit|arm64/gadgets|x86_64/gadgets|x86_64/jit)/")
+        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/jit|arm64/aot|arm64/gadgets|x86_64/gadgets|x86_64/jit)/")
     elseif(SOURCE_PATH MATCHES "^darwin/cpu/" AND
            NOT SOURCE_PATH MATCHES "^darwin/cpu/engine_factory\\.cpp$")
-        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/jit|arm64/gadgets|x86_64)/")
+        set(FOREIGN_ENGINE_INCLUDE "cpu/(arm64/jit|arm64/aot|arm64/gadgets|x86_64)/")
     endif()
     if(FOREIGN_ENGINE_INCLUDE AND NORMALIZED_INCLUDE_TEXT MATCHES
        "(^|\n)(darwin/)?${FOREIGN_ENGINE_INCLUDE}")

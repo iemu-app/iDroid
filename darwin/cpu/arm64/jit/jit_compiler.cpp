@@ -2,6 +2,7 @@
 
 #include "jit_compiler.hpp"
 
+#include "cpu/arm64/aot/aot_runtime.hpp"
 #include "cpu/arm64/code_synchronization.hpp"
 #include "cpu/arm64/detail/floating_exception.hpp"
 #include "cpu/arm64/detail/fp_state_access.hpp"
@@ -27,12 +28,25 @@ namespace {
 [[nodiscard]] bool position_independent_from_environment() noexcept {
   static const bool position_independent = [] {
     const char *value = std::getenv("UML_JIT_POSITION_INDEPENDENT");
-    return value != nullptr && std::strcmp(value, "1") == 0;
+    return (value != nullptr && std::strcmp(value, "1") == 0) ||
+           table_links_from_environment();
   }();
   return position_independent;
 }
 
 } // namespace
+
+/* UML_JIT_TABLE_LINKS=1 also gives them table links, the form an
+ * ahead-of-time pack links with, and so does an installed pack, whose
+ * blocks link with the JIT's. */
+bool table_links_from_environment() noexcept {
+  static const bool table_links = [] {
+    const char *value = std::getenv("UML_JIT_TABLE_LINKS");
+    return (value != nullptr && std::strcmp(value, "1") == 0) ||
+           aot::installed_pack() != nullptr;
+  }();
+  return table_links;
+}
 
 JitCompiler::JitCompiler(void *link_context,
                        LinkResolver link_resolver,
@@ -46,6 +60,7 @@ JitCompiler::JitCompiler(void *link_context,
         track_direct_stores_{track_direct_stores} {
     attach_family_emitter(&emitter_, &native_fp_, !track_direct_stores_);
     set_position_independent(position_independent_from_environment());
+    set_table_links(table_links_from_environment());
     attach_link_resolver(link_context, link_resolver);
     attach_indirect_link_resolver(link_context, indirect_link_resolver);
     emitter_.attach_exit_flush(this, [](void *context) {

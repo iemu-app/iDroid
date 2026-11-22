@@ -146,6 +146,36 @@
             --assume-host-feature sme_f64f64
             --assume-host-feature sme_i16i64 --assume-sme-svl 64)
 
+    # The corpus as an ahead-of-time pack (cpu/arm64/aot): the blocks the
+    # gadget lane translates, compiled without top-byte ignore as the corpus
+    # runs, which the JIT lane must find and pass every case with.
+    set(_uml_aot_corpus ${CMAKE_CURRENT_BINARY_DIR}/aot-corpus/corpus)
+    add_custom_command(OUTPUT ${_uml_aot_corpus}.kgcv
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/aot-corpus
+        COMMAND ${CMAKE_COMMAND} -E env DARWIN_UML_GUEST_COVERAGE=${_uml_aot_corpus}.kgcv
+            $<TARGET_FILE:uml_arm64_instruction_corpus_tests>
+            ${UML_ARM64_INSTRUCTION_CORPUS} --engine gadgets
+        DEPENDS uml_arm64_instruction_corpus_tests uml_arm64_instruction_corpus
+        VERBATIM)
+    add_custom_command(OUTPUT ${_uml_aot_corpus}.S ${_uml_aot_corpus}.kaot
+        COMMAND $<TARGET_FILE:uml-aot-translate> ${_uml_aot_corpus}.kgcv ${_uml_aot_corpus} --no-tbi
+        DEPENDS uml-aot-translate ${_uml_aot_corpus}.kgcv
+        VERBATIM)
+    # The image holds the pack alone: this directory's targets link test
+    # support that the runner already has.
+    add_custom_command(OUTPUT ${_uml_aot_corpus}.dylib
+        COMMAND ${CMAKE_C_COMPILER} -dynamiclib -arch arm64
+            -install_name @rpath/corpus.dylib
+            ${_uml_aot_corpus}.S -o ${_uml_aot_corpus}.dylib
+        DEPENDS ${_uml_aot_corpus}.S ${_uml_aot_corpus}.kaot
+        VERBATIM)
+    add_custom_target(uml_arm64_aot_corpus_pack ALL
+        DEPENDS ${_uml_aot_corpus}.dylib)
+    uml_add_unit_test(NAME arm64-instruction-corpus-aot-pack
+        COMMAND uml_arm64_instruction_corpus_tests
+            ${UML_ARM64_INSTRUCTION_CORPUS} --engine jit
+            --aot-pack ${_uml_aot_corpus}.dylib --aot-pack-blocks 80)
+
     # Neither the gadget region nor a JIT translation of the corpus names
     # x18, which Darwin clears when it interrupts a thread. The scan
     # translates through the JIT's test API.
@@ -321,6 +351,9 @@
     # Position-independent translations, the form ahead-of-time translation
     # takes (cpu/arm64/jit).
     uml_add_arm64_unit_test(jit_position_independent WITHOUT_HARNESS
+        OBJECTS ${UML_ARM64_RUNTIME_TEST_OBJECTS})
+    # Table links, the form an ahead-of-time pack links with.
+    uml_add_arm64_unit_test(jit_table_links WITHOUT_HARNESS
         OBJECTS ${UML_ARM64_RUNTIME_TEST_OBJECTS})
 
     # The JIT's AArch32 support (cpu/arm64/jit/a32).

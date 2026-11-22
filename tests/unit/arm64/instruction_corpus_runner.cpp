@@ -7,6 +7,7 @@
  */
 #include "a64_register_operands.hpp"
 #include "architecture_difference.hpp"
+#include "cpu/arm64/aot/aot_runtime.hpp"
 #include "cpu/arm64/cpu_state.hpp"
 #include "cpu/arm64/detail/sme_decode.hpp"
 #include "cpu/arm64/engine_execution.hpp"
@@ -1194,6 +1195,10 @@ struct Options final {
   std::size_t max_failures{25};
   bool list{};
   bool emitted_registers{};
+  /* An ahead-of-time pack (cpu/arm64/aot) for the JIT lane, and the share of
+   * its lookups, in percent, that must find a block. */
+  const char *aot_pack{};
+  unsigned aot_pack_blocks{};
 };
 
 struct Counts final {
@@ -1857,7 +1862,12 @@ void usage() {
       "  --list             list the selected records without running them\n"
       "  --emitted-registers\n"
       "                     check that neither the gadget region nor a JIT\n"
-      "                     translation of the selected records names x18\n");
+      "                     translation of the selected records names x18\n"
+      "  --aot-pack PATH    the JIT lane runs the blocks of the translation\n"
+      "                     pack in the image at PATH\n"
+      "  --aot-pack-blocks PERCENT\n"
+      "                     fail unless that share of the pack's lookups\n"
+      "                     found a block\n");
 }
 
 [[nodiscard]] std::optional<Options> parse_options(int argc, char **argv) {
@@ -1913,6 +1923,19 @@ void usage() {
       options.max_failures = 1;
     } else if (argument == "--emitted-registers") {
       options.emitted_registers = true;
+    } else if (argument == "--aot-pack") {
+      const auto path = value();
+      if (!path)
+        return std::nullopt;
+      options.aot_pack = argv[index];
+    } else if (argument == "--aot-pack-blocks") {
+      if (!value())
+        return std::nullopt;
+      char *end = nullptr;
+      const auto number = std::strtoull(argv[index], &end, 10);
+      if (end == argv[index] || *end != '\0' || number > 100U)
+        return std::nullopt;
+      options.aot_pack_blocks = static_cast<unsigned>(number);
     } else if (argument == "--list") {
       options.list = true;
     } else if (!argument.starts_with("--") && options.pack == nullptr) {
@@ -1948,6 +1971,9 @@ int main(int argc, char **argv) {
     usage();
     return 2;
   }
+  /* Before the first translation looks for it. */
+  if (options->aot_pack != nullptr)
+    setenv("UML_AOT_PACK", options->aot_pack, 1);
   try {
     const auto started = std::chrono::steady_clock::now();
     const auto corpus = load_corpus(options->pack);
@@ -2000,6 +2026,17 @@ int main(int argc, char **argv) {
         std::printf(" %.*s=%zu", static_cast<int>(feature.size()),
                     feature.data(), count);
       std::printf("\n");
+    }
+    if (options->aot_pack != nullptr) {
+      const auto pack = uml::cpu::arm64::aot::pack_statistics();
+      std::printf("translation pack: %llu of %llu lookups found a block\n",
+                  static_cast<unsigned long long>(pack.hits),
+                  static_cast<unsigned long long>(pack.lookups));
+      if (pack.lookups == 0 ||
+          pack.hits * 100U < pack.lookups * options->aot_pack_blocks) {
+        std::fprintf(stderr, "the translation pack found too few blocks\n");
+        return 1;
+      }
     }
     if (!counts.missing_features.empty()) {
       std::printf("jit host-feature skips:");

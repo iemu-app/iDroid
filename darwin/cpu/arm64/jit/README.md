@@ -20,6 +20,7 @@ the lowering contracts that are not obvious from the code; the
 | `a32/` | Lowers A32 and T32 beside the A64 compiler and without changing it. |
 | `jit_executor*.cpp`, `jit_linking.*`, `jit_shared_translations.*` | The translation cache, the links and the shared translation tier. |
 | `jit_semantic_*.cpp` | The semantic slow path for what the compiler does not lower. |
+| [`../aot/`](../aot/README.md) | Ahead-of-time translation packs of the compiler's position-independent form. |
 
 The target is `uml_arm64_jit`.
 
@@ -66,10 +67,17 @@ constant, so the same words serve the block wherever the image lands
 (`arm64-jit-position-independent`). It calls host routines through the table
 the chain state names (`jit_host_routines.hpp`, an append-only order), so its
 code holds no host address either; a routine the table lacks, or a link
-operand, leaves `holds_host_address` set on the result. `UML_JIT_POSITION_INDEPENDENT=1` compiles
-every A64 translation of the process so, which keeps one frame layout for the
-links between them; AArch32 translations use x22 themselves and never are.
-The JIT's own codegen tests describe the ordinary form.
+operand, leaves `holds_host_address` set on the result. Its exits share one
+epilogue. With table links as well, every direct and indirect exit looks its
+target's key up in the executor's link targets (`JitLinkTarget`), an entry of
+which counts only in the link context it was trained in, and then makes the
+link record's own checks, so the code holds no link operand and an
+ahead-of-time pack ([`../aot`](../aot/README.md)) links with no relocation
+(`arm64-jit-table-links`). `UML_JIT_POSITION_INDEPENDENT=1` compiles every A64
+translation of the process position independent and `UML_JIT_TABLE_LINKS=1`,
+or an installed pack, with table links too, which keeps one frame layout for
+the links between them; AArch32 translations use x22 themselves and never
+are. The JIT's own codegen tests describe the ordinary form.
 
 ## Streaming mode
 

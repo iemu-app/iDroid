@@ -383,6 +383,17 @@ void Arm64Emitter::prologue() {
   }
 
 void Arm64Emitter::epilogue() {
+    /* A position-independent translation goes into an ahead-of-time pack,
+     * where its size counts: every exit after the first branches to the
+     * first's epilogue. */
+    if (position_independent_ && sme_host_mode_ == 0U) {
+      if (shared_epilogue_ != unbound) {
+        branch(shared_epilogue_);
+        return;
+      }
+      shared_epilogue_ = make_label();
+      bind(shared_epilogue_);
+    }
     /*
      * Leave streaming mode before returning to C++; after a terminal
      * helper's own leave this finds nothing to do. It keeps x0, the result.
