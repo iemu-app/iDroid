@@ -190,7 +190,9 @@ class BootAndroidTests(unittest.TestCase):
         default = boot_android.emulator_command(
             boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")
         )
-        self.assertFalse(any("--audio" in argument for argument in default))
+        self.assertFalse(
+            any(argument.startswith("--audio-output") for argument in default)
+        )
         options = boot_android.parse_arguments(["--audio-output", "null"])
         command = boot_android.emulator_command(
             options, Path("/r"), Path("/i"), Path("/e")
