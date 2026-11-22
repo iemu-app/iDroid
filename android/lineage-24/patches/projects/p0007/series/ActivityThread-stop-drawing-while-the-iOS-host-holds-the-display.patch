@@ -17,10 +17,16 @@ process read its properties again: drawing stops for the process's
 hardware renderer (HardwareRenderer.setDrawingEnabled), and drawing
 that resumes redraws each of its windows.
 
+The activity manager passes that request on to every process as the
+system: the system's own application thread is called in its process,
+where it saw the application asking and refused it, which ended the
+loop before the processes after it.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- core/java/android/app/ActivityThread.java | 30 +++++++++++++++++++++++
- 1 file changed, 30 insertions(+)
+ core/java/android/app/ActivityThread.java     | 30 +++++++++++++++++++
+ .../server/am/ActivityManagerService.java     | 22 +++++++++-----
+ 2 files changed, 45 insertions(+), 7 deletions(-)
 
 diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
 index b7d9f653023e91bc8c9145f0f6bf3014f921503c..807271c0ac22cac7c0db8e7e89ea30fd171e8c35 100644
@@ -63,3 +69,37 @@ index b7d9f653023e91bc8c9145f0f6bf3014f921503c..807271c0ac22cac7c0db8e7e89ea30fd
      }
  
      /**
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index e63c7c7b97b53207414bfcb9726de2aedd530d53..f3d959ae41da0b15446722c11cc42d0bcd84f86c 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -3274,14 +3274,22 @@ public class ActivityManagerService extends IActivityManager.Stub
+             }
+ 
+             int N = procs.size();
+-            for (int i=0; i<N; i++) {
+-                Parcel data2 = Parcel.obtain();
+-                try {
+-                    procs.get(i).transact(IBinder.SYSPROPS_TRANSACTION, data2, null,
+-                            Binder.FLAG_ONEWAY);
+-                } catch (RemoteException e) {
++            // The system's own application thread is called in this process,
++            // where it would see the caller and refuse anyone but the system,
++            // ending the loop: tell every process as the system.
++            final long identity = Binder.clearCallingIdentity();
++            try {
++                for (int i=0; i<N; i++) {
++                    Parcel data2 = Parcel.obtain();
++                    try {
++                        procs.get(i).transact(IBinder.SYSPROPS_TRANSACTION, data2, null,
++                                Binder.FLAG_ONEWAY);
++                    } catch (RemoteException e) {
++                    }
++                    data2.recycle();
+                 }
+-                data2.recycle();
++            } finally {
++                Binder.restoreCallingIdentity(identity);
+             }
+         }
+         try {
