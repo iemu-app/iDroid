@@ -79,81 +79,57 @@ struct NowPlayingTests {
 /// Opt-in real-guest test of the guest's Now Playing bridge: with
 /// `ANDARIUM_NOW_PLAYING_TESTS=1`, `ANDARIUM_START=normal` and a guest that
 /// runs the test player (`org.idroid.nowtest`, which logs every control it
-/// takes), the test opens its own host services connection, which replaces
-/// the application's until it ends, and drives the session through it.
+/// takes), the application's own session follows the player, and the
+/// controls it sends reach the player and come back as its new state.
 @Suite(.serialized)
 struct NowPlayingGuestTests {
     private static var enabled: Bool { ProcessInfo.processInfo.environment["ANDARIUM_NOW_PLAYING_TESTS"] == "1" }
     private static let player = "org.idroid.nowtest"
 
-    private nonisolated struct Connector: GuestStreamOpener {
-        func openStream() throws -> Int32 {
-            let descriptor = kernarium_runtime_loader_connect_vsock(HostServicesStream.port, 250)
-            guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: -descriptor) ?? .EIO) }
-            return descriptor
-        }
-    }
-
-    private nonisolated final class Received: @unchecked Sendable {
-        private let lock = NSLock()
-        private var messages: [HostServicesMessage.NowPlaying?] = []
-        private var connected = false
-
-        func take(_ event: HostServicesStream.Event) {
-            lock.withLock {
-                switch event {
-                case .connected: connected = true
-                case let .message(.nowPlaying(playing)): messages.append(playing)
-                default: break
-                }
-            }
-        }
-
-        var isConnected: Bool { lock.withLock { connected } }
-        var last: HostServicesMessage.NowPlaying?? { lock.withLock { messages.last } }
-    }
-
-    /// Waits up to `seconds` for the last report to satisfy `condition`.
-    private func wait(_ received: Received, seconds: Int, _ what: String,
+    /// Waits up to `seconds` for the application's session to satisfy `condition`.
+    @MainActor
+    private func wait(_ nowPlaying: GuestNowPlaying, seconds: Int, _ what: String,
                       _ condition: (HostServicesMessage.NowPlaying?) -> Bool) async throws -> HostServicesMessage.NowPlaying? {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
-            if let last = received.last, condition(last) { return last }
+            if condition(nowPlaying.current) { return nowPlaying.current }
             try await Task.sleep(for: .milliseconds(200))
         }
-        Issue.record("no Now Playing report \(what) in \(seconds) s; last: \(String(describing: received.last))")
+        Issue.record("no Now Playing report \(what) in \(seconds) s; last: \(String(describing: nowPlaying.current))")
         throw CancellationError()
     }
 
+    @MainActor
     @Test(.timeLimit(.minutes(20))) func theTestPlayerFollowsTheDevicesControls() async throws {
         guard Self.enabled else { return }
-        let received = Received()
-        let stream = HostServicesStream(opener: Connector(), initialRetryMilliseconds: 2000) { received.take($0) }
-        stream.start()
-        defer { stream.stop() }
-        let playing = try await wait(received, seconds: 900, "of the playing test player") {
+        let runtime = try #require(AndariumProcess.shared.model.driver as? LiveRuntime)
+        let nowPlaying = runtime.hostServices.nowPlaying
+        let playing = try await wait(nowPlaying, seconds: 900, "of the playing test player") {
             $0?.package == Self.player && $0?.state == .playing
         }
         #expect(playing?.title == "iDroid test tone")
         #expect(playing?.artist == "DeviceChecker")
         #expect(playing?.duration == 60_000)
         #expect(playing?.actions.isSuperset(of: [.play, .pause, .seek, .next]) == true)
-        #expect(playing?.art != 0 && playing?.artwork != nil)
+        // The artwork came with the first report and stays by its id.
+        #expect(playing?.art != 0)
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork)
+        print("NOWPLAY: \(String(describing: playing))")
 
-        stream.send(.nowPlayingCommand(.pause))
-        _ = try await wait(received, seconds: 30, "of the paused player") { $0?.state == .paused }
-        stream.send(.nowPlayingCommand(.seek(milliseconds: 42_000)))
-        let sought = try await wait(received, seconds: 30, "at the sought position") {
+        #expect(nowPlaying.perform(.pause))
+        _ = try await wait(nowPlaying, seconds: 30, "of the paused player") { $0?.state == .paused }
+        #expect(nowPlaying.perform(.seek(milliseconds: 42_000)))
+        let sought = try await wait(nowPlaying, seconds: 30, "at the sought position") {
             ($0?.position ?? 0) >= 42_000 && ($0?.position ?? 0) < 43_000
         }
         #expect(sought?.state == .paused)
-        stream.send(.nowPlayingCommand(.play))
-        _ = try await wait(received, seconds: 30, "of the player playing again") { $0?.state == .playing }
-        stream.send(.nowPlayingCommand(.next))
-        let next = try await wait(received, seconds: 30, "of the next item") { $0?.title == "iDroid test tone 2" }
+        #expect(nowPlaying.perform(.play))
+        _ = try await wait(nowPlaying, seconds: 30, "of the player playing again") { $0?.state == .playing }
+        #expect(nowPlaying.perform(.next))
+        let next = try await wait(nowPlaying, seconds: 30, "of the next item") { $0?.title == "iDroid test tone 2" }
         // The same artwork is not sent again.
         #expect(next?.art == playing?.art && next?.artwork == nil)
-        stream.send(.nowPlayingCommand(.stop))
-        _ = try await wait(received, seconds: 30, "of the stopped player") { $0 == nil || $0?.state == .stopped }
+        #expect(nowPlaying.perform(.stop))
+        _ = try await wait(nowPlaying, seconds: 30, "of the stopped player") { $0 == nil || $0?.state == .stopped }
     }
 }

@@ -49,7 +49,7 @@ final class LiveRuntime: RuntimeDriver {
     /// Android reached `sys.boot_completed` in the boot under way, which a
     /// clean end records. Recovery never does.
     private var reachedBootCompleted = false
-    private let pause: PauseController
+    let pause: PauseController
     /// The guest's video in the system's floating window.
     private let pictureInPicture: GuestPictureInPicture
     /// Counts the time the guest runs, for the limits of adb operations: it
@@ -61,7 +61,7 @@ final class LiveRuntime: RuntimeDriver {
     /// The guest's adb key, made before the start that boots with it.
     private var adbIdentity: AdbKeyStore.Identity?
     private let motion = MotionSensors()
-    private let hostServices = HostServices()
+    let hostServices = HostServices()
     private let haptics = GuestHaptics()
     /// The interface orientation the sensors' axes are mounted to.
     private var motionMount = MotionMount()
