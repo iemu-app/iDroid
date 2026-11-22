@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sun, 22 Nov 2026 12:27:06 +0800
+Subject: [PATCH] drm_hwcomposer: hand the video to a host that holds the
+ display
+
+An iOS host out of the foreground shows only its picture in picture
+window, and iOS refuses its GPU there, so it holds the guest's GPU
+requests. A composer that kept composing would wait on the held GPU and
+SurfaceFlinger with it, and the video would stop.
+
+The host connects to vsock port 5560 as it holds the display, and while
+it stays connected the composer leaves the GPU alone: the video it
+shows is planned as before, every other layer is device occluded and
+dropped, nothing is committed and the present fence is none, so
+SurfaceFlinger composes nothing on the GPU. Each frame's records go to
+the host on the connection, framed by a little-endian length, instead
+of a submit. vendor.idroid.display_held says so to the video decoder,
+and SurfaceFlinger is asked to refresh as the host holds the display
+and as it closes the connection.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwc/HwcDisplay.cpp | 172 ++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 169 insertions(+), 3 deletions(-)
+
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..f4b9021cec96bebf59c537c17be83e19280ee211 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -20,6 +20,8 @@
+ 
+ #include <drm/drm_fourcc.h>
+ #include <fcntl.h>
++#include <linux/vm_sockets.h>
++#include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <virtgpu_drm.h>
+@@ -31,14 +33,18 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdlib>
++#include <atomic>
+ #include <cstring>
++#include <functional>
+ #include <map>
+ #include <mutex>
++#include <thread>
+ #include <optional>
+ #include <sstream>
+ #include <utility>
+ #include <vector>
+ 
++#include <android-base/properties.h>
+ #include <ui/ColorSpace.h>
+ #include <ui/GraphicTypes.h>
+ #include <utils/Trace.h>
+@@ -199,6 +205,14 @@ class HostLayerChannel {
+     last = std::move(words);
+   }
+ 
++  // The words of |scanout|'s submit, as Send would send them.
++  std::vector<uint32_t> Words(int drm_fd, uint32_t scanout,
++                              const std::vector<Layer> &layers) {
++    const std::lock_guard lock(mutex_);
++    Open(drm_fd);
++    return Encode(scanout, layers);
++  }
++
+  private:
+   // The capset's data: the version the host speaks and the most layers it
+   // takes in a submit.
+@@ -291,6 +305,123 @@ class HostLayerChannel {
+   std::map<std::pair<dev_t, ino_t>, uint32_t> resources_;
+ };
+ 
++// A host that holds the display, as an iOS application out of the
++// foreground whose picture in picture shows the video alone, connects to
++// vsock port 5560, and while it stays connected nothing shows the display:
++// the composer leaves the GPU alone. Every layer is dropped but the video the
++// host shows, nothing is committed, and each frame's records go to the host on
++// the connection, framed by a little-endian length. The host sends nothing
++// and ends the hold by closing it. vendor.idroid.display_held says so to the
++// video decoder, which then leaves its uploads to the GPU out.
++class HeldDisplayLink {
++ public:
++  static constexpr unsigned kPort = 5560;
++
++  static HeldDisplayLink &Get() {
++    static auto *link = new HeldDisplayLink();
++    return *link;
++  }
++
++  // Listens, once; |changed| runs on the listener's thread as a host holds
++  // the display and releases it.
++  void Start(std::function<void()> changed) {
++    std::call_once(started_, [this, changed = std::move(changed)]() mutable {
++      changed_ = std::move(changed);
++      std::thread([this] { Listen(); }).detach();
++    });
++  }
++
++  bool Held() const {
++    return fd_.load() >= 0;
++  }
++
++  void Send(const std::vector<uint32_t> &words) {
++    const std::lock_guard lock(mutex_);
++    const int fd = fd_.load();
++    if (fd < 0) {
++      return;
++    }
++    const auto length = static_cast<uint32_t>(words.size() * sizeof(uint32_t));
++    std::vector<uint8_t> frame(sizeof(length) + length);
++    memcpy(frame.data(), &length, sizeof(length));
++    memcpy(frame.data() + sizeof(length), words.data(), length);
++    size_t sent = 0;
++    while (sent < frame.size()) {
++      const auto written = send(fd, frame.data() + sent, frame.size() - sent,
++                                MSG_NOSIGNAL);
++      if (written < 0 && errno == EINTR) {
++        continue;
++      }
++      if (written <= 0) {
++        // The listener sees the connection end and releases the hold.
++        shutdown(fd, SHUT_RDWR);
++        return;
++      }
++      sent += static_cast<size_t>(written);
++    }
++  }
++
++ private:
++  static constexpr const char *kProperty = "vendor.idroid.display_held";
++
++  void Listen() {
++    const int server = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    sockaddr_vm address{};
++    address.svm_family = AF_VSOCK;
++    address.svm_cid = VMADDR_CID_ANY;
++    address.svm_port = kPort;
++    if (server < 0 ||
++        bind(server, reinterpret_cast<sockaddr *>(&address), sizeof(address)) !=
++            0 ||
++        listen(server, 1) != 0) {
++      ALOGE("No held display listener on vsock %u: %s", kPort, strerror(errno));
++      if (server >= 0) {
++        close(server);
++      }
++      return;
++    }
++    for (;;) {
++      const int client = accept4(server, nullptr, nullptr, SOCK_CLOEXEC);
++      if (client < 0) {
++        if (errno != EINTR) {
++          ALOGE("The held display listener failed: %s", strerror(errno));
++          sleep(1);
++        }
++        continue;
++      }
++      Change(client);
++      // The host sends nothing: a read returns when it closes.
++      char byte = 0;
++      for (;;) {
++        const auto got = recv(client, &byte, 1, 0);
++        if (got > 0 || (got < 0 && errno == EINTR)) {
++          continue;
++        }
++        break;
++      }
++      Change(-1);
++      close(client);
++    }
++  }
++
++  void Change(int fd) {
++    {
++      const std::lock_guard lock(mutex_);
++      fd_.store(fd);
++    }
++    android::base::SetProperty(kProperty, fd >= 0 ? "1" : "0");
++    ALOGI("The host %s the display", fd >= 0 ? "holds" : "released");
++    if (changed_) {
++      changed_();
++    }
++  }
++
++  std::once_flag started_;
++  std::function<void()> changed_;
++  std::mutex mutex_;
++  std::atomic<int> fd_{-1};
++};
++
+ // The display frame of |layer| if it is not empty.
+ std::optional<IRect> GetHostLayerFrame(const HwcLayer &layer) {
+   const auto &frame = layer.GetLayerData().pi.display_frame.i_rect;
+@@ -613,6 +744,14 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+     flatcon_->NewFrame();
+   }
+ 
++  // A host may hold the display; the next frame is planned again when it
++  // does or lets go.
++  if (!is_virtual_) {
++    HeldDisplayLink::Get().Start([hwc = hwc_, handle = handle_] {
++      hwc->SendRefreshEventToClient(handle);
++    });
++  }
++
+   // Video the host shows itself takes no part in the planning: a layer is
+   // the host's when the host shows video and knows the buffer's resource.
+   {
+@@ -627,7 +766,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+     }
+   }
+ 
+-  validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
++  // A host that holds the display shows its video alone: the rest is
++  // dropped, so that nothing waits for the GPU.
++  if (HeldDisplayLink::Get().Held()) {
++    CompositionPlanner::ValidatedComposition held{};
++    for (auto &[id, layer] : layers_) {
++      held.composition_types.emplace(&layer,
++                                     layer.IsHostVideo()
++                                         ? CompositionType::kHostVideo
++                                         : CompositionType::kDeviceOccluded);
++    }
++    validated_composition_.emplace(std::move(held));
++  } else {
++    validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
++  }
+ 
+   // Iterate through the layers to find which layers actually changed.
+   std::vector<ChangedLayer> changed_layers;
+@@ -728,8 +880,13 @@ void HwcDisplay::SendHostLayers() {
+                            (transform.rotate90 ? 4U : 0U);
+     host_layers.push_back(host_layer);
+   }
+-  channel.Send(drm_fd, GetPipe().crtc->Get()->GetIndexInResArray(),
+-               host_layers);
++  const auto scanout = GetPipe().crtc->Get()->GetIndexInResArray();
++  auto &held = HeldDisplayLink::Get();
++  if (held.Held()) {
++    held.Send(channel.Words(drm_fd, scanout, host_layers));
++    return;
++  }
++  channel.Send(drm_fd, scanout, host_layers);
+ }
+ 
+ auto HwcDisplay::GetDisplayBoundsMm() -> std::pair<int32_t, int32_t> {
+@@ -1608,6 +1765,15 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+     return false;
+   }
+ 
++  // A held display commits nothing: its records go to the host, and no
++  // present fence waits for a frame.
++  if (HeldDisplayLink::Get().Held()) {
++    validated_composition_.reset();
++    SendHostLayers();
++    out_present_fence = {};
++    return true;
++  }
++
+   auto a_args = CreateFrameUpdateCommit(validated_composition_.value());
+   // |validated_composition_| can safely be reset now. |a_args| holds its own
+   // pointer to the plan which will remain in scope until the commit is finished

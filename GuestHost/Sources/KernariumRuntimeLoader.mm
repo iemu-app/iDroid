@@ -738,6 +738,12 @@ extern "C" int kernarium_runtime_loader_connect_vsock(
         runtime->connect_vsock(port, timeoutMilliseconds);
 }
 
+extern "C" int kernarium_runtime_loader_set_held_video_layers(int on)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -ENODEV : runtime->set_held_video_layers(on);
+}
+
 extern "C" void kernarium_runtime_loader_set_display_layers_callback(
     kernarium_runtime_display_layers_callback _Nullable callback,
     void* _Nullable context)

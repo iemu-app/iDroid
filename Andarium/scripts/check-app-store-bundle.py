@@ -258,8 +258,8 @@ def info_problems(info: dict) -> list[str]:
             found.append(f"Info.plist: UIRequiredDeviceCapabilities lacks {capability}")
     if info.get("UIDeviceFamily") != [1, 2]:
         found.append("Info.plist: UIDeviceFamily must be [1, 2], iPhone and iPad")
-    if "UIBackgroundModes" in info:
-        found.append("Info.plist: the application has no background mode")
+    if info.get("UIBackgroundModes") != ["audio"]:
+        found.append("Info.plist: the background mode is audio alone, for picture in picture")
     return found
 
 

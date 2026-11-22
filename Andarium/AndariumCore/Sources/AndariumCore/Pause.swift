@@ -64,6 +64,11 @@ public protocol PauseEffects: SpacePauseEffects {
     /// reaches it then makes the guest's Vulkan device lost for good.
     func holdGuestGPU()
     func releaseGuestGPU()
+    /// Has the guest's composer leave the GPU alone and send its video layers
+    /// to the application instead (runtime API 36), and the guest's
+    /// applications stop drawing, for picture in picture; and the reverse.
+    func holdGuestDisplay()
+    func releaseGuestDisplay()
     /// Writes the guest's storage back and leaves it running. Waits for the
     /// write-back until `deadline`, or not at all when it is nil.
     func flushGuest(until deadline: DispatchTime?)
@@ -71,10 +76,11 @@ public protocol PauseEffects: SpacePauseEffects {
     func quiesceGuest(reason: String, until deadline: DispatchTime?)
 }
 
-/// Decides what happens to the guest at each lifecycle edge: Andarium has no
-/// background mode, so a guest runs in the foreground only. The edge holds
-/// the GPU first and releases it only once the guest is running again, which
-/// keeps the GPU safe.
+/// Decides what happens to the guest at each lifecycle edge: a guest runs in
+/// the foreground, and out of it only while picture in picture shows its
+/// video. The edge holds the GPU first and releases it only once the guest is
+/// running again, which keeps the GPU safe; a guest that runs on out of the
+/// foreground has its composer leave the GPU alone.
 ///
 /// A guest can also be paused in the foreground, for want of space on the
 /// device (`RunSpace`). It stays paused until the person resumes it: a
@@ -86,13 +92,23 @@ public final class PauseController {
         case foreground
         /// Out of the foreground with the guest paused.
         case paused
+        /// Out of the foreground with the guest running, its GPU held, for
+        /// picture in picture.
+        case pictureInPicture
     }
 
     /// What an edge's own work may take: the watchdog answers to the edge
     /// handler as a whole.
     public static let edgeBudget = DispatchTimeInterval.seconds(4)
+    /// How long picture in picture's display hold leads the GPU's: a request
+    /// the composer or the decoder makes before they see the hold would wait
+    /// for the GPU's release, so the GPU is held a few frames after.
+    public static let displayHoldLead = Duration.milliseconds(300)
 
     public private(set) var phase = Phase.foreground
+    /// Picture in picture shows the guest's video, or is about to as the
+    /// application leaves the foreground.
+    public private(set) var keepsRunningInBackground = false
     public var isPausedForSpace: Bool { space.isPaused }
     private let effects: any PauseEffects
     private let marker: PauseMarker
@@ -101,7 +117,9 @@ public final class PauseController {
     private let runClock: GuestRunClock?
     private var guestRunning = false
     private var gpuHeld = false
+    private var displayHeld = false
     private var guestPaused = false
+    private let holdWait: (Duration) async -> Void
     /// The guest paused for want of space, which only the person ends.
     private let space: SpacePauser
     private var inForeground = true
@@ -112,11 +130,13 @@ public final class PauseController {
     /// its readings (`SpacePauser`): real time unless a test says otherwise.
     public init(
         effects: any PauseEffects, marker: PauseMarker, runClock: GuestRunClock? = nil,
-        spaceWait: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        spaceWait: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        holdWait: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
         self.effects = effects
         self.marker = marker
         self.runClock = runClock
+        self.holdWait = holdWait
         space = SpacePauser(effects: effects, wait: spaceWait)
     }
 
@@ -148,6 +168,22 @@ public final class PauseController {
     public func didEnterBackground() {
         inForeground = false
         guard guestRunning, phase == .foreground else { return }
+        marker.arm()
+        // Picture in picture keeps the guest running: its display is held
+        // first and its GPU a little later, and its storage is written back,
+        // as it is when focus goes, in case iOS ends the process.
+        if keepsRunningInBackground, !guestPaused {
+            effects.holdGuestDisplay()
+            displayHeld = true
+            effects.flushGuest(until: DispatchTime.now() + Self.edgeBudget)
+            phase = .pictureInPicture
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.holdWait(Self.displayHoldLead)
+                self.holdGPUOutOfTheForeground()
+            }
+            return
+        }
         effects.holdGuestGPU()
         gpuHeld = true
         // A guest already paused for space has written everything back and
@@ -156,7 +192,28 @@ public final class PauseController {
         // own state needs saying.
         if !space.isPaused { suspendForBackground(until: DispatchTime.now() + Self.edgeBudget) }
         phase = .paused
-        marker.arm()
+    }
+
+    /// Picture in picture started, or will as the application leaves the
+    /// foreground: the background edge leaves the guest running.
+    public func pictureInPictureStarted() {
+        keepsRunningInBackground = true
+    }
+
+    /// Picture in picture ended. Out of the foreground, the guest is
+    /// suspended now, as the background edge would have.
+    public func pictureInPictureEnded() {
+        keepsRunningInBackground = false
+        guard phase == .pictureInPicture else { return }
+        holdGPUOutOfTheForeground()
+        if guestRunning, !guestPaused { suspendForBackground(until: DispatchTime.now() + Self.edgeBudget) }
+        phase = .paused
+    }
+
+    private func holdGPUOutOfTheForeground() {
+        guard !inForeground, !gpuHeld else { return }
+        effects.holdGuestGPU()
+        gpuHeld = true
     }
 
     private func suspendForBackground(until deadline: DispatchTime?) {
@@ -173,6 +230,10 @@ public final class PauseController {
         if gpuHeld {
             effects.releaseGuestGPU()
             gpuHeld = false
+        }
+        if displayHeld {
+            effects.releaseGuestDisplay()
+            displayHeld = false
         }
         if guestPaused, !space.isPaused {
             guestPaused = false

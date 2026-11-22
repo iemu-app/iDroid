@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Whether a host holds the display (vendor.idroid.display_held): the composer
+# sets it while a host that shows only its picture in picture is connected,
+# and the V4L2 decoders read it to leave their uploads to the GPU out.
+vendor_internal_prop(vendor_idroid_display_prop)
+
+get_prop(mediacodec, vendor_idroid_display_prop)

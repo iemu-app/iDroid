@@ -253,6 +253,13 @@ version 1 submit ("KDL1") is still accepted unchanged.
   resource, no backing, not decoded), prints a one-line summary to stderr
   every 300 lookups and at a reset, and writes each lookup to
   `UML_GPU_DISPLAY_ACTIVITY_LOG` when it is set.
+- While the application holds the guest's display for picture in picture
+  (`set_held_video_layers`, runtime API 36), the guest's requests wait behind
+  the GPU hold, and its composer sends the same lists on vsock port 5560
+  instead, framed by a little-endian length. The runtime resolves their video
+  layers against the picture index by the backing the device noted for each
+  resource (`held_layer_reader.hpp`) and hands them to the video layers
+  callback on the main thread; no frame shows the regions meanwhile.
 - A display-layers context holds no resource: attaching an existing resource
   to it, or detaching any, succeeds and changes nothing, since the guest
   kernel does both when the composer imports a buffer to learn its resource

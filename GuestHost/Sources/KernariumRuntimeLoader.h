@@ -263,6 +263,10 @@ int kernarium_runtime_loader_send_console_input(
 int kernarium_runtime_loader_connect_vsock(
     uint32_t port,
     uint32_t timeout_ms);
+/* Whether the runtime reads a held display's video layers from the guest's
+ * composer; see kernarium_runtime_set_held_video_layers_function. Returns 0,
+ * or -ENODEV when no runtime is loaded or no guest runs. */
+int kernarium_runtime_loader_set_held_video_layers(int on);
 /* The regions of the guest's display the application fills with its own
  * views; see kernarium_runtime_set_display_layers_callback_function. Set before
  * a runtime loads, the receiver is given to the runtime as it loads. Main

@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sun, 22 Nov 2026 12:37:03 +0800
+Subject: [PATCH] ActivityThread: stop drawing while the iOS host holds the
+ display
+
+An iOS host out of the foreground shows only its picture in picture
+window, of a decoded video it shows itself, and iOS refuses its GPU
+there, so it holds the guest's GPU requests. A process that drew then
+would wait on the held GPU, and its main thread with it at its next
+frame: the system UI would stop answering and a video application's
+media session with it.
+
+Every process follows sys.idroid.drawing, which the host services
+application sets while the host holds the display and then has every
+process read its properties again: drawing stops for the process's
+hardware renderer (HardwareRenderer.setDrawingEnabled), and drawing
+that resumes redraws each of its windows.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/java/android/app/ActivityThread.java | 30 +++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
+index b7d9f653023e91bc8c9145f0f6bf3014f921503c..807271c0ac22cac7c0db8e7e89ea30fd171e8c35 100644
+--- a/core/java/android/app/ActivityThread.java
++++ b/core/java/android/app/ActivityThread.java
+@@ -9339,6 +9339,36 @@ public final class ActivityThread extends ClientTransactionHandler
+             }
+         };
+         ViewRootImpl.addConfigCallback(configChangedCallback);
++        followHostDrawing();
++    }
++
++    /**
++     * While the iOS host shows only its picture in picture, nothing shows the display and the
++     * host holds the GPU, so every process stops drawing until sys.idroid.drawing is set again.
++     * The host services application sets it and has every process read its properties again;
++     * drawing that resumes redraws each window.
++     */
++    private static void followHostDrawing() {
++        applyHostDrawing();
++        SystemProperties.addChangeCallback(ActivityThread::applyHostDrawing);
++    }
++
++    private static void applyHostDrawing() {
++        final boolean drawing = SystemProperties.getBoolean("sys.idroid.drawing", true);
++        if (drawing == HardwareRenderer.isDrawingEnabled()) {
++            return;
++        }
++        HardwareRenderer.setDrawingEnabled(drawing);
++        if (!drawing) {
++            return;
++        }
++        final WindowManagerGlobal windows = WindowManagerGlobal.getInstance();
++        for (String name : windows.getViewRootNames()) {
++            final View root = windows.getRootView(name);
++            if (root != null) {
++                root.post(root::invalidate);
++            }
++        }
+     }
+ 
+     /**

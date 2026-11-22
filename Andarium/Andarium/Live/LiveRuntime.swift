@@ -50,6 +50,8 @@ final class LiveRuntime: RuntimeDriver {
     /// clean end records. Recovery never does.
     private var reachedBootCompleted = false
     private let pause: PauseController
+    /// The guest's video in the system's floating window.
+    private let pictureInPicture: GuestPictureInPicture
     /// Counts the time the guest runs, for the limits of adb operations: it
     /// stops while the application holds the guest paused.
     private let clock = GuestRunClock()
@@ -124,7 +126,9 @@ final class LiveRuntime: RuntimeDriver {
         self.freeSpace = freeSpace
         let effects = LivePauseEffects()
         pause = PauseController(effects: effects, marker: marker, runClock: clock)
+        pictureInPicture = GuestPictureInPicture(nowPlaying: hostServices.nowPlaying)
         effects.statistics = { [weak self] in await self?.readStatistics() }
+        effects.drawing = { [weak self] drawing in self?.hostServices.setPictureInPicture(!drawing) }
         model.microphone = MicrophoneController(model: model, source: SystemMicrophoneSource()) {
             // The runtime is told the setting and never asks the system
             // itself; a guest records silence while access is out of reach.
@@ -133,6 +137,7 @@ final class LiveRuntime: RuntimeDriver {
         model.motionSensorsAvailable = motion.available
         motion.problem = { [weak model] in model?.motionSensorsProblem = $0 }
         observeLifecycle()
+        observePictureInPicture()
         observeRotationPolicy()
         preferences.start()
     }
@@ -183,6 +188,43 @@ final class LiveRuntime: RuntimeDriver {
 
     /// The display view has a size. The first layout after a run is wanted
     /// starts it.
+    /// The largest video layer the display shows, which picture in picture
+    /// shows as Andarium leaves.
+    func videoViewDidChange(_ view: GuestVideoView?) {
+        pictureInPicture.use(view?.display)
+    }
+
+    /// While picture in picture is possible the guest keeps running as
+    /// Andarium leaves, its display held (`PauseController`): its composer
+    /// sends the video layers on vsock and its applications stop drawing
+    /// until Andarium returns.
+    private func observePictureInPicture() {
+        hostServices.nowPlaying.didChange = { [weak self] in self?.pictureInPicture.playbackDidChange() }
+        pictureInPicture.possibleDidChange = { [weak self] possible in
+            guard let self, self.pause.phase == .foreground else { return }
+            if possible { self.pause.pictureInPictureStarted() } else { self.pause.pictureInPictureEnded() }
+        }
+        pictureInPicture.didStart = { [weak self] in self?.pause.pictureInPictureStarted() }
+        pictureInPicture.didStop = { [weak self] in
+            guard let self else { return }
+            self.pause.pictureInPictureEnded()
+            // Back in the foreground, a video that still plays may go into
+            // the window again.
+            self.pictureInPicture.playbackDidChange()
+        }
+    }
+
+    /// A guest left running for a window that does not open (the person
+    /// turned automatic picture in picture off) is suspended after all.
+    private func expectPictureInPicture() {
+        guard pause.phase == .pictureInPicture, !pictureInPicture.isActive else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.pause.phase == .pictureInPicture, !self.pictureInPicture.isActive else { return }
+            self.pause.pictureInPictureEnded()
+        }
+    }
+
     func viewDidLayout(_ view: GuestMetalView, _ geometry: GuestDisplayGeometry) {
         // Removing the guest screen can lay it out once more. A completed
         // run must not take ownership of that retired view again.
@@ -918,6 +960,7 @@ final class LiveRuntime: RuntimeDriver {
             (UIApplication.didEnterBackgroundNotification, {
                 $0.pause.didEnterBackground()
                 $0.updateSpaceWatch()
+                $0.expectPictureInPicture()
             }),
             (UIApplication.willEnterForegroundNotification, {
                 $0.pause.willEnterForeground()
@@ -982,6 +1025,21 @@ final class LivePauseEffects: PauseEffects {
     func releaseGuestGPU() {
         let result = kernarium_runtime_loader_set_gpu_hold(0)
         print("Andarium: guest GPU requests released (\(result))")
+    }
+
+    /// Tells the guest's applications to stop drawing, or to draw again.
+    var drawing: ((Bool) -> Void)?
+
+    func holdGuestDisplay() {
+        let result = kernarium_runtime_loader_set_held_video_layers(1)
+        print("Andarium: guest display held for picture in picture (\(result))")
+        drawing?(false)
+    }
+
+    func releaseGuestDisplay() {
+        drawing?(true)
+        let result = kernarium_runtime_loader_set_held_video_layers(0)
+        print("Andarium: guest display released (\(result))")
     }
 
     func flushGuest(until deadline: DispatchTime?) {

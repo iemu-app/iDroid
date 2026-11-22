@@ -228,6 +228,8 @@ private final class FakeEffects: PauseEffects {
 
     func holdGuestGPU() { calls.append("hold") }
     func releaseGuestGPU() { calls.append("release") }
+    func holdGuestDisplay() { calls.append("hold-display") }
+    func releaseGuestDisplay() { calls.append("release-display") }
     func flushGuest(until deadline: DispatchTime?) {
         calls.append(deadline == nil ? "flush" : "flush-wait")
     }
@@ -252,6 +254,19 @@ private final class FakeEffects: PauseEffects {
     }
 }
 
+/// A controller whose display-hold lead passes at once.
+@MainActor
+private func makeHeldController() throws -> (PauseController, FakeEffects, PauseMarker) {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("andarium-pause-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let marker = PauseMarker(url: directory.appendingPathComponent("pause.json"))
+    let effects = FakeEffects()
+    let controller = PauseController(
+        effects: effects, marker: marker, spaceWait: { _ in }, holdWait: { _ in })
+    return (controller, effects, marker)
+}
+
 @MainActor
 private func makeController(runClock: GuestRunClock? = nil) throws -> (PauseController, FakeEffects, PauseMarker) {
     let directory = FileManager.default.temporaryDirectory
@@ -266,6 +281,66 @@ private func makeController(runClock: GuestRunClock? = nil) throws -> (PauseCont
 
 @MainActor
 struct PauseControllerTests {
+    /// The display is held first; the GPU follows after the lead, once the
+    /// composer has left it.
+    @Test func pictureInPictureKeepsTheGuestRunningOutOfTheForeground() async throws {
+        let (controller, effects, marker) = try makeHeldController()
+        controller.guestDidStart()
+        controller.pictureInPictureStarted()
+        controller.didEnterBackground()
+        #expect(effects.calls == ["hold-display", "flush-wait"])
+        #expect(controller.phase == .pictureInPicture)
+        #expect(FileManager.default.fileExists(atPath: marker.url.path))
+        await Self.settle()
+        #expect(effects.calls == ["hold-display", "flush-wait", "hold"])
+        controller.willEnterForeground()
+        #expect(effects.calls == ["hold-display", "flush-wait", "hold", "release", "release-display"])
+        #expect(controller.phase == .foreground)
+        #expect(controller.keepsRunningInBackground)
+    }
+
+    /// Back before the lead ran out: the GPU was never held.
+    @Test func aReturnWithinTheLeadNeverHoldsTheGPU() async throws {
+        let (controller, effects, _) = try makeHeldController()
+        controller.guestDidStart()
+        controller.pictureInPictureStarted()
+        controller.didEnterBackground()
+        controller.willEnterForeground()
+        await Self.settle()
+        #expect(effects.calls == ["hold-display", "flush-wait", "release-display"])
+    }
+
+    @Test func pictureInPictureThatEndsOutOfTheForegroundSuspendsTheGuest() async throws {
+        let (controller, effects, _) = try makeHeldController()
+        controller.guestDidStart()
+        controller.pictureInPictureStarted()
+        controller.didEnterBackground()
+        controller.pictureInPictureEnded()
+        #expect(effects.calls == ["hold-display", "flush-wait", "hold", "quiesce(background,wait)"])
+        #expect(controller.phase == .paused)
+        await Self.settle()
+        #expect(effects.calls.count == 4)
+        effects.resumesAtOnce = true
+        controller.willEnterForeground()
+        #expect(effects.calls.suffix(3) == ["release", "release-display", "resume"])
+        #expect(controller.phase == .foreground)
+    }
+
+    /// Lets the controller's own tasks run.
+    private static func settle() async {
+        for _ in 0..<10 { await Task.yield() }
+    }
+
+    @Test func pictureInPictureThatEndedBeforeTheEdgeChangesNothing() throws {
+        let (controller, effects, _) = try makeController()
+        controller.guestDidStart()
+        controller.pictureInPictureStarted()
+        controller.pictureInPictureEnded()
+        controller.didEnterBackground()
+        #expect(effects.calls == ["hold", "quiesce(background,wait)"])
+        #expect(controller.phase == .paused)
+    }
+
     @Test func backgroundHoldsTheGPUBeforePausing() throws {
         let (controller, effects, marker) = try makeController()
         controller.guestDidStart()

@@ -38,6 +38,7 @@
 #include "gpu/display_layers.hpp"
 #ifndef UML_APP_STORE_RUNTIME
 #include "gpu/frame_tap.hpp"
+#include "gpu/held_layer_reader.hpp"
 #endif
 #include "gpu/in_process_service.hpp"
 #include "gpu/protocol.hpp"
@@ -174,6 +175,10 @@ uml::input::virtio::InProcessInputService* activeKeyboard;
  * open their stream without the mutex, which an open can hold for seconds. */
 std::mutex activeVsockMutex;
 std::shared_ptr<uml::vsock::Endpoint> activeVsock;
+/* The running guest's picture index, which a held display's video layers are
+ * resolved in. */
+std::mutex activeVideoPicturesMutex;
+std::shared_ptr<const uml::video::VideoPictureIndex> activeVideoPictures;
 /* The GPU hold the application last asked for, and the GPU service it applies
  * to while a guest runs. A hold asked for before the guest's GPU exists takes
  * effect when it does. */
@@ -655,6 +660,26 @@ public:
 
     ActiveVsockRegistration(const ActiveVsockRegistration&) = delete;
     ActiveVsockRegistration& operator=(const ActiveVsockRegistration&) = delete;
+};
+
+class ActiveVideoPicturesRegistration final {
+public:
+    explicit ActiveVideoPicturesRegistration(
+        std::shared_ptr<const uml::video::VideoPictureIndex> pictures)
+    {
+        std::lock_guard lock(activeVideoPicturesMutex);
+        activeVideoPictures = std::move(pictures);
+    }
+
+    ~ActiveVideoPicturesRegistration()
+    {
+        std::lock_guard lock(activeVideoPicturesMutex);
+        activeVideoPictures.reset();
+    }
+
+    ActiveVideoPicturesRegistration(const ActiveVideoPicturesRegistration&) = delete;
+    ActiveVideoPicturesRegistration& operator=(
+        const ActiveVideoPicturesRegistration&) = delete;
 };
 
 class ActiveGpuRegistration final {
@@ -2012,6 +2037,8 @@ int runtimeRun(
             struct ImagesKept final {
                 ~ImagesKept() { uml::video::keepVideoFrameImages(false); }
             } imagesKept;
+            ActiveVideoPicturesRegistration videoPicturesRegistration(
+                videoPictures);
             /* GPU memory is charged to the application like guest RAM: the GPU's
              * budget is what the application's memory limit leaves after the
              * guest, the gadget cache and the launch's allowances, and at least
@@ -2719,6 +2746,137 @@ int runtimeConnectVsock(uint32_t port, uint32_t timeoutMilliseconds)
         port, std::chrono::milliseconds(timeoutMilliseconds));
 }
 
+/* The composer's port for a held display's layer lists. */
+constexpr std::uint32_t heldVideoLayersPort = 5560;
+
+/* Hands a held display's video layers to the application's receiver on the
+ * main thread, which owns the receiver. The layers hold their images until
+ * the receiver has had them. */
+void deliverHeldVideoLayers(std::vector<uml::gpu::DisplayLayer> layers)
+{
+    auto shared = std::make_shared<std::vector<uml::gpu::DisplayLayer>>(
+        std::move(layers));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (displayLayersReceiver.videoCallback == nullptr)
+            return;
+        std::array<kernarium_runtime_video_layer, 16> videos {};
+        std::uint32_t count = 0;
+        for (const auto& layer : *shared) {
+            if (count == videos.size())
+                break;
+            videos[count++] = {
+                .id = layer.id,
+                .x = layer.x,
+                .y = layer.y,
+                .width = layer.width,
+                .height = layer.height,
+                .z = layer.z,
+                .alpha = layer.alpha,
+                .transform = layer.videoTransform,
+                .pixel_buffer = layer.videoImage.get(),
+                .source_x = layer.videoX,
+                .source_y = layer.videoY,
+                .source_width = layer.videoWidth,
+                .source_height = layer.videoHeight,
+            };
+        }
+        displayLayersReceiver.videoCallback(
+            displayLayersReceiver.videoContext, videos.data(), count);
+    });
+}
+
+/* Keeps a stream open to the composer of a guest whose display is held, and
+ * a reader on it: the composer may not listen yet, or may restart, so the
+ * stream is opened again until the application turns it off. */
+class HeldVideoLayers final {
+public:
+    HeldVideoLayers() : thread_([this] { run(); }) {}
+
+    ~HeldVideoLayers()
+    {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        wake_.notify_all();
+        thread_.join();
+    }
+
+    HeldVideoLayers(const HeldVideoLayers&) = delete;
+    HeldVideoLayers& operator=(const HeldVideoLayers&) = delete;
+
+private:
+    void run()
+    {
+        std::unique_ptr<uml::gpu::HeldLayerReader> reader;
+        std::unique_lock lock(mutex_);
+        while (!stopping_) {
+            if (reader == nullptr || reader->ended()) {
+                reader.reset();
+                lock.unlock();
+                const int stream =
+                    runtimeConnectVsock(heldVideoLayersPort, 1000);
+                if (stream >= 0) {
+                    std::shared_ptr<const uml::video::VideoPictureIndex>
+                        pictures;
+                    {
+                        std::lock_guard active(activeVideoPicturesMutex);
+                        pictures = activeVideoPictures;
+                    }
+                    try {
+                        reader = std::make_unique<uml::gpu::HeldLayerReader>(
+                            uml::platform::UniqueDescriptor(stream),
+                            std::move(pictures), deliverHeldVideoLayers);
+                    } catch (const std::exception&) {
+                    }
+                }
+                lock.lock();
+            }
+            wake_.wait_for(lock, std::chrono::milliseconds(500),
+                [this] { return stopping_; });
+        }
+        lock.unlock();
+        /* Closing the stream ends the composer's held mode; the display's
+         * own frames name the video layers again. */
+        reader.reset();
+    }
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    bool stopping_ {};
+    std::thread thread_;
+};
+
+std::mutex heldVideoLayersMutex;
+std::unique_ptr<HeldVideoLayers> heldVideoLayers;
+
+int runtimeSetHeldVideoLayers(int on)
+{
+    {
+        std::lock_guard lock(activeVsockMutex);
+        if (on != 0 && activeVsock == nullptr)
+            return -ENODEV;
+    }
+    std::unique_ptr<HeldVideoLayers> ending;
+    {
+        std::lock_guard lock(heldVideoLayersMutex);
+        if (on != 0) {
+            if (heldVideoLayers == nullptr)
+                heldVideoLayers = std::make_unique<HeldVideoLayers>();
+        } else {
+            ending = std::move(heldVideoLayers);
+        }
+    }
+    /* Its thread may be opening a stream, which takes up to a second, so it
+     * ends away from the caller, the main thread. */
+    if (HeldVideoLayers* const raw = ending.release()) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            delete raw;
+        });
+    }
+    return 0;
+}
+
 void runtimeSetRestartCallback(
     kernarium_runtime_restart_callback callback,
     void* context)
@@ -2797,6 +2955,7 @@ const kernarium_runtime_api runtimeApi {
     .display_alpha_at = runtimeDisplayAlphaAt,
     .set_video_frames_callback = runtimeSetVideoFramesCallback,
     .set_video_layers_callback = runtimeSetVideoLayersCallback,
+    .set_held_video_layers = runtimeSetHeldVideoLayers,
 };
 
 } // namespace

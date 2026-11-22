@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 35U
+#define KERNARIUM_RUNTIME_API_VERSION 36U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -430,6 +430,15 @@ typedef void (*kernarium_runtime_video_layers_callback)(
 typedef void (*kernarium_runtime_set_video_layers_callback_function)(
     kernarium_runtime_video_layers_callback callback,
     void* context);
+/* Whether the runtime reads the video layers of a guest whose display the
+ * application holds (runtime API 36). While on, it keeps a stream open to the
+ * guest's composer (vsock port 5560), which then leaves the GPU alone and
+ * sends its display-layers lists there, and hands each list's video layers to
+ * the video layers callback on the main thread, with the decoder's pictures,
+ * as a shown frame does; regions are left out. The application turns it on as
+ * picture in picture starts and off as the display returns. Returns 0, or
+ * -ENODEV with no guest running. */
+typedef int (*kernarium_runtime_set_held_video_layers_function)(int on);
 typedef int (*kernarium_runtime_set_frame_sink_function)(
     kernarium_runtime_frame_sink sink,
     void* context,
@@ -709,6 +718,7 @@ typedef struct kernarium_runtime_api {
         set_video_frames_callback;
     kernarium_runtime_set_video_layers_callback_function
         set_video_layers_callback;
+    kernarium_runtime_set_held_video_layers_function set_held_video_layers;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

@@ -22,7 +22,8 @@ struct GuestLayer: View {
                     // A touch beside the side keys reaches the guest, and
                     // puts the keys away.
                     touchDidBegin: { model.session.closeSideKeys() },
-                    displayLayerView: Self.regionView
+                    displayLayerView: Self.regionView,
+                    videoViewDidChange: { (model.driver as? LiveRuntime)?.videoViewDidChange($0) }
                 ) { view, geometry in
                     (model.driver as? LiveRuntime)?.viewDidLayout(view, geometry)
                 }

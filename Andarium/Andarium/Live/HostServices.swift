@@ -348,6 +348,14 @@ final class HostServices {
         sendKeyboardHeight()
     }
 
+    /// Says whether picture in picture shows the guest's video, for a guest
+    /// that takes it: the guest stops drawing the rest of its display while
+    /// it does.
+    func setPictureInPicture(_ active: Bool) {
+        guard capabilities.contains("pip") else { return }
+        stream?.send(.pictureInPicture(active: active))
+    }
+
     private func sendKeyboardHeight() {
         guard connected, capabilities.contains("ime") else { return }
         let pixels = keyboardTop.map { screen?.guestRowsCovered(below: $0) ?? 0 } ?? 0

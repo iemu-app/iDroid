@@ -49,7 +49,8 @@ struct GuestVideoLayer: Equatable {
 /// each as it arrives.
 final class GuestVideoView: UIView {
     private let holder = CALayer()
-    private let display = AVSampleBufferDisplayLayer()
+    /// What shows the pictures, which picture in picture also shows.
+    let display = AVSampleBufferDisplayLayer()
     private var shown: CVPixelBuffer?
     private var format: CMVideoFormatDescription?
 
@@ -156,6 +157,9 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     /// application's: it is put under the guest's display while the region is
     /// shown and taken out when the region goes.
     var displayLayerView: (@MainActor (UInt32) -> UIView?)?
+    /// Told when the view of the largest video layer shown changes, nil when
+    /// none is shown, for picture in picture.
+    var videoViewDidChange: (@MainActor (GuestVideoView?) -> Void)?
     let viewDidLayout: @MainActor (
         GuestMetalView,
         GuestDisplayGeometry
@@ -172,6 +176,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.isMultipleTouchEnabled = true
         let controller = GuestDisplayViewController(metalView: view)
         controller.displayLayerView = displayLayerView
+        controller.videoViewDidChange = videoViewDidChange
         return controller
     }
 
@@ -181,6 +186,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     ) {
         let view = controller.metalView
         controller.displayLayerView = displayLayerView
+        controller.videoViewDidChange = videoViewDidChange
         view.touchDidBegin = touchDidBegin
         view.retinaMode = retinaMode
         view.setKeyboardVisible(keyboardVisible)
@@ -203,6 +209,9 @@ struct GuestDisplayView: UIViewControllerRepresentable {
 final class GuestDisplayViewController: UIViewController {
     let metalView: GuestMetalView
     var displayLayerView: (@MainActor (UInt32) -> UIView?)?
+    var videoViewDidChange: (@MainActor (GuestVideoView?) -> Void)?
+    /// The view of the largest video layer shown, last told.
+    private weak var primaryVideoView: GuestVideoView?
     /// The views of the display's regions and video layers, under the guest's
     /// display.
     private let layerHost = UIView()
@@ -298,6 +307,13 @@ final class GuestDisplayViewController: UIViewController {
         for (id, view) in videoViews where !shownVideos.contains(id) {
             view.removeFromSuperview()
             videoViews[id] = nil
+        }
+        let primary = videoViews.values.max {
+            $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height
+        }
+        if primary !== primaryVideoView {
+            primaryVideoView = primary
+            videoViewDidChange?(primary)
         }
     }
 

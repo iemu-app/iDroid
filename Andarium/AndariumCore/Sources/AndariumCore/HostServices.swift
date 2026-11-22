@@ -101,6 +101,10 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// A control the person used on the device, for the session's transport
     /// controls.
     case nowPlayingCommand(NowPlayingCommand)
+    /// Picture in picture shows the guest's video, while nothing shows the
+    /// rest of its display: the guest stops drawing it until this says
+    /// otherwise.
+    case pictureInPicture(active: Bool)
     /// The Android activities that take what other applications share, for
     /// the device's share extension to list.
     case shareTargets([ReceiveTarget])
@@ -501,6 +505,8 @@ public enum HostServicesMessage: Equatable, Sendable {
                       "speed": playing.speed, "actions": NowPlaying.Action.allCases.filter(playing.actions.contains)
                           .map(\.rawValue), "art": playing.art]
             body = playing.artwork ?? Data()
+        case let .pictureInPicture(active):
+            header = ["t": "pip", "active": active]
         case let .nowPlayingCommand(command):
             let action: String
             switch command {
@@ -722,6 +728,8 @@ public enum HostServicesMessage: Equatable, Sendable {
                 speed: (fields["speed"] as? NSNumber)?.doubleValue ?? 1,
                 actions: Set((fields["actions"] as? [String] ?? []).compactMap(NowPlaying.Action.init(rawValue:))),
                 art: fields["art"] as? Int ?? 0, artwork: body.isEmpty ? nil : body))
+        case "pip":
+            return .pictureInPicture(active: fields["active"] as? Bool ?? false)
         case "nowplaying.command":
             switch fields["action"] as? String {
             case "play": return .nowPlayingCommand(.play)
@@ -995,7 +1003,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
-        "location", "network", "notifications", "share.receive", "webview", "nowplaying",
+        "location", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

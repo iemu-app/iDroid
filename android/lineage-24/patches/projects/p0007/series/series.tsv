@@ -19,3 +19,4 @@ patch	adb-raise-the-USB-debugging-dialog-again-when-it-died-unanswered.patch
 patch	pm-let-microG-present-Google-s-certificate-on-user-builds.patch
 patch	clipboard-read-the-text-a-source-defers-when-an-app-first-reads-it.patch
 patch	location-let-an-overlay-serve-GPS-without-a-GNSS-HAL.patch
+patch	ActivityThread-stop-drawing-while-the-iOS-host-holds-the-display.patch

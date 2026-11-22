@@ -80,6 +80,8 @@ struct HostServicesTests {
             .nowPlayingCommand(.previous),
             .nowPlayingCommand(.stop),
             .nowPlayingCommand(.seek(milliseconds: 90_000)),
+            .pictureInPicture(active: true),
+            .pictureInPicture(active: false),
             .shareTargets([.init(component: "com.example/.Share", label: "Example", icon: Data([1, 2])),
                            .init(component: "org.other/.Send", label: "其他", icon: Data())]),
             .shareTargets([.init(component: "com.android.bips/.ImagePrintActivity", label: "Print",

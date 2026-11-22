@@ -383,6 +383,15 @@ there; SurfaceFlinger still sees device composition. On a version 2 host, and
 for a layer SurfaceFlinger must draw itself, the guest composes the video and
 the host only observes it.
 
+A host that holds the display, while only its picture in picture shows the
+video, connects to the composer on vsock port 5560. Until it closes the
+connection, nothing waits for the GPU: the composer drops every layer but the
+video the host shows, commits nothing and sends its records there, and sets
+`vendor.idroid.display_held`, which has the V4L2 decoders (route `p0018`)
+leave their uploads to the GPU out. The host services application sets
+`sys.idroid.drawing` to false meanwhile, and each process's `ActivityThread`
+(route `p0007`) stops its hardware renderer until it is true again.
+
 ## Hardware video encoding and decoding
 
 The host's VideoToolbox encoders and decoders reach the guest as V4L2 stateful

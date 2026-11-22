@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Sun, 22 Nov 2026 12:28:34 +0800
+Subject: [PATCH] v4l2: leave the upload out while the host holds the display
+
+An iOS host out of the foreground holds the guest's GPU requests and
+shows a decoded picture itself, in picture in picture. A picture
+flushed to the host then waits for the GPU's release, and the decoder
+with it, so the video stops. While vendor.idroid.display_held is set,
+which the composer does while the host holds the display, a picture is
+not flushed: the host shows its own image of it, and nothing on the
+device composes the buffer meanwhile.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ components/DecodeComponent.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/components/DecodeComponent.cpp b/components/DecodeComponent.cpp
+index 85db1e782a4e654af59138316a738a6ed399533c..05c857403e9708cbe2b8ced25adff5f949f80811 100644
+--- a/components/DecodeComponent.cpp
++++ b/components/DecodeComponent.cpp
+@@ -610,7 +610,10 @@ void DecodeComponent::onOutputFrameReady(std::unique_ptr<VideoFrame> frame) {
+     }
+     C2Work* work = it->second.get();
+ 
+-    if (mFlushOutputToHost) frame->flushToHost();
++    // While the host holds the display it shows what it decoded itself and holds the GPU, which
++    // an upload would wait for, stopping the decoder until the host lets go.
++    if (mFlushOutputToHost && !property_get_bool("vendor.idroid.display_held", false))
++        frame->flushToHost();
+     // A stream that changes its size changes what the instance needs.
+     const Rect& visibleRect = frame->getVisibleRect();
+     const uint32_t decodedWidth = visibleRect.width();

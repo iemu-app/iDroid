@@ -207,6 +207,7 @@ def app_info(**overrides: object) -> dict:
         "UIRequiredDeviceCapabilities": ["arm64", "metal"],
         "UIDeviceFamily": [1, 2],
         "NSMicrophoneUsageDescription": "Records only while Microphone is on.",
+        "UIBackgroundModes": ["audio"],
     }
     keys.update(overrides)
     return {key: value for key, value in keys.items() if value is not None}
@@ -298,7 +299,9 @@ def main() -> int:
               passes=False, expect="lacks arm64")
         check(make_app(root, "ipad-only", clean, app_info(UIDeviceFamily=[2])),
               passes=False, expect="UIDeviceFamily")
-        check(make_app(root, "background", clean, app_info(UIBackgroundModes=["audio"])),
+        check(make_app(root, "no-background", clean, app_info(UIBackgroundModes=None)),
+              passes=False, expect="background mode")
+        check(make_app(root, "more-background", clean, app_info(UIBackgroundModes=["audio", "fetch"])),
               passes=False, expect="background mode")
 
         # Automation knobs in the host code of the application or a framework.

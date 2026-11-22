@@ -21,6 +21,8 @@ final class GuestNowPlaying {
     private var reported = Date()
     private var artwork: (id: Int, artwork: MPMediaItemArtwork)?
     private var commandsInstalled = false
+    /// Told after each update, for picture in picture's controls.
+    var didChange: (() -> Void)?
 
     func connect(_ send: @escaping (HostServicesMessage) -> Void) {
         self.send = send
@@ -53,6 +55,7 @@ final class GuestNowPlaying {
             center.nowPlayingInfo = nil
             enable([])
             if previous != nil { log("none") }
+            didChange?()
             return
         }
         if playing.art == 0 {
@@ -79,6 +82,7 @@ final class GuestNowPlaying {
         if previous?.state != playing.state || previous?.title != playing.title || previous?.package != playing.package {
             log("\(playing.state.rawValue) \(playing.package) title=\(playing.title.count) actions=\(playing.actions.count)")
         }
+        didChange?()
     }
 
     /// What a control the person used does; false when no session takes it.
