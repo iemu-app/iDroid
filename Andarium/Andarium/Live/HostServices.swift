@@ -36,7 +36,7 @@ final class HostServices {
     private var stream: HostServicesStream?
     /// Tells the events of a stopped stream from the current one's.
     private var generation = 0
-    private var capabilities: Set<String> = []
+    private(set) var capabilities: Set<String> = []
     private var connected = false
     private var active = false
     private var pasteboardSeen: Int?

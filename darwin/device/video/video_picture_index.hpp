@@ -47,9 +47,11 @@ public:
      * streams can hold at once (16 streams of 32). When a new address finds
      * the index full, the entry recorded longest ago goes. */
     static constexpr std::size_t capacity = 512;
-    /* The pictures of a stream, the newest included, that keep their image:
-     * a display shows a picture a few frames after it is decoded. */
-    static constexpr std::uint64_t imageDepth = 6;
+    /* The pictures of a stream, the newest included, that keep their image
+     * while no display shows past them (releaseShown): a display shows a
+     * picture some frames after it is decoded, and a held display, which
+     * hands its buffers back at once, lets the decoder run further ahead. */
+    static constexpr std::uint64_t imageDepth = 16;
 
     /* `hostShows`: the host shows the pictures of the guest's video layers
      * itself, from the images the decoder keeps, and the GPU tells the guest

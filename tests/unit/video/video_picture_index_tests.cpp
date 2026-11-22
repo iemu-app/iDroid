@@ -107,7 +107,8 @@ void imagesStayOnlyWithPicturesStillToShow()
     const auto imageAt = [&](std::uint64_t buffer) {
         return index.find(buffer * page)->image != nullptr;
     };
-    /* Stream 1 writes buffers 0 to 7 in turn; stream 2 holds buffer 20. */
+    /* Stream 1 writes a buffer for each picture of the depth in turn;
+     * stream 2 holds buffer 20. */
     index.record(20 * page, withImage(2, 1));
     for (std::uint64_t sequence = 1; sequence <= VideoPictureIndex::imageDepth;
          ++sequence)
