@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "jit_arena.hpp"
+#include "jit_host_routines.hpp"
 #include "jit_cache.hpp"
 #include "jit_publication.hpp"
 #include "jit_semantic_reservation.hpp"
@@ -40,6 +41,7 @@ namespace {
       .link_target_safe = compiled.link_target_safe,
       .native_fp = compiled.native_fp,
       .guest_illegal = compiled.guest_illegal,
+      .holds_host_address = compiled.holds_host_address,
   };
   return result;
 }
@@ -675,7 +677,7 @@ run_translation_on_tlb(const JitCompiler::Result &compiled, CpuState &cpu,
   auto *const code = arena.valid() ? arena.store(compiled.words) : nullptr;
   if (code == nullptr)
     return ::uml::cpu::EngineEvent::fatal;
-  JitChainState chain{};
+  JitChainState chain{.host_routines = jit::host_routines};
   const auto result =
       sign_jit_function<JitFunction>(code)(&cpu, &tlb, &chain);
   return unpack_jit_result(result).event;

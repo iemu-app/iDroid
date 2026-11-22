@@ -205,6 +205,9 @@ struct JitChainState final {
    * trained under another context or another address space names a
    * translation of other guest memory and must not match. */
   std::uint64_t indirect_target_tag{};
+  /* The host routines a position-independent translation calls, by their
+   * index in jit::host_routines (jit_host_routines.hpp). */
+  const void *const *host_routines{};
 };
 
 static_assert(offsetof(JitChainState, remaining_instructions) == 0);
@@ -215,7 +218,8 @@ static_assert(offsetof(JitChainState, deferred_exclusive_instruction) == 28);
 static_assert(offsetof(JitChainState, indirect_source_pc) == 32);
 static_assert(offsetof(JitChainState, indirect_targets) == 40);
 static_assert(offsetof(JitChainState, indirect_target_tag) == 48);
-static_assert(sizeof(JitChainState) == 56);
+static_assert(offsetof(JitChainState, host_routines) == 56);
+static_assert(sizeof(JitChainState) == 64);
 static_assert(sizeof(JitStoreRange) == 16);
 static_assert(sizeof(JitChainState::link_selector) == 1);
 

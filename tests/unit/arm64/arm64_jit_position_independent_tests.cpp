@@ -6,7 +6,9 @@
  * maps the image at a page-aligned slide, and run at another PC it computes
  * what the instructions mean there: ADR, ADRP, BL's link, the branch targets
  * an exit stores and a conditional branch's two exits. An ordinary
- * translation differs, which shows the test sees a PC the code holds. */
+ * translation differs, which shows the test sees a PC the code holds. Its
+ * host routines come from the chain state's table, so a block that loads,
+ * stores and synchronizes code holds no host address either. */
 
 #include "cpu/arm64/cpu_state.hpp"
 #include "cpu/arm64/jit/jit_test_api.hpp"
@@ -15,6 +17,8 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -64,11 +68,30 @@ void theWordsAreTheSameWhereverTheImageLands() {
     const auto there = jit_test::compile_position_independent_block(run_at, block);
     require(!here.words.empty() && here.words == there.words,
             "a position-independent translation differs at another slide");
+    /* With UML_JIT_POSITION_INDEPENDENT=1 every translation is. */
+    const char *every = std::getenv("UML_JIT_POSITION_INDEPENDENT");
+    if (every != nullptr && std::strcmp(every, "1") == 0)
+      continue;
     const auto plain_here = jit_test::compile_block(compiled_at, block);
     const auto plain_there = jit_test::compile_block(run_at, block);
     require(plain_here.words != plain_there.words,
             "an ordinary translation was the same at another slide");
   }
+}
+
+void theHostRoutinesComeFromTheChainState() {
+  constexpr std::array<std::uint32_t, 4> memory{
+      0xf940'0020U,  // ldr x0, [x1]
+      0xf900'0022U,  // str x2, [x1]
+      0xd50b'7520U,  // ic ivau, x0
+      0xd65f'03c0U,  // ret
+  };
+  const auto independent = jit_test::compile_position_independent_block(compiled_at, memory);
+  /* The instruction cache maintenance ends the block. */
+  require(independent.guest_instructions == 3,
+          "the memory block did not reach its code synchronization");
+  require(!independent.holds_host_address,
+          "a position-independent translation holds a host routine's address");
 }
 
 void aBlockComputesWhatItsInstructionsMeanWhereItRuns() {
@@ -101,6 +124,7 @@ void aBlockComputesWhatItsInstructionsMeanWhereItRuns() {
 
 int main() {
   theWordsAreTheSameWhereverTheImageLands();
+  theHostRoutinesComeFromTheChainState();
   aBlockComputesWhatItsInstructionsMeanWhereItRuns();
   return 0;
 }

@@ -75,6 +75,10 @@ public:
     bool link_target_safe{true};
     bool native_fp{};
     bool guest_illegal{};
+    /* The code holds a host address: a link operand, or a host routine
+     * outside jit::host_routines. A position-independent translation that
+     * holds none runs in any process. */
+    bool holds_host_address{};
   };
 
   Result compile(std::uint64_t guest_pc,

@@ -63,7 +63,10 @@ external prologue loads it from CpuState, a direct link adds the distance to
 its target before the branch, and an indirect link moves the target in. ADR,
 ADRP, BL's link, literal addresses and every PC an exit stores are x22 plus a
 constant, so the same words serve the block wherever the image lands
-(`arm64-jit-position-independent`). `UML_JIT_POSITION_INDEPENDENT=1` compiles
+(`arm64-jit-position-independent`). It calls host routines through the table
+the chain state names (`jit_host_routines.hpp`, an append-only order), so its
+code holds no host address either; a routine the table lacks, or a link
+operand, leaves `holds_host_address` set on the result. `UML_JIT_POSITION_INDEPENDENT=1` compiles
 every A64 translation of the process so, which keeps one frame layout for the
 links between them; AArch32 translations use x22 themselves and never are.
 The JIT's own codegen tests describe the ordinary form.

@@ -2,6 +2,8 @@
 
 #include "jit_emitter.hpp"
 
+#include "jit_host_routines.hpp"
+
 #include "jit_sme_transition.hpp"
 
 namespace uml::cpu::arm64 {
@@ -202,6 +204,20 @@ void Arm64Emitter::load_stable_pointer(unsigned destination, std::uintptr_t valu
     load_literal_constant(destination, static_cast<std::uint64_t>(value));
   }
 
+void Arm64Emitter::load_host_routine(unsigned destination,
+                                     const void *routine) {
+  if (position_independent_) {
+    if (const auto index = jit::host_routine_index(routine)) {
+      /* x19 is the chain state throughout a translation. */
+      load_x(destination, 19, offsetof(JitChainState, host_routines));
+      load_x(destination, destination, *index * sizeof(void *));
+      return;
+    }
+    holds_host_address_ = true;
+  }
+  load_stable_pointer(destination, callable_address(routine));
+}
+
 void Arm64Emitter::load_relocatable_pointer(unsigned destination,
                                             std::uintptr_t value,
                                             JitRelocationKind kind,
@@ -310,12 +326,12 @@ void Arm64Emitter::call(const void *function) {
     if (sme_host_mode_ != 0U)
       call_transition(
           reinterpret_cast<const void *>(&uml_arm64_jit_sme_leave));
-    load_stable_pointer(16, callable_address(function));
+    load_host_routine(16, function);
     emit(0xd63f'0200U);
   }
 
 void Arm64Emitter::call_transition(const void *routine) {
-    load_stable_pointer(16, callable_address(routine));
+    load_host_routine(16, routine);
     emit(0xd63f'0200U); // blr x16
   }
 
@@ -325,7 +341,7 @@ void Arm64Emitter::call_preserving_flags(const void *function) {
      * includes saving and restoring NZCV. Ordinary host calls must continue
      * through call() so a compiler bug cannot silently expose host flags.
      */
-    load_stable_pointer(16, callable_address(function));
+    load_host_routine(16, function);
     emit(0xd63f'0200U);
   }
 

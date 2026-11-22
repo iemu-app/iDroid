@@ -58,6 +58,7 @@ struct CompiledCode final {
   bool link_target_safe{};
   bool native_fp{};
   bool guest_illegal{};
+  bool holds_host_address{};
 };
 
 [[nodiscard]] CompiledCode

@@ -6,6 +6,7 @@
 // A64 ones.
 
 #include "jit_executor_internal.hpp"
+#include "jit_host_routines.hpp"
 
 #include "a32/a32_compiler.hpp"
 #include "a32/a32_helpers.hpp"
@@ -321,6 +322,7 @@ JitExecutor::Implementation::translate_a32_single(
         .stores = tracked_stores ? tracked_store_ranges_.data() : nullptr,
         .indirect_targets = a32_targets_.get(),
         .indirect_target_tag = jit_indirect_target_tag(link_epoch_),
+        .host_routines = jit::host_routines,
     };
     /* The chain states what is set up, not what its first block needs: the
      * floating-point state is loaded for the whole run (and says so at no

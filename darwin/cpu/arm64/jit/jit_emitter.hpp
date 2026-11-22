@@ -102,6 +102,17 @@ public:
   void load_constant(unsigned destination, std::uint64_t value);
   void load_literal_constant(unsigned destination, std::uint64_t value);
   void load_stable_pointer(unsigned destination, std::uintptr_t value);
+  /* destination = a host routine's address: a constant, or in a
+   * position-independent translation its entry in the chain state's table
+   * (jit_host_routines.hpp). A routine the table lacks stays a constant,
+   * and the translation then holds a host address. */
+  void load_host_routine(unsigned destination, const void *routine);
+  void set_position_independent(bool position_independent) noexcept {
+    position_independent_ = position_independent;
+  }
+  [[nodiscard]] bool holds_host_address() const noexcept {
+    return holds_host_address_;
+  }
   void load_relocatable_pointer(unsigned destination, std::uintptr_t value,
                                 JitRelocationKind kind, std::uint64_t key);
   void add_immediate(unsigned destination, unsigned source, unsigned immediate,
@@ -192,6 +203,8 @@ private:
   FlagClobber flag_clobber_{};
   std::uint8_t sme_host_mode_{};
   bool extended_frame_{};
+  bool position_independent_{};
+  bool holds_host_address_{};
 };
 
 [[nodiscard]] constexpr std::size_t

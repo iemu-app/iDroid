@@ -371,6 +371,7 @@ set(_uml_cpu_jit_sources
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_simd_arithmetic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_simd_permute.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_emitter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_host_routines.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_tlb_translate.S
     ${_uml_cpu_jit_sme_sources}
     ${_uml_cpu_jit_a32_sources})

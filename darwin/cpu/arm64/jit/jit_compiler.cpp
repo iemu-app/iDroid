@@ -100,6 +100,7 @@ JitCompiler::Result JitCompiler::compile_once(std::uint64_t guest_pc,
      * predecessor sets it before the internal entry. */
     if (position_independent())
       emitter_.set_extended_frame(true);
+    emitter_.set_position_independent(position_independent());
     emitter_.prologue();
     if (position_independent())
       emitter_.load_x(pc_base_host, 15, offsetof(CpuState, pc));
@@ -281,6 +282,8 @@ JitCompiler::Result JitCompiler::compile_once(std::uint64_t guest_pc,
         .link_target_safe = link_target_safe_,
         .native_fp = native_fp_,
         .guest_illegal = guest_illegal_,
+        .holds_host_address =
+            emitter_.holds_host_address() || !emitter_.relocations().empty(),
     };
     return result;
   }

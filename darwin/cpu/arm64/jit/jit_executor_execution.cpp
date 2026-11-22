@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "jit_executor_internal.hpp"
+#include "jit_host_routines.hpp"
 
 #include "jit_semantic_reservation.hpp"
 
@@ -297,6 +298,7 @@ inline constexpr std::uint64_t key_state_bits =
             : std::uint8_t{0};
     JitChainState chain{
         .stores = tracked_stores ? tracked_store_ranges_.data() : nullptr,
+        .host_routines = jit::host_routines,
     };
     if (block->accesses_fp_state) {
       cpu.access_fp_state();
@@ -536,6 +538,7 @@ JitExecutor::Implementation::store_single_translation(
           : std::uint8_t{0};
   JitChainState chain{
       .stores = tracked_stores ? tracked_store_ranges_.data() : nullptr,
+      .host_routines = jit::host_routines,
   };
   if (translation.accesses_fp_state) {
     target.access_fp_state();
