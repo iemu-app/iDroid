@@ -45,8 +45,9 @@ namespace {
  * space's gate, and a second reader on the thread would wait for a
  * shootdown that waits for the first. Ending one and beginning the other
  * also leaves the CPU's state the next one expects. A PC the pack declined
- * goes straight to the gadget engine next time; the note only steers,
- * since either executor runs what it is given correctly or declines it. */
+ * goes straight to the gadget engine next time, unless only this time; the
+ * note only steers, since either executor runs what it is given correctly
+ * or declines it. */
 class PackedExecutor final {
 public:
 	explicit PackedExecutor(EngineConfiguration configuration)
@@ -87,7 +88,8 @@ public:
 				last_ = Active::pack;
 				return event;
 			}
-			note = {generation, cpu.pc};
+			if (!pack_.declined_for_now())
+				note = {generation, cpu.pc};
 		}
 		if (!enter(Active::gadgets, generation, cpu.pc)) {
 			executed = 0;

@@ -48,15 +48,18 @@ inline constexpr std::uint64_t key_state_bits =
       host_capabilities_};
   executed = 0;
   declined_ = false;
+  declined_for_now_ = false;
   /* What a pack-only executor cannot run without compiling it: the CPU is
    * left as it was. */
   const auto decline = [&] {
     declined_ = true;
     return Event::continued;
   };
-  /* The exclusive a pack's block left at cpu.pc is the gadget engine's. */
+  /* The exclusive a pack's block left at cpu.pc is the gadget engine's,
+   * this time: the block runs it natively once its slow path passes. */
   if (pack_only_ && cpu.pc == declined_exclusive_pc_) {
     declined_exclusive_pc_ = ~std::uint64_t{0};
+    declined_for_now_ = true;
     return decline();
   }
   floating_point_syndrome_ = 0;
@@ -182,8 +185,11 @@ inline constexpr std::uint64_t key_state_bits =
       }
     }
     if (count == 0) {
-      if (pack_only_)
+      /* The gadget engine reports the fault; the page is there next time. */
+      if (pack_only_) {
+        declined_for_now_ = true;
         return decline();
+      }
       record_fetch_fault(memory);
       return Event::memory_fault;
     }

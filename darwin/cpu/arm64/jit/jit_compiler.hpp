@@ -52,6 +52,11 @@ public:
    * takes. */
   using jit::JitCompilerFamilies::set_position_independent;
   using jit::JitCompilerFamilies::set_table_links;
+  /* Every exclusive the block cannot run as one native interval is left to
+   * its executor (JitChainState::deferred_exclusive_instruction) rather
+   * than run by the semantic helper, whose software reservation a pack's
+   * other engine never ends: the form a translation pack takes. */
+  void set_defer_exclusives(bool defer) noexcept { defer_exclusives_ = defer; }
 
   struct Result final {
     std::span<const std::uint32_t> words;
@@ -491,6 +496,7 @@ private:
   LinkResolver configured_link_resolver_{};
   IndirectLinkResolver configured_indirect_link_resolver_{};
   bool track_direct_stores_{};
+  bool defer_exclusives_{};
   bool table_list_planning_enabled_{true};
   const ArmFeatureSet *translation_features_{};
 };

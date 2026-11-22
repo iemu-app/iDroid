@@ -179,6 +179,10 @@ bool JitExecutor::declined() const noexcept {
   return implementation_ != nullptr && implementation_->declined();
 }
 
+bool JitExecutor::declined_for_now() const noexcept {
+  return implementation_ != nullptr && implementation_->declined_for_now();
+}
+
 std::unique_ptr<JitExecutor>
 JitExecutor::make_for_managed_pool(JitExecutorOptions options) {
   return std::unique_ptr<JitExecutor>{
