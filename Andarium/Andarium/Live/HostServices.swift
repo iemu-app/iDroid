@@ -65,6 +65,8 @@ final class HostServices {
     private var delivering = false
     /// Not lazy: the device hands it the notifications the person opens from launch on.
     private let notifications = GuestNotifications()
+    /// The guest's playing media session on the device's Now Playing.
+    let nowPlaying = GuestNowPlaying()
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
     private var networkPath: NetworkPathWatcher?
     private var sentMetered: Bool?
@@ -146,6 +148,9 @@ final class HostServices {
             watchSharedStorage()
             watchNetworkPath()
             notifications.connect { [weak self] message in self?.stream?.send(message) }
+            if capabilities.contains("nowplaying") {
+                nowPlaying.connect { [weak self] message in self?.stream?.send(message) }
+            }
             GuestWebViews.shared.send = capabilities.contains("webview")
                 ? { [weak self] message in self?.stream?.send(.webView(message)) } : nil
             synchronize()
@@ -161,6 +166,7 @@ final class HostServices {
             preview.reset()
             location.stop()
             notifications.disconnect()
+            nowPlaying.disconnect()
             networkPath?.stop()
             networkPath = nil
             GuestWebViews.shared.send = nil
@@ -195,6 +201,8 @@ final class HostServices {
             notifications.post(notification)
         case let .message(.notificationRemove(key)):
             notifications.remove(key)
+        case let .message(.nowPlaying(playing)):
+            nowPlaying.update(playing)
         case let .message(.locationRequest(gps, network)):
             location.request(gps: gps, network: network)
         case let .message(.previewData(id, offset, data)):

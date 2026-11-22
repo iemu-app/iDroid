@@ -67,6 +67,19 @@ struct HostServicesTests {
             .notificationRemove(key: "k"),
             .notificationOpen(key: "k"),
             .notificationDismiss(key: "k"),
+            .nowPlaying(.init(state: .playing, package: "com.example.player", app: "播放器", title: "第一首",
+                              artist: "Artist", album: "Album", duration: 215_000, position: 12_345, speed: 1.5,
+                              actions: [.play, .pause, .seek, .next], art: 77, artwork: Data([0x89, 0x50]))),
+            .nowPlaying(.init(state: .paused, package: "p", app: "a", title: "", art: 77)),
+            .nowPlaying(.init(state: .buffering, package: "p", app: "a", title: "t", speed: 0)),
+            .nowPlaying(nil),
+            .nowPlayingCommand(.play),
+            .nowPlayingCommand(.pause),
+            .nowPlayingCommand(.toggle),
+            .nowPlayingCommand(.next),
+            .nowPlayingCommand(.previous),
+            .nowPlayingCommand(.stop),
+            .nowPlayingCommand(.seek(milliseconds: 90_000)),
             .shareTargets([.init(component: "com.example/.Share", label: "Example", icon: Data([1, 2])),
                            .init(component: "org.other/.Send", label: "其他", icon: Data())]),
             .shareTargets([.init(component: "com.android.bips/.ImagePrintActivity", label: "Print",
@@ -199,6 +212,29 @@ struct HostServicesTests {
             .shareDismiss(session: 7),
         ]
         for message in messages { #expect(try roundTrip(message) == message) }
+    }
+
+    /// As the guest's JSONObject writes it: whole numbers for the speed, and
+    /// an action or a state this side does not know.
+    @Test func theGuestsNowPlayingIsReadAsItWritesIt() throws {
+        func decoded(_ json: String, body: Data = Data()) throws -> [HostServicesMessage] {
+            var frame = Data()
+            let header = Data(json.utf8)
+            withUnsafeBytes(of: UInt32(header.count).littleEndian) { frame.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(body.count).littleEndian) { frame.append(contentsOf: $0) }
+            frame.append(header)
+            frame.append(body)
+            var decoder = HostServicesDecoder()
+            return try decoder.feed(frame)
+        }
+        let playing = try decoded(
+            #"{"t":"nowplaying","state":"playing","package":"p","app":"a","title":"t","duration":1000,"#
+                + #""position":-5,"speed":1,"actions":["play","rewind","pause"],"art":3}"#, body: Data([1]))
+        #expect(playing == [.nowPlaying(.init(state: .playing, package: "p", app: "a", title: "t", duration: 1000,
+                                              actions: [.play, .pause], art: 3, artwork: Data([1])))])
+        #expect(try decoded(#"{"t":"nowplaying","state":"error"}"#) == [.nowPlaying(nil)])
+        #expect(try decoded(#"{"t":"nowplaying.command","action":"rewind"}"#)
+            == [.unknown(type: "nowplaying.command")])
     }
 
     @Test func aMessageOfAnotherKindIsKeptAsUnknown() throws {

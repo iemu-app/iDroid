@@ -93,6 +93,14 @@ public enum HostServicesMessage: Equatable, Sendable {
     case notificationOpen(key: String)
     /// The person cleared the notification on the device.
     case notificationDismiss(key: String)
+    /// The guest's media session that the device's Now Playing shows: the
+    /// first of Android's active sessions that plays, or else the first that
+    /// is paused; nil when there is none. The same artwork id again keeps the
+    /// artwork, which is sent only when it changes.
+    case nowPlaying(NowPlaying?)
+    /// A control the person used on the device, for the session's transport
+    /// controls.
+    case nowPlayingCommand(NowPlayingCommand)
     /// The Android activities that take what other applications share, for
     /// the device's share extension to list.
     case shareTargets([ReceiveTarget])
@@ -180,6 +188,59 @@ public enum HostServicesMessage: Equatable, Sendable {
             self.when = when
             self.icon = icon
         }
+    }
+
+    public struct NowPlaying: Equatable, Sendable {
+        public enum State: String, Sendable {
+            case playing, paused, buffering, stopped
+        }
+
+        /// What the session's transport controls take.
+        public enum Action: String, Sendable, CaseIterable {
+            case play, pause, toggle, seek, next, previous, stop
+        }
+
+        public var state: State
+        public var package: String
+        /// The application's label.
+        public var app: String
+        public var title: String
+        public var artist: String
+        public var album: String
+        /// Milliseconds; 0 when the session does not say.
+        public var duration: Int
+        /// Milliseconds into the item when the guest sent this.
+        public var position: Int
+        /// The rate the position moves at while playing.
+        public var speed: Double
+        public var actions: Set<Action>
+        /// The artwork's id, 0 for none.
+        public var art: Int
+        /// PNG; nil when the artwork is the last one sent or there is none.
+        public var artwork: Data?
+
+        public init(state: State, package: String, app: String, title: String, artist: String = "",
+                    album: String = "", duration: Int = 0, position: Int = 0, speed: Double = 1,
+                    actions: Set<Action> = [], art: Int = 0, artwork: Data? = nil) {
+            self.state = state
+            self.package = package
+            self.app = app
+            self.title = title
+            self.artist = artist
+            self.album = album
+            self.duration = duration
+            self.position = position
+            self.speed = speed
+            self.actions = actions
+            self.art = art
+            self.artwork = artwork
+        }
+    }
+
+    public enum NowPlayingCommand: Equatable, Sendable {
+        case play, pause, toggle, next, previous, stop
+        /// To the position, in milliseconds.
+        case seek(milliseconds: Int)
     }
 
     public struct LocationFix: Equatable, Sendable {
@@ -429,6 +490,30 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "notification.open", "key": key]
         case let .notificationDismiss(key):
             header = ["t": "notification.dismiss", "key": key]
+        case let .nowPlaying(playing):
+            guard let playing else {
+                header = ["t": "nowplaying", "state": "none"]
+                break
+            }
+            header = ["t": "nowplaying", "state": playing.state.rawValue, "package": playing.package,
+                      "app": playing.app, "title": playing.title, "artist": playing.artist,
+                      "album": playing.album, "duration": playing.duration, "position": playing.position,
+                      "speed": playing.speed, "actions": NowPlaying.Action.allCases.filter(playing.actions.contains)
+                          .map(\.rawValue), "art": playing.art]
+            body = playing.artwork ?? Data()
+        case let .nowPlayingCommand(command):
+            let action: String
+            switch command {
+            case .play: action = "play"
+            case .pause: action = "pause"
+            case .toggle: action = "toggle"
+            case .next: action = "next"
+            case .previous: action = "previous"
+            case .stop: action = "stop"
+            case .seek: action = "seek"
+            }
+            header = ["t": "nowplaying.command", "action": action]
+            if case let .seek(milliseconds) = command { header["position"] = milliseconds }
         case let .shareTargets(targets):
             header = ["t": "share.targets",
                       "targets": targets.map { target -> [String: Any] in
@@ -625,6 +710,31 @@ public enum HostServicesMessage: Equatable, Sendable {
             }
             return .shareReceive(ShareReceive(id: id, target: fields["target"] as? String, text: fields["text"] as? String,
                                               subject: fields["subject"] as? String, files: files))
+        case "nowplaying":
+            let state = fields["state"] as? String ?? "none"
+            guard state != "none" else { return .nowPlaying(nil) }
+            guard let known = NowPlaying.State(rawValue: state) else { return .nowPlaying(nil) }
+            return .nowPlaying(NowPlaying(
+                state: known, package: fields["package"] as? String ?? "", app: fields["app"] as? String ?? "",
+                title: fields["title"] as? String ?? "", artist: fields["artist"] as? String ?? "",
+                album: fields["album"] as? String ?? "", duration: max(0, fields["duration"] as? Int ?? 0),
+                position: max(0, fields["position"] as? Int ?? 0),
+                speed: (fields["speed"] as? NSNumber)?.doubleValue ?? 1,
+                actions: Set((fields["actions"] as? [String] ?? []).compactMap(NowPlaying.Action.init(rawValue:))),
+                art: fields["art"] as? Int ?? 0, artwork: body.isEmpty ? nil : body))
+        case "nowplaying.command":
+            switch fields["action"] as? String {
+            case "play": return .nowPlayingCommand(.play)
+            case "pause": return .nowPlayingCommand(.pause)
+            case "toggle": return .nowPlayingCommand(.toggle)
+            case "next": return .nowPlayingCommand(.next)
+            case "previous": return .nowPlayingCommand(.previous)
+            case "stop": return .nowPlayingCommand(.stop)
+            case "seek":
+                guard let position = fields["position"] as? Int else { throw Failure.malformed }
+                return .nowPlayingCommand(.seek(milliseconds: max(0, position)))
+            default: return .unknown(type: type)
+            }
         case "notification.remove", "notification.open", "notification.dismiss":
             guard let key = fields["key"] as? String else { throw Failure.malformed }
             switch type {
@@ -885,7 +995,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5557
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
-        "location", "network", "notifications", "share.receive", "webview",
+        "location", "network", "notifications", "share.receive", "webview", "nowplaying",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 
