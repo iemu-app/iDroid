@@ -177,18 +177,23 @@ std::optional<Pack::Block> Pack::find(std::uint64_t pc, bool tbi,
 const Pack *installed_pack() noexcept
 {
     static const std::optional<Pack> pack = []() -> std::optional<Pack> {
-        /* A pack linked into the process, as the application carries it. */
+        /* A pack linked into the process, or the framework an application
+         * embeds (Kernarium/scripts/package-ios-translation-pack.sh), or
+         * the image UML_AOT_PACK names. */
+        std::optional<Pack> opened;
         if (const void *linked = dlsym(RTLD_DEFAULT, "uml_aot_pack"))
-            return Pack::open(linked);
-        const char *path = std::getenv("UML_AOT_PACK");
-        if (path == nullptr || *path == '\0')
-            return std::nullopt;
-        void *image = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        auto opened = Pack::open(image == nullptr ? nullptr : dlsym(image, "uml_aot_pack"));
-        if (!opened) {
-            std::fprintf(stderr, "uml: UML_AOT_PACK names no translation pack this runtime runs\n");
-            return opened;
+            opened = Pack::open(linked);
+        else if (void *image = dlopen("@executable_path/Frameworks/TranslationPack.framework/TranslationPack",
+                                      RTLD_NOW | RTLD_LOCAL))
+            opened = Pack::open(dlsym(image, "uml_aot_pack"));
+        else if (const char *path = std::getenv("UML_AOT_PACK"); path != nullptr && *path != '\0') {
+            void *named = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+            opened = Pack::open(named == nullptr ? nullptr : dlsym(named, "uml_aot_pack"));
+            if (!opened)
+                std::fprintf(stderr, "uml: UML_AOT_PACK names no translation pack this runtime runs\n");
         }
+        if (!opened)
+            return opened;
         std::atexit(report);
         /* A run that ends by a signal reports too, every half minute. */
         std::thread{[] {

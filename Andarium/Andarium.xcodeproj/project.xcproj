@@ -100,6 +100,12 @@
           "script": "\"$SRCROOT/../Kernarium/scripts/embed-device-framework.sh\" \"$SRCROOT/../.build/kernarium-xcframeworks/KosmicKrisp.xcframework\"\n",
         }, {
           "kind": "script",
+          "name": "Embed the translation pack (device only, optional)",
+          "run-on-every-build": true,
+          "shell": "/bin/sh",
+          "script": "\"$SRCROOT/../Kernarium/scripts/embed-device-framework.sh\" --optional \"$SRCROOT/../.build/kernarium-xcframeworks/TranslationPack.xcframework\"\n",
+        }, {
+          "kind": "script",
           "name": "Check embedded artifacts",
           "run-on-every-build": true,
           "shell": "/bin/sh",
@@ -146,8 +152,8 @@
         "INFOPLIST_KEY_CFBundleDisplayName": "iDroid Emu",
         "INFOPLIST_KEY_NSCameraUsageDescription": "iDroid Emu opens the camera when an app in the guest asks to take a photo or a video.",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "Apps running in iDroid Emu use this to connect to devices on your local network, such as printers, media servers and computers, and ADB over network uses it to let a computer on your network connect to iDroid Emu. Internet access doesn't need it.",
-        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "iDroid Emu records from the microphone only when you turn on Microphone, so that apps in the guest can use it.",
         "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "Apps in Android that you let use your location get it from this device, while iDroid Emu is open.",
+        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "iDroid Emu records from the microphone only when you turn on Microphone, so that apps in the guest can use it.",
         "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": "Photos and videos saved in Android, such as screenshots, go to your photo library.",
         "INFOPLIST_KEY_NSPhotoLibraryUsageDescription": "Apps in the guest can pick your photos and videos in Android’s photo picker.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "NO",
@@ -250,8 +256,8 @@
         "INFOPLIST_FILE": "Config/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "iDroid Emu",
         "INFOPLIST_KEY_NSCameraUsageDescription": "iDroid Emu opens the camera when an app in the guest asks to take a photo or a video.",
-        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "The Simulator preview asks for the microphone only when launched with -systemMicrophone YES, to show the permission flow.",
         "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "Apps in Android that you let use your location get it from this device, while iDroid Emu is open.",
+        "INFOPLIST_KEY_NSMicrophoneUsageDescription": "The Simulator preview asks for the microphone only when launched with -systemMicrophone YES, to show the permission flow.",
         "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": "Photos and videos saved in Android, such as screenshots, go to your photo library.",
         "INFOPLIST_KEY_NSPhotoLibraryUsageDescription": "Apps in the guest can pick your photos and videos in Android’s photo picker.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "NO",
@@ -274,8 +280,7 @@
         "SWIFT_VERSION": "6.0",
         "TARGETED_DEVICE_FAMILY": "1,2",
       },
-    },
-    {
+    }, {
       "name": "AndariumShare",
       "id": "A10000000000000000000009",
       "product": "Products/AndariumShare.appex",

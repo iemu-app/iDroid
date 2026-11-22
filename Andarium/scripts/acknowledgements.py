@@ -215,6 +215,8 @@ def projects(texts: Texts) -> list[dict]:
             copyright="The Android Open Source Project",
             license="Apache License 2.0",
             spdx="Apache-2.0",
+            # The translation pack holds the system's code it translates.
+            frameworks=["TranslationPack"],
             licenses=["apache-2.0"],
         ),
         entry(

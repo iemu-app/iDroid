@@ -81,9 +81,9 @@ struct PackStatistics final {
 [[nodiscard]] PackStatistics pack_statistics() noexcept;
 
 /* The pack this process runs, or null: the uml_aot_pack symbol linked into
- * the process, or else that of the image UML_AOT_PACK names, loaded on
- * first use, which reports its lookups every half minute and when the process
- * exits. */
+ * the process, or else that of the application's TranslationPack framework,
+ * or else that of the image UML_AOT_PACK names, loaded on first use. It
+ * reports its lookups every half minute and when the process exits. */
 [[nodiscard]] const Pack *installed_pack() noexcept;
 
 } // namespace uml::cpu::arm64::aot
