@@ -6,16 +6,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <thread>
 
 namespace uml::cpu::arm64::aot {
 namespace {
 
 /* Lookups and the blocks they found (pack_statistics()), which a process
- * with UML_AOT_PACK reports when it exits. */
+ * with UML_AOT_PACK reports as it runs and when it exits. */
 std::atomic<std::uint64_t> lookups{};
 std::atomic<std::uint64_t> hits{};
 
@@ -119,10 +121,22 @@ const Pack *installed_pack() noexcept
             return std::nullopt;
         void *image = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         auto opened = Pack::open(image == nullptr ? nullptr : dlsym(image, "uml_aot_pack"));
-        if (!opened)
+        if (!opened) {
             std::fprintf(stderr, "uml: UML_AOT_PACK names no translation pack this runtime runs\n");
-        else
-            std::atexit(report);
+            return opened;
+        }
+        std::atexit(report);
+        /* A run that ends by a signal reports too, every half minute. */
+        std::thread{[] {
+            std::uint64_t reported = 0;
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds{30});
+                if (const auto now = lookups.load(); now != reported) {
+                    reported = now;
+                    report();
+                }
+            }
+        }}.detach();
         return opened;
     }();
     return pack ? &*pack : nullptr;

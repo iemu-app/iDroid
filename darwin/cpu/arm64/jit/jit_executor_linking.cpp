@@ -59,8 +59,8 @@ void JitExecutor::Implementation::train_link_target(
       block.link_epoch != link_epoch_ || !block.link_target_safe ||
       aarch32::key_is_aarch32(block.key))
     return;
-  auto &entry =
-      link_targets_[jit_link_target_index(translation_key_pc(block.key))];
+  auto &entry = link_targets_[jit_link_target_index(
+      translation_key_pc(block.key), link_epoch_)];
   if (entry.key != block.key || entry.epoch != link_epoch_ ||
       entry.link != block.link)
     entry = {.key = block.key, .epoch = link_epoch_, .link = block.link};

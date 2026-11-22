@@ -894,9 +894,12 @@ void JitCompilerFamilies::emit_table_link(std::size_t count) {
   const auto key_bits = translation_key(0, translation_mode());
   emitter.subtract_immediate(20, 20, static_cast<unsigned>(count));
   emitter.load_x(16, 19, offsetof(JitChainState, link_targets));
-  // eor x12, x8, x8, lsr #14: the index of jit_link_target_index().
+  emitter.load_x(scratch, 19, offsetof(JitChainState, link_target_epoch));
+  // The index of jit_link_target_index(): eor x12, x8, x8, lsr #14, then
+  // eor x12, x13, x12, lsr #2 and its low bits.
   emitter.emit(0xca40'0000U | (14U << 10) | (8U << 16) | (8U << 5) | record);
-  emitter.ubfm(record, record, 2, 1U + jit_link_target_bits);
+  emitter.emit(0xca40'0000U | (2U << 10) | (record << 16) | (scratch << 5) | record);
+  emitter.ubfm(record, record, 0, jit_link_target_bits - 1U);
   emitter.add_shifted(record, 16, record, 5);
   emitter.move_x(17, 8);
   if ((key_bits & aarch32::a64_tbi_key_bit) != 0U)
@@ -907,7 +910,6 @@ void JitCompilerFamilies::emit_table_link(std::size_t count) {
   if ((key_bits & svcr_mask) != 0U)
     emitter.emit(svcr_bits[key_bits & svcr_mask]);
   emitter.load_pair_x(16, 9, record, 0);
-  emitter.load_x(scratch, 19, offsetof(JitChainState, link_target_epoch));
   emitter.compare_register(16, 17);
   // ccmp x9, x13, #0, eq: the entry's epoch, where its key matched.
   emitter.emit(0xfa40'0000U | (scratch << 16) | (9U << 5));
