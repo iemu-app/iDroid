@@ -30,6 +30,15 @@ namespace uml::cpu::arm64::aot {
  * its internal entry, and the pack's enter routine, which is that prologue,
  * enters it: a JitFunction (jit_runtime_contract.hpp) that branches to the
  * chain state's entry, the block's code. */
+/* A virtual CPU as a pack records it (aot_runtime.hpp): the features by
+ * their ArmFeature numbers, and HostCapabilities' flags in their order. */
+struct PackProfile final {
+    std::uint64_t features[4];
+    std::uint32_t flags;
+    std::uint32_t sme_svl_bytes;
+};
+static_assert(sizeof(PackProfile) == 40);
+
 struct PackHeader final {
     /* "KAOT". */
     std::uint32_t magic;
@@ -49,8 +58,10 @@ struct PackHeader final {
     std::uint32_t reserved;
     /* The virtual CPU the code was compiled for (profile_fingerprint() in
      * aot_runtime.hpp): the JIT's lowering depends on it, so only an
-     * executor of the same profile runs the pack. */
+     * executor of the same profile runs the pack, and a runtime on a host
+     * that has all of it presents it to the guest. */
     std::uint64_t profile;
+    PackProfile capabilities;
 };
 
 struct PackEntry final {
@@ -71,11 +82,11 @@ struct PackEntry final {
     std::uint32_t reserved;
 };
 
-static_assert(sizeof(PackHeader) == 56);
+static_assert(sizeof(PackHeader) == 96);
 static_assert(sizeof(PackEntry) == 48);
 
 inline constexpr std::uint32_t pack_magic = 0x544f414bU;
-inline constexpr std::uint32_t pack_version = 3;
+inline constexpr std::uint32_t pack_version = 4;
 inline constexpr std::uint32_t placement_tbi = 1U << 16;
 inline constexpr std::uint32_t entry_accesses_fp_state = 1U << 0;
 inline constexpr std::uint32_t entry_native_fp = 1U << 1;

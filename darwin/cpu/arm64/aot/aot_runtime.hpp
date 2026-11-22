@@ -40,6 +40,8 @@ public:
 
     [[nodiscard]] std::size_t blocks() const noexcept { return entries_.size(); }
     [[nodiscard]] std::uint64_t profile() const noexcept { return header_->profile; }
+    /* The virtual CPU the pack was compiled for. */
+    [[nodiscard]] ::uml::cpu::HostCapabilities capabilities() const noexcept;
 
 private:
     Pack(const PackHeader *header, std::span<const PackEntry> entries,
@@ -59,6 +61,15 @@ private:
 /* What a virtual CPU's profile gives the JIT's code: equal profiles
  * (HostCapabilities::operator==) have equal fingerprints. */
 [[nodiscard]] std::uint64_t profile_fingerprint(const ::uml::cpu::HostCapabilities &profile) noexcept;
+
+/* A profile as a pack records it, and back. */
+[[nodiscard]] PackProfile pack_profile(const ::uml::cpu::HostCapabilities &profile) noexcept;
+[[nodiscard]] ::uml::cpu::HostCapabilities profile_capabilities(const PackProfile &profile) noexcept;
+
+/* Whether a host of `host`'s profile can present `profile`: it has every
+ * feature and flag `profile` has, and its streaming vector length if any. */
+[[nodiscard]] bool profile_within(const ::uml::cpu::HostCapabilities &profile,
+                                  const ::uml::cpu::HostCapabilities &host) noexcept;
 
 struct PackStatistics final {
     std::uint64_t lookups;

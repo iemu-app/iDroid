@@ -8,12 +8,13 @@
  * with table links, in the translation mode of an Android guest (top-byte
  * ignore, no SME), for the virtual CPU an engine of the host it runs on
  * presents (--profile: the JIT's, the gadget engine's, what both implement,
- * which is the default, or the host's whole). A block the JIT refuses or
+ * the host's whole, or by default the part of the gadget engine's that every
+ * supported iOS device has). A block the JIT refuses or
  * whose code would still hold a host address stays out. The blocks share
  * one external prologue, the pack's enter routine.
  *
  * usage: uml-aot-translate COVERAGE OUTPUT [--symbol NAME] [--no-tbi]
- *                          [--limit BLOCKS] [--profile jit|gadgets|common|host]
+ *                          [--limit BLOCKS] [--profile ios|jit|gadgets|common|host]
  * writes the pack to OUTPUT.kaot and the assembly that links it, under
  * NAME, to OUTPUT.S. OUTPUT "-" writes neither and reports where the
  * code's words go.
@@ -113,11 +114,11 @@ struct Translated final {
 int main(int argc, char **argv) {
     if (argc < 3)
         fail("usage: uml-aot-translate COVERAGE OUTPUT [--symbol NAME] [--no-tbi] [--limit BLOCKS] "
-             "[--profile jit|gadgets|common|host]");
+             "[--profile ios|jit|gadgets|common|host]");
     std::string symbol = "uml_aot_pack";
     bool tbi = true;
     std::size_t limit = SIZE_MAX;
-    std::string profile_name = "common";
+    std::string profile_name = "ios";
     for (int index = 3; index < argc; ++index) {
         if (std::strcmp(argv[index], "--symbol") == 0 && index + 1 < argc)
             symbol = argv[++index];
@@ -147,7 +148,37 @@ int main(int argc, char **argv) {
                                            engine_host_capabilities(EngineKind::jit, host));
     else if (profile_name == "host")
         profile = host;
-    else
+    else if (profile_name == "ios") {
+        /* What every device the application supports has, an Apple A14's
+         * cores, of what the gadget engine presents: a runtime on a device
+         * with more presents this alone while it runs the pack. */
+        using uml::cpu::ArmFeature;
+        constexpr ArmFeature baseline[] = {
+            ArmFeature::floating_point, ArmFeature::advanced_simd, ArmFeature::fp16,
+            ArmFeature::fhm,            ArmFeature::dotprod,       ArmFeature::aes,
+            ArmFeature::pmull,          ArmFeature::sha1,          ArmFeature::sha256,
+            ArmFeature::sha3,           ArmFeature::sha512,        ArmFeature::crc32,
+            ArmFeature::rdm,            ArmFeature::lse,           ArmFeature::jscvt,
+            ArmFeature::fcma,           ArmFeature::lrcpc,         ArmFeature::lrcpc2,
+            ArmFeature::flag_m,         ArmFeature::sb,            ArmFeature::ssbs,
+            ArmFeature::dpb,            ArmFeature::dit,
+        };
+        const auto engine = engine_host_capabilities(EngineKind::gadgets, host);
+        profile = {};
+        for (const auto feature : baseline)
+            profile.supported.set(static_cast<std::size_t>(feature),
+                                  engine.has(feature));
+        profile.floating_point = engine.floating_point;
+        profile.advanced_simd = engine.advanced_simd;
+        profile.fp16 = engine.fp16;
+        profile.aes = engine.aes;
+        profile.pmull = engine.pmull;
+        profile.sha1 = engine.sha1;
+        profile.sha2 = engine.sha2;
+        profile.crc32 = engine.crc32;
+        profile.sha3 = engine.sha3;
+        profile.sha512 = engine.sha512;
+    } else
         fail("unknown profile " + profile_name);
     const uml::cpu::HostCapabilitiesScope profile_scope{profile};
 
@@ -263,6 +294,7 @@ int main(int argc, char **argv) {
            (std::size_t{1} << header.bucket_bits) < translated.size())
         ++header.bucket_bits;
     header.profile = aot::profile_fingerprint(profile);
+    header.capabilities = aot::pack_profile(profile);
     align(8);
     header.entries = static_cast<std::uint32_t>(pack.size());
     pack.resize(pack.size() + translated.size() * sizeof(aot::PackEntry));

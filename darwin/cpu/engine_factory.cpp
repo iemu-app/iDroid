@@ -199,6 +199,25 @@ std::unique_ptr<CpuEngine> make_cpu_engine(
 	return nullptr;
 }
 
+std::optional<HostCapabilities> pack_host_capabilities() noexcept
+{
+#if UML_ARM64_JIT_ENGINE
+	if (const auto *pack = arm64::aot::installed_pack())
+		return pack->capabilities();
+#endif
+	return std::nullopt;
+}
+
+bool host_profile_within([[maybe_unused]] const HostCapabilities &profile,
+	[[maybe_unused]] const HostCapabilities &host) noexcept
+{
+#if UML_ARM64_JIT_ENGINE
+	return arm64::aot::profile_within(profile, host);
+#else
+	return false;
+#endif
+}
+
 bool cpu_engine_available(EngineKind kind) noexcept
 {
 	switch (kind) {

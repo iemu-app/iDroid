@@ -26,8 +26,11 @@ memory still runs them natively. It is part of the arm64 JIT: the
   implement, which a run that combines them presents. The pack holds no
   relocation and no host address: its code calls host routines through the
   chain state's table and links through the executor's link targets.
-- The pack records that virtual CPU's fingerprint, and an executor of another
-  profile never runs it: the JIT's lowering depends on the profile.
+- The pack records that virtual CPU, by default the part of the gadget
+  engine's that every supported iOS device has, and an executor of another
+  profile never runs it: the JIT's lowering depends on the profile. A runtime
+  on a host that has all of it presents it to the guest from every engine
+  (`guest_host_capabilities`), so the pack runs on any such device.
 - A block is found by its guest words and its PC's low bits, never by its
   address, and is the block only when every one of its words matches what the
   executor fetched; the JIT's cache then keeps and revalidates it as any
