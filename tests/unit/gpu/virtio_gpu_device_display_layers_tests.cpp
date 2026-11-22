@@ -1674,6 +1674,61 @@ void aHostThatShowsVideoTakesItsVideoLayers()
         "a reset kept a video layer's last picture");
 }
 
+/* The device notes each resource's first backing address in the picture
+ * index, which other threads read: attached, detached, attached again,
+ * released, and gone at a reset; a resource without backing has none. */
+void theBackingIsSharedWithOtherThreads()
+{
+    constexpr auto page = GuestMemory::page;
+    constexpr std::uint32_t virgl = 70;
+    constexpr std::uint32_t plain = 71;
+    GuestMemory memory;
+    auto pictures = std::make_shared<uml::video::VideoPictureIndex>();
+    RecordingRenderer renderer;
+    VirtioGpuDevice device {renderer, noGuestReads,
+        [&memory](std::uint64_t address, std::size_t length) {
+            return memory.map(address, length);
+        },
+        0, pictures};
+    const auto ok = [&](const std::vector<std::uint8_t>& request,
+                        const char* what) {
+        require(answer(device, request) == GpuResponse::okNoData, what);
+    };
+    ok(createContext(virglContext, protocol::virgl2CapsetId),
+        "a Virgl context was refused");
+    ok(createResource3d(virgl), "a Virgl resource was refused");
+    auto create2d = newRequest<protocol::GpuResourceCreate2d>(
+        GpuCommand::resourceCreate2d);
+    create2d.resourceId = plain;
+    create2d.format =
+        static_cast<std::uint32_t>(protocol::GpuFormat::b8g8r8a8Unorm);
+    create2d.width = 16;
+    create2d.height = 16;
+    ok(bytesOf(create2d), "a 2D resource was refused");
+    require(!pictures->backingOf(virgl) &&
+            !pictures->backingOf(plain),
+        "a resource without backing had a shared address");
+    ok(attachBacking(virgl, {5 * page, 9 * page}), "a backing was refused");
+    ok(attachBacking(plain, {7 * page}), "a backing was refused");
+    require(pictures->backingOf(virgl) == 5 * page &&
+            pictures->backingOf(plain) == 7 * page,
+        "an attached backing was not shared");
+    ok(resourceCommand(GpuCommand::resourceDetachBacking, virgl),
+        "a backing was not detached");
+    require(!pictures->backingOf(virgl),
+        "a detached backing was still shared");
+    ok(attachBacking(virgl, {11 * page}), "a backing was not attached again");
+    require(pictures->backingOf(virgl) == 11 * page,
+        "a backing attached again was not shared");
+    ok(resourceCommand(GpuCommand::resourceUnref, plain),
+        "a resource was not released");
+    require(!pictures->backingOf(plain),
+        "a released resource was still shared");
+    (void)standardErrorOf([&] { device.reset(); });
+    require(!pictures->backingOf(virgl),
+        "a reset kept a shared backing");
+}
+
 } // namespace
 } // namespace uml::gpu::testing
 
@@ -1693,5 +1748,6 @@ int main()
     theSummaryNamesEachKindOfMiss();
     aDecodedPictureMatchesItsVideoLayer();
     aHostThatShowsVideoTakesItsVideoLayers();
+    theBackingIsSharedWithOtherThreads();
     return 0;
 }

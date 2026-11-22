@@ -50,6 +50,9 @@ shadow video layers up in it
 - With images kept, an entry holds its picture's CVPixelBuffer until the
   stream has decoded 6 pictures past it or a display shows a later picture of
   the stream, so a stream nobody shows holds few decoder surfaces.
+- The GPU device notes in the index where each resource's backing starts, as
+  backing is attached, detached or released, so a video layer named by its
+  resource is matched from any thread, the device's own held or not.
 
 With `UML_VIDEO_ACTIVITY_LOG` set, each capture attach of guest pages logs the
 address the buffer's pictures are filed under.

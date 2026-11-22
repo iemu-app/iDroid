@@ -74,6 +74,38 @@ void VideoPictureIndex::forgetStream(std::uint32_t stream) noexcept
     });
 }
 
+void VideoPictureIndex::noteBacking(std::uint32_t resourceId,
+    std::optional<std::uint64_t> address) const noexcept
+{
+    std::lock_guard lock(mutex_);
+    if (!address) {
+        backings_.erase(resourceId);
+        return;
+    }
+    try {
+        backings_.insert_or_assign(resourceId, *address);
+    } catch (const std::bad_alloc&) {
+        /* A note that cannot be kept leaves none: a lookup misses rather
+         * than finds a stale address. */
+        backings_.erase(resourceId);
+    }
+}
+
+std::optional<std::uint64_t> VideoPictureIndex::backingOf(
+    std::uint32_t resourceId) const noexcept
+{
+    std::lock_guard lock(mutex_);
+    if (const auto found = backings_.find(resourceId); found != backings_.end())
+        return found->second;
+    return std::nullopt;
+}
+
+void VideoPictureIndex::forgetBackings() const noexcept
+{
+    std::lock_guard lock(mutex_);
+    backings_.clear();
+}
+
 std::size_t VideoPictureIndex::size() const noexcept
 {
     std::lock_guard lock(mutex_);

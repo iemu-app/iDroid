@@ -171,11 +171,22 @@ if(UML_BUILD_UNIT_TESTS AND UML_TARGET_MACOS)
         uml_dependency_prefix_verify)
 endif()
 
+# The display-layers list and the video layers the host shows, which the
+# device and a runtime whose display is held both take.
+add_library(uml_gpu_display_layer_list STATIC
+    display_layer_list.cpp
+    held_layer_reader.cpp)
+add_library(UML::GpuDisplayLayerList ALIAS uml_gpu_display_layer_list)
+uml_configure_gpu_component(uml_gpu_display_layer_list)
+target_link_libraries(uml_gpu_display_layer_list PUBLIC UML::Descriptor)
+target_link_libraries(uml_gpu_display_layer_list PRIVATE UML::VideoPictureIndex)
+
 add_library(uml_gpu_protocol_device STATIC virtio_gpu_device.cpp)
 uml_configure_gpu_component(uml_gpu_protocol_device)
 target_link_libraries(uml_gpu_protocol_device PUBLIC
     uml_gpu_renderer
     uml_gpu_display
+    UML::GpuDisplayLayerList
     UML::GpuMemoryPressure)
 # The video decoder's picture index, which shadow video layers are looked up
 # in.
@@ -236,6 +247,7 @@ if(UML_BUILD_UNIT_TESTS)
     target_compile_definitions(uml_gpu_protocol_device_test_variant PUBLIC
         UML_GPU_DEVICE_TESTING=1)
     target_link_libraries(uml_gpu_protocol_device_test_variant PUBLIC
+        UML::GpuDisplayLayerList
         UML::GpuContextMemoryLedger
         UML::GpuMemoryPressure
         UML::GpuReclaimWait

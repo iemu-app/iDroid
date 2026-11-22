@@ -659,6 +659,15 @@ if(TARGET uml_gpu_service)
         INCLUDES ${_uml_gpu_device_directory} ${CMAKE_CURRENT_SOURCE_DIR}
         UNIT_DIRECTORY)
 
+    # The video layers a guest whose display is held sends on a stream,
+    # resolved by the backing the GPU device noted in the picture index.
+    uml_add_gpu_unit_test(gpu-held-layer-reader
+        uml_gpu_held_layer_reader_tests
+        held_layer_reader_tests.cpp
+        LIBRARIES UML::GpuDisplayLayerList UML::VideoPictureIndex
+        INCLUDES ${_uml_gpu_device_directory} ${CMAKE_CURRENT_SOURCE_DIR}
+        UNIT_DIRECTORY)
+
     uml_add_gpu_unit_test(gpu-device-command-atomicity
         uml_gpu_device_atomicity_tests
         virtio_gpu_device_lifetime_tests.cpp

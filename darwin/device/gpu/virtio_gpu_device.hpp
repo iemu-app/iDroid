@@ -6,6 +6,7 @@
 #include "unique_descriptor.hpp"
 #include "virgl_renderer.hpp"
 #include "display.hpp"
+#include "display_layer_list.hpp"
 #include "memory_pressure.hpp"
 
 #include <atomic>
@@ -289,14 +290,13 @@ private:
     /* The display version of the capset: 3 when the host shows the guest's
      * video layers itself. */
     [[nodiscard]] std::uint32_t displayLayersVersion() const noexcept;
-    /* A version 3 video layer as the host shows it: the picture the decoder
-     * wrote into its resource, or the layer's last one while none is known. */
-    [[nodiscard]] DisplayLayer hostVideoLayer(
-        const protocol::DisplayLayerRecordV2& record) noexcept;
     /* The guest-physical address of the first byte of a 2D or Virgl
      * resource's backing, which the video decoder knows a buffer by. */
     [[nodiscard]] std::optional<std::uint64_t> firstBackingAddress(
         std::uint32_t resourceId) const noexcept;
+    /* Tells the picture index a resource's firstBackingAddress, or that it
+     * has none (VideoPictureIndex::noteBacking). */
+    void publishBacking(std::uint32_t resourceId) noexcept;
     void lookUpVideoShadow(
         const protocol::DisplayLayerRecordV2& record) noexcept;
     void reportVideoShadowLookups() const noexcept;
@@ -361,8 +361,8 @@ private:
     /* The primary scanout's display layers: the list of the last valid
      * display-layers submit, which every Metal presentation carries. */
     std::vector<DisplayLayer> displayLayers_;
-    /* The last video layer shown with an image, by layer id. */
-    std::unordered_map<std::uint32_t, DisplayLayer> hostVideoLayers_;
+    /* The video layers the host shows, with their last pictures. */
+    HostVideoLayers hostVideoLayers_;
     std::vector<std::uint8_t> transferStaging_;
     /* A Virgl scanout's CPU readback. The first flush that reads back sizes
      * it to the whole scanout; it is released when the scanout changes size,

@@ -74,6 +74,17 @@ public:
     void releaseShown(std::uint32_t stream, std::uint64_t sequence) const noexcept;
     [[nodiscard]] std::size_t size() const noexcept;
 
+    /* Where each GPU resource's backing starts: the GPU device notes the
+     * guest-physical address of the first byte of a resource's backing as it
+     * is attached, and none as it is detached or the resource released, so a
+     * video layer named by its resource can be matched from any thread, the
+     * device's own held or not. A reset of the device forgets them all. */
+    void noteBacking(std::uint32_t resourceId,
+        std::optional<std::uint64_t> address) const noexcept;
+    [[nodiscard]] std::optional<std::uint64_t> backingOf(
+        std::uint32_t resourceId) const noexcept;
+    void forgetBackings() const noexcept;
+
 private:
     struct Entry {
         DecodedPicture picture;
@@ -86,6 +97,8 @@ private:
     /* A reader lets go of images, which changes no picture it reports. */
     mutable std::unordered_map<std::uint64_t, Entry> entries_;
     std::uint64_t records_ {};
+    /* The device notes backings, which change no picture the index reports. */
+    mutable std::unordered_map<std::uint32_t, std::uint64_t> backings_;
 };
 
 } // namespace uml::video
