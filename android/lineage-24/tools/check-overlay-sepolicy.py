@@ -6,9 +6,11 @@ The platform keeps its core domains from setting a vendor-owned property
 (system/sepolicy/private/property.te). The policy build reports a violation
 only after Soong has analysed the tree, so this check reads the overlay's own
 sources first: a property type that a vendor_*_prop macro declares may be set
-only by vendor_init or by a domain that the overlay itself declares without the
-coredomain attribute. A core domain such as adbd reports through a type of the
-system_ext policy (overlay/sepolicy/system_ext/private) instead.
+only by vendor_init, by a domain that the overlay itself declares without the
+coredomain attribute, or by one of the platform's vendor domains that the
+overlay's policy names (PLATFORM_VENDOR_DOMAINS). A core domain such as adbd
+reports through a type of the system_ext policy
+(overlay/sepolicy/system_ext/private) instead.
 
 Init parses the product's init script as vendor_init and drops a trigger on a
 property that domain may not read. A system_internal_prop is closed to it by
@@ -32,6 +34,9 @@ SET_PROP = re.compile(r"\bset_prop\(\s*(\w+)\s*,\s*(\w+)\s*\)")
 SYSTEM_PROPERTY_MACRO = re.compile(r"\b(system_(?:internal|restricted|public))_prop\(\s*(\w+)\s*\)")
 GET_PROP = re.compile(r"\b(?:get|set)_prop\(\s*vendor_init\s*,\s*(\w+)\s*\)")
 INIT_PROPERTY_TRIGGER = re.compile(r"property:([^=\s&]+)=")
+# Domains that system/sepolicy declares in its vendor policy without the
+# coredomain attribute, and that the overlay's policy lets set a vendor property.
+PLATFORM_VENDOR_DOMAINS = frozenset({"hal_graphics_composer_default"})
 ALLOW_SET = re.compile(
     r"\ballow\s+(\w+)\s+(\w+)\s*:\s*property_service\s+(?:set|\{[^}]*\bset\b[^}]*\})\s*;"
 )
@@ -85,7 +90,7 @@ def main() -> None:
         for path in sorted((args.overlay / "sepolicy").rglob("*.te"))
     }
     vendor_properties: set[str] = set()
-    vendor_domains = {"vendor_init"}
+    vendor_domains = {"vendor_init", *PLATFORM_VENDOR_DOMAINS}
     for text in sources.values():
         vendor_properties.update(VENDOR_PROPERTY_MACRO.findall(text))
         for name, attributes in DOMAIN_DECLARATION.findall(text):

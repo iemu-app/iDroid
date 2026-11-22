@@ -5674,12 +5674,14 @@ def verify_overlay_sepolicy(android_root: Path) -> None:
         )
         if result.returncode == 0 or "adbd may be a core domain" not in result.stderr:
             fail(f"the overlay sepolicy check accepted a core domain on a vendor property: {result.stderr!r}")
-        # A domain the overlay declares itself, and vendor_init, may set a vendor property.
+        # A domain the overlay declares itself, vendor_init and the platform's
+        # vendor composer may set a vendor property.
         bad.write_text(
             "type kernarium_helper, domain;\n"
             "vendor_public_prop(vendor_kernarium_helper_prop)\n"
             "set_prop(kernarium_helper, vendor_kernarium_helper_prop)\n"
             "set_prop(vendor_init, vendor_kernarium_helper_prop)\n"
+            "set_prop(hal_graphics_composer_default, vendor_kernarium_helper_prop)\n"
         )
         subprocess.run([str(tool), "--overlay", str(copy)], check=True)
         bad.write_text(
