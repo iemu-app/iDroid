@@ -53,6 +53,13 @@ public:
   [[nodiscard]] bool begin_execution(unsigned long generation,
                                      std::uint64_t guest_pc);
   void end_execution() noexcept;
+  /* JitExecutor::PackOnly. */
+  void set_pack_only() noexcept {
+    pack_only_ = true;
+    if (link_targets_ == nullptr)
+      link_targets_ = std::make_unique<JitLinkTarget[]>(jit_link_target_count);
+  }
+  [[nodiscard]] bool declined() const noexcept { return declined_; }
   [[nodiscard]] Event run_block(CpuState &cpu, StaticGuestMemory &memory,
                                 unsigned long generation,
                                 std::size_t &executed);
@@ -328,6 +335,17 @@ private:
   /* Whether the installed pack was compiled for this executor's virtual
    * CPU, once a lookup asked. */
   std::optional<bool> pack_profile_;
+  bool pack_only_{};
+  /* What the last run_block of a pack-only executor did: declined, so the
+   * CPU is as it was. */
+  bool declined_{};
+  std::uint64_t declined_exclusive_pc_{~std::uint64_t{0}};
+  /* A pack-only executor's record that the pack has no block for the
+   * fetched words at the key, which it then declines. */
+  CompiledBlock *install_foreign_marker(unsigned long generation,
+                                        std::uint64_t changes,
+                                        std::uint64_t key,
+                                        std::span<const std::uint32_t> guest_words);
   // The inline context directory is included in the fixed executor charge.
   // Records remain bounded by the existing link-table capacities.
   std::array<LinkContext, 64> link_contexts_{};

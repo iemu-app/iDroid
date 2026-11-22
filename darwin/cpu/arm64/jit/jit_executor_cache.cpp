@@ -217,6 +217,8 @@ CompiledBlock &JitExecutor::Implementation::store_native(unsigned long generatio
   block.link_target_safe = link_target_safe;
   block.native_fp = native_fp;
   block.guest_illegal = guest_illegal;
+  block.foreign = false;
+  block.pack = false;
 #if UML_JIT_RUNTIME_DIAGNOSTICS
   ++cache_validation_diagnostics_.translations;
   if (shared_validation_words)
@@ -262,7 +264,7 @@ CompiledBlock *JitExecutor::Implementation::install_pack_block(
     return nullptr;
   /* A full link table leaves the block unlinked, as a refused target. */
   auto *link = links_.find_or_create(key, generation);
-  return &store_native(
+  auto &block = store_native(
       generation, changes, key,
       sign_jit_function<JitFunction>(const_cast<void *>(pack->enter())),
       found->code, link, {}, 0, guest_words.first(entry.guest_word_count),
@@ -270,6 +272,24 @@ CompiledBlock *JitExecutor::Implementation::install_pack_block(
       entry.memory_write_mask, entry.direct_memory_write_mask,
       accesses_fp_state, (entry.flags & aot::entry_link_target_safe) != 0U,
       native_fp, false);
+  block.pack = true;
+  return &block;
+}
+
+CompiledBlock *JitExecutor::Implementation::install_foreign_marker(
+    unsigned long generation, std::uint64_t changes, std::uint64_t key,
+    std::span<const std::uint32_t> guest_words) {
+  const auto *pack = aot::installed_pack();
+  if (pack == nullptr || guest_words.empty())
+    return nullptr;
+  /* The function is never entered: a cached block needs one. */
+  auto &block = store_native(
+      generation, changes, key,
+      sign_jit_function<JitFunction>(const_cast<void *>(pack->enter())), 0,
+      nullptr, {}, 0, guest_words, {}, guest_words.size(), guest_words.size(),
+      0, 0, false, false, false, false);
+  block.foreign = true;
+  return &block;
 }
 
 void JitExecutor::Implementation::clear_cache() noexcept {

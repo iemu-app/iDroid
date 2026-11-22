@@ -391,6 +391,19 @@ JitCacheExecutorLease::JitCacheExecutorLease() noexcept
 
 JitCacheExecutorLease::JitCacheExecutorLease(Admission admission) noexcept
 {
+	if (admission == Admission::pack_only) {
+		/* Its blocks are a pack's: a lookup cache, the links between
+		 * them, and no code of its own. */
+		geometry_ = JitCacheGeometry{
+			.cache_sets = 2048,
+			.block_links = 32768,
+			.indirect_links = 2048 * cache_ways,
+			.arena_bytes = 0,
+			.tracked_store_arena_bytes = 0,
+		};
+		admitted_ = true;
+		return;
+	}
 	auto &registry = budget_registry();
 	{
 		std::lock_guard lock{registry.mutex};
@@ -412,12 +425,13 @@ JitCacheExecutorLease::JitCacheExecutorLease(Admission admission) noexcept
 			return;
 		++registry.live_executors;
 		admitted_ = true;
+		counted_ = true;
 	}
 }
 
 JitCacheExecutorLease::~JitCacheExecutorLease()
 {
-	if (!admitted_)
+	if (!counted_)
 		return;
 	auto &registry = budget_registry();
 	std::lock_guard lock{registry.mutex};
@@ -436,10 +450,12 @@ JitCacheExecutorLease::~JitCacheExecutorLease()
 
 JitCacheExecutorLease::JitCacheExecutorLease(
 	JitCacheExecutorLease &&other) noexcept
-	: geometry_{other.geometry_}, admitted_{other.admitted_}
+	: geometry_{other.geometry_}, admitted_{other.admitted_},
+	  counted_{other.counted_}
 {
 	other.geometry_ = {};
 	other.admitted_ = false;
+	other.counted_ = false;
 }
 
 JitCacheRunSession::JitCacheRunSession() noexcept

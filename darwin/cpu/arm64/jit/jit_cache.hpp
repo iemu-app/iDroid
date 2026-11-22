@@ -40,6 +40,12 @@ struct CompiledBlock final {
   bool link_target_safe{};
   bool native_fp{};
   bool guest_illegal{};
+  /* A pack-only executor's marker of words its pack has no block for
+   * (JitExecutor::PackOnly): it declines the key. */
+  bool foreign{};
+  /* A block of an ahead-of-time pack, whose code records its direct stores
+   * (cpu/arm64/aot). */
+  bool pack{};
   /* The guest units saved_guest_words holds, in what padding left: words for
    * A64 and A32, halfwords for T32 (aarch32::isa_unit_bytes of the key's
    * ISA), at most twice maximum_block_instructions. For A64 and A32 it is

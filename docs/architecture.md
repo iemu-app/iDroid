@@ -189,7 +189,9 @@ it and a far buffer made x87-heavy FEXCore code about a third slower; memory
 served again may hold its old bytes. An ahead-of-time translation pack
 ([`cpu/arm64/aot`](../darwin/cpu/arm64/aot/README.md)) is code the application
 links and signs, which the JIT executor runs where it finds a block; it holds no
-relocation and creates no executable memory.
+relocation and creates no executable memory. With a pack the engine factory
+gives the gadget engine a JIT executor that runs only the pack's blocks, so a
+runtime without executable memory runs them natively.
 
 An iOS device has no `MAP_JIT` for a process that no debugger launched, so the
 owner makes executable memory there from one region that a debugger the user

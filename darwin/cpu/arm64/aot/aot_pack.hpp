@@ -23,7 +23,8 @@ namespace uml::cpu::arm64::aot {
  * blocks, so that blocks that run together lie together.
  *
  * The blocks are compiled with table links (JitCompilerFamilies::
- * set_table_links), so they link with one another, and with the JIT's
+ * set_table_links) and record their direct stores as a tracked translation
+ * of the JIT's does, so they link with one another, and with the JIT's
  * position-independent translations, through the executor's link targets.
  * Every block has the same external prologue, so a block's code starts at
  * its internal entry, and the pack's enter routine, which is that prologue,
@@ -74,7 +75,7 @@ static_assert(sizeof(PackHeader) == 56);
 static_assert(sizeof(PackEntry) == 48);
 
 inline constexpr std::uint32_t pack_magic = 0x544f414bU;
-inline constexpr std::uint32_t pack_version = 2;
+inline constexpr std::uint32_t pack_version = 3;
 inline constexpr std::uint32_t placement_tbi = 1U << 16;
 inline constexpr std::uint32_t entry_accesses_fp_state = 1U << 0;
 inline constexpr std::uint32_t entry_native_fp = 1U << 1;

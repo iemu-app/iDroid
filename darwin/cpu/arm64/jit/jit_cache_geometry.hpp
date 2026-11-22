@@ -152,11 +152,17 @@ private:
 	enum class Admission {
 		standalone,
 		managed_pool,
+		/* An executor that only runs an ahead-of-time pack's blocks
+		 * (JitExecutor::PackOnly): a fixed geometry of its own, no
+		 * arena, outside the JIT budget, which a run without the JIT
+		 * never publishes. */
+		pack_only,
 	};
 	explicit JitCacheExecutorLease(Admission admission) noexcept;
 
 	JitCacheGeometry geometry_{};
 	bool admitted_{};
+	bool counted_{};
 };
 
 /* Emulator runs take a process-wide session before entering a JIT-capable

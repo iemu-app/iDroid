@@ -127,6 +127,7 @@ int main(int argc, char **argv) {
             limit = std::strtoull(argv[++index], nullptr, 10);
         else if (std::strcmp(argv[index], "--profile") == 0 && index + 1 < argc)
             profile_name = argv[++index];
+
         else
             fail(std::string("unknown option ") + argv[index]);
     }
@@ -168,7 +169,9 @@ int main(int argc, char **argv) {
             const auto low = static_cast<std::uint32_t>((first_low + offset * 4) & 0xfffU);
             const std::span<const std::uint32_t> rest{words.data() + offset, words.size() - offset};
             ++considered;
-            arm64::JitCompiler compiler{};
+            /* Tracked: the code records its direct stores, which a runtime
+             * that cannot compile a tracked variant needs. */
+            arm64::JitCompiler compiler{nullptr, nullptr, true};
             compiler.set_translation_mode(tbi ? arm64::translation_mode_tbi : 0U);
             compiler.set_position_independent(true);
             compiler.set_table_links(true);
@@ -220,9 +223,16 @@ int main(int argc, char **argv) {
         }
     }
     if (std::strcmp(argv[2], "-") == 0) {
-        std::size_t guest_words = 0;
-        for (const auto &block : translated)
+        std::size_t guest_words = 0, storing = 0, storing_words = 0;
+        for (const auto &block : translated) {
             guest_words += block.guest.size();
+            if (block.entry.direct_memory_write_mask != 0) {
+                ++storing;
+                storing_words += block.code.size();
+            }
+        }
+        std::fprintf(stderr, "uml-aot-translate: %zu blocks store directly, in %zu KiB of code\n", storing,
+                     storing_words * 4 / 1024);
         const auto per = [&](std::size_t words) {
             return translated.empty() ? 0.0 : static_cast<double>(words) / translated.size();
         };
