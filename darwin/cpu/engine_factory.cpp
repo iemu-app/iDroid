@@ -15,6 +15,7 @@
 #include "cpu/arm64/jit/jit_sme_support.hpp"
 #endif
 
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <utility>
@@ -37,7 +38,15 @@ namespace {
  * runs nothing else and needs no executable memory, and every other on the
  * gadget engine. The gadget engine is asked only for what the pack declines,
  * so it translates no block the pack holds, and its links to one stay
- * unlinked: they return here, and the pack runs the block. */
+ * unlinked: they return here, and the pack runs the block.
+ *
+ * One of the two is in the guest at a time: each executor's execution
+ * context is a reader of the address space's gate, and a second reader on
+ * the thread would wait for a shootdown that waits for the first. Ending
+ * one and beginning the other also leaves the CPU's state the next one
+ * expects. A PC the pack declined goes straight to the gadget engine next
+ * time; the note only steers, since either executor runs what it is given
+ * correctly or declines it. */
 class PackedExecutor final {
 public:
 	explicit PackedExecutor(EngineConfiguration configuration)
@@ -53,32 +62,38 @@ public:
 	{
 		if (!gadgets_.begin_execution(generation, guest_pc))
 			return false;
-		pack_running_ = pack_.begin_execution(generation, guest_pc);
-		last_ = Last::gadgets;
+		active_ = Active::gadgets;
+		last_ = Active::gadgets;
 		return true;
 	}
 
 	void end_execution() noexcept
 	{
-		if (pack_running_)
-			pack_.end_execution();
-		pack_running_ = false;
-		gadgets_.end_execution();
+		leave();
 	}
 
 	[[nodiscard]] EngineEvent run_block(arm64::CpuState &cpu,
 		::uml::memory::StaticGuestMemory &memory,
 		unsigned long generation, std::size_t &executed)
 	{
-		if (pack_running_) {
+		auto &note = declined_[(cpu.pc >> 2) % declined_.size()];
+		const bool declined_before =
+			note.generation == generation && note.pc == cpu.pc;
+		if (!declined_before && pack_.budget_admitted() &&
+		    enter(Active::pack, generation, cpu.pc)) {
 			const auto event =
 				pack_.run_block(cpu, memory, generation, executed);
 			if (!pack_.declined()) {
-				last_ = Last::pack;
+				last_ = Active::pack;
 				return event;
 			}
+			note = {generation, cpu.pc};
 		}
-		last_ = Last::gadgets;
+		if (!enter(Active::gadgets, generation, cpu.pc)) {
+			executed = 0;
+			return EngineEvent::fatal;
+		}
+		last_ = Active::gadgets;
 		return gadgets_.run_block(cpu, memory, generation, executed);
 	}
 
@@ -86,7 +101,11 @@ public:
 		::uml::memory::StaticGuestMemory &memory,
 		unsigned long generation, std::size_t &executed)
 	{
-		last_ = Last::gadgets;
+		if (!enter(Active::gadgets, generation, cpu.pc)) {
+			executed = 0;
+			return EngineEvent::fatal;
+		}
+		last_ = Active::gadgets;
 		return gadgets_.run_a32_block(cpu, memory, generation, executed);
 	}
 
@@ -103,28 +122,28 @@ public:
 
 	[[nodiscard]] bool preempted() const noexcept
 	{
-		return last_ == Last::pack ? pack_.preempted() :
-					     gadgets_.preempted();
+		return last_ == Active::pack ? pack_.preempted() :
+					       gadgets_.preempted();
 	}
 	[[nodiscard]] std::uint64_t fault_address() const noexcept
 	{
-		return last_ == Last::pack ? pack_.fault_address() :
-					     gadgets_.fault_address();
+		return last_ == Active::pack ? pack_.fault_address() :
+					       gadgets_.fault_address();
 	}
 	[[nodiscard]] ::uml::memory::Access fault_access() const noexcept
 	{
-		return last_ == Last::pack ? pack_.fault_access() :
-					     gadgets_.fault_access();
+		return last_ == Active::pack ? pack_.fault_access() :
+					       gadgets_.fault_access();
 	}
 	[[nodiscard]] bool fault_alignment() const noexcept
 	{
-		return last_ == Last::pack ? pack_.fault_alignment() :
-					     gadgets_.fault_alignment();
+		return last_ == Active::pack ? pack_.fault_alignment() :
+					       gadgets_.fault_alignment();
 	}
 	[[nodiscard]] std::uint32_t floating_point_syndrome() const noexcept
 	{
-		return last_ == Last::pack ? pack_.floating_point_syndrome() :
-					     gadgets_.floating_point_syndrome();
+		return last_ == Active::pack ? pack_.floating_point_syndrome() :
+					       gadgets_.floating_point_syndrome();
 	}
 	[[nodiscard]] std::uint32_t breakpoint_immediate() const noexcept
 	{
@@ -132,11 +151,42 @@ public:
 	}
 
 private:
-	enum class Last { gadgets, pack };
+	enum class Active { none, gadgets, pack };
+
+	/* Makes `wanted` the executor in the guest. */
+	[[nodiscard]] bool enter(Active wanted, unsigned long generation,
+		std::uint64_t guest_pc)
+	{
+		if (active_ == wanted)
+			return true;
+		leave();
+		const bool entered = wanted == Active::pack ?
+			pack_.begin_execution(generation, guest_pc) :
+			gadgets_.begin_execution(generation, guest_pc);
+		if (entered)
+			active_ = wanted;
+		return entered;
+	}
+
+	void leave() noexcept
+	{
+		if (active_ == Active::pack)
+			pack_.end_execution();
+		else if (active_ == Active::gadgets)
+			gadgets_.end_execution();
+		active_ = Active::none;
+	}
+
+	struct Declined final {
+		unsigned long generation{};
+		std::uint64_t pc{~std::uint64_t{0}};
+	};
+
 	arm64::gadgets::GadgetExecutor gadgets_;
 	arm64::JitExecutor pack_;
-	bool pack_running_{};
-	Last last_{Last::gadgets};
+	Active active_{Active::none};
+	Active last_{Active::gadgets};
+	std::array<Declined, 4096> declined_{};
 };
 
 class PackedGadgetEngine final : public CpuEngine {

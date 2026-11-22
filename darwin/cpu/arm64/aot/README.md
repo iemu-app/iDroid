@@ -25,7 +25,9 @@ memory still runs them natively. It is part of the arm64 JIT: the
   presents to the guest: the JIT's, the gadget engine's, or what both
   implement, which a run that combines them presents. The pack holds no
   relocation and no host address: its code calls host routines through the
-  chain state's table and links through the executor's link targets.
+  chain state's table and links through the executor's link targets. A block
+  that holds a load or store exclusive is left out, for the engine that runs
+  the pack's misses.
 - The pack records that virtual CPU, by default the part of the gadget
   engine's that every supported iOS device has, and an executor of another
   profile never runs it: the JIT's lowering depends on the profile. A runtime
@@ -37,7 +39,10 @@ memory still runs them natively. It is part of the arm64 JIT: the
   other translation. The executor enters it through the pack's enter routine,
   the blocks' one shared external prologue.
 - A process runs the `uml_aot_pack` symbol linked into it, or else that of the
-  image `UML_AOT_PACK` names, which reports its lookups as the process runs.
+  application's `TranslationPack` framework, or else that of the image
+  `UML_AOT_PACK` names, which reports its lookups as the process runs.
+  `Kernarium/scripts/package-ios-translation-pack.sh` packages a pack as that
+  framework, and Andarium embeds it on the device when it is packaged.
   The JIT executor looks a block up there before it compiles one, and runs it
   as a tracked translation whose ranges count only when the publication
   tracks.
@@ -47,7 +52,9 @@ memory still runs them natively. It is part of the arm64 JIT: the
   what it would have to compile, leaving the CPU as it was, and remembers the
   words the pack lacks. The gadget engine is asked only for what the pack
   declines, so its links to the pack's blocks stay unlinked and return to the
-  composer (`cpu/engine_factory.cpp`).
+  composer (`cpu/engine_factory.cpp`). The composer keeps one of the two in
+  the guest's execution context at a time, leaving one before it enters the
+  other.
 - A pack belongs to the guest code it was recorded from: the coverage
   recording (`DARWIN_UML_GUEST_COVERAGE`, `tests/perf/locate_guest_coverage.py`)
   is made again whenever that code changes.

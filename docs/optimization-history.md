@@ -822,3 +822,17 @@ the AArch64 gadget parts byte-identical.
 | G259 | Let the block transfers carry a position instead of a key | Accepted. LDM, STM, PUSH and POP carry their block position as G253's transfers do, and the library runs the instruction at address 0 since no block transfer the gadgets run reads its own address (an STM storing the PC goes to the library with its key). A one-workload loss spread over untouched gadgets was layout: a never-run pad reproduced it. |
 | G260 | Pack a block transfer's registers five bits each | Accepted. Registers were CpuState byte offsets, eight to a stream word; each is now its offset over four in five bits, so six fit beside the base and position and every block transfer carries a word less. |
 | G261 | Hold a short skip's distance in the gadget | Accepted. Each condition also has a skip for every run of two to nine words with the distance as an immediate (112 gadgets), covering almost all skips. A builder removing a word from a stream under construction must move every index it recorded past it. |
+
+## Ahead-of-time translation pack
+
+A [translation pack](../darwin/cpu/arm64/aot/README.md) holds the JIT's
+position-independent translations of what an Android guest's coverage
+recording ran, so that a runtime that may not create executable memory runs
+them natively. Measured on the macOS launcher with the r36 guest (6 vCPUs, 4
+GiB): about two million blocks, 1.4 GB, and more than 99% of lookups find a
+block.
+
+| Attempt | Disposition and lesson |
+| --- | --- |
+| Run the pack's blocks on the JIT before it compiles | Measured. Boot fell from about 50 s to 38–43 s, still about twice the gadget engine's 19 s, and Settings scrolled no better than on the JIT: what the JIT costs an Android guest beyond compiling stays. |
+| Run the pack's blocks for the gadget engine on a pack-only JIT executor, and every other block on gadgets | Not adopted. The best boot matched the gadget engine's and most took about 80 s; Settings started in 1.4–2.0 s against 1.0 s and dropped 14–16% of its frames against 1%. Each entry into the executor costs a cache lookup of about half a microsecond and runs about 60 instructions. A pack-only executor recycles its cache when the link table fills, as the JIT does, or almost every block runs unlinked; a chain that starts outside a store publication stops at the first block that stores, so a pack's block always opens one; and since exclusives stay with the gadget engine, every lock switches executors twice. |

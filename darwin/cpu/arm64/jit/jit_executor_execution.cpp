@@ -320,18 +320,24 @@ inline constexpr std::uint64_t key_state_bits =
   train_link_target(*block);
   std::uint32_t deferred_exclusive = 0;
   /* A pack's block records its direct stores whatever the publication
-   * asks, so it always has the ranges; they are invalidated only when the
-   * publication tracks. */
+   * asks, so it always has the ranges; they are read, and so cleared, only
+   * when the publication tracks. A chain in a publication links to blocks
+   * that store, and one entered at a block of the pack always is, so that
+   * its chain runs on through them. */
   const auto execute_native = [&](JitFunction function, bool tracked_stores,
-                                  bool invalidate_stores) -> Event {
-    if (tracked_stores)
+                                  bool invalidate_stores,
+                                  bool published) -> Event {
+    if (tracked_stores && invalidate_stores)
       tracked_store_ranges_.fill({});
     std::uint8_t link_capabilities =
-        block->direct_memory_write_mask != 0
-            ? link_capability(JitLinkCapability::store_publication)
-            : std::uint8_t{0};
+        published ? link_capability(JitLinkCapability::store_publication)
+                  : std::uint8_t{0};
+    /* A pack's block records its stores wherever a chain reaches it, so
+     * every chain has the ranges. */
     JitChainState chain{
-        .stores = tracked_stores ? tracked_store_ranges_.data() : nullptr,
+        .stores = tracked_stores || link_targets_ != nullptr
+                      ? tracked_store_ranges_.data()
+                      : nullptr,
         .host_routines = jit::host_routines,
         .link_targets = link_targets_.get(),
         .link_target_epoch = link_epoch_,
@@ -348,6 +354,10 @@ inline constexpr std::uint64_t key_state_bits =
       }
     }
     chain.link_selector = checked_link_selector(link_capabilities);
+    /* The ranges are one block's: a chain whose stores are invalidated
+     * links to nothing, which no record allows. */
+    if (tracked_stores && invalidate_stores)
+      chain.link_selector = unlinked_link_selector;
     const auto result = function(&cpu, &tlb_, &chain);
     debug_check_host_streaming_state(host_capabilities_);
     if (tracked_stores && invalidate_stores)
@@ -370,16 +380,19 @@ inline constexpr std::uint64_t key_state_bits =
     return event;
   };
 
-  if (block->direct_memory_write_mask == 0)
-    return execute_native(block->function, block->pack, false);
+  if (block->direct_memory_write_mask == 0 && !block->pack)
+    return execute_native(block->function, false, false, false);
   Event event{};
   bool tracked_unavailable = false;
   {
     JitBlockPublication publication{store_participant_};
     if (!publication.needs_tracking()) {
-      event = execute_native(block->function, block->pack, false);
+      event = execute_native(block->function, block->pack, false, true);
+    } else if (block->pack && block->direct_memory_write_mask == 0) {
+      /* Its chain keeps out of the blocks that store, as outside one. */
+      event = execute_native(block->function, true, false, false);
     } else if (block->pack) {
-      event = execute_native(block->function, true, true);
+      event = execute_native(block->function, true, true, true);
     } else if (pack_only_) {
       return decline();
     } else {
@@ -387,7 +400,7 @@ inline constexpr std::uint64_t key_state_bits =
       if (tracked == nullptr)
         tracked_unavailable = true;
       else
-        event = execute_native(tracked, true, true);
+        event = execute_native(tracked, true, true, true);
     }
   }
   if (tracked_unavailable) {
