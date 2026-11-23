@@ -3246,7 +3246,12 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		if (count == 0) {
 			return fetch_fault(tlb_, memory);
 		}
-		const auto window = std::span{instructions}.first(count);
+		/* On a page of the pack a stream ends before the next block a
+		 * unit begins at, so that its link there exits to run_block and
+		 * the unit, where a longer stream would run lifted code itself. */
+		const auto length = units_.enabled() && cpu.tbi_enabled ?
+			units_.instructions_before_unit(cpu.pc, count) : count;
+		const auto window = std::span{instructions}.first(length);
 		++cache_diagnostics_.translations;
 		selected.emplace(translate(cpu.pc, window));
 	}

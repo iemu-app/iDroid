@@ -410,6 +410,27 @@ std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
 	return UnitBlock{entry->block, page - unit->module_offset};
 }
 
+std::size_t UnitRuntime::instructions_before_unit(std::uint64_t pc,
+	std::size_t count)
+{
+	constexpr std::uint64_t slots = UML_UNIT_PAGE_SIZE / 4U;
+	std::size_t taken = 1;
+	auto address = pc + 4U;
+	while (taken < count) {
+		const auto page = address & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
+		const auto first = (address - page) / 4U;
+		const auto in_page = std::min<std::uint64_t>(slots - first, count - taken);
+		if (const auto *index = page_unit(page); index != nullptr) {
+			for (auto slot = first; slot < first + in_page; ++slot)
+				if (((index->starts[slot / 64U] >> (slot % 64U)) & 1U) != 0U)
+					return taken + static_cast<std::size_t>(slot - first);
+		}
+		taken += static_cast<std::size_t>(in_page);
+		address = page + UML_UNIT_PAGE_SIZE;
+	}
+	return count;
+}
+
 uml_unit_block UnitRuntime::find_target(std::uint64_t pc, std::uint64_t &base)
 {
 	const auto found = (pc & 3U) == 0 ? find(pc) : std::nullopt;

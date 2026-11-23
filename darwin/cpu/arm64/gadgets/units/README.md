@@ -38,7 +38,10 @@ code of the image; nothing is generated or published at run time.
   at it, so the streams run it. A block that would leave at its first
   instruction is no entry, and a unit that leaves where it was entered
   without retiring anything hands that instruction to the streams, or the
-  executor would enter it again forever.
+  executor would enter it again forever. A stream translated on a page of
+  the pack ends before the next instruction a block begins at, so that its
+  link there leaves to `run_block` and the unit rather than running lifted
+  code itself.
 - An Advanced SIMD or floating-point data-processing instruction runs as the
   host's own: `lift_a64.py` takes its text from the host toolchain's
   disassembler, on an object of its own that holds the instruction words

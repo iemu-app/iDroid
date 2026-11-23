@@ -53,6 +53,13 @@ public:
 
 	[[nodiscard]] std::optional<UnitBlock> find(std::uint64_t pc);
 
+	/* How many of the `count` instructions from `pc` come before the next
+	 * block a unit begins at, after `pc` itself: a stream translated on a
+	 * page of the pack stops there, so that its link exits to the units
+	 * instead of running lifted code itself. */
+	[[nodiscard]] std::size_t instructions_before_unit(std::uint64_t pc,
+		std::size_t count);
+
 	/* The module and module offset of a guest PC on a page the pack
 	 * holds, for reports. */
 	struct Location final {
