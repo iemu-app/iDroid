@@ -73,8 +73,9 @@ code of the image; nothing is generated or published at run time.
 `UML_ARM64_UNIT_PACK` names a pack's source, or a directory of the files
 `pack_from_coverage.py` writes, which the Android launcher links. A pack is
 built from a release and a `DARWIN_UML_GUEST_COVERAGE` recording of a run of
-it, such as `tests/perf/android_launch_suite.py --env
-DARWIN_UML_GUEST_COVERAGE=PATH` records:
+it with the units off, since a recording sees only what the gadgets
+translate: `tests/perf/android_launch_suite.py --env
+DARWIN_UML_GUEST_COVERAGE=PATH --env DARWIN_UML_UNITS=0`, for one.
 
 ```sh
 python3 darwin/cpu/arm64/gadgets/units/build_release_pack.py RELEASE COVERAGE WORKDIR
