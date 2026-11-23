@@ -40,7 +40,12 @@ code of the image; nothing is generated or published at run time.
   lacks or at a back edge or call past the retirement bound a gadget chain
   has, `SYSCALL` with PC past the SVC, `FAULT` with PC at the instruction.
 - BL to a lifted block is a native call, nested at most 256 deep; RET returns
-  natively only to the address its caller passed, and otherwise leaves.
+  natively only to the address its caller passed, and otherwise leaves. A BLR
+  or BR whose target begins a block calls or jumps to it natively: each
+  executor keeps the targets it has looked up for the address space as it is
+  (`uml_unit_target_block`), and forgets them when the mappings or code
+  change. A range lifted as one function has a block at every instruction
+  after a branch, which covers jump tables.
 - Only the page a unit is entered on is matched: a block that runs on into
   the next page relies on both coming from one mapping of the module's file.
 

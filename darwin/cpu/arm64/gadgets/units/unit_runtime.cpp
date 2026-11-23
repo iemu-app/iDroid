@@ -102,6 +102,13 @@ extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 	registered_pack.store(pack, std::memory_order_release);
 }
 
+extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c,
+	std::uint64_t pc, std::uint64_t *base)
+{
+	return static_cast<::uml::cpu::arm64::gadgets::units::UnitRuntime *>(
+		c->runtime)->find_target(pc, *base);
+}
+
 extern "C" void uml_unit_access_fp(uml_unit_context *c)
 {
 	reinterpret_cast<CpuState *>(c->cpu)->access_fp_state();
@@ -187,18 +194,32 @@ const uml_unit_page *UnitRuntime::identify(std::uint64_t page,
 	return unit;
 }
 
-std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc,
-	::uml::memory::StaticGuestMemory &memory, ::uml::memory::Tlb &tlb,
-	void *context, unsigned long generation, std::uint64_t mapping_changes,
-	std::uint64_t code_changes)
+void UnitRuntime::enter(::uml::memory::StaticGuestMemory &memory,
+	::uml::memory::Tlb &tlb, void *context, unsigned long generation,
+	std::uint64_t mapping_changes, std::uint64_t code_changes) noexcept
+{
+	if (generation != generation_ || mapping_changes != mapping_changes_ ||
+	    code_changes != code_changes_) {
+		for (auto &target : targets_)
+			target = {~std::uint64_t{0}, nullptr, 0};
+		generation_ = generation;
+		mapping_changes_ = mapping_changes;
+		code_changes_ = code_changes;
+	}
+	memory_ = &memory;
+	tlb_ = &tlb;
+	context_ = context;
+}
+
+std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
 {
 	const auto page = pc & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
 	auto &slot = cache_[(pc >> UML_UNIT_PAGE_SHIFT) % cache_.size()];
-	if (slot.page != page || slot.generation != generation ||
-	    slot.mapping_changes != mapping_changes ||
-	    slot.code_changes != code_changes)
-		slot = {page, generation, mapping_changes, code_changes,
-			identify(page, memory, tlb, context)};
+	if (slot.page != page || slot.generation != generation_ ||
+	    slot.mapping_changes != mapping_changes_ ||
+	    slot.code_changes != code_changes_)
+		slot = {page, generation_, mapping_changes_, code_changes_,
+			identify(page, *memory_, *tlb_, context_)};
 	const auto *unit = slot.unit;
 	if (unit == nullptr)
 		return std::nullopt;
@@ -212,6 +233,15 @@ std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc,
 	if (entry == end || entry->offset != offset)
 		return std::nullopt;
 	return UnitBlock{entry->block, page - unit->module_offset};
+}
+
+uml_unit_block UnitRuntime::find_target(std::uint64_t pc, std::uint64_t &base)
+{
+	const auto found = (pc & 3U) == 0 ? find(pc) : std::nullopt;
+	auto &target = targets_[(pc >> 2) & (UML_UNIT_TARGETS - 1U)];
+	target = {pc, found ? found->block : nullptr, found ? found->base : 0};
+	base = target.base;
+	return target.block;
 }
 
 } // namespace uml::cpu::arm64::gadgets::units

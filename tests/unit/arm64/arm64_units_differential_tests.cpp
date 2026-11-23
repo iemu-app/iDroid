@@ -14,6 +14,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -63,6 +65,8 @@ F uint64_t f_fsel(uint64_t, uint64_t, uint64_t);
 F uint64_t f_neon(const uint8_t *, size_t);
 F void f_fma4(float *, const float *, const float *, size_t);
 F uint64_t f_tbl(const uint8_t *, uint64_t);
+F uint64_t f_jump(uint64_t);
+F uint64_t f_callptr(uint64_t, uint64_t);
 #undef F
 
 namespace {
@@ -75,19 +79,58 @@ constexpr uint64_t stack_top = guest_base + guest_size - 0x100;
 
 const uml_unit_pack *registered{};
 uint8_t *memory_bytes{};
+/* The guest ELF's loadable segments at module_base, which its code reads
+ * (jump tables, literals). */
+std::vector<uint8_t> module_image;
 std::array<uml_unit_tlb_entry, UML_UNIT_TLB_MASK + 1> tlb{};
 int failures = 0;
 int checks = 0;
 
 [[nodiscard]] bool fill(uint64_t address)
 {
+	auto &entry = tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];
+	if (address >= module_base && address < module_base + module_image.size()) {
+		entry.read_page = address >> UML_UNIT_PAGE_SHIFT;
+		entry.read_delta = reinterpret_cast<uintptr_t>(module_image.data()) - module_base;
+		return true;
+	}
 	if (address < guest_base || address >= guest_base + guest_size)
 		return false;
-	auto &entry = tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];
 	entry.read_page = entry.write_page = address >> UML_UNIT_PAGE_SHIFT;
 	entry.read_delta = entry.write_delta =
 		reinterpret_cast<uintptr_t>(memory_bytes) - guest_base;
 	return true;
+}
+
+/* Lays the ELF's PT_LOAD segments out at their virtual addresses. */
+[[nodiscard]] bool load_module(const char *path)
+{
+	std::ifstream file(path, std::ios::binary);
+	const std::vector<uint8_t> elf{std::istreambuf_iterator<char>(file), {}};
+	if (elf.size() < 64)
+		return false;
+	uint64_t phoff = 0;
+	uint16_t phentsize = 0, phnum = 0;
+	std::memcpy(&phoff, &elf[0x20], 8);
+	std::memcpy(&phentsize, &elf[0x36], 2);
+	std::memcpy(&phnum, &elf[0x38], 2);
+	for (uint16_t i = 0; i < phnum; ++i) {
+		const auto *header = &elf[phoff + uint64_t{i} * phentsize];
+		uint32_t type = 0;
+		uint64_t offset = 0, vaddr = 0, filesz = 0, memsz = 0;
+		std::memcpy(&type, header, 4);
+		std::memcpy(&offset, header + 8, 8);
+		std::memcpy(&vaddr, header + 16, 8);
+		std::memcpy(&filesz, header + 32, 8);
+		std::memcpy(&memsz, header + 40, 8);
+		if (type != 1)
+			continue;
+		if (module_image.size() < vaddr + memsz)
+			module_image.resize(vaddr + memsz);
+		std::memcpy(module_image.data() + vaddr, elf.data() + offset, filesz);
+	}
+	module_image.resize((module_image.size() + UML_UNIT_PAGE_SIZE - 1) & ~uint64_t{UML_UNIT_PAGE_SIZE - 1});
+	return !module_image.empty();
 }
 
 [[nodiscard]] uint8_t *host(uint64_t offset)
@@ -121,6 +164,8 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	for (size_t i = 0; i < registered->symbol_count; ++i)
 		if (name == registered->symbols[i].name)
 			symbol = &registered->symbols[i];
+	if (std::getenv("UNITS_TRACE") != nullptr)
+		std::printf("%.*s\n", static_cast<int>(name.size()), name.data());
 	const auto block = symbol != nullptr ? block_at(symbol->offset) : nullptr;
 	if (block == nullptr) {
 		std::printf("FAIL: the pack has no block for %.*s\n",
@@ -142,8 +187,10 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	cpu->sp = stack_top;
 	cpu->pc = module_base + symbol->offset;
 	cpu->fp_loaded = 1;
+	static std::array<uml_unit_target, UML_UNIT_TARGETS> targets{};
 	uml_unit_context context{.cpu = cpu.get(), .tlb = tlb.data(), .retired = 0,
-		.budget = ~0ULL, .depth = 0, .reserved = 0, .tlb_object = nullptr};
+		.budget = ~0ULL, .depth = 0, .reserved = 0, .tlb_object = nullptr,
+		.targets = targets.data(), .runtime = nullptr};
 	const int result = block(&context, module_base, return_address);
 	bool ok = result == UML_UNIT_RETURNED && cpu->sp == stack_top;
 	for (int i = 19; i <= 29; ++i)
@@ -217,12 +264,25 @@ extern "C" void uml_unit_activate_fp(uml_unit_context *c)
 	c->cpu->fp_active = 1;
 }
 
+/* Indirect targets: every block the pack holds, at the module's base. */
+extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base)
+{
+	auto &target = c->targets[(pc >> 2) & (UML_UNIT_TARGETS - 1)];
+	target.pc = pc;
+	target.block = pc >= module_base ? block_at(pc - module_base) : nullptr;
+	target.base = module_base;
+	*base = target.base;
+	return target.block;
+}
+
 extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
 {
 	for (unsigned i = 0; i < size; ++i) {
 		if (!fill(address + i))
 			return 0;
-		static_cast<uint8_t *>(out)[i] = memory_bytes[address + i - guest_base];
+		const auto &entry = tlb[((address + i) >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];
+		static_cast<uint8_t *>(out)[i] =
+			*reinterpret_cast<const uint8_t *>(address + i + entry.read_delta);
 	}
 	return 1;
 }
@@ -230,15 +290,21 @@ extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size
 extern "C" int uml_unit_store(uml_unit_context *, uint64_t address, unsigned size, const void *in)
 {
 	for (unsigned i = 0; i < size; ++i) {
-		if (!fill(address + i))
+		if (address + i < guest_base || !fill(address + i))
 			return 0;
 		memory_bytes[address + i - guest_base] = static_cast<const uint8_t *>(in)[i];
 	}
 	return 1;
 }
 
-int main()
+int main(int argc, char **argv)
 {
+	/* A crash in lifted code still shows every failure before it. */
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	if (argc != 2 || !load_module(argv[1])) {
+		std::printf("FAIL: usage: %s GUEST_ELF\n", argv[0]);
+		return 1;
+	}
 	if (registered == nullptr) {
 		std::printf("FAIL: no unit pack registered\n");
 		return 1;
@@ -279,6 +345,8 @@ int main()
 		check("rot32", f_rot32(static_cast<uint32_t>(a), static_cast<unsigned>(b)),
 			static_cast<uint32_t>(lifted("f_rot32", a, b)));
 		check("switch", f_switch(a), lifted("f_switch", a));
+		check("jump", f_jump(a), lifted("f_jump", a));
+		check("callptr", f_callptr(a, b), lifted("f_callptr", a, b));
 		check("calls", f_calls(a, b), lifted("f_calls", a, b));
 		check("mix", f_mix(a, b), lifted("f_mix", a, b));
 		check("stack", f_stack(a, b), lifted("f_stack", a, b));

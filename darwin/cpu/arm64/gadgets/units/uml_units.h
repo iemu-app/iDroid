@@ -56,6 +56,20 @@ typedef struct uml_unit_tlb_entry {
 #define UML_UNIT_PAGE_SIZE 4096
 #define UML_UNIT_TLB_MASK 0x3fffULL
 
+struct uml_unit_context;
+typedef int (*uml_unit_block)(struct uml_unit_context *c, uint64_t base, uint64_t ret);
+
+/* An indirect branch's target: the block that begins at a guest PC and its
+ * module's load address, or no block. The executor keeps these for the
+ * address space as it is; uml_unit_find_target fills a miss. */
+typedef struct uml_unit_target {
+	uint64_t pc;
+	uml_unit_block block;
+	uint64_t base;
+} uml_unit_target;
+
+#define UML_UNIT_TARGETS 1024
+
 typedef struct uml_unit_context {
 	uml_unit_cpu *cpu;
 	uml_unit_tlb_entry *tlb;
@@ -67,6 +81,9 @@ typedef struct uml_unit_context {
 	uint32_t reserved;
 	/* The executor's memory::Tlb, for the slow paths. */
 	void *tlb_object;
+	uml_unit_target *targets;
+	/* The executor's unit runtime, for a target the cache lacks. */
+	void *runtime;
 } uml_unit_context;
 
 /* What a block returns. RETURNED: a RET reached the return address its caller
@@ -80,8 +97,6 @@ enum {
 
 /* Native calls a unit nests before it leaves to the executor instead. */
 #define UML_UNIT_DEPTH_LIMIT 256
-
-typedef int (*uml_unit_block)(uml_unit_context *c, uint64_t base, uint64_t ret);
 
 /* A block that begins in a page, by its offset in that page. */
 typedef struct uml_unit_entry {
@@ -130,6 +145,9 @@ int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const v
 
 /* Loads a deferred vector register file into CpuState. */
 void uml_unit_access_fp(uml_unit_context *c);
+/* The block an indirect branch to `pc` runs, after the cache missed. */
+uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base);
+
 /* Installs the guest's FP environment on the host. */
 void uml_unit_activate_fp(uml_unit_context *c);
 
@@ -163,6 +181,16 @@ static inline const void *uml_unit_read_hit(const uml_unit_context *c, uint64_t 
 	if (UML_LIKELY(e->read_page == ((a + size - 1) >> UML_UNIT_PAGE_SHIFT)))
 		return (const void *)(uintptr_t)(a + e->read_delta);
 	return 0;
+}
+
+static inline uml_unit_block uml_unit_target_block(uml_unit_context *c, uint64_t pc, uint64_t *base)
+{
+	const uml_unit_target *e = &c->targets[(pc >> 2) & (UML_UNIT_TARGETS - 1)];
+	if (UML_LIKELY(e->pc == pc)) {
+		*base = e->base;
+		return e->block;
+	}
+	return uml_unit_find_target(c, pc, base);
 }
 
 static inline void *uml_unit_write_hit(const uml_unit_context *c, uint64_t a, unsigned size)

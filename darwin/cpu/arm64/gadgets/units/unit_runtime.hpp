@@ -34,10 +34,23 @@ public:
 		return pack_ != nullptr;
 	}
 
-	[[nodiscard]] std::optional<UnitBlock> find(std::uint64_t pc,
-		::uml::memory::StaticGuestMemory &memory, ::uml::memory::Tlb &tlb,
+	/* Where the next finds look, until the next enter: the address space
+	 * as the executor's run sees it. Indirect targets kept for another
+	 * address space, mapping or code are forgotten. */
+	void enter(::uml::memory::StaticGuestMemory &memory, ::uml::memory::Tlb &tlb,
 		void *context, unsigned long generation,
-		std::uint64_t mapping_changes, std::uint64_t code_changes);
+		std::uint64_t mapping_changes, std::uint64_t code_changes) noexcept;
+
+	[[nodiscard]] std::optional<UnitBlock> find(std::uint64_t pc);
+
+	[[nodiscard]] uml_unit_target *targets() noexcept
+	{
+		return targets_.data();
+	}
+
+	/* A miss of the indirect target cache: looks `pc` up and keeps the
+	 * answer, a block or none. */
+	[[nodiscard]] uml_unit_block find_target(std::uint64_t pc, std::uint64_t &base);
 
 private:
 	struct CachedPage final {
@@ -54,6 +67,13 @@ private:
 
 	const uml_unit_pack *pack_{};
 	std::array<CachedPage, 512> cache_{};
+	std::array<uml_unit_target, UML_UNIT_TARGETS> targets_{};
+	::uml::memory::StaticGuestMemory *memory_{};
+	::uml::memory::Tlb *tlb_{};
+	void *context_{};
+	unsigned long generation_{};
+	std::uint64_t mapping_changes_{};
+	std::uint64_t code_changes_{};
 };
 
 } // namespace uml::cpu::arm64::gadgets::units

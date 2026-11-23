@@ -1091,16 +1091,22 @@ class Lifter:
                 status, ctl = self.control_of(w, pc)
                 if status == "unsupported" or ctl is None:
                     if status == "unsupported":
+                        # The range is one function: what follows an
+                        # instruction the streams run is code too.
+                        work.append(pc + 4)
                         break
                     pc += 4
                     continue
                 kind = ctl[0]
                 if kind in ("b", "cond"):
                     work.append(ctl[1])
-                if kind in ("cond", "bl", "blr"):
-                    work.append(pc + 4)
                 if kind == "bl" and start <= ctl[1] < end:
                     work.append(ctl[1])
+                # Every instruction after a branch begins a block: the
+                # fall-through of a conditional branch and a call's return,
+                # and, after an unconditional transfer, the targets of jump
+                # tables and the code an exception or a return reaches.
+                work.append(pc + 4)
                 break
 
     def lift_block(self, start, end):
@@ -1150,12 +1156,33 @@ class Lifter:
                     lines += [f"s->pc = base + 0x{target:x}ULL;", "return UML_UNIT_CONTINUE;"]
                 b.lines += lines
             elif kind in ("br", "blr"):
+                # An indirect target with a block runs natively: a BLR as a
+                # call, a BR (a PLT stub, a jump table, a tail call) as a jump
+                # that keeps its caller's return address.
                 t = b.temp()
                 b.lines.append(f"uint64_t {t} = {ctl[1]};")
                 if kind == "blr":
                     b.wx(30, True, f"(base + {pc + 4:#x}ULL)")
-                b.lines += b.writeback() + [f"c->retired += {b.count};", f"s->pc = {t};",
-                                            "return UML_UNIT_CONTINUE;"]
+                b.lines += b.writeback() + [f"c->retired += {b.count};"]
+                fn, nb = b.temp(), b.temp()
+                b.lines.append(f"uint64_t {nb}; uml_unit_block {fn} = uml_unit_target_block(c, {t}, &{nb});")
+                if kind == "blr":
+                    b.lines += [
+                        f"if ({fn} != 0 && UML_LIKELY(c->depth < UML_UNIT_DEPTH_LIMIT && c->retired < c->budget)) {{",
+                        "c->depth++;",
+                        f"int r = {fn}(c, {nb}, base + {pc + 4:#x}ULL);",
+                        "c->depth--;",
+                        "if (r != UML_UNIT_RETURNED) return r;",
+                    ]
+                    if pc + 4 in self.blocks:
+                        b.lines.append(f"__attribute__((musttail)) return {self.name(pc + 4)}(c, base, ret);")
+                    else:
+                        b.lines += [f"s->pc = base + 0x{pc + 4:x}ULL;", "return UML_UNIT_CONTINUE;"]
+                    b.lines.append("}")
+                else:
+                    b.lines += [f"if ({fn} != 0 && UML_LIKELY(c->retired < c->budget))",
+                                f"\t__attribute__((musttail)) return {fn}(c, {nb}, ret);"]
+                b.lines += [f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
             elif kind == "ret":
                 t = b.temp()
                 b.lines.append(f"uint64_t {t} = {ctl[1]};")

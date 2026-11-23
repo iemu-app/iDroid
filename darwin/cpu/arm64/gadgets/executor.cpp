@@ -3213,9 +3213,9 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 	/* A block of the system image's code runs as its lifted unit, which
 	 * keeps to the TLB and CpuState as the streams do. */
 	if (units_.enabled() && cpu.tbi_enabled) {
-		if (const auto unit = units_.find(cpu.pc, memory, tlb_, context,
-			    generation, sequences.mapping_changes,
-			    sequences.code_changes))
+		units_.enter(memory, tlb_, context, generation,
+			sequences.mapping_changes, sequences.code_changes);
+		if (const auto unit = units_.find(cpu.pc))
 			return run_unit(*unit, cpu, executed);
 	}
 	if (cache_generation_ != generation) {
@@ -3269,6 +3269,8 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		.depth = 0,
 		.reserved = 0,
 		.tlb_object = &tlb_,
+		.targets = units_.targets(),
+		.runtime = &units_,
 	};
 	const auto result = unit.block(&context, unit.base, ~std::uint64_t{0});
 	executed = static_cast<std::size_t>(context.retired);
