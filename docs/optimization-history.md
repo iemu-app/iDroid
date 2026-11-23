@@ -840,3 +840,14 @@ block.
 | --- | --- |
 | Run the pack's blocks on the JIT before it compiles | Measured. Boot fell from about 50 s to 38–43 s, still about twice the gadget engine's 19 s, and Settings scrolled no better than on the JIT: what the JIT costs an Android guest beyond compiling stays. |
 | Run the pack's blocks for the gadget engine on a pack-only JIT executor, and every other block on gadgets | Not adopted. Boot took 20–31 s against 17–18 s, Settings started in 1.3–2.1 s against 1.0 s and dropped 8–11% of its frames against under 1%, with 97% of the guest's instructions running in the pack. Each entry into the executor costs about half a microsecond and runs about 100 instructions, and about 85% of chains end at a target that the link targets do not hold or the pack lacks (ART's JIT code), so the gadget engine's direct successor links stay cheaper; a link target table of 2^17 entries instead of 2^14, and floating point state materialized at every entry, changed neither. The two executors need their own guest memory (each prepares it only when its own record of the address space changed, and a shared one hung a vCPU in a fault loop about every other boot), a pack-only executor recycles its cache when the link table fills, a pack's block always opens a store publication, and exclusives the JIT does not fuse are left to the gadget engine. |
+
+## Lifted units
+
+[Lifted units](../darwin/cpu/arm64/gadgets/units/README.md) are guest A64
+code of the system image lifted to C++ ahead of time and run natively by the
+gadget executor. Measured on the macOS launcher with the r41 guest.
+
+| Attempt | Disposition and lesson |
+| --- | --- |
+| Lift libcrypto's MD5 block function | Accepted as the first unit. `md5sum` of 64 MiB in the guest took 0.12–0.13 s against 0.57–0.60 s on gadgets; on the host the lifted function runs at native speed. A hot loop of plain integer code gains what lifting promises. |
+| Run libart's boot coverage (about 108,000 blocks) as units | Measured, 6 vCPUs. `sys.boot_completed` came at 16.0–17.1 s of guest time against 15.2–15.8 s on gadgets. One library is too small a share of the boot, and a block of about five instructions still costs about 100 host instructions (flags, the retired count and the registers go through memory); the whole-system pack and cheaper blocks come before another boot measurement. |
