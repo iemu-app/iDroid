@@ -545,6 +545,12 @@ replaces an existing release. Apple CMake does not import the rootfs release
 and does not invoke Repo, Soong, Kbuild, image assembly, publication, or
 transport.
 
+`tools/extract-release-files.py` reads guest files out of an installed
+release as the guest mounts them, from the partitions' EROFS and the APEX
+payloads (`tools/erofs.py`); the lifted units of the gadget engine are built
+from them
+([`darwin/cpu/arm64/gadgets/units`](../../darwin/cpu/arm64/gadgets/units/README.md)).
+
 The release manifest keeps the kernel build that qualified its target files as
 historical provenance only. Apple runtime selection uses an independent
 compatible Android kernel artifact and compares no rootfs, kernel commit or

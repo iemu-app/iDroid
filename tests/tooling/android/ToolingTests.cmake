@@ -74,6 +74,15 @@ uml_add_tooling_test(
 
 # The list of paths that decide a release names every producer, and the object
 # IDs it yields do not depend on history.
+# The EROFS reader and the extractor of a release's guest files.
+uml_add_tooling_test(
+    NAME lineage24-release-files
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_release_files.py
+        --source-root ${PROJECT_SOURCE_DIR}
+    LABELS android
+    TIMEOUT 60)
+
 uml_add_tooling_test(
     NAME lineage24-release-inputs
     COMMAND ${Python3_EXECUTABLE} -B
