@@ -504,6 +504,12 @@ def lower(b, w, off):
         return lower_passthrough(b, w, off)
 
     # ---- loads and stores
+    if (w & 0x3b200c00) == 0x19000400:  # CPY, CPYF, SET (FEAT_MOPS)
+        return lower_mops(b, w, off)
+    if (w & 0xbfbf0000) == 0x0c000000 or (w & 0xbfa00000) == 0x0c800000:  # LD1/ST1, multiple
+        return lower_vector_structures(b, w, off)
+    if (w & 0xbffff000) == 0x0d40c000 or (w & 0xbfe0f000) == 0x0dc0c000:  # LD1R
+        return lower_vector_replicate(b, w, off)
     if bits(w, 26, 26) and not bits(w, 25, 25) and bits(w, 29, 27) in (0b111, 0b101, 0b011):
         return lower_vector_load_store(b, w, off)
     if (w & 0x3f000000) == 0x08000000 and bits(w, 23, 23) and bits(w, 21, 21) == 0 and bits(w, 20, 16) == 31 \
@@ -645,6 +651,15 @@ def lower(b, w, off):
                 b.wx(rd, sf, f"({t})(({st}){a} >> {amt})")
             else:
                 b.wx(rd, sf, f"({t})(({a} >> {amt}) | ({a} << (({width} - {amt}) & {width - 1})))")
+        elif 16 <= opcode <= 23:  # CRC32{B,H,W,X}, CRC32C{B,H,W,X}: the host's own
+            size = opcode & 3
+            if (size == 3) != bool(sf):
+                raise Unsupported
+            mnemonic = ("crc32c" if opcode & 4 else "crc32") + "bhwx"[size]
+            r = b.temp()
+            b.lines.append(f'uint32_t {r}; __asm__(".arch_extension crc\\n\\t{mnemonic} %w0, %w1, %{"x" if size == 3 else "w"}2"'
+                           f' : "=r"({r}) : "r"((uint32_t){a}), "r"({m}));')
+            b.wx(rd, False, r)
         else:
             raise Unsupported
         return None
@@ -864,6 +879,78 @@ def lower_vector_load_store(b, w, off):
         b.wx(rn, True, a, sp=True)
     elif writeback is not None:
         b.wx(rn, True, f"({a} + {writeback & MASK64:#x}ULL)", sp=True)
+    return None
+
+
+def lower_mops(b, w, off):
+    """A CPY, CPYF or SET stage, which the runtime runs on CpuState as the
+    gadgets do: the registers go there first and come back after."""
+    destination, count, source = bits(w, 4, 0), bits(w, 9, 5), bits(w, 20, 16)
+    copies = bits(w, 23, 22) != 3
+    b.lines += b.writeback()
+    r = b.temp()
+    b.lines.append(f"int {r} = uml_unit_mops(c, {w:#x}U);")
+    for reg in (destination, count) + ((source,) if copies else ()):
+        if reg != 31:
+            b.wx(reg, True, f"s->x[{reg}]")
+    b.set_flags("(uint32_t)(s->nzcv >> 31 & 1)", "(uint32_t)(s->nzcv >> 30 & 1)",
+                "(uint32_t)(s->nzcv >> 29 & 1)", "(uint32_t)(s->nzcv >> 28 & 1)")
+    fault = b.fault(off)
+    b.lines += [f"if (UML_UNLIKELY({r} == 0))", *fault,
+                f"if (UML_UNLIKELY({r} != 1)) {{",
+                *b.leave(f"base + {off:#x}ULL", "UML_UNIT_CONTINUE", b.count), "}"]
+    return None
+
+
+def lower_vector_structures(b, w, off):
+    """LD1 and ST1 of one to four consecutive registers, with no offset or
+    post-indexed: the bytes of the registers in order, as one access."""
+    count = {0b0111: 1, 0b1010: 2, 0b0110: 3, 0b0010: 4}.get(bits(w, 15, 12))
+    if count is None:
+        raise Unsupported  # LD2-LD4 and ST2-ST4 interleave
+    b.uses_fp = True
+    n = 16 if bits(w, 30, 30) else 8
+    rt, rn = bits(w, 4, 0), bits(w, 9, 5)
+    total = n * count
+    registers = [(rt + i) % 32 for i in range(count)]
+    a = b.temp()
+    b.lines.append(f"uint64_t {a} = {b.rx(rn, True, sp=True)};")
+    ctype = f"struct {{ unsigned char bytes[{total}]; }}"
+    if bits(w, 22, 22):
+        v = b.access("load", a, total, ctype, off)
+        for i, reg in enumerate(registers):
+            b.lines.append(f"memcpy(s->v[{reg}], {v}.bytes + {i * n}, {n});")
+            if n < 16:
+                b.lines.append(f"memset(s->v[{reg}] + {n}, 0, {16 - n});")
+    else:
+        group = b.temp()
+        b.lines.append(f"{ctype} {group};")
+        for i, reg in enumerate(registers):
+            b.lines.append(f"memcpy({group}.bytes + {i * n}, s->v[{reg}], {n});")
+        store_pair(b, a, group, total, off)
+    if bits(w, 23, 23):
+        rm = bits(w, 20, 16)
+        b.wx(rn, True, f"({a} + {f'{total:#x}ULL' if rm == 31 else b.rx(rm, True)})", sp=True)
+    return None
+
+
+def lower_vector_replicate(b, w, off):
+    """LD1R: one element loaded into every lane, with no offset or
+    post-indexed."""
+    b.uses_fp = True
+    e = 1 << bits(w, 11, 10)
+    width = 16 if bits(w, 30, 30) else 8
+    rt, rn = bits(w, 4, 0), bits(w, 9, 5)
+    a = b.temp()
+    b.lines.append(f"uint64_t {a} = {b.rx(rn, True, sp=True)};")
+    v = b.access("load", a, e, VECTOR_CTYPES[e], off)
+    r = b.temp()
+    b.lines.append(f"unsigned char {r}[16] = {{0}};")
+    b.lines.append(f"for (int i = 0; i < {width // e}; i++) memcpy({r} + i * {e}, &{v}, {e});")
+    b.lines.append(f"memcpy(s->v[{rt}], {r}, 16);")
+    if bits(w, 23, 23):
+        rm = bits(w, 20, 16)
+        b.wx(rn, True, f"({a} + {f'{e:#x}ULL' if rm == 31 else b.rx(rm, True)})", sp=True)
     return None
 
 

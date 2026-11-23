@@ -62,6 +62,44 @@ F uint64_t f_leaf_a(uint64_t a) { return a * 5 + 1; }
 F uint64_t f_leaf_b(uint64_t a) { return a ^ (a >> 11); }
 F uint64_t f_callptr(uint64_t a, uint64_t b) { uint64_t (*volatile fp)(uint64_t) = (a & 1) ? f_leaf_a : f_leaf_b; uint64_t r = fp(b); fp = (b & 2) ? f_leaf : f_leaf_a; return r + fp(a) * 3; }
 F uint64_t f_atomic(uint64_t *p, uint32_t *q, uint8_t *r, uint64_t v) { uint64_t a = __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL); uint32_t b = __atomic_exchange_n(q, (uint32_t)v, __ATOMIC_RELAXED); uint8_t e = (uint8_t)a; bool swapped = __atomic_compare_exchange_n(r, &e, (uint8_t)(v >> 8), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return a ^ b ^ e ^ (swapped ? 0x100 : 0); }
+// CRC32 and CRC32C of each width, which the lifter runs as the host's own.
+F uint64_t f_crc(uint64_t a, uint64_t b)
+{
+	uint32_t r = (uint32_t)a;
+	__asm__(".arch_extension crc\n\t"
+		"crc32b %w0, %w0, %w1\n\tcrc32h %w0, %w0, %w1\n\tcrc32w %w0, %w0, %w1\n\t"
+		"crc32x %w0, %w0, %x2\n\tcrc32cb %w0, %w0, %w1\n\tcrc32ch %w0, %w0, %w1\n\t"
+		"crc32cw %w0, %w0, %w1\n\tcrc32cx %w0, %w0, %x2"
+		: "+r"(r) : "r"((uint32_t)b), "r"(b));
+	return r;
+}
+// LD1 and ST1 of several registers (one wrapping from v31 to v0) and LD1R,
+// with and without post-indexing, as the guest's string functions use them.
+F uint64_t f_vstruct(uint8_t *d, const uint8_t *p, uint64_t step)
+{
+	const uint8_t *p0 = p;
+	uint8_t *d0 = d;
+	__asm__ volatile(
+		"ld1 {v16.16b, v17.16b}, [%[p]], #32\n\t"
+		"ld1 {v18.8b, v19.8b, v20.8b}, [%[p]], %[step]\n\t"
+		"ld1r {v21.4s}, [%[p]], #4\n\t"
+		"ld1r {v22.8b}, [%[p]]\n\t"
+		"ld1 {v23.16b, v24.16b, v25.16b, v26.16b}, [%[p]]\n\t"
+		"ld1 {v31.16b, v0.16b}, [%[p]], %[step]\n\t"
+		"ld1r {v27.2d}, [%[p]], %[step]\n\t"
+		"eor v16.16b, v16.16b, v21.16b\n\t"
+		"st1 {v16.16b, v17.16b}, [%[d]], #32\n\t"
+		"st1 {v18.8b, v19.8b, v20.8b}, [%[d]], #24\n\t"
+		"st1 {v21.16b, v22.16b, v23.16b, v24.16b}, [%[d]], %[step]\n\t"
+		"st1 {v25.8b}, [%[d]], #8\n\t"
+		"st1 {v31.16b, v0.16b}, [%[d]]\n\t"
+		"add %[d], %[d], #32\n\t"
+		"st1 {v26.16b, v27.16b}, [%[d]]"
+		: [p] "+r"(p), [d] "+r"(d) : [step] "r"(step)
+		: "v0", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25",
+		  "v26", "v27", "v31", "memory");
+	return (uint64_t)(p - p0) + (uint64_t)(d - d0) * 1000;
+}
 // An instruction the lifter leaves to the streams begins the block after the
 // branch, so that block retires nothing and is no entry. Never run.
 F void f_streams_leader(void) { __asm__ volatile("b 1f\n1:\tudf #0"); }

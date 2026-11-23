@@ -119,6 +119,12 @@ enum {
 int uml_unit_load(uml_unit_context *c, uint64_t address, unsigned size, void *out);
 int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const void *in);
 
+/* A CPY, CPYF or SET stage (FEAT_MOPS) on CpuState, as the gadgets run it
+ * (cpu/arm64/detail/memory_copy_set.hpp): 1 when it completed, 0 for a fault
+ * recorded as a gadget's would be, with the registers at its last commit, and
+ * 2 for one the streams run instead. */
+int uml_unit_mops(uml_unit_context *c, uint32_t word);
+
 /* Loads a deferred vector register file into CpuState. */
 void uml_unit_access_fp(uml_unit_context *c);
 /* The block an indirect branch to `pc` runs, after the cache missed. */

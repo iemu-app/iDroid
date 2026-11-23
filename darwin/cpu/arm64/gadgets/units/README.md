@@ -50,6 +50,8 @@ code of the image; nothing is generated or published at run time.
   the page of the first byte, keyed by the page of the last). A miss, a
   crossing and a fault go through `Tlb::translate`, every page before any byte
   moves, so a fault leaves memory unchanged and reports as a stream's does.
+  A CPY, CPYF or SET stage runs in the runtime on CpuState with the gadgets'
+  own formatting and transfer (`cpu/arm64/detail/memory_copy_set.hpp`).
 - A block leaves with CpuState complete: `CONTINUE` at a target the pack
   lacks or at a back edge or call past the retirement bound a gadget chain
   has, `SYSCALL` with PC past the SVC, `FAULT` with PC at the instruction.

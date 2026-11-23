@@ -69,6 +69,8 @@ F uint64_t f_jump(uint64_t);
 F uint64_t f_callptr(uint64_t, uint64_t);
 F uint64_t f_atomic(uint64_t *, uint32_t *, uint8_t *, uint64_t);
 F uint64_t f_lse(uint64_t *, uint32_t *, uint8_t *, uint16_t *, uint64_t, uint64_t);
+F uint64_t f_crc(uint64_t, uint64_t);
+F uint64_t f_vstruct(uint8_t *, const uint8_t *, uint64_t);
 #undef F
 
 namespace {
@@ -456,6 +458,14 @@ int main(int argc, char **argv)
 		check("fsel", f_fsel(fa, fb, c), lifted("f_fsel", fa, fb, c));
 		check("neon", f_neon(host(o + 7), n & 63U), lifted("f_neon", guest(o + 7), n & 63U));
 		check("tbl", f_tbl(host(o + 9), a), lifted("f_tbl", guest(o + 9), a));
+		check("crc", f_crc(a, b), lifted("f_crc", a, b));
+		{
+			uint64_t native = 0, guest_value = 0;
+			check_writer("vstruct", w + 16,
+				[&] { native = f_vstruct(host(w + 16), host(o + 5), n & 15U); },
+				[&] { guest_value = lifted("f_vstruct", guest(w + 16), guest(o + 5), n & 15U); });
+			check("vstruct offsets", native, guest_value);
+		}
 		check_writer("fma4", w + 8,
 			[&] { f_fma4(reinterpret_cast<float *>(host(w + 8)), reinterpret_cast<const float *>(host(o)),
 				reinterpret_cast<const float *>(host(o + 2048)), n & 31U); },

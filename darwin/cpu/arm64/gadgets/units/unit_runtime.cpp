@@ -5,6 +5,7 @@
 
 #include "cpu/arm64/cpu_state.hpp"
 #include "cpu/arm64/detail/floating_exception.hpp"
+#include "cpu/arm64/detail/memory_copy_set.hpp"
 #include "memory/guest_address_space.hpp"
 #include "memory/static_guest_memory.hpp"
 #include "memory/tlb.hpp"
@@ -251,6 +252,69 @@ extern "C" int uml_unit_load(uml_unit_context *c, std::uint64_t address,
 		[out](std::byte *host, unsigned offset, unsigned length) {
 			std::memcpy(static_cast<std::byte *>(out) + offset, host, length);
 		});
+}
+
+extern "C" int uml_unit_mops(uml_unit_context *c, std::uint32_t word)
+{
+	using ::uml::cpu::arm64::detail::MopsFamily;
+	using ::uml::cpu::arm64::detail::MopsOutcome;
+	const auto decoded = ::uml::cpu::arm64::detail::decode_mops(word);
+	if (!decoded.recognized || !decoded.valid)
+		return 2;
+	auto &cpu = *reinterpret_cast<::uml::cpu::arm64::CpuState *>(c->cpu);
+	auto &destination = cpu.registers[decoded.destination];
+	auto &count = cpu.registers[decoded.count];
+	std::uint64_t zero{};
+	auto &source = decoded.source == 31U ? zero : cpu.registers[decoded.source];
+	if (decoded.stage == 0U) {
+		switch (decoded.family) {
+		case MopsFamily::copy_forward:
+			::uml::cpu::arm64::detail::mops_prologue<MopsFamily::copy_forward>(
+				cpu, destination, count, source);
+			break;
+		case MopsFamily::copy_general:
+			::uml::cpu::arm64::detail::mops_prologue<MopsFamily::copy_general>(
+				cpu, destination, count, source);
+			break;
+		case MopsFamily::set:
+			::uml::cpu::arm64::detail::mops_prologue<MopsFamily::set>(
+				cpu, destination, count, source);
+			break;
+		}
+		return 1;
+	}
+	/* The main stage transfers nothing; the epilogue transfers it all. Under
+	 * the checker, whose copies the epilogue cannot reach, the streams run
+	 * it after the check. */
+	if (decoded.stage == 1U)
+		return 1;
+	if (c->shadow != nullptr)
+		return 2;
+	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
+	MopsOutcome outcome{};
+	switch (decoded.family) {
+	case MopsFamily::copy_forward:
+		outcome = ::uml::cpu::arm64::detail::mops_epilogue<MopsFamily::copy_forward>(
+			cpu, tlb, destination, count, source);
+		break;
+	case MopsFamily::copy_general:
+		outcome = ::uml::cpu::arm64::detail::mops_epilogue<MopsFamily::copy_general>(
+			cpu, tlb, destination, count, source);
+		break;
+	case MopsFamily::set:
+		outcome = ::uml::cpu::arm64::detail::mops_epilogue<MopsFamily::set>(
+			cpu, tlb, destination, count, source);
+		break;
+	}
+	switch (outcome) {
+	case MopsOutcome::complete:
+		return 1;
+	case MopsOutcome::fault:
+		return 0;
+	case MopsOutcome::illegal:
+		break;
+	}
+	return 2;
 }
 
 extern "C" int uml_unit_store(uml_unit_context *c, std::uint64_t address,
