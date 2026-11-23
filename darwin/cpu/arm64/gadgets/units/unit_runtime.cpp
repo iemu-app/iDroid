@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -53,14 +54,34 @@ static_assert(DARWIN_UML_GUEST_PAGE_SIZE == UML_UNIT_PAGE_SIZE);
 
 std::atomic<const uml_unit_pack *> registered_pack{nullptr};
 
+using ::uml::cpu::arm64::gadgets::units::IndexedPage;
+
 /* What a physical code page, at a code-page version, matched. */
 struct Identified final {
 	std::uint64_t version;
-	const uml_unit_page *unit;
+	const IndexedPage *index;
 };
 
 std::mutex identities_mutex;
 std::unordered_map<std::uint64_t, Identified> identities;
+/* Each pack page's index, made when a guest page first matches it. */
+std::unordered_map<const uml_unit_page *, std::unique_ptr<IndexedPage>> indexed_pages;
+
+/* Under identities_mutex. */
+[[nodiscard]] const IndexedPage *indexed(const uml_unit_page *unit)
+{
+	auto &slot = indexed_pages[unit];
+	if (!slot) {
+		slot = std::make_unique<IndexedPage>();
+		slot->unit = unit;
+		slot->starts = {};
+		for (std::uint32_t i = 0; i < unit->entry_count; ++i) {
+			const auto bit = unit->entries[i].offset / 4U;
+			slot->starts[bit / 64U] |= std::uint64_t{1} << (bit % 64U);
+		}
+	}
+	return slot.get();
+}
 
 [[nodiscard]] bool units_disabled()
 {
@@ -241,18 +262,18 @@ UnitRuntime::UnitRuntime()
 		pack_ = registered_pack.load(std::memory_order_acquire);
 }
 
-const uml_unit_page *UnitRuntime::identify(std::uint64_t page,
+const IndexedPage *UnitRuntime::identify(std::uint64_t page,
 	::uml::memory::StaticGuestMemory &memory, ::uml::memory::Tlb &tlb,
-	void *context) const
+	void *context, ::uml::memory::CodePageStamp &stamp, bool &stamped) const
 {
-	::uml::memory::CodePageStamp stamp{};
-	if (!memory.code_page_stamp(page, context, stamp))
+	stamped = memory.code_page_stamp(page, context, stamp);
+	if (!stamped)
 		return nullptr;
 	{
 		const std::scoped_lock lock{identities_mutex};
 		if (const auto found = identities.find(stamp.identity);
 		    found != identities.end() && found->second.version == stamp.version)
-			return found->second.unit;
+			return found->second.index;
 	}
 	const auto *bytes = tlb.translate(page, ::uml::memory::Access::execute);
 	tlb.fault_address = 0;
@@ -275,54 +296,100 @@ const uml_unit_page *UnitRuntime::identify(std::uint64_t page,
 		}
 	}
 	const std::scoped_lock lock{identities_mutex};
-	identities[stamp.identity] = {stamp.version, unit};
-	return unit;
+	const auto *index = unit != nullptr ? indexed(unit) : nullptr;
+	identities[stamp.identity] = {stamp.version, index};
+	return index;
 }
 
 void UnitRuntime::enter(::uml::memory::StaticGuestMemory &memory,
 	::uml::memory::Tlb &tlb, void *context, unsigned long generation,
 	std::uint64_t mapping_changes, std::uint64_t code_changes) noexcept
 {
-	if (generation != generation_ || mapping_changes != mapping_changes_ ||
-	    code_changes != code_changes_) {
-		for (auto &target : targets_)
-			target = {~std::uint64_t{0}, nullptr, 0};
-		generation_ = generation;
-		mapping_changes_ = mapping_changes;
-		code_changes_ = code_changes;
-	}
 	memory_ = &memory;
 	tlb_ = &tlb;
 	context_ = context;
+	if (generation != generation_ || mapping_changes != mapping_changes_) {
+		if (filled_count_ > filled_.size()) {
+			for (auto &target : targets_)
+				target = {~std::uint64_t{0}, nullptr, 0};
+		} else {
+			for (std::size_t i = 0; i < filled_count_; ++i)
+				targets_[filled_[i]] = {~std::uint64_t{0}, nullptr, 0};
+		}
+		filled_count_ = 0;
+		generation_ = generation;
+		mapping_changes_ = mapping_changes;
+		code_changes_ = code_changes;
+	} else if (code_changes != code_changes_) {
+		/* Code changed under the same mappings, which a JIT's writes do
+		 * all the time: a target keeps its block while its page still
+		 * matches the same pack page, and one without a block stays
+		 * without (the streams run it either way). */
+		code_changes_ = code_changes;
+		const auto revalidate = [this](uml_unit_target &target) {
+			if (target.block == nullptr)
+				return;
+			const auto found = find(target.pc);
+			if (!found || found->block != target.block || found->base != target.base)
+				target = {~std::uint64_t{0}, nullptr, 0};
+		};
+		if (filled_count_ > filled_.size()) {
+			for (auto &target : targets_)
+				revalidate(target);
+		} else {
+			for (std::size_t i = 0; i < filled_count_; ++i)
+				revalidate(targets_[filled_[i]]);
+		}
+	}
 }
 
-const uml_unit_page *UnitRuntime::page_unit(std::uint64_t page)
+const IndexedPage *UnitRuntime::page_unit(std::uint64_t page)
 {
 	auto &slot = cache_[(page >> UML_UNIT_PAGE_SHIFT) % cache_.size()];
-	if (slot.page != page || slot.generation != generation_ ||
-	    slot.mapping_changes != mapping_changes_ ||
-	    slot.code_changes != code_changes_)
-		slot = {page, generation_, mapping_changes_, code_changes_,
-			identify(page, *memory_, *tlb_, context_)};
-	return slot.unit;
+	if (slot.page == page && slot.generation == generation_) {
+		if (slot.mapping_changes == mapping_changes_ &&
+		    slot.code_changes == code_changes_)
+			return slot.index;
+		/* The address space changed somewhere: the match stands while
+		 * the same code page, at the same version, is still mapped here. */
+		::uml::memory::CodePageStamp stamp{};
+		if (slot.stamped && memory_->code_page_stamp(page, context_, stamp) &&
+		    stamp == slot.stamp) {
+			slot.mapping_changes = mapping_changes_;
+			slot.code_changes = code_changes_;
+			return slot.index;
+		}
+	}
+	slot.page = page;
+	slot.generation = generation_;
+	slot.mapping_changes = mapping_changes_;
+	slot.code_changes = code_changes_;
+	slot.index = identify(page, *memory_, *tlb_, context_, slot.stamp, slot.stamped);
+	return slot.index;
 }
 
 std::optional<UnitRuntime::Location> UnitRuntime::locate(std::uint64_t pc)
 {
 	const auto page = pc & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
-	const auto *unit = page_unit(page);
-	if (unit == nullptr)
+	const auto *index = page_unit(page);
+	if (index == nullptr)
 		return std::nullopt;
-	return Location{pack_->modules[unit->module], unit->module_offset + (pc - page)};
+	return Location{pack_->modules[index->unit->module],
+		index->unit->module_offset + (pc - page)};
 }
 
 std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
 {
 	const auto page = pc & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
-	const auto *unit = page_unit(page);
-	if (unit == nullptr)
+	const auto *index = page_unit(page);
+	if (index == nullptr)
 		return std::nullopt;
 	const auto offset = static_cast<std::uint32_t>(pc - page);
+	const auto bit = offset / 4U;
+	if ((offset & 3U) != 0U ||
+	    ((index->starts[bit / 64U] >> (bit % 64U)) & 1U) == 0U)
+		return std::nullopt;
+	const auto *unit = index->unit;
 	const auto *begin = unit->entries;
 	const auto *end = begin + unit->entry_count;
 	const auto *entry = std::lower_bound(begin, end, offset,
@@ -340,7 +407,11 @@ std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
 uml_unit_block UnitRuntime::find_target(std::uint64_t pc, std::uint64_t &base)
 {
 	const auto found = (pc & 3U) == 0 ? find(pc) : std::nullopt;
-	auto &target = targets_[(pc >> 2) & (UML_UNIT_TARGETS - 1U)];
+	const auto slot = static_cast<std::uint16_t>((pc >> 2) & (UML_UNIT_TARGETS - 1U));
+	auto &target = targets_[slot];
+	if (filled_count_ < filled_.size())
+		filled_[filled_count_] = slot;
+	++filled_count_;
 	target = {pc, found ? found->block : nullptr, found ? found->base : 0};
 	base = target.base;
 	return target.block;

@@ -23,8 +23,10 @@ code of the image; nothing is generated or published at run time.
   with top-byte ignore on, which every pack is lifted for. A block runs only
   from a guest code page whose bytes equal a pack page whole; the match is
   kept per static-MMU code-page identity and version, so a write that changes
-  the page matches it again, and per guest page in each executor until the
-  address space's mappings or code change.
+  the page matches it again, and per guest page in each executor while the
+  same code page, at the same version, is mapped there. Each matched page
+  keeps a bit per instruction slot a block begins at, so a PC no block begins
+  at costs no search.
 - A unit reads and writes the general and vector registers, SP, PC and NZCV
   of CpuState. A block that touches a vector register loads a deferred
   register file and marks it dirty, and one that runs an Advanced SIMD or
@@ -58,8 +60,8 @@ code of the image; nothing is generated or published at run time.
   natively only to the address its caller passed, and otherwise leaves. A BLR
   or BR whose target begins a block calls or jumps to it natively: each
   executor keeps the targets it has looked up for the address space as it is
-  (`uml_unit_target_block`), and forgets them when the mappings or code
-  change. A range lifted as one function has a block at every instruction
+  (`uml_unit_target_block`): a change of the mappings forgets them, and a
+  change of code only those whose page no longer matches. A range lifted as one function has a block at every instruction
   after a branch, which covers jump tables.
 - Only the page a unit is entered on is matched: a block that runs on into
   the next page relies on both coming from one mapping of the module's file.

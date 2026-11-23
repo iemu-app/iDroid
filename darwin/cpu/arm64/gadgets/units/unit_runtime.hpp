@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <optional>
 
+#include "memory/guest_address_space.hpp"
+
 namespace uml::memory {
 class StaticGuestMemory;
 struct Tlb;
@@ -19,6 +21,14 @@ namespace uml::cpu::arm64::gadgets::units {
 struct UnitBlock final {
 	uml_unit_block block;
 	std::uint64_t base;
+};
+
+/* A page of the pack as the runtime looks blocks up in it: the page, and a
+ * bit for every instruction slot a block begins at, so that a PC no block
+ * begins at is refused without a search. */
+struct IndexedPage final {
+	const uml_unit_page *unit;
+	std::array<std::uint64_t, UML_UNIT_PAGE_SIZE / 4 / 64> starts;
 };
 
 /* One executor's view of the registered unit pack (README.md). A guest code
@@ -61,22 +71,31 @@ public:
 	[[nodiscard]] uml_unit_block find_target(std::uint64_t pc, std::uint64_t &base);
 
 private:
+	/* What a guest page matched, with the code page and version it
+	 * matched at: when the address space's mappings or code change, a
+	 * page whose stamp has not moved keeps its match. */
 	struct CachedPage final {
 		std::uint64_t page{~std::uint64_t{0}};
 		unsigned long generation{};
 		std::uint64_t mapping_changes{};
 		std::uint64_t code_changes{};
-		const uml_unit_page *unit{};
+		::uml::memory::CodePageStamp stamp{};
+		bool stamped{};
+		const IndexedPage *index{};
 	};
 
-	[[nodiscard]] const uml_unit_page *page_unit(std::uint64_t page);
-	[[nodiscard]] const uml_unit_page *identify(std::uint64_t page,
+	[[nodiscard]] const IndexedPage *page_unit(std::uint64_t page);
+	[[nodiscard]] const IndexedPage *identify(std::uint64_t page,
 		::uml::memory::StaticGuestMemory &memory, ::uml::memory::Tlb &tlb,
-		void *context) const;
+		void *context, ::uml::memory::CodePageStamp &stamp, bool &stamped) const;
 
 	const uml_unit_pack *pack_{};
 	std::array<CachedPage, 512> cache_{};
 	std::array<uml_unit_target, UML_UNIT_TARGETS> targets_{};
+	/* The targets filled since they were last emptied, so that emptying
+	 * them for a change of the address space costs what was used. */
+	std::array<std::uint16_t, UML_UNIT_TARGETS> filled_{};
+	std::size_t filled_count_{};
 	::uml::memory::StaticGuestMemory *memory_{};
 	::uml::memory::Tlb *tlb_{};
 	void *context_{};
