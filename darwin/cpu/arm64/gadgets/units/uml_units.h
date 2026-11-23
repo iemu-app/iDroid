@@ -27,6 +27,12 @@ typedef struct uml_unit_cpu {
 	uint32_t fpsr;
 	uint64_t tls;
 	uint8_t tbi;
+	uint8_t pad1[71];
+	/* CpuState::fp_loaded and fp_dirty: a block that touches a vector
+	 * register loads a deferred register file first (uml_unit_access_fp)
+	 * and marks it dirty, as a stream's FP entry word does. */
+	uint8_t fp_loaded;
+	uint8_t fp_dirty;
 } uml_unit_cpu;
 
 /* memory::TlbEntry: indexed by the guest page of a transfer's first byte and
@@ -113,6 +119,9 @@ void uml_unit_register_pack(const uml_unit_pack *pack);
  * is recorded in the executor's TLB as a gadget's would be. */
 int uml_unit_load(uml_unit_context *c, uint64_t address, unsigned size, void *out);
 int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const void *in);
+
+/* Loads a deferred vector register file into CpuState. */
+void uml_unit_access_fp(uml_unit_context *c);
 
 /* The hash a pack's pages are sorted by; lift_a64.py computes the same. */
 static inline uint64_t uml_unit_page_hash(const void *page)

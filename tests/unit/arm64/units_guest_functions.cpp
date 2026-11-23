@@ -40,3 +40,7 @@ F uint64_t f_stack(uint64_t a, uint64_t b) { volatile uint64_t buf[24]; for (int
 F uint64_t f_struct(const uint8_t *p) { struct { uint8_t a; uint16_t b; uint32_t c; uint64_t d; int8_t e; int16_t f; int32_t g; } x; __builtin_memcpy(&x, p, sizeof x); return x.a + x.b + x.c + x.d + x.e + x.f + x.g; }
 F int f_strlen(const char *s) { int n = 0; while (s[n]) n++; return n; }
 F uint64_t f_mix(uint64_t a, uint64_t b) { uint64_t x = a; for (int i = 0; i < 37; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x += b * i; if (x & 0x100) x = ~x; } return x; }
+F void f_dcopy(double *d, const double *s, size_t n) { for (size_t i = 0; i < n; i++) d[i] = s[n - 1 - i]; }
+F void f_fcopy(float *d, const float *s, size_t n) { for (size_t i = 0; i < n; i++) d[2 * i] = s[i]; }
+F void f_qcopy(uint8_t *d, const uint8_t *s, size_t n) { for (size_t i = 0; i < n; i++) __builtin_memcpy(d + 48 * i, s + 40 * i, 48); }
+F uint64_t f_ordered(uint64_t *p, uint32_t *q, uint64_t v) { uint64_t a = __atomic_load_n(p, __ATOMIC_ACQUIRE); __atomic_store_n(p, a + v, __ATOMIC_RELEASE); uint32_t b = __atomic_load_n(q, __ATOMIC_ACQUIRE); __atomic_store_n(q, b ^ (uint32_t)v, __ATOMIC_RELEASE); return a * 3 + b; }

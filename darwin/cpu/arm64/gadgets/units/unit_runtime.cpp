@@ -28,6 +28,8 @@ static_assert(offsetof(CpuState, fpcr) == offsetof(uml_unit_cpu, fpcr));
 static_assert(offsetof(CpuState, fpsr) == offsetof(uml_unit_cpu, fpsr));
 static_assert(offsetof(CpuState, tls) == offsetof(uml_unit_cpu, tls));
 static_assert(offsetof(CpuState, tbi_enabled) == offsetof(uml_unit_cpu, tbi));
+static_assert(offsetof(CpuState, fp_loaded) == offsetof(uml_unit_cpu, fp_loaded));
+static_assert(offsetof(CpuState, fp_dirty) == offsetof(uml_unit_cpu, fp_dirty));
 static_assert(sizeof(::uml::memory::TlbEntry) == sizeof(uml_unit_tlb_entry));
 static_assert(offsetof(::uml::memory::TlbEntry, read_page) ==
 	offsetof(uml_unit_tlb_entry, read_page));
@@ -94,6 +96,11 @@ template<typename Copy>
 extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 {
 	registered_pack.store(pack, std::memory_order_release);
+}
+
+extern "C" void uml_unit_access_fp(uml_unit_context *c)
+{
+	reinterpret_cast<CpuState *>(c->cpu)->access_fp_state();
 }
 
 extern "C" int uml_unit_load(uml_unit_context *c, std::uint64_t address,

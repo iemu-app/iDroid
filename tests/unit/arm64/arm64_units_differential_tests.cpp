@@ -51,6 +51,10 @@ F uint64_t f_stack(uint64_t, uint64_t);
 F uint64_t f_struct(const uint8_t *);
 F int f_strlen(const char *);
 F uint64_t f_mix(uint64_t, uint64_t);
+F void f_dcopy(double *, const double *, size_t);
+F void f_fcopy(float *, const float *, size_t);
+F void f_qcopy(uint8_t *, const uint8_t *, size_t);
+F uint64_t f_ordered(uint64_t *, uint32_t *, uint64_t);
 #undef F
 
 namespace {
@@ -129,6 +133,7 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	cpu->x[30] = return_address;
 	cpu->sp = stack_top;
 	cpu->pc = module_base + symbol->offset;
+	cpu->fp_loaded = 1;
 	uml_unit_context context{.cpu = cpu.get(), .tlb = tlb.data(), .retired = 0,
 		.budget = ~0ULL, .depth = 0, .reserved = 0, .tlb_object = nullptr};
 	const int result = block(&context, module_base, return_address);
@@ -190,6 +195,12 @@ void check_writer(const char *name, uint64_t destination, Native native, Guest g
 extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 {
 	registered = pack;
+}
+
+/* The test's register file is never deferred. */
+extern "C" void uml_unit_access_fp(uml_unit_context *c)
+{
+	c->cpu->fp_loaded = 1;
 }
 
 extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
@@ -276,6 +287,25 @@ int main()
 		check_writer("copy", w,
 			[&] { f_copy(reinterpret_cast<uint64_t *>(host(w)), reinterpret_cast<const uint64_t *>(host(o)), pairs); },
 			[&] { lifted("f_copy", guest(w), guest(o), pairs); });
+		check_writer("dcopy", w,
+			[&] { f_dcopy(reinterpret_cast<double *>(host(w)), reinterpret_cast<const double *>(host(o)), n & 63U); },
+			[&] { lifted("f_dcopy", guest(w), guest(o), n & 63U); });
+		check_writer("fcopy", w + 4,
+			[&] { f_fcopy(reinterpret_cast<float *>(host(w + 4)), reinterpret_cast<const float *>(host(o + 4)), n & 127U); },
+			[&] { lifted("f_fcopy", guest(w + 4), guest(o + 4), n & 127U); });
+		check_writer("qcopy", w + 1,
+			[&] { f_qcopy(host(w + 1), host(o + 3), n & 63U); },
+			[&] { lifted("f_qcopy", guest(w + 1), guest(o + 3), n & 63U); });
+		{
+			const uint64_t p = 0x900000 + (b & 0xffU) * 8, q = 0x900800 + (c & 0xffU) * 4;
+			std::vector<uint8_t> before(host(0x900000), host(0x900000) + 4096);
+			const uint64_t native = f_ordered(reinterpret_cast<uint64_t *>(host(p)),
+				reinterpret_cast<uint32_t *>(host(q)), d);
+			std::vector<uint8_t> after(host(0x900000), host(0x900000) + 4096);
+			std::memcpy(host(0x900000), before.data(), before.size());
+			check("ordered", native, lifted("f_ordered", guest(p), guest(q), d));
+			check("ordered memory", 0, std::memcmp(after.data(), host(0x900000), 4096) != 0);
+		}
 		check_writer("bytes", w + 3,
 			[&] { f_bytes(host(w + 3), host(o + 1), n); },
 			[&] { lifted("f_bytes", guest(w + 3), guest(o + 1), n); });

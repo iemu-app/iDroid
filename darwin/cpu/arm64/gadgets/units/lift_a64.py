@@ -153,6 +153,7 @@ class Block:
         self.flags_loaded = self.flags_dirty = False
         self.count = 0         # instructions completed so far
         self.tmp = 0
+        self.uses_fp = False   # touches a vector register
 
     # -- registers
 
@@ -262,6 +263,8 @@ class Block:
                 "{",
                 "uml_unit_cpu *__restrict s = c->cpu;",
                 "(void)base;", "(void)ret;"]
+        if self.uses_fp:
+            head += ["if (UML_UNLIKELY(!s->fp_loaded))", "\tuml_unit_access_fp(c);", "s->fp_dirty = 1;"]
         for r in sorted(self.touched):
             head.append(f"uint64_t X{r}" + (f" = s->x[{r}];" if r in self.loaded else ";"))
         if self.sp_touched:
@@ -454,18 +457,36 @@ def lower(b, w, off):
     if (w & 0xffe0001f) == 0xd4000001:  # SVC
         return ("svc",)
     if (w & 0xfffff01f) == 0xd503201f:  # hints
-        hint = bits(w, 11, 5)
-        if hint in (0, 1, 20) or (hint & ~6) == 32:  # NOP, YIELD, CSDB, BTI
-            return None
-        raise Unsupported
+        # The virtual CPU implements none of the hints' features (pointer
+        # authentication, BTI, ...): every hint but YIELD, WFE and WFI, which
+        # the streams run, is a NOP, as the gadgets select it.
+        if bits(w, 11, 5) in (1, 2, 3):
+            raise Unsupported
+        return None
     if (w & 0xfffff0ff) == 0xd50330bf:  # DMB
         b.lines.append("__atomic_thread_fence(__ATOMIC_SEQ_CST);")
         return None
     if (w & 0xffffffe0) == 0xd53bd040:  # MRS Xt, TPIDR_EL0
         b.wx(bits(w, 4, 0), True, "s->tls")
         return None
+    if (w & 0xffffffe0) == 0xd53b4200:  # MRS Xt, NZCV
+        b.flags_read()
+        b.wx(bits(w, 4, 0), True,
+             "((uint64_t)N << 31 | (uint64_t)Z << 30 | (uint64_t)C << 29 | (uint64_t)V << 28)")
+        return None
+    if (w & 0xffffffe0) == 0xd51b4200:  # MSR NZCV, Xt
+        v = b.temp()
+        b.lines.append(f"uint64_t {v} = {b.rx(bits(w, 4, 0), True)};")
+        b.set_flags(f"(uint32_t)({v} >> 31 & 1)", f"(uint32_t)({v} >> 30 & 1)",
+                    f"(uint32_t)({v} >> 29 & 1)", f"(uint32_t)({v} >> 28 & 1)")
+        return None
 
-    # ---- loads and stores (general registers only)
+    # ---- loads and stores
+    if bits(w, 26, 26) and not bits(w, 25, 25) and bits(w, 29, 27) in (0b111, 0b101, 0b011):
+        return lower_vector_load_store(b, w, off)
+    if (w & 0x3f000000) == 0x08000000 and bits(w, 23, 23) and bits(w, 21, 21) == 0 and bits(w, 20, 16) == 31 \
+            and bits(w, 14, 10) == 31 and bits(w, 15, 15):  # LDAR / STLR
+        return lower_ordered(b, w, off)
     if bits(w, 29, 27) == 0b111 and not bits(w, 26, 26) and not bits(w, 25, 25):
         return lower_load_store(b, w, off)
     if bits(w, 29, 27) == 0b101 and not bits(w, 26, 26) and not bits(w, 25, 25):
@@ -707,17 +728,166 @@ def lower_load_store(b, w, off):
     return None
 
 
+VECTOR_CTYPES = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t", 8: "uint64_t", 16: "unsigned __int128"}
+
+
+def vector_load(b, rt, value, n):
+    b.lines.append(f"memcpy(s->v[{rt}], &{value}, {n});")
+    if n < 16:
+        b.lines.append(f"memset(s->v[{rt}] + {n}, 0, {16 - n});")
+
+
+def vector_value(b, rt, n):
+    v = b.temp()
+    b.lines.append(f"{VECTOR_CTYPES[n]} {v}; memcpy(&{v}, s->v[{rt}], {n});")
+    return v
+
+
+def lower_vector_load_store(b, w, off):
+    """LDR/STR/LDP/STP/LDUR/STUR/LDNP/STNP and literal loads of B, H, S, D
+    and Q registers."""
+    b.uses_fp = True
+    rt = bits(w, 4, 0)
+    if bits(w, 29, 27) == 0b011:  # literal
+        if bits(w, 25, 24):
+            raise Unsupported
+        n = {0: 4, 1: 8, 2: 16}.get(w >> 30)
+        if n is None:
+            raise Unsupported
+        address = off + sext(bits(w, 23, 5), 19) * 4
+        v = b.access("load", f"base + {address:#x}ULL", n, VECTOR_CTYPES[n], off)
+        vector_load(b, rt, v, n)
+        return None
+    if bits(w, 29, 27) == 0b101:  # pair
+        opc, typ, L = w >> 30, bits(w, 24, 23), bits(w, 22, 22)
+        n = {0: 4, 1: 8, 2: 16}.get(opc)
+        if n is None:
+            raise Unsupported
+        rt2, rn = bits(w, 14, 10), bits(w, 9, 5)
+        if L and rt == rt2:
+            raise Unsupported
+        imm = sext(bits(w, 21, 15), 7) * n
+        base_reg = b.rx(rn, True, sp=True)
+        a = b.temp()
+        if typ == 1:
+            b.lines.append(f"uint64_t {a} = {base_reg};")
+        else:
+            b.lines.append(f"uint64_t {a} = {base_reg} + {imm & MASK64:#x}ULL;")
+        ctype = f"struct {{ {VECTOR_CTYPES[n]} lo, hi; }}"
+        if L:
+            v = b.access("load", a, 2 * n, ctype, off)
+            for reg, half in ((rt, "lo"), (rt2, "hi")):
+                b.lines.append(f"memcpy(s->v[{reg}], &{v}.{half}, {n});")
+                if n < 16:
+                    b.lines.append(f"memset(s->v[{reg}] + {n}, 0, {16 - n});")
+        else:
+            pair = b.temp()
+            b.lines.append(f"{ctype} {pair}; memcpy(&{pair}.lo, s->v[{rt}], {n}); memcpy(&{pair}.hi, s->v[{rt2}], {n});")
+            store_pair(b, a, pair, 2 * n, off)
+        if typ == 1:
+            b.wx(rn, True, f"({a} + {imm & MASK64:#x}ULL)", sp=True)
+        elif typ == 3:
+            b.wx(rn, True, a, sp=True)
+        return None
+    # single register
+    size, opc = w >> 30, bits(w, 23, 22)
+    if opc & 2:
+        if size:
+            raise Unsupported
+        n, scale = 16, 4
+    else:
+        n, scale = 1 << size, size
+    load = opc & 1
+    rn = bits(w, 9, 5)
+    base_reg = b.rx(rn, True, sp=True)
+    writeback = None
+    if bits(w, 25, 24) == 0b01:
+        address = f"({base_reg} + {bits(w, 21, 10) << scale:#x}ULL)"
+    elif not bits(w, 21, 21):
+        imm = sext(bits(w, 20, 12), 9)
+        mode = bits(w, 11, 10)
+        if mode == 0:
+            address = f"({base_reg} + {imm & MASK64:#x}ULL)"
+        elif mode == 1:
+            address, writeback = base_reg, imm
+        elif mode == 3:
+            address, writeback = f"({base_reg} + {imm & MASK64:#x}ULL)", "PRE"
+        else:
+            raise Unsupported
+    elif bits(w, 11, 10) == 0b10:
+        option, S = bits(w, 15, 13), bits(w, 12, 12)
+        if option not in (2, 3, 6, 7):
+            raise Unsupported
+        address = f"({base_reg} + {extend_expr(b.rx(bits(w, 20, 16), True), option, scale if S else 0)})"
+    else:
+        raise Unsupported
+    a = b.temp()
+    b.lines.append(f"uint64_t {a} = {address};")
+    if load:
+        v = b.access("load", a, n, VECTOR_CTYPES[n], off)
+        vector_load(b, rt, v, n)
+    else:
+        v = vector_value(b, rt, n)
+        b.access("store", a, n, VECTOR_CTYPES[n], off, value=v)
+    if writeback == "PRE":
+        b.wx(rn, True, a, sp=True)
+    elif writeback is not None:
+        b.wx(rn, True, f"({a} + {writeback & MASK64:#x}ULL)", sp=True)
+    return None
+
+
+def store_pair(b, a, pair, size, off):
+    h, aa = b.temp(), b.temp()
+    fault = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count)
+    b.lines += [
+        f"uint64_t {aa} = UML_UNIT_ADDR({a});",
+        f"void *{h} = uml_unit_write_hit(c, {aa}, {size});",
+        f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{pair}, {size});",
+        f"else if (!uml_unit_store(c, {aa}, {size}, &{pair})) {{",
+        *fault,
+        "}",
+    ]
+
+
+def lower_ordered(b, w, off):
+    """LDAR and STLR of general registers. An unaligned one leaves before it,
+    so the streams raise what the architecture asks for."""
+    size, L = w >> 30, bits(w, 22, 22)
+    rn, rt = bits(w, 9, 5), bits(w, 4, 0)
+    n = 1 << size
+    ctype = {1: "uint8_t", 2: "uint16_t", 4: "uint32_t", 8: "uint64_t"}[n]
+    a, h = b.temp(), b.temp()
+    b.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({b.rx(rn, True, sp=True)});")
+    leave = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_CONTINUE", b.count)
+    if n > 1:
+        b.lines += [f"if (UML_UNLIKELY({a} & {n - 1})) {{", *leave, "}"]
+    if L:
+        b.lines += [f"const void *{h} = uml_unit_read_hit(c, {a}, {n});",
+                    f"if (UML_UNLIKELY({h} == 0)) {{ {ctype} probe_; if (!uml_unit_load(c, {a}, {n}, &probe_)) {{",
+                    *b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count),
+                    f"}} {h} = uml_unit_read_hit(c, {a}, {n}); if ({h} == 0) {{", *leave, "} }"]
+        v = b.temp()
+        b.lines.append(f"{ctype} {v} = __atomic_load_n((const {ctype} *){h}, __ATOMIC_ACQUIRE);")
+        b.wx(rt, True, f"(uint64_t){v}")
+    else:
+        value = b.rx(rt, True)
+        b.lines += [f"void *{h} = uml_unit_write_hit(c, {a}, {n});",
+                    f"if (UML_UNLIKELY({h} == 0)) {{", *leave, "}",
+                    f"__atomic_store_n(({ctype} *){h}, ({ctype}){value}, __ATOMIC_RELEASE);"]
+    return None
+
+
 def lower_pair(b, w, off):
     opc, typ, L = w >> 30, bits(w, 24, 23), bits(w, 22, 22)
     rt2, rn, rt = bits(w, 14, 10), bits(w, 9, 5), bits(w, 4, 0)
-    if opc == 3 or (opc == 1 and not L) or typ == 0:
+    if opc == 3 or (opc == 1 and not L) or (typ == 0 and opc == 1):
         raise Unsupported
     esize = 8 if opc == 2 else 4
     imm = sext(bits(w, 21, 15), 7) * esize
     base_reg = b.rx(rn, True, sp=True)
     if typ == 1:
         address, writeback = base_reg, "POST"
-    elif typ == 2:
+    elif typ in (0, 2):
         address, writeback = f"({base_reg} + {imm & MASK64:#x}ULL)", None
     else:
         address = f"({base_reg} + {imm & MASK64:#x}ULL)"
