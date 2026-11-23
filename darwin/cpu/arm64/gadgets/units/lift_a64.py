@@ -1436,11 +1436,22 @@ class Lifter:
                                 f"\t__attribute__((musttail)) return {fn}(c, {nb}, ret);"]
                 b.lines += [f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
             elif kind == "ret":
+                # A return to the address its caller passed is native. One
+                # from the frame a unit was entered in goes on, as a BR does,
+                # at the block its target begins, if any: the executor
+                # entered the unit in the middle of the guest's call chain.
                 t = b.temp()
                 b.lines.append(f"uint64_t {t} = {ctl[1]};")
                 b.lines += b.writeback() + [f"c->retired += {b.count};",
-                                            f"if ({t} == ret) return UML_UNIT_RETURNED;",
-                                            f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
+                                            f"if ({t} == ret) return UML_UNIT_RETURNED;"]
+                fn, nb = b.temp(), b.temp()
+                b.lines += [
+                    f"if (c->depth == 0 && UML_LIKELY(c->retired < c->budget)) {{",
+                    f"uint64_t {nb}; uml_unit_block {fn} = uml_unit_target_block(c, {t}, &{nb});",
+                    f"if ({fn} != 0)",
+                    f"\t__attribute__((musttail)) return {fn}(c, {nb}, ret);",
+                    "}",
+                    f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
             elif kind == "svc":
                 b.lines += b.leave(f"base + 0x{pc + 4:x}ULL", "UML_UNIT_SYSCALL", b.count)
             return b

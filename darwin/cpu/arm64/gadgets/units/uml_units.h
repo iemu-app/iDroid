@@ -81,7 +81,7 @@ typedef struct uml_unit_target {
 	uint64_t base;
 } uml_unit_target;
 
-#define UML_UNIT_TARGETS 1024
+#define UML_UNIT_TARGETS 4096
 
 typedef struct uml_unit_context {
 	uml_unit_cpu *cpu;

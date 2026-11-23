@@ -64,7 +64,9 @@ code of the image; nothing is generated or published at run time.
   whose copies no one else writes, a store-exclusive the host's monitor lost
   always completes in software.
 - BL to a lifted block is a native call, nested at most 256 deep; RET returns
-  natively only to the address its caller passed, and otherwise leaves. A BLR
+  natively only to the address its caller passed. From the frame a unit was
+  entered in, RET goes on at the block its target begins, as a BR does, and
+  otherwise leaves. A BLR
   or BR whose target begins a block calls or jumps to it natively: each
   executor keeps the targets it has looked up for the address space as it is
   (`uml_unit_target_block`): a change of the mappings forgets them, and a
