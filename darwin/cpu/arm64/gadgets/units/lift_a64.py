@@ -157,6 +157,7 @@ class Block:
         self.tmp = 0
         self.uses_fp = False   # touches a vector register
         self.uses_fp_environment = False  # runs a floating-point or SIMD instruction
+        self.has_fault = False  # an access may fault: the block has one fault exit
 
     # -- registers
 
@@ -214,6 +215,13 @@ class Block:
             f"return {reason};",
         ]
 
+    def fault(self, pc_off):
+        """The lines that leave through the block's one fault exit, which
+        writes back every register the block writes: they all hold their
+        entry values until the block assigns them."""
+        self.has_fault = True
+        return [f"{{ fault_pc = {pc_off:#x}ULL; fault_count = {self.count}; goto fault; }}"]
+
     def goto(self, target, backward_check=True):
         """Lines that continue at module offset `target` after the current
         instruction (counted in self.count)."""
@@ -238,7 +246,7 @@ class Block:
         a = self.temp()
         h = self.temp()
         self.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({address_expr});")
-        fault = self.leave(f"base + 0x{pc_off:x}ULL", "UML_UNIT_FAULT", self.count)
+        fault = self.fault(pc_off)
         if kind == "load":
             v = self.temp()
             self.lines += [
@@ -262,7 +270,7 @@ class Block:
         return None
 
     def render(self):
-        head = [f"static int {self.lifter.name(self.start)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret)",
+        head = [f"{self.lifter.linkage} {self.lifter.name(self.start)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret)",
                 "{",
                 "uml_unit_cpu *__restrict s = c->cpu;",
                 "(void)base;", "(void)ret;"]
@@ -270,17 +278,25 @@ class Block:
             head += ["if (UML_UNLIKELY(!s->fp_active))", "\tuml_unit_activate_fp(c);"]
         if self.uses_fp:
             head += ["if (UML_UNLIKELY(!s->fp_loaded))", "\tuml_unit_access_fp(c);", "s->fp_dirty = 1;"]
+        # The fault exit writes back every register the block writes, so
+        # each holds its entry value until the block assigns it.
+        loaded = self.loaded | (self.dirty if self.has_fault else set())
         for r in sorted(self.touched):
-            head.append(f"uint64_t X{r}" + (f" = s->x[{r}];" if r in self.loaded else ";"))
+            head.append(f"uint64_t X{r}" + (f" = s->x[{r}];" if r in loaded else ";"))
         if self.sp_touched:
-            head.append("uint64_t SP" + (" = s->sp;" if self.sp_loaded else ";"))
+            head.append("uint64_t SP" + (" = s->sp;" if self.sp_loaded or (self.has_fault and self.sp_dirty) else ";"))
         if self.flags_loaded or self.flags_dirty:
-            if self.flags_loaded:
+            if self.flags_loaded or self.has_fault:
                 head.append("uint32_t N = s->nzcv >> 31 & 1, Z = s->nzcv >> 30 & 1, "
                             "C = s->nzcv >> 29 & 1, V = s->nzcv >> 28 & 1;")
             else:
                 head.append("uint32_t N, Z, C, V;")
-        return "\n".join(head + ["\t" + l for l in self.lines] + ["}"])
+        if not self.has_fault:
+            return "\n".join(head + ["\t" + l for l in self.lines] + ["}"])
+        tail = ["fault:"] + ["\t" + l for l in self.writeback()] + [
+            "\tc->retired += fault_count;", "\ts->pc = base + fault_pc;", "\treturn UML_UNIT_FAULT;", "}"]
+        return "\n".join(head + ["uint64_t fault_pc, fault_count;", "{"] +
+                          ["\t" + l for l in self.lines] + ["}"] + tail)
 
 
 # ---------------------------------------------------------------- lowering
@@ -852,7 +868,7 @@ def lower_vector_load_store(b, w, off):
 
 def store_pair(b, a, pair, size, off):
     h, aa = b.temp(), b.temp()
-    fault = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count)
+    fault = b.fault(off)
     b.lines += [
         f"uint64_t {aa} = UML_UNIT_ADDR({a});",
         f"void *{h} = uml_unit_write_hit(c, {aa}, {size});",
@@ -878,7 +894,7 @@ def lower_ordered(b, w, off):
     if L:
         b.lines += [f"const void *{h} = uml_unit_read_hit(c, {a}, {n});",
                     f"if (UML_UNLIKELY({h} == 0)) {{ {ctype} probe_; if (!uml_unit_load(c, {a}, {n}, &probe_)) {{",
-                    *b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count),
+                    *b.fault(off),
                     f"}} {h} = uml_unit_read_hit(c, {a}, {n}); if ({h} == 0) {{", *leave, "} }"]
         v = b.temp()
         b.lines.append(f"{ctype} {v} = __atomic_load_n((const {ctype} *){h}, __ATOMIC_ACQUIRE);")
@@ -1007,7 +1023,7 @@ def lower_exclusive(b, w, off):
         b.lines += [f"if (UML_UNLIKELY({a} & {n - 1})) {{",
                     *b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_CONTINUE", b.count), "}"]
     b.lines.append(f"const uml_unit_tlb_entry *{e} = &c->tlb[({a} >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];")
-    fault = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count)
+    fault = b.fault(off)
     if L:
         mnemonic = ("ldaxr" if o0 else "ldxr") + suffix
         v = b.temp()
@@ -1077,7 +1093,7 @@ def lower_pair(b, w, off):
         b.lines.append(f"struct {{ {t} lo, hi; }} {pair} = {{ ({t}){b.rx(rt, True)}, ({t}){b.rx(rt2, True)} }};")
         h = b.temp()
         aa = b.temp()
-        fault = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count)
+        fault = b.fault(off)
         b.lines += [
             f"uint64_t {aa} = UML_UNIT_ADDR({a});",
             f"void *{h} = uml_unit_write_hit(c, {aa}, {2 * esize});",
@@ -1101,6 +1117,9 @@ class Lifter:
         self.index = index
         self.path = path
         self.text = None
+        # A pack in one file keeps its blocks to that file; one split into
+        # several shares them inside the image.
+        self.linkage = "static UML_UNIT_CC int"
         self.segments, self.data = read_elf_text(path)
         self.blocks = {}       # start -> rendered C
         self.leaders = set()
@@ -1268,7 +1287,7 @@ class Lifter:
                     self.blocks[leader] = self.lift_block(leader, end).render()
 
     def declarations(self):
-        return [f"static int {self.name(l)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret);"
+        return [f"{self.linkage} {self.name(l)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret);"
                 for l in sorted(self.blocks)]
 
     def definitions(self):
@@ -1294,6 +1313,34 @@ def render(modules):
     for _, lifter in modules:
         out += lifter.definitions()
     out.append("")
+    return "\n".join(out + render_tables(modules))
+
+
+def render_directory(modules, directory, chunk):
+    """The pack as `units.h`, the blocks in files of `chunk` blocks each, and
+    `pages.cpp`, so a large pack compiles in parallel."""
+    import os
+    os.makedirs(directory, exist_ok=True)
+    header = ["#pragma once", '#include "uml_units.h"',
+              '#define UML_UNIT_BLOCK __attribute__((visibility("hidden"))) UML_UNIT_CC int', ""]
+    for _, lifter in modules:
+        header += lifter.declarations()
+    open(os.path.join(directory, "units.h"), "w").write("\n".join(header) + "\n")
+    files = 0
+    for _, lifter in modules:
+        definitions = lifter.definitions()
+        for first in range(0, len(definitions), chunk):
+            body = ['#include "units.h"', ""] + definitions[first:first + chunk]
+            open(os.path.join(directory, f"blocks_{lifter.index}_{first // chunk}.cpp"), "w").write(
+                "\n".join(body) + "\n")
+            files += 1
+    open(os.path.join(directory, "pages.cpp"), "w").write(
+        "\n".join(['#include "units.h"', ""] + render_tables(modules)))
+    return files + 1
+
+
+def render_tables(modules):
+    out = []
     records = []
     for name, lifter in modules:
         for h, page, content, starts in lifter.pages():
@@ -1323,7 +1370,7 @@ def render(modules):
             "{",
             "\tuml_unit_register_pack(&pack);",
             "}", ""]
-    return "\n".join(out)
+    return out
 
 
 def main():

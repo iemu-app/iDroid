@@ -63,8 +63,13 @@ typedef struct uml_unit_tlb_entry {
 #define UML_UNIT_PAGE_SIZE 4096
 #define UML_UNIT_TLB_MASK 0x3fffULL
 
+/* Blocks keep no register for their caller: a block's frame is at most its
+ * frame record, and a chain of them saves nothing. Its caller saves what it
+ * needs, once per entry. */
+#define UML_UNIT_CC __attribute__((preserve_none))
+
 struct uml_unit_context;
-typedef int (*uml_unit_block)(struct uml_unit_context *c, uint64_t base, uint64_t ret);
+typedef int (UML_UNIT_CC *uml_unit_block)(struct uml_unit_context *c, uint64_t base, uint64_t ret);
 
 /* An indirect branch's target: the block that begins at a guest PC and its
  * module's load address, or no block. The executor keeps these for the

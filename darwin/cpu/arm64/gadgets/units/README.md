@@ -55,7 +55,12 @@ code of the image; nothing is generated or published at run time.
 
 ## Build and test
 
-`UML_ARM64_UNIT_PACK` names a pack's source, which the Android launcher links.
+`UML_ARM64_UNIT_PACK` names a pack's source, or a directory of the files
+`pack_from_coverage.py` writes from a coverage recording
+(`tests/perf/locate_guest_coverage.py --ranges`), which the Android launcher
+links. `DARWIN_UML_UNITS=0` turns a linked pack off, and
+`DARWIN_UML_UNITS_RANGE=FIRST-END` (hexadecimal module offsets) enters only
+the blocks that begin in that range, to bisect a pack.
 
 ```sh
 ctest --test-dir .build/presets/macos-unit -R '^arm64-units-differential$'

@@ -66,6 +66,27 @@ std::unordered_map<std::uint64_t, Identified> identities;
 	return setting != nullptr && std::strcmp(setting, "0") == 0;
 }
 
+/* DARWIN_UML_UNITS_RANGE=FIRST-END (hexadecimal module offsets) runs only the
+ * pages in that range, to bisect a pack. */
+struct PageRange final {
+	std::uint64_t first{0};
+	std::uint64_t end{~std::uint64_t{0}};
+};
+
+[[nodiscard]] PageRange page_range()
+{
+	PageRange range;
+	if (const char *setting = std::getenv("DARWIN_UML_UNITS_RANGE")) {
+		char *rest = nullptr;
+		range.first = std::strtoull(setting, &rest, 16);
+		if (rest != nullptr && *rest == '-')
+			range.end = std::strtoull(rest + 1, nullptr, 16);
+	}
+	return range;
+}
+
+const PageRange enabled_range = page_range();
+
 /* Every page a transfer touches is translated before any byte moves, so a
  * fault leaves memory as it was. */
 template<typename Copy>
@@ -233,7 +254,9 @@ const uml_unit_page *UnitRuntime::identify(std::uint64_t page,
 			     });
 		     candidate != end && candidate->hash == hash; ++candidate) {
 			if (std::memcmp(candidate->bytes, bytes, UML_UNIT_PAGE_SIZE) == 0) {
-				unit = candidate;
+				if (candidate->module_offset + UML_UNIT_PAGE_SIZE > enabled_range.first &&
+				    candidate->module_offset < enabled_range.end)
+					unit = candidate;
 				break;
 			}
 		}
@@ -280,6 +303,9 @@ std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
 			return candidate.offset < value;
 		});
 	if (entry == end || entry->offset != offset)
+		return std::nullopt;
+	const auto module_offset = unit->module_offset + offset;
+	if (module_offset < enabled_range.first || module_offset >= enabled_range.end)
 		return std::nullopt;
 	return UnitBlock{entry->block, page - unit->module_offset};
 }

@@ -279,10 +279,18 @@ target_link_libraries(uml_arm64_gadgets PUBLIC uml_arm64_execution_helpers
 
 # A unit pack (arm64/gadgets/units), lifted from the guest's code by
 # lift_a64.py: an image links its objects, so its constructor registers it.
+# UML_ARM64_UNIT_PACK names one source or a directory of them
+# (pack_from_coverage.py).
 if(UML_ARM64_UNIT_PACK)
-    add_library(uml_arm64_unit_pack OBJECT "${UML_ARM64_UNIT_PACK}")
+    if(IS_DIRECTORY "${UML_ARM64_UNIT_PACK}")
+        file(GLOB _uml_unit_pack_sources CONFIGURE_DEPENDS
+            "${UML_ARM64_UNIT_PACK}/*.cpp")
+    else()
+        set(_uml_unit_pack_sources "${UML_ARM64_UNIT_PACK}")
+    endif()
+    add_library(uml_arm64_unit_pack OBJECT ${_uml_unit_pack_sources})
     uml_declare_architecture_target(uml_arm64_unit_pack cpu gadget)
-    set_source_files_properties("${UML_ARM64_UNIT_PACK}" PROPERTIES
+    set_source_files_properties(${_uml_unit_pack_sources} PROPERTIES
         LANGUAGE CXX)
     target_include_directories(uml_arm64_unit_pack PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/arm64/gadgets/units")
