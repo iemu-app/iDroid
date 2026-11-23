@@ -3210,6 +3210,14 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 	if (single_step_ || (guest_fpcr &
 	     arm64::detail::fpcr_exception_enable_mask) != 0U)
 		return run_trap_enabled_instruction(cpu, memory, executed);
+	/* A block of the system image's code runs as its lifted unit, which
+	 * keeps to the TLB and CpuState as the streams do. */
+	if (units_.enabled() && cpu.tbi_enabled) {
+		if (const auto unit = units_.find(cpu.pc, memory, tlb_, context,
+			    generation, sequences.mapping_changes,
+			    sequences.code_changes))
+			return run_unit(*unit, cpu, executed);
+	}
 	if (cache_generation_ != generation) {
 		/* Return records name link state of the address space being
 		 * left; the ring must not survive into another. */
@@ -3245,6 +3253,35 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		arm64::gadgets::execute_preserving_native_fp_environment(
 			built.program, cpu, tlb_, executed);
 	return finish_block(*programs_, built, event, cpu, executed);
+}
+
+/* A unit runs until it leaves: at a target it lacks, a system call, a fault,
+ * or after the same retirement bound a gadget chain has, so the run loop
+ * sees interrupts as often. */
+::uml::cpu::EngineEvent GadgetExecutor::run_unit(
+	const units::UnitBlock &unit, arm64::CpuState &cpu, std::size_t &executed)
+{
+	uml_unit_context context{
+		.cpu = reinterpret_cast<uml_unit_cpu *>(&cpu),
+		.tlb = reinterpret_cast<uml_unit_tlb_entry *>(tlb_.entries.data()),
+		.retired = 0,
+		.budget = 4096,
+		.depth = 0,
+		.reserved = 0,
+		.tlb_object = &tlb_,
+	};
+	const auto result = unit.block(&context, unit.base, ~std::uint64_t{0});
+	executed = static_cast<std::size_t>(context.retired);
+	switch (result) {
+	case UML_UNIT_CONTINUE:
+		return ::uml::cpu::EngineEvent::continued;
+	case UML_UNIT_SYSCALL:
+		return ::uml::cpu::EngineEvent::system_call;
+	case UML_UNIT_FAULT:
+		return ::uml::cpu::EngineEvent::memory_fault;
+	default:
+		return ::uml::cpu::EngineEvent::fatal;
+	}
 }
 
 /* The SME modes' run_block. Its cache, links and target table are the

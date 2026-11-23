@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Functions the units differential test builds twice: for the guest, as an
+// aarch64 Linux ELF that lift_a64.py lifts, and natively. Each takes and
+// returns integers, or works on the buffers it is given.
+#include <stddef.h>
+#include <stdint.h>
+
+#define F extern "C" __attribute__((noinline, used))
+
+F uint64_t f_arith(uint64_t a, uint64_t b, uint64_t c) { return a * 3 + (b >> 7) - (c << 13) + (a ^ ~b) + (b | 0xff00ff00ff00ff00ULL); }
+F uint32_t f_arith32(uint32_t a, uint32_t b, uint32_t c) { return a * 7 + (b >> 3) - (c << 5) + (a ^ ~b) + (int32_t)c / 3; }
+F int64_t f_div(int64_t a, int64_t b) { return b ? a / b + a % b : 0; }
+F uint64_t f_udiv(uint64_t a, uint64_t b) { return b ? a / b * 3 + a % b : 7; }
+F int32_t f_div32(int32_t a, int32_t b) { return b ? a / b - a % b : 0; }
+F uint64_t f_mulh(uint64_t a, uint64_t b) { return (uint64_t)(((unsigned __int128)a * b) >> 64) ^ (uint64_t)(((__int128)(int64_t)a * (int64_t)b) >> 64); }
+F int64_t f_widen(int32_t a, int32_t b, int64_t c) { return (int64_t)a * b + c - (int64_t)(uint32_t)a * (uint32_t)b; }
+F uint64_t f_bits(uint64_t a) { return __builtin_clzll(a | 1) + __builtin_ctzll(a | 0x8000000000000000ULL) * 64 + __builtin_bswap64(a) + __builtin_bitreverse64(a); }
+F uint32_t f_bits32(uint32_t a) { return __builtin_clz(a | 1) + __builtin_bswap32(a) + (uint16_t)__builtin_bswap16((uint16_t)a) + __builtin_bitreverse32(a); }
+F int64_t f_sext(int64_t a) { return (int8_t)a + (int16_t)(a >> 3) + (int32_t)(a >> 7) + ((a << 5) >> 9); }
+F uint64_t f_field(uint64_t a, uint64_t b) { return ((a >> 13) & 0x7ff) | ((b & 0x3f) << 20) | (((a >> 40) & 0xff) << 48); }
+F uint64_t f_bfi(uint64_t a, uint64_t b) { a &= ~(0xffULL << 8); a |= (b & 0xff) << 8; a = (a & ~0xfffULL) | (b >> 52); return a; }
+F int f_cmp(int64_t a, int64_t b) { return (a < b) * 1 + (a == b) * 2 + ((uint64_t)a > (uint64_t)b) * 4 + (a >= 0 && b < 0) * 8; }
+F int64_t f_select(int64_t a, int64_t b, int64_t c) { int64_t x = a > b ? a : b; int64_t y = c < 0 ? -c : c; return (a & 1 ? x + 1 : ~y) + (b == c ? 5 : -a); }
+F uint64_t f_ccmp(uint64_t a, uint64_t b, uint64_t c) { return (a == 3 || b == 7) + 2 * (a > b && b > c) + 4 * (a != c && (int64_t)b < 0); }
+F uint64_t f_carry(uint64_t a, uint64_t b, uint64_t c, uint64_t d) { unsigned __int128 x = ((unsigned __int128)a << 64 | b) + ((unsigned __int128)c << 64 | d); unsigned __int128 y = ((unsigned __int128)a << 64 | b) - ((unsigned __int128)c << 64 | d); return (uint64_t)(x >> 64) ^ (uint64_t)x ^ (uint64_t)(y >> 64) ^ (uint64_t)y; }
+F uint64_t f_rot(uint64_t a, unsigned s) { return (a << (s & 63)) ^ (a >> (s & 63)) ^ (uint64_t)((int64_t)a >> (s & 63)) ^ ((a >> (s & 63)) | (a << ((64 - s) & 63))); }
+F uint32_t f_rot32(uint32_t a, unsigned s) { return (a << (s & 31)) ^ (a >> (s & 31)) ^ (uint32_t)((int32_t)a >> (s & 31)) ^ ((a >> (s & 31)) | (a << ((32 - s) & 31))); }
+F uint64_t f_loop(uint64_t n) { uint64_t s = 0; for (uint64_t i = 0; i < n; i++) s = s * 31 + (i ^ (s >> 3)); return s; }
+F uint64_t f_sum8(const uint8_t *p, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i] * (i + 1); return s; }
+F int64_t f_sum16(const int16_t *p, size_t n) { int64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i]; return s; }
+F uint64_t f_sum32(const uint32_t *p, const int32_t *q, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i] + (int64_t)q[n - 1 - i]; return s; }
+F void f_copy(uint64_t *d, const uint64_t *s, size_t n) { for (size_t i = 0; i < n; i += 2) { d[i] = s[i] + 1; d[i + 1] = s[i + 1] ^ s[i]; } }
+F void f_bytes(uint8_t *d, const uint8_t *s, size_t n) { while (n--) *d++ = (uint8_t)(*s++ + 3); }
+F uint64_t f_index(const uint64_t *p, const uint32_t *idx, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[idx[i] & 63] + p[(int32_t)idx[i] >> 30 & 7]; return s; }
+F uint64_t f_switch(uint64_t a) { switch (a & 7) { case 0: return a * 3; case 1: return a + 77; case 2: return a ^ 0x1234; case 3: return a >> 2; case 4: return ~a; case 5: return a - 9; case 6: return a << 4; default: return 1; } }
+F uint64_t f_leaf(uint64_t a) { return a * a + 1; }
+F uint64_t f_calls(uint64_t a, uint64_t b) { return f_leaf(a) + f_leaf(b) * 3 + f_leaf(a ^ b); }
+F uint64_t f_fib(uint64_t n) { return n < 2 ? n : f_fib(n - 1) + f_fib(n - 2); }
+F uint64_t f_stack(uint64_t a, uint64_t b) { volatile uint64_t buf[24]; for (int i = 0; i < 24; i++) buf[i] = a + i * b; uint64_t s = 0; for (int i = 23; i >= 0; i -= 3) s ^= buf[i]; return s; }
+F uint64_t f_struct(const uint8_t *p) { struct { uint8_t a; uint16_t b; uint32_t c; uint64_t d; int8_t e; int16_t f; int32_t g; } x; __builtin_memcpy(&x, p, sizeof x); return x.a + x.b + x.c + x.d + x.e + x.f + x.g; }
+F int f_strlen(const char *s) { int n = 0; while (s[n]) n++; return n; }
+F uint64_t f_mix(uint64_t a, uint64_t b) { uint64_t x = a; for (int i = 0; i < 37; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x += b * i; if (x & 0x100) x = ~x; } return x; }

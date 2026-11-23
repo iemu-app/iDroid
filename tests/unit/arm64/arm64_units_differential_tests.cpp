@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The units differential test: units_guest_functions.cpp built for the guest,
+// lifted by lift_a64.py and linked here as a unit pack, against the same
+// source built natively. The pack runs on a flat guest memory of its own
+// through the slow paths this file defines, as the gadget executor's TLB
+// would serve it; every function must return what the native build returns,
+// leave the stack pointer and the callee-saved registers as they were, and
+// write the same bytes.
+#include "cpu/arm64/gadgets/units/uml_units.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+#define F extern "C"
+F uint64_t f_arith(uint64_t, uint64_t, uint64_t);
+F uint32_t f_arith32(uint32_t, uint32_t, uint32_t);
+F int64_t f_div(int64_t, int64_t);
+F uint64_t f_udiv(uint64_t, uint64_t);
+F int32_t f_div32(int32_t, int32_t);
+F uint64_t f_mulh(uint64_t, uint64_t);
+F int64_t f_widen(int32_t, int32_t, int64_t);
+F uint64_t f_bits(uint64_t);
+F uint32_t f_bits32(uint32_t);
+F int64_t f_sext(int64_t);
+F uint64_t f_field(uint64_t, uint64_t);
+F uint64_t f_bfi(uint64_t, uint64_t);
+F int f_cmp(int64_t, int64_t);
+F int64_t f_select(int64_t, int64_t, int64_t);
+F uint64_t f_ccmp(uint64_t, uint64_t, uint64_t);
+F uint64_t f_carry(uint64_t, uint64_t, uint64_t, uint64_t);
+F uint64_t f_rot(uint64_t, unsigned);
+F uint32_t f_rot32(uint32_t, unsigned);
+F uint64_t f_loop(uint64_t);
+F uint64_t f_sum8(const uint8_t *, size_t);
+F int64_t f_sum16(const int16_t *, size_t);
+F uint64_t f_sum32(const uint32_t *, const int32_t *, size_t);
+F void f_copy(uint64_t *, const uint64_t *, size_t);
+F void f_bytes(uint8_t *, const uint8_t *, size_t);
+F uint64_t f_index(const uint64_t *, const uint32_t *, size_t);
+F uint64_t f_switch(uint64_t);
+F uint64_t f_calls(uint64_t, uint64_t);
+F uint64_t f_fib(uint64_t);
+F uint64_t f_stack(uint64_t, uint64_t);
+F uint64_t f_struct(const uint8_t *);
+F int f_strlen(const char *);
+F uint64_t f_mix(uint64_t, uint64_t);
+#undef F
+
+namespace {
+
+constexpr uint64_t guest_base = 0x00007a0000000000ULL;
+constexpr uint64_t guest_size = 16ULL << 20;
+constexpr uint64_t module_base = 0x00007f3400000000ULL;
+constexpr uint64_t return_address = 0x00007f99dead0000ULL;
+constexpr uint64_t stack_top = guest_base + guest_size - 0x100;
+
+const uml_unit_pack *registered{};
+uint8_t *memory_bytes{};
+std::array<uml_unit_tlb_entry, UML_UNIT_TLB_MASK + 1> tlb{};
+int failures = 0;
+int checks = 0;
+
+[[nodiscard]] bool fill(uint64_t address)
+{
+	if (address < guest_base || address >= guest_base + guest_size)
+		return false;
+	auto &entry = tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];
+	entry.read_page = entry.write_page = address >> UML_UNIT_PAGE_SHIFT;
+	entry.read_delta = entry.write_delta =
+		reinterpret_cast<uintptr_t>(memory_bytes) - guest_base;
+	return true;
+}
+
+[[nodiscard]] uint8_t *host(uint64_t offset)
+{
+	return memory_bytes + offset;
+}
+
+[[nodiscard]] uint64_t guest(uint64_t offset)
+{
+	return guest_base + offset;
+}
+
+[[nodiscard]] uml_unit_block block_at(uint64_t offset)
+{
+	for (size_t i = 0; i < registered->page_count; ++i) {
+		const auto &page = registered->pages[i];
+		if (offset < page.module_offset ||
+		    offset >= page.module_offset + UML_UNIT_PAGE_SIZE)
+			continue;
+		for (uint32_t e = 0; e < page.entry_count; ++e)
+			if (page.module_offset + page.entries[e].offset == offset)
+				return page.entries[e].block;
+	}
+	return nullptr;
+}
+
+uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
+	uint64_t a2 = 0, uint64_t a3 = 0)
+{
+	const uml_unit_symbol *symbol = nullptr;
+	for (size_t i = 0; i < registered->symbol_count; ++i)
+		if (name == registered->symbols[i].name)
+			symbol = &registered->symbols[i];
+	const auto block = symbol != nullptr ? block_at(symbol->offset) : nullptr;
+	if (block == nullptr) {
+		std::printf("FAIL: the pack has no block for %.*s\n",
+			static_cast<int>(name.size()), name.data());
+		std::exit(1);
+	}
+	auto cpu = std::make_unique<uml_unit_cpu>();
+	for (int i = 0; i < 31; ++i)
+		cpu->x[i] = 0x1111111111111111ULL * static_cast<uint64_t>(i % 15 + 1) +
+			static_cast<uint64_t>(i);
+	std::array<uint64_t, 11> saved{};
+	for (int i = 19; i <= 29; ++i)
+		saved[static_cast<size_t>(i - 19)] = cpu->x[i];
+	cpu->x[0] = a0;
+	cpu->x[1] = a1;
+	cpu->x[2] = a2;
+	cpu->x[3] = a3;
+	cpu->x[30] = return_address;
+	cpu->sp = stack_top;
+	cpu->pc = module_base + symbol->offset;
+	uml_unit_context context{.cpu = cpu.get(), .tlb = tlb.data(), .retired = 0,
+		.budget = ~0ULL, .depth = 0, .reserved = 0, .tlb_object = nullptr};
+	const int result = block(&context, module_base, return_address);
+	bool ok = result == UML_UNIT_RETURNED && cpu->sp == stack_top;
+	for (int i = 19; i <= 29; ++i)
+		ok = ok && cpu->x[i] == saved[static_cast<size_t>(i - 19)];
+	if (!ok) {
+		++failures;
+		std::printf("FAIL: %.*s left with %d at %#llx, sp %s\n",
+			static_cast<int>(name.size()), name.data(), result,
+			static_cast<unsigned long long>(cpu->pc - module_base),
+			cpu->sp == stack_top ? "restored" : "moved");
+	}
+	return cpu->x[0];
+}
+
+uint64_t random_value()
+{
+	static uint64_t state = 0x9e3779b97f4a7c15ULL;
+	state ^= state << 13;
+	state ^= state >> 7;
+	state ^= state << 17;
+	static constexpr std::array<uint64_t, 14> special{0, 1, ~0ULL,
+		0x8000000000000000ULL, 0x7fffffffffffffffULL, 0x80000000ULL,
+		0x7fffffffULL, 0xffffffffULL, 2, 3, 64, 63, 31, 32};
+	if ((state & 7U) == 0)
+		return special[(state >> 8) % special.size()];
+	if ((state & 7U) == 1)
+		return state & 0xffU;
+	return state;
+}
+
+void check(const char *name, uint64_t native, uint64_t guest_value)
+{
+	++checks;
+	if (native == guest_value)
+		return;
+	if (++failures < 40)
+		std::printf("FAIL: %s native %#llx lifted %#llx\n", name,
+			static_cast<unsigned long long>(native),
+			static_cast<unsigned long long>(guest_value));
+}
+
+/* Runs a writer natively on a copy of its destination, then lifted, and
+ * compares what each wrote. */
+template<typename Native, typename Guest>
+void check_writer(const char *name, uint64_t destination, Native native, Guest guest_run)
+{
+	std::vector<uint8_t> before(host(destination), host(destination) + 4096);
+	native();
+	std::vector<uint8_t> native_out(host(destination), host(destination) + 4096);
+	std::memcpy(host(destination), before.data(), before.size());
+	guest_run();
+	check(name, 0, std::memcmp(native_out.data(), host(destination), 4096) != 0);
+}
+
+} // namespace
+
+extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
+{
+	registered = pack;
+}
+
+extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
+{
+	for (unsigned i = 0; i < size; ++i) {
+		if (!fill(address + i))
+			return 0;
+		static_cast<uint8_t *>(out)[i] = memory_bytes[address + i - guest_base];
+	}
+	return 1;
+}
+
+extern "C" int uml_unit_store(uml_unit_context *, uint64_t address, unsigned size, const void *in)
+{
+	for (unsigned i = 0; i < size; ++i) {
+		if (!fill(address + i))
+			return 0;
+		memory_bytes[address + i - guest_base] = static_cast<const uint8_t *>(in)[i];
+	}
+	return 1;
+}
+
+int main()
+{
+	if (registered == nullptr) {
+		std::printf("FAIL: no unit pack registered\n");
+		return 1;
+	}
+	auto storage = std::make_unique<uint8_t[]>(guest_size);
+	memory_bytes = storage.get();
+	for (uint64_t i = 0; i < guest_size; ++i)
+		memory_bytes[i] = static_cast<uint8_t>((i * 2654435761U) >> 11);
+	for (auto &entry : tlb)
+		entry.read_page = entry.write_page = ~0ULL;
+	for (int iteration = 0; iteration < 2000; ++iteration) {
+		const uint64_t a = random_value(), b = random_value(),
+			       c = random_value(), d = random_value();
+		check("arith", f_arith(a, b, c), lifted("f_arith", a, b, c));
+		check("arith32", f_arith32(static_cast<uint32_t>(a), static_cast<uint32_t>(b),
+			static_cast<uint32_t>(c)), static_cast<uint32_t>(lifted("f_arith32", a, b, c)));
+		check("div", static_cast<uint64_t>(f_div(static_cast<int64_t>(a), static_cast<int64_t>(b))),
+			lifted("f_div", a, b));
+		check("udiv", f_udiv(a, b), lifted("f_udiv", a, b));
+		if (!(static_cast<int32_t>(a) == INT32_MIN && static_cast<int32_t>(b) == -1))
+			check("div32", static_cast<uint32_t>(f_div32(static_cast<int32_t>(a), static_cast<int32_t>(b))),
+				static_cast<uint32_t>(lifted("f_div32", a, b)));
+		check("mulh", f_mulh(a, b), lifted("f_mulh", a, b));
+		check("widen", static_cast<uint64_t>(f_widen(static_cast<int32_t>(a), static_cast<int32_t>(b),
+			static_cast<int64_t>(c))), lifted("f_widen", a, b, c));
+		check("bits", f_bits(a), lifted("f_bits", a));
+		check("bits32", f_bits32(static_cast<uint32_t>(a)), static_cast<uint32_t>(lifted("f_bits32", a)));
+		check("sext", static_cast<uint64_t>(f_sext(static_cast<int64_t>(a))), lifted("f_sext", a));
+		check("field", f_field(a, b), lifted("f_field", a, b));
+		check("bfi", f_bfi(a, b), lifted("f_bfi", a, b));
+		check("cmp", static_cast<uint32_t>(f_cmp(static_cast<int64_t>(a), static_cast<int64_t>(b))),
+			static_cast<uint32_t>(lifted("f_cmp", a, b)));
+		check("select", static_cast<uint64_t>(f_select(static_cast<int64_t>(a), static_cast<int64_t>(b),
+			static_cast<int64_t>(c))), lifted("f_select", a, b, c));
+		check("ccmp", f_ccmp(a, b, c), lifted("f_ccmp", a, b, c));
+		check("carry", f_carry(a, b, c, d), lifted("f_carry", a, b, c, d));
+		check("rot", f_rot(a, static_cast<unsigned>(b)), lifted("f_rot", a, b));
+		check("rot32", f_rot32(static_cast<uint32_t>(a), static_cast<unsigned>(b)),
+			static_cast<uint32_t>(lifted("f_rot32", a, b)));
+		check("switch", f_switch(a), lifted("f_switch", a));
+		check("calls", f_calls(a, b), lifted("f_calls", a, b));
+		check("mix", f_mix(a, b), lifted("f_mix", a, b));
+		check("stack", f_stack(a, b), lifted("f_stack", a, b));
+		const uint64_t n = (c & 255U) + 1, o = (d & 0xffffU) * 8 + 0x100000;
+		check("loop", f_loop(n), lifted("f_loop", n));
+		check("sum8", f_sum8(host(o + 3), n), lifted("f_sum8", guest(o + 3), n));
+		check("sum16", static_cast<uint64_t>(f_sum16(reinterpret_cast<const int16_t *>(host(o + 2)), n)),
+			lifted("f_sum16", guest(o + 2), n));
+		check("sum32", f_sum32(reinterpret_cast<const uint32_t *>(host(o)),
+			reinterpret_cast<const int32_t *>(host(o + 4096 - 4)), n),
+			lifted("f_sum32", guest(o), guest(o + 4096 - 4), n));
+		check("index", f_index(reinterpret_cast<const uint64_t *>(host(o)),
+			reinterpret_cast<const uint32_t *>(host(o + 1024)), n),
+			lifted("f_index", guest(o), guest(o + 1024), n));
+		check("struct", f_struct(host(o + 5)), lifted("f_struct", guest(o + 5)));
+		host(o + 4000 + (a & 1023U))[0] = 0;
+		check("strlen", static_cast<uint32_t>(f_strlen(reinterpret_cast<const char *>(host(o + 4000)))),
+			static_cast<uint32_t>(lifted("f_strlen", guest(o + 4000))));
+		const uint64_t w = 0x800000 + (a & 0xfffU) * 8, pairs = (n & ~1ULL) + 2;
+		check_writer("copy", w,
+			[&] { f_copy(reinterpret_cast<uint64_t *>(host(w)), reinterpret_cast<const uint64_t *>(host(o)), pairs); },
+			[&] { lifted("f_copy", guest(w), guest(o), pairs); });
+		check_writer("bytes", w + 3,
+			[&] { f_bytes(host(w + 3), host(o + 1), n); },
+			[&] { lifted("f_bytes", guest(w + 3), guest(o + 1), n); });
+	}
+	for (uint64_t n = 0; n < 20; ++n)
+		check("fib", f_fib(n), lifted("f_fib", n));
+	std::printf("%d checks, %d failures\n", checks, failures);
+	return failures == 0 ? 0 : 1;
+}

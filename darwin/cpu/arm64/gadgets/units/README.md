@@ -1,0 +1,50 @@
+# arm64 lifted units
+
+A unit pack is guest A64 code of the system image lifted ahead of time to
+C++ by `lift_a64.py` and compiled into the application, which the gadget
+executor runs natively in place of streams. Only code the guest installs on
+its own, which no pack holds, stays on streams. The pack is ordinary signed
+code of the image; nothing is generated or published at run time.
+
+## Ownership
+
+| Path | Role |
+| --- | --- |
+| `uml_units.h` | The interface between generated units and the executor. |
+| `lift_a64.py` | Lifts ELF functions to a pack. |
+| `unit_runtime.*` | Finds a block for a guest PC, and the slow paths. |
+
+## Contracts
+
+- `GadgetExecutor::run_block` asks the runtime before its cache, for a task
+  with top-byte ignore on, which every pack is lifted for. A block runs only
+  from a guest code page whose bytes equal a pack page whole; the match is
+  kept per static-MMU code-page identity and version, so a write that changes
+  the page matches it again, and per guest page in each executor until the
+  address space's mappings or code change.
+- A unit reads and writes the general registers, SP, PC and NZCV of CpuState
+  and nothing else. An instruction the lifter does not lower ends its block,
+  which leaves with PC at it, so the streams run it.
+- Memory goes through the executor's TLB with the gadgets' probe (indexed by
+  the page of the first byte, keyed by the page of the last). A miss, a
+  crossing and a fault go through `Tlb::translate`, every page before any byte
+  moves, so a fault leaves memory unchanged and reports as a stream's does.
+- A block leaves with CpuState complete: `CONTINUE` at a target the pack
+  lacks or at a back edge or call past the retirement bound a gadget chain
+  has, `SYSCALL` with PC past the SVC, `FAULT` with PC at the instruction.
+- BL to a lifted block is a native call, nested at most 256 deep; RET returns
+  natively only to the address its caller passed, and otherwise leaves.
+- Only the page a unit is entered on is matched: a block that runs on into
+  the next page relies on both coming from one mapping of the module's file.
+
+## Build and test
+
+`UML_ARM64_UNIT_PACK` names a pack's source, which the Android launcher links.
+
+```sh
+ctest --test-dir .build/presets/macos-unit -R '^arm64-units-differential$'
+```
+
+`arm64-units-differential` lifts a guest build of
+`tests/unit/arm64/units_guest_functions.cpp` and compares every function
+with the native build of the same source.

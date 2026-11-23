@@ -1,0 +1,966 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Lift A64 code of the guest's ELF files to a unit pack, C++ that the gadget
+executor runs in place of streams (README.md).
+
+usage: lift_a64.py OUT.cpp MODULE=ELF@RANGE[,RANGE...] ...
+
+A RANGE is START:END, or sym:PREFIX for every function of the ELF's symbol
+table whose name starts with PREFIX.
+
+Each range is lifted from its START, following direct branches inside it; an
+instruction the lifter lacks ends its block, which then leaves with pc at it.
+The output includes uml_units.h, holds every page that has a block, whole,
+and registers the pack from a constructor.
+"""
+
+import struct
+import sys
+
+MASK64 = (1 << 64) - 1
+
+
+# ---------------------------------------------------------------- ELF
+
+
+def read_elf_text(path):
+    data = open(path, "rb").read()
+    assert data[:4] == b"\x7fELF" and data[4] == 2, "64-bit ELF expected"
+    phoff = struct.unpack_from("<Q", data, 0x20)[0]
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    segments = []
+    for i in range(phnum):
+        p_type, p_flags, p_offset, p_vaddr, _, p_filesz = struct.unpack_from(
+            "<IIQQQQ", data, phoff + i * phentsize)
+        if p_type == 1 and p_flags & 1:
+            segments.append((p_vaddr, data[p_offset:p_offset + p_filesz], p_offset))
+    return segments, data
+
+
+def function_symbols(data, prefix):
+    """(name, start, end) of every defined function whose name starts with
+    `prefix`, from the ELF's .symtab."""
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x3a)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    out = []
+    for s in sections:
+        if s[1] != 2:  # SHT_SYMTAB
+            continue
+        strtab = sections[s[6]]
+        for i in range(s[5] // 24):
+            st_name, st_info, _, st_shndx, st_value, st_size = struct.unpack_from(
+                "<IBBHQQ", data, s[4] + i * 24)
+            if st_info & 0xf != 2 or st_shndx == 0 or st_size == 0:
+                continue
+            name_start = strtab[4] + st_name
+            name = data[name_start:data.index(b"\0", name_start)].decode()
+            if name.startswith(prefix):
+                out.append((name, st_value, st_value + st_size))
+    return sorted(out, key=lambda x: x[1])
+
+
+def page_bytes(segments, data, page):
+    """The guest page at module offset `page` as the loader maps it: whole
+    file pages, zero past the end of the file."""
+    for vaddr, blob, offset in segments:
+        if vaddr - (vaddr & 0xfff) <= page < vaddr + len(blob):
+            start = page - vaddr + offset
+            chunk = data[start:start + 4096]
+            return chunk + bytes(4096 - len(chunk))
+    return None
+
+
+def page_hash(page):
+    h = 0x9e3779b97f4a7c15
+    for (w,) in struct.iter_unpack("<Q", page):
+        h ^= w
+        h = (h * 0xff51afd7ed558ccd) & MASK64
+        h ^= h >> 32
+    return h
+
+
+def word_at(segments, address):
+    for vaddr, blob, _ in segments:
+        if vaddr <= address and address + 4 <= vaddr + len(blob):
+            return struct.unpack_from("<I", blob, address - vaddr)[0]
+    return None
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def bits(w, hi, lo):
+    return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
+
+
+def sext(v, n):
+    return v - (1 << n) if v & (1 << (n - 1)) else v
+
+
+def ones(n):
+    return (1 << n) - 1
+
+
+def ror(v, s, w):
+    s %= w
+    return ((v >> s) | (v << (w - s))) & ones(w)
+
+
+def decode_bit_masks(n, imms, immr, w):
+    length = (n << 6 | (~imms & 0x3f)).bit_length() - 1
+    if length < 1:
+        return None
+    levels = ones(length)
+    s = imms & levels
+    r = immr & levels
+    if s == levels:
+        return None
+    esize = 1 << length
+    welem = ones(s + 1)
+    elem = ror(welem, r, esize)
+    out = 0
+    for i in range(w // esize):
+        out |= elem << (i * esize)
+    return out & ones(w)
+
+
+CONDS = {
+    0: "Z", 1: "!Z", 2: "C", 3: "!C", 4: "N", 5: "!N", 6: "V", 7: "!V",
+    8: "(C && !Z)", 9: "!(C && !Z)", 10: "(N == V)", 11: "(N != V)",
+    12: "(!Z && N == V)", 13: "!(!Z && N == V)", 14: "1", 15: "1",
+}
+
+
+class Unsupported(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- emitter
+
+
+class Block:
+    """Code of one block, with the state it touches."""
+
+    def __init__(self, lifter, start):
+        self.lifter = lifter
+        self.start = start
+        self.lines = []
+        self.loaded = set()    # registers read before written: loaded at entry
+        self.touched = set()   # registers with a local
+        self.dirty = set()     # registers written
+        self.sp_loaded = self.sp_touched = self.sp_dirty = False
+        self.flags_loaded = self.flags_dirty = False
+        self.count = 0         # instructions completed so far
+        self.tmp = 0
+
+    # -- registers
+
+    def rx(self, n, sf, sp=False):
+        if n == 31:
+            if not sp:
+                return "0ULL" if sf else "0U"
+            if not self.sp_dirty:
+                self.sp_loaded = True
+            self.sp_touched = True
+            return "SP" if sf else "(uint32_t)SP"
+        if n not in self.dirty:
+            self.loaded.add(n)
+        self.touched.add(n)
+        return f"X{n}" if sf else f"(uint32_t)X{n}"
+
+    def wx(self, n, sf, expr, sp=False):
+        value = expr if sf else f"(uint64_t)(uint32_t)({expr})"
+        if n == 31:
+            if not sp:
+                return
+            self.sp_touched = self.sp_dirty = True
+            self.lines.append(f"SP = {value};")
+            return
+        self.touched.add(n)
+        self.dirty.add(n)
+        self.lines.append(f"X{n} = {value};")
+
+    def flags_read(self):
+        if not self.flags_dirty:
+            self.flags_loaded = True
+
+    def set_flags(self, n, z, c, v):
+        self.flags_dirty = True
+        self.lines.append(f"N = {n}; Z = {z}; C = {c}; V = {v};")
+
+    def temp(self):
+        self.tmp += 1
+        return f"t{self.tmp}"
+
+    # -- exits
+
+    def writeback(self):
+        out = [f"s->x[{r}] = X{r};" for r in sorted(self.dirty)]
+        if self.sp_dirty:
+            out.append("s->sp = SP;")
+        if self.flags_dirty:
+            out.append("s->nzcv = (N << 31) | (Z << 30) | (C << 29) | (V << 28);")
+        return out
+
+    def leave(self, pc_expr, reason, retired):
+        return self.writeback() + [
+            f"c->retired += {retired};",
+            f"s->pc = {pc_expr};",
+            f"return {reason};",
+        ]
+
+    def goto(self, target, backward_check=True):
+        """Lines that continue at module offset `target` after the current
+        instruction (counted in self.count)."""
+        lines = self.writeback() + [f"c->retired += {self.count};"]
+        lifted = target in self.lifter.blocks
+        if backward_check and target <= self.start:
+            lines += [
+                "if (UML_UNLIKELY(c->retired >= c->budget)) {",
+                f"s->pc = base + 0x{target:x}ULL; return UML_UNIT_CONTINUE;",
+                "}",
+            ]
+        if lifted:
+            lines.append(f"__attribute__((musttail)) return {self.lifter.name(target)}(c, base, ret);")
+        else:
+            lines += [f"s->pc = base + 0x{target:x}ULL;", "return UML_UNIT_CONTINUE;"]
+        return lines
+
+    # -- memory
+
+    def access(self, kind, address_expr, size, ctype, pc_off, value=None):
+        """A load into a fresh temporary (returned), or a store of `value`."""
+        a = self.temp()
+        h = self.temp()
+        self.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({address_expr});")
+        fault = self.leave(f"base + 0x{pc_off:x}ULL", "UML_UNIT_FAULT", self.count)
+        if kind == "load":
+            v = self.temp()
+            self.lines += [
+                f"{ctype} {v};",
+                f"const void *{h} = uml_unit_read_hit(c, {a}, {size});",
+                f"if (UML_LIKELY({h} != 0)) memcpy(&{v}, {h}, {size});",
+                f"else if (!uml_unit_load(c, {a}, {size}, &{v})) {{",
+                *fault,
+                "}",
+            ]
+            return v
+        v = self.temp()
+        self.lines += [
+            f"{ctype} {v} = ({ctype})({value});",
+            f"void *{h} = uml_unit_write_hit(c, {a}, {size});",
+            f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{v}, {size});",
+            f"else if (!uml_unit_store(c, {a}, {size}, &{v})) {{",
+            *fault,
+            "}",
+        ]
+        return None
+
+    def render(self):
+        head = [f"static int {self.lifter.name(self.start)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret)",
+                "{",
+                "uml_unit_cpu *__restrict s = c->cpu;",
+                "(void)base;", "(void)ret;"]
+        for r in sorted(self.touched):
+            head.append(f"uint64_t X{r}" + (f" = s->x[{r}];" if r in self.loaded else ";"))
+        if self.sp_touched:
+            head.append("uint64_t SP" + (" = s->sp;" if self.sp_loaded else ";"))
+        if self.flags_loaded or self.flags_dirty:
+            if self.flags_loaded:
+                head.append("uint32_t N = s->nzcv >> 31 & 1, Z = s->nzcv >> 30 & 1, "
+                            "C = s->nzcv >> 29 & 1, V = s->nzcv >> 28 & 1;")
+            else:
+                head.append("uint32_t N, Z, C, V;")
+        return "\n".join(head + ["\t" + l for l in self.lines] + ["}"])
+
+
+# ---------------------------------------------------------------- lowering
+
+
+def shift_expr(value, kind, amount, sf):
+    width = 64 if sf else 32
+    t = "uint64_t" if sf else "uint32_t"
+    st = "int64_t" if sf else "int32_t"
+    if amount == 0:
+        return value
+    if kind == 0:
+        return f"(({t})({value}) << {amount})"
+    if kind == 1:
+        return f"(({t})({value}) >> {amount})"
+    if kind == 2:
+        return f"(({t})(({st})({value}) >> {amount}))"
+    return f"(({t})((({t})({value}) >> {amount}) | (({t})({value}) << {width - amount})))"
+
+
+def extend_expr(value64, option, shift):
+    ext = {
+        0: "(uint64_t)(uint8_t)", 1: "(uint64_t)(uint16_t)", 2: "(uint64_t)(uint32_t)", 3: "(uint64_t)",
+        4: "(uint64_t)(int64_t)(int8_t)", 5: "(uint64_t)(int64_t)(int16_t)",
+        6: "(uint64_t)(int64_t)(int32_t)", 7: "(uint64_t)",
+    }[option]
+    e = f"({ext}({value64}))"
+    return f"({e} << {shift})" if shift else e
+
+
+def add_flags(b, a, x, r, sf, sub):
+    """N, Z, C, V of r = a + x (+carry) or a - x, operands as C expressions
+    already of the operation width."""
+    t = "uint64_t" if sf else "uint32_t"
+    top = 63 if sf else 31
+    if sub:
+        return (f"(uint32_t)({r} >> {top})", f"({r} == 0)", f"(({t}){a} >= ({t}){x})",
+                f"(uint32_t)(((({a}) ^ ({x})) & (({a}) ^ {r})) >> {top})")
+    return (f"(uint32_t)({r} >> {top})", f"({r} == 0)", f"({r} < ({t}){a})",
+            f"(uint32_t)((~(({a}) ^ ({x})) & (({a}) ^ {r})) >> {top})")
+
+
+def lower(b, w, off):
+    """Emit instruction `w` at module offset `off` into block b. Returns the
+    control kind: None (falls through), or a tuple describing the branch."""
+    # ---- data processing, immediate
+    op0 = bits(w, 28, 26)
+    if bits(w, 28, 24) == 0b10000:  # ADR / ADRP
+        rd = bits(w, 4, 0)
+        imm = sext(bits(w, 23, 5) << 2 | bits(w, 30, 29), 21)
+        if w >> 31:
+            value = (off & ~0xfff) + (imm << 12)
+        else:
+            value = off + imm
+        b.wx(rd, True, f"(base + {value & MASK64:#x}ULL)")
+        return None
+    if bits(w, 28, 23) == 0b100010:  # add/sub immediate
+        sf, op, S, sh = w >> 31, bits(w, 30, 30), bits(w, 29, 29), bits(w, 22, 22)
+        imm = bits(w, 21, 10) << (12 if sh else 0)
+        rn, rd = bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        a = b.temp()
+        r = b.temp()
+        b.lines.append(f"{t} {a} = {b.rx(rn, sf, sp=True)};")
+        b.lines.append(f"{t} {r} = {a} {'-' if op else '+'} ({t}){imm:#x};")
+        if S:
+            b.set_flags(*add_flags(b, a, f"({t}){imm:#x}", r, sf, op))
+            b.wx(rd, sf, r)
+        else:
+            b.wx(rd, sf, r, sp=True)
+        return None
+    if bits(w, 28, 23) == 0b100100:  # logical immediate
+        sf, opc, n = w >> 31, bits(w, 30, 29), bits(w, 22, 22)
+        if not sf and n:
+            raise Unsupported
+        mask = decode_bit_masks(n, bits(w, 15, 10), bits(w, 21, 16), 64 if sf else 32)
+        if mask is None:
+            raise Unsupported
+        rn, rd = bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        r = b.temp()
+        opch = {0: "&", 1: "|", 2: "^", 3: "&"}[opc]
+        b.lines.append(f"{t} {r} = {b.rx(rn, sf)} {opch} ({t}){mask:#x}ULL;")
+        if opc == 3:
+            b.set_flags(f"(uint32_t)({r} >> {63 if sf else 31})", f"({r} == 0)", "0", "0")
+            b.wx(rd, sf, r)
+        else:
+            b.wx(rd, sf, r, sp=True)
+        return None
+    if bits(w, 28, 23) == 0b100101:  # move wide
+        sf, opc, hw = w >> 31, bits(w, 30, 29), bits(w, 22, 21)
+        if opc == 1 or (not sf and hw > 1):
+            raise Unsupported
+        imm = bits(w, 20, 5) << (16 * hw)
+        rd = bits(w, 4, 0)
+        width = 64 if sf else 32
+        if opc == 0:
+            b.wx(rd, sf, f"{(~imm) & ones(width):#x}ULL")
+        elif opc == 2:
+            b.wx(rd, sf, f"{imm:#x}ULL")
+        else:
+            keep = ones(width) & ~(0xffff << (16 * hw))
+            b.wx(rd, sf, f"(({b.rx(rd, sf)} & {keep:#x}ULL) | {imm:#x}ULL)")
+        return None
+    if bits(w, 28, 23) == 0b100110:  # bitfield
+        sf, opc, n = w >> 31, bits(w, 30, 29), bits(w, 22, 22)
+        if opc == 3 or n != sf:
+            raise Unsupported
+        immr, imms = bits(w, 21, 16), bits(w, 15, 10)
+        rn, rd = bits(w, 9, 5), bits(w, 4, 0)
+        width = 64 if sf else 32
+        t = "uint64_t" if sf else "uint32_t"
+        st = "int64_t" if sf else "int32_t"
+        src = b.rx(rn, sf)
+        if imms >= immr:
+            length, lsb_dst, field = imms - immr + 1, 0, f"(({t}){src} >> {immr})"
+        else:
+            length, lsb_dst, field = imms + 1, width - immr, f"({t}){src}"
+        m = ones(length)
+        if opc == 2:  # UBFM
+            val = f"((({field}) & ({t}){m:#x}ULL) << {lsb_dst})"
+        elif opc == 0:  # SBFM: sign-extend the field, then place it
+            sh = width - length
+            val = f"(({t})((({st})(({t})(({field}) << {sh})) >> {sh})) << {lsb_dst})"
+            if lsb_dst:
+                pass
+        else:  # BFM
+            dmask = (m << lsb_dst) & ones(width)
+            val = (f"((({t}){b.rx(rd, sf)} & ({t}){(~dmask) & ones(width):#x}ULL) | "
+                   f"(((({field}) & ({t}){m:#x}ULL) << {lsb_dst})))")
+        b.wx(rd, sf, f"({t})({val})")
+        return None
+    if bits(w, 28, 23) == 0b100111:  # EXTR
+        sf, n, o0 = w >> 31, bits(w, 22, 22), bits(w, 21, 21)
+        if bits(w, 30, 29) or o0 or n != sf:
+            raise Unsupported
+        lsb = bits(w, 15, 10)
+        rm, rn, rd = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+        width = 64 if sf else 32
+        t = "uint64_t" if sf else "uint32_t"
+        if lsb == 0:
+            b.wx(rd, sf, b.rx(rm, sf))
+        else:
+            b.wx(rd, sf, f"(({t})(({t}){b.rx(rm, sf)} >> {lsb}) | ({t})(({t}){b.rx(rn, sf)} << {width - lsb}))")
+        return None
+
+    # ---- branches, exceptions, system
+    if bits(w, 30, 26) == 0b00101:  # B, BL
+        target = (off + sext(bits(w, 25, 0), 26) * 4) & MASK64
+        return ("bl" if w >> 31 else "b", target)
+    if bits(w, 30, 25) == 0b011010:  # CBZ/CBNZ
+        sf, op = w >> 31, bits(w, 24, 24)
+        target = off + sext(bits(w, 23, 5), 19) * 4
+        cond = f"({b.rx(bits(w, 4, 0), sf)} {'!=' if op else '=='} 0)"
+        return ("cond", target, cond)
+    if bits(w, 30, 25) == 0b011011:  # TBZ/TBNZ
+        bit = (w >> 31) << 5 | bits(w, 23, 19)
+        op = bits(w, 24, 24)
+        target = off + sext(bits(w, 18, 5), 14) * 4
+        cond = f"((({b.rx(bits(w, 4, 0), True)} >> {bit}) & 1) {'!=' if op else '=='} 0)"
+        return ("cond", target, cond)
+    if bits(w, 31, 24) == 0b01010100 and not bits(w, 4, 4):  # B.cond
+        target = off + sext(bits(w, 23, 5), 19) * 4
+        cond = bits(w, 3, 0)
+        b.flags_read()
+        if cond >= 14:
+            return ("b", target)
+        return ("cond", target, CONDS[cond])
+    if bits(w, 31, 25) == 0b1101011 and bits(w, 20, 10) == 0b11111000000 and not bits(w, 4, 0):
+        opc = bits(w, 24, 21)
+        rn = bits(w, 9, 5)
+        if opc == 0:
+            return ("br", b.rx(rn, True))
+        if opc == 1:
+            return ("blr", b.rx(rn, True))
+        if opc == 2:
+            return ("ret", b.rx(rn, True))
+        raise Unsupported
+    if (w & 0xffe0001f) == 0xd4000001:  # SVC
+        return ("svc",)
+    if (w & 0xfffff01f) == 0xd503201f:  # hints
+        hint = bits(w, 11, 5)
+        if hint in (0, 1, 20) or (hint & ~6) == 32:  # NOP, YIELD, CSDB, BTI
+            return None
+        raise Unsupported
+    if (w & 0xfffff0ff) == 0xd50330bf:  # DMB
+        b.lines.append("__atomic_thread_fence(__ATOMIC_SEQ_CST);")
+        return None
+    if (w & 0xffffffe0) == 0xd53bd040:  # MRS Xt, TPIDR_EL0
+        b.wx(bits(w, 4, 0), True, "s->tls")
+        return None
+
+    # ---- loads and stores (general registers only)
+    if bits(w, 29, 27) == 0b111 and not bits(w, 26, 26) and not bits(w, 25, 25):
+        return lower_load_store(b, w, off)
+    if bits(w, 29, 27) == 0b101 and not bits(w, 26, 26) and not bits(w, 25, 25):
+        return lower_pair(b, w, off)
+    if bits(w, 29, 27) == 0b011 and bits(w, 25, 24) == 0 and not bits(w, 26, 26):
+        opc = w >> 30
+        if opc == 3:
+            return None  # PRFM literal
+        address = off + sext(bits(w, 23, 5), 19) * 4
+        rt = bits(w, 4, 0)
+        if opc == 0:
+            v = b.access("load", f"base + {address:#x}ULL", 4, "uint32_t", off)
+            b.wx(rt, True, f"(uint64_t){v}")
+        elif opc == 1:
+            v = b.access("load", f"base + {address:#x}ULL", 8, "uint64_t", off)
+            b.wx(rt, True, v)
+        else:
+            v = b.access("load", f"base + {address:#x}ULL", 4, "int32_t", off)
+            b.wx(rt, True, f"(uint64_t)(int64_t){v}")
+        return None
+
+    # ---- data processing, register
+    if bits(w, 28, 24) == 0b01010:  # logical shifted register
+        sf, opc, sh, nbit = w >> 31, bits(w, 30, 29), bits(w, 23, 22), bits(w, 21, 21)
+        amount = bits(w, 15, 10)
+        if not sf and amount >= 32:
+            raise Unsupported
+        rm, rn, rd = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        m = shift_expr(b.rx(rm, sf), sh, amount, sf)
+        if nbit:
+            m = f"({t})~{m}"
+        r = b.temp()
+        opch = {0: "&", 1: "|", 2: "^", 3: "&"}[opc]
+        b.lines.append(f"{t} {r} = ({t}){b.rx(rn, sf)} {opch} ({t}){m};")
+        if opc == 3:
+            b.set_flags(f"(uint32_t)({r} >> {63 if sf else 31})", f"({r} == 0)", "0", "0")
+        b.wx(rd, sf, r)
+        return None
+    if bits(w, 28, 24) == 0b01011:  # add/sub shifted or extended register
+        sf, op, S = w >> 31, bits(w, 30, 30), bits(w, 29, 29)
+        rm, rn, rd = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        if bits(w, 21, 21):  # extended
+            if bits(w, 23, 22):
+                raise Unsupported
+            option, shift = bits(w, 15, 13), bits(w, 12, 10)
+            if shift > 4:
+                raise Unsupported
+            m = f"({t}){extend_expr(b.rx(rm, True), option, shift)}"
+            a_src = b.rx(rn, sf, sp=True)
+            dst_sp = not S
+        else:
+            sh, amount = bits(w, 23, 22), bits(w, 15, 10)
+            if sh == 3 or (not sf and amount >= 32):
+                raise Unsupported
+            m = shift_expr(b.rx(rm, sf), sh, amount, sf)
+            a_src = b.rx(rn, sf)
+            dst_sp = False
+        a, x, r = b.temp(), b.temp(), b.temp()
+        b.lines.append(f"{t} {a} = {a_src}; {t} {x} = ({t}){m}; {t} {r} = {a} {'-' if op else '+'} {x};")
+        if S:
+            b.set_flags(*add_flags(b, a, x, r, sf, op))
+        b.wx(rd, sf, r, sp=dst_sp)
+        return None
+    if bits(w, 28, 21) == 0b11010000 and not bits(w, 15, 10):  # ADC/SBC
+        sf, op, S = w >> 31, bits(w, 30, 30), bits(w, 29, 29)
+        rm, rn, rd = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        wide = "unsigned __int128" if sf else "uint64_t"
+        top = 63 if sf else 31
+        b.flags_read()
+        a, x, r, sm = b.temp(), b.temp(), b.temp(), b.temp()
+        xm = f"({t})~({t}){b.rx(rm, sf)}" if op else f"({t}){b.rx(rm, sf)}"
+        b.lines.append(f"{t} {a} = {b.rx(rn, sf)}; {t} {x} = {xm}; "
+                       f"{wide} {sm} = ({wide}){a} + {x} + C; {t} {r} = ({t}){sm};")
+        if S:
+            b.set_flags(f"(uint32_t)({r} >> {top})", f"({r} == 0)", f"(uint32_t)({sm} >> {top + 1})",
+                        f"(uint32_t)((~({a} ^ {x}) & ({a} ^ {r})) >> {top})")
+        b.wx(rd, sf, r)
+        return None
+    if bits(w, 29, 21) == 0b111010010 and not bits(w, 10, 10) and not bits(w, 4, 4):  # CCMN/CCMP
+        sf, op = w >> 31, bits(w, 30, 30)
+        cond, nzcv = bits(w, 15, 12), bits(w, 3, 0)
+        rn = bits(w, 9, 5)
+        t = "uint64_t" if sf else "uint32_t"
+        x_expr = f"({t}){bits(w, 20, 16):#x}" if bits(w, 11, 11) else f"({t}){b.rx(bits(w, 20, 16), sf)}"
+        b.flags_read()
+        a, x, r, k = b.temp(), b.temp(), b.temp(), b.temp()
+        b.lines.append(f"int {k} = {CONDS[cond]};")
+        b.lines.append(f"{t} {a} = {b.rx(rn, sf)}; {t} {x} = {x_expr}; {t} {r} = {a} {'-' if op else '+'} {x};")
+        fn, fz, fc, fv = add_flags(b, a, x, r, sf, op)
+        b.set_flags(f"({k} ? {fn} : {nzcv >> 3 & 1})", f"({k} ? {fz} : {nzcv >> 2 & 1})",
+                    f"({k} ? {fc} : {nzcv >> 1 & 1})", f"({k} ? {fv} : {nzcv & 1})")
+        return None
+    if bits(w, 29, 21) == 0b011010100 and bits(w, 11, 11) == 0:  # conditional select
+        sf, op, op2 = w >> 31, bits(w, 30, 30), bits(w, 10, 10)
+        rm, cond, rn, rd = bits(w, 20, 16), bits(w, 15, 12), bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        b.flags_read()
+        other = {(0, 0): f"({t}){b.rx(rm, sf)}", (0, 1): f"({t})({b.rx(rm, sf)} + 1)",
+                 (1, 0): f"({t})~{b.rx(rm, sf)}", (1, 1): f"({t})(0 - ({t}){b.rx(rm, sf)})"}[(op, op2)]
+        b.wx(rd, sf, f"({CONDS[cond]} ? ({t}){b.rx(rn, sf)} : {other})")
+        return None
+    if bits(w, 30, 21) == 0b0011010110:  # data processing, 2 source
+        sf, opcode = w >> 31, bits(w, 15, 10)
+        rm, rn, rd = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        st = "int64_t" if sf else "int32_t"
+        width = 64 if sf else 32
+        a, m = b.temp(), b.temp()
+        b.lines.append(f"{t} {a} = {b.rx(rn, sf)}; {t} {m} = {b.rx(rm, sf)};")
+        if opcode == 2:
+            b.wx(rd, sf, f"({m} ? {a} / {m} : 0)")
+        elif opcode == 3:
+            mn = 1 << (width - 1)
+            b.wx(rd, sf, f"({m} == 0 ? 0 : ({a} == ({t}){mn:#x}ULL && ({st}){m} == -1) ? {a} : ({t})(({st}){a} / ({st}){m}))")
+        elif opcode in (8, 9, 10, 11):
+            amt = f"({m} & {width - 1})"
+            if opcode == 8:
+                b.wx(rd, sf, f"({t})({a} << {amt})")
+            elif opcode == 9:
+                b.wx(rd, sf, f"({t})({a} >> {amt})")
+            elif opcode == 10:
+                b.wx(rd, sf, f"({t})(({st}){a} >> {amt})")
+            else:
+                b.wx(rd, sf, f"({t})(({a} >> {amt}) | ({a} << (({width} - {amt}) & {width - 1})))")
+        else:
+            raise Unsupported
+        return None
+    if bits(w, 30, 21) == 0b1011010110 and bits(w, 20, 16) == 0:  # data processing, 1 source
+        sf, opcode = w >> 31, bits(w, 15, 10)
+        rn, rd = bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        width = 64 if sf else 32
+        a = b.temp()
+        b.lines.append(f"{t} {a} = {b.rx(rn, sf)};")
+        if opcode == 0:
+            b.wx(rd, sf, f"__builtin_bitreverse{width}({a})")
+        elif opcode == 1:
+            mask = 0x00ff00ff00ff00ff & ones(width)
+            b.wx(rd, sf, f"({t})((({a} >> 8) & ({t}){mask:#x}ULL) | (({a} & ({t}){mask:#x}ULL) << 8))")
+        elif opcode == 2 and not sf:
+            b.wx(rd, sf, f"__builtin_bswap32({a})")
+        elif opcode == 2:
+            b.wx(rd, sf, f"__builtin_rotateleft64(__builtin_bswap64({a}), 32)")
+        elif opcode == 3 and sf:
+            b.wx(rd, sf, f"__builtin_bswap64({a})")
+        elif opcode == 4:
+            fn = "__builtin_clzll" if sf else "__builtin_clz"
+            b.wx(rd, sf, f"({a} ? ({t}){fn}({a}) : {width})")
+        elif opcode == 5:
+            st = "int64_t" if sf else "int32_t"
+            fn = "__builtin_clzll" if sf else "__builtin_clz"
+            x = b.temp()
+            b.lines.append(f"{t} {x} = {a} ^ ({t})(({st}){a} >> {width - 1});")
+            b.wx(rd, sf, f"({x} ? ({t}){fn}({x}) - 1 : {width - 1})")
+        else:
+            raise Unsupported
+        return None
+    if bits(w, 28, 24) == 0b11011 and not bits(w, 30, 29):  # data processing, 3 source
+        sf, op31, o0 = w >> 31, bits(w, 23, 21), bits(w, 15, 15)
+        rm, ra, rn, rd = bits(w, 20, 16), bits(w, 14, 10), bits(w, 9, 5), bits(w, 4, 0)
+        t = "uint64_t" if sf else "uint32_t"
+        if op31 == 0:
+            b.wx(rd, sf, f"({t})({b.rx(ra, sf)} {'-' if o0 else '+'} ({t})({t}){b.rx(rn, sf)} * ({t}){b.rx(rm, sf)})")
+        elif sf and op31 in (1, 5):
+            cast = "(int64_t)(int32_t)" if op31 == 1 else "(uint64_t)(uint32_t)"
+            b.wx(rd, True, f"({b.rx(ra, True)} {'-' if o0 else '+'} (uint64_t)({cast}{b.rx(rn, False)} * {cast}{b.rx(rm, False)}))")
+        elif sf and op31 in (2, 6) and not o0:
+            if op31 == 2:
+                b.wx(rd, True, f"(uint64_t)(((__int128)(int64_t){b.rx(rn, True)} * (int64_t){b.rx(rm, True)}) >> 64)")
+            else:
+                b.wx(rd, True, f"(uint64_t)(((unsigned __int128){b.rx(rn, True)} * {b.rx(rm, True)}) >> 64)")
+        else:
+            raise Unsupported
+        return None
+    raise Unsupported
+
+
+LOAD_TYPES = {  # (size, opc) -> (bytes, ctype, result expression template, is_store, width64)
+    (0, 0): (1, "uint8_t", None), (0, 1): (1, "uint8_t", "(uint64_t){v}"),
+    (0, 2): (1, "int8_t", "(uint64_t)(int64_t){v}"), (0, 3): (1, "int8_t", "(uint64_t)(uint32_t)(int32_t){v}"),
+    (1, 0): (2, "uint16_t", None), (1, 1): (2, "uint16_t", "(uint64_t){v}"),
+    (1, 2): (2, "int16_t", "(uint64_t)(int64_t){v}"), (1, 3): (2, "int16_t", "(uint64_t)(uint32_t)(int32_t){v}"),
+    (2, 0): (4, "uint32_t", None), (2, 1): (4, "uint32_t", "(uint64_t){v}"),
+    (2, 2): (4, "int32_t", "(uint64_t)(int64_t){v}"),
+    (3, 0): (8, "uint64_t", None), (3, 1): (8, "uint64_t", "{v}"),
+}
+
+
+def lower_load_store(b, w, off):
+    size, opc = w >> 30, bits(w, 23, 22)
+    rn, rt = bits(w, 9, 5), bits(w, 4, 0)
+    if size == 3 and opc == 2:
+        return None  # PRFM
+    kind = LOAD_TYPES.get((size, opc))
+    if kind is None:
+        raise Unsupported
+    nbytes, ctype, result = kind
+    writeback = None
+    if bits(w, 25, 24) == 0b01:  # unsigned offset
+        address = f"({b.rx(rn, True, sp=True)} + {bits(w, 21, 10) << size:#x}ULL)"
+    elif bits(w, 25, 24) == 0 and not bits(w, 21, 21):
+        imm = sext(bits(w, 20, 12), 9)
+        mode = bits(w, 11, 10)
+        base_reg = b.rx(rn, True, sp=True)
+        if mode == 0:
+            address = f"({base_reg} + {imm & MASK64:#x}ULL)"
+        elif mode == 1:  # post
+            address = base_reg
+            writeback = f"({base_reg} + {imm & MASK64:#x}ULL)"
+        elif mode == 3:  # pre
+            address = f"({base_reg} + {imm & MASK64:#x}ULL)"
+            writeback = address
+        else:
+            raise Unsupported  # unprivileged
+        if writeback is not None and rn == rt and rn != 31:
+            raise Unsupported
+    elif bits(w, 25, 24) == 0 and bits(w, 21, 21) and bits(w, 11, 10) == 0b10:
+        option, S = bits(w, 15, 13), bits(w, 12, 12)
+        if option not in (2, 3, 6, 7):
+            raise Unsupported
+        m = extend_expr(b.rx(bits(w, 20, 16), True), option, size if S else 0)
+        address = f"({b.rx(rn, True, sp=True)} + {m})"
+    else:
+        raise Unsupported
+    a = b.temp()
+    b.lines.append(f"uint64_t {a} = {address};")
+    if result is None:
+        b.access("store", a, nbytes, ctype, off, value=b.rx(rt, True))
+    else:
+        v = b.access("load", a, nbytes, ctype, off)
+        b.wx(rt, True, result.format(v=v))
+    if writeback is not None:
+        imm = sext(bits(w, 20, 12), 9)
+        # pre-index: the address is the new base; post-index: base + imm
+        b.wx(rn, True, a if bits(w, 11, 10) == 3 else f"({a} + {imm & MASK64:#x}ULL)", sp=True)
+    return None
+
+
+def lower_pair(b, w, off):
+    opc, typ, L = w >> 30, bits(w, 24, 23), bits(w, 22, 22)
+    rt2, rn, rt = bits(w, 14, 10), bits(w, 9, 5), bits(w, 4, 0)
+    if opc == 3 or (opc == 1 and not L) or typ == 0:
+        raise Unsupported
+    esize = 8 if opc == 2 else 4
+    imm = sext(bits(w, 21, 15), 7) * esize
+    base_reg = b.rx(rn, True, sp=True)
+    if typ == 1:
+        address, writeback = base_reg, "POST"
+    elif typ == 2:
+        address, writeback = f"({base_reg} + {imm & MASK64:#x}ULL)", None
+    else:
+        address = f"({base_reg} + {imm & MASK64:#x}ULL)"
+        writeback = "PRE"
+    if writeback is not None and rn != 31 and rn in (rt, rt2):
+        raise Unsupported
+    if L and rt == rt2:
+        raise Unsupported
+    a = b.temp()
+    b.lines.append(f"uint64_t {a} = {address};")
+    t = "uint64_t" if esize == 8 else "uint32_t"
+    if L:
+        v = b.access("load", a, 2 * esize, f"struct {{ {t} lo, hi; }}", off)
+        if opc == 1:
+            b.wx(rt, True, f"(uint64_t)(int64_t)(int32_t){v}.lo")
+            b.wx(rt2, True, f"(uint64_t)(int64_t)(int32_t){v}.hi")
+        else:
+            b.wx(rt, True, f"(uint64_t){v}.lo")
+            b.wx(rt2, True, f"(uint64_t){v}.hi")
+    else:
+        pair = b.temp()
+        b.lines.append(f"struct {{ {t} lo, hi; }} {pair} = {{ ({t}){b.rx(rt, True)}, ({t}){b.rx(rt2, True)} }};")
+        h = b.temp()
+        aa = b.temp()
+        fault = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count)
+        b.lines += [
+            f"uint64_t {aa} = UML_UNIT_ADDR({a});",
+            f"void *{h} = uml_unit_write_hit(c, {aa}, {2 * esize});",
+            f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{pair}, {2 * esize});",
+            f"else if (!uml_unit_store(c, {aa}, {2 * esize}, &{pair})) {{",
+            *fault,
+            "}",
+        ]
+    if writeback == "PRE":
+        b.wx(rn, True, a, sp=True)
+    elif writeback == "POST":
+        b.wx(rn, True, f"({a} + {imm & MASK64:#x}ULL)", sp=True)
+    return None
+
+
+# ---------------------------------------------------------------- lifting
+
+
+class Lifter:
+    def __init__(self, index, path):
+        self.index = index
+        self.segments, self.data = read_elf_text(path)
+        self.blocks = {}       # start -> rendered C
+        self.leaders = set()
+        self.functions = {}    # start -> (start, end)
+        self.symbols = []      # (name, start) of functions lifted by symbol
+
+    def name(self, off):
+        return f"B{self.index}_{off:x}"
+
+    def control_of(self, w, off):
+        """Decode one instruction for discovery only: (kind, target) or None."""
+        scratch = Block(self, off)
+        try:
+            return ("ok", lower(scratch, w, off))
+        except Unsupported:
+            return ("unsupported", None)
+
+    def discover(self, entry, start, end):
+        work = [entry]
+        seen = set()
+        while work:
+            pc = work.pop()
+            if pc in seen or not (start <= pc < end):
+                continue
+            seen.add(pc)
+            self.leaders.add(pc)
+            while start <= pc < end:
+                w = word_at(self.segments, pc)
+                if w is None:
+                    break
+                status, ctl = self.control_of(w, pc)
+                if status == "unsupported" or ctl is None:
+                    if status == "unsupported":
+                        break
+                    pc += 4
+                    continue
+                kind = ctl[0]
+                if kind in ("b", "cond"):
+                    work.append(ctl[1])
+                if kind in ("cond", "bl", "blr"):
+                    work.append(pc + 4)
+                if kind == "bl" and start <= ctl[1] < end:
+                    work.append(ctl[1])
+                break
+
+    def lift_block(self, start, end):
+        b = Block(self, start)
+        pc = start
+        while True:
+            w = word_at(self.segments, pc) if start <= pc < end else None
+            if w is None or (pc != start and pc in self.leaders):
+                b.lines += b.goto(pc, backward_check=False) if w is not None else \
+                    b.leave(f"base + 0x{pc:x}ULL", "UML_UNIT_CONTINUE", b.count)
+                return b
+            try:
+                ctl = lower(b, w, pc)
+            except Unsupported:
+                b.lines += b.leave(f"base + 0x{pc:x}ULL", "UML_UNIT_CONTINUE", b.count)
+                return b
+            b.count += 1
+            if ctl is None:
+                pc += 4
+                continue
+            kind = ctl[0]
+            if kind == "b":
+                b.lines += b.goto(ctl[1])
+            elif kind == "cond":
+                b.lines.append(f"if ({ctl[2]}) {{")
+                b.lines += ["\t" + l for l in b.goto(ctl[1])]
+                b.lines.append("}")
+                b.lines += b.goto(pc + 4, backward_check=False)
+            elif kind == "bl":
+                b.wx(30, True, f"(base + {pc + 4:#x}ULL)")
+                target = ctl[1]
+                lines = b.writeback() + [f"c->retired += {b.count};"]
+                if target in self.blocks:
+                    lines += [
+                        f"if (UML_UNLIKELY(c->depth >= UML_UNIT_DEPTH_LIMIT || c->retired >= c->budget)) {{",
+                        f"s->pc = base + 0x{target:x}ULL; return UML_UNIT_CONTINUE; }}",
+                        "c->depth++;",
+                        f"int r = {self.name(target)}(c, base, base + {pc + 4:#x}ULL);",
+                        "c->depth--;",
+                        "if (r != UML_UNIT_RETURNED) return r;",
+                    ]
+                    if pc + 4 in self.blocks:
+                        lines.append(f"__attribute__((musttail)) return {self.name(pc + 4)}(c, base, ret);")
+                    else:
+                        lines += [f"s->pc = base + 0x{pc + 4:x}ULL;", "return UML_UNIT_CONTINUE;"]
+                else:
+                    lines += [f"s->pc = base + 0x{target:x}ULL;", "return UML_UNIT_CONTINUE;"]
+                b.lines += lines
+            elif kind in ("br", "blr"):
+                t = b.temp()
+                b.lines.append(f"uint64_t {t} = {ctl[1]};")
+                if kind == "blr":
+                    b.wx(30, True, f"(base + {pc + 4:#x}ULL)")
+                b.lines += b.writeback() + [f"c->retired += {b.count};", f"s->pc = {t};",
+                                            "return UML_UNIT_CONTINUE;"]
+            elif kind == "ret":
+                t = b.temp()
+                b.lines.append(f"uint64_t {t} = {ctl[1]};")
+                b.lines += b.writeback() + [f"c->retired += {b.count};",
+                                            f"if ({t} == ret) return UML_UNIT_RETURNED;",
+                                            f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
+            elif kind == "svc":
+                b.lines += b.leave(f"base + 0x{pc + 4:x}ULL", "UML_UNIT_SYSCALL", b.count)
+            return b
+
+    def lift(self, ranges):
+        for spec in ranges:
+            if spec.startswith("sym:"):
+                for name, start, end in function_symbols(self.data, spec[4:]):
+                    self.symbols.append((name, start))
+                    self.discover(start, start, end)
+                    self.functions[start] = (start, end)
+                continue
+            start, end = (int(x, 0) for x in spec.split(":"))
+            self.discover(start, start, end)
+            self.functions[start] = (start, end)
+        for leader in self.leaders:
+            self.blocks[leader] = None
+        for start, end in self.functions.values():
+            for leader in sorted(l for l in self.leaders if start <= l < end):
+                if self.blocks[leader] is None:
+                    self.blocks[leader] = self.lift_block(leader, end).render()
+
+    def declarations(self):
+        return [f"static int {self.name(l)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret);"
+                for l in sorted(self.blocks)]
+
+    def definitions(self):
+        return [self.blocks[l] for l in sorted(self.blocks)]
+
+    def pages(self):
+        """(hash, module offset, bytes, [block offsets]) of every page with a block."""
+        by_page = {}
+        for l in self.blocks:
+            by_page.setdefault(l & ~0xfff, []).append(l)
+        out = []
+        for page, starts in sorted(by_page.items()):
+            content = page_bytes(self.segments, self.data, page)
+            out.append((page_hash(content), page, content, sorted(starts)))
+        return out
+
+
+def render(modules):
+    out = ['#include "uml_units.h"', ""]
+    for _, lifter in modules:
+        out += lifter.declarations()
+    out.append("")
+    for _, lifter in modules:
+        out += lifter.definitions()
+    out.append("")
+    records = []
+    for name, lifter in modules:
+        for h, page, content, starts in lifter.pages():
+            tag = f"{lifter.index}_{page:x}"
+            out.append(f"static const uint8_t P{tag}[4096] = {{")
+            for i in range(0, 4096, 32):
+                out.append("\t" + ", ".join(f"{b:#04x}" for b in content[i:i + 32]) + ",")
+            out.append("};")
+            out.append(f"static const uml_unit_entry E{tag}[] = {{")
+            out += [f"\t{{{s - page:#x}, 0, {lifter.name(s)}}}," for s in starts]
+            out.append("};")
+            records.append((h, page, tag, len(starts), lifter.index))
+    records.sort()
+    out.append("static const uml_unit_page pages[] = {")
+    out += [f"\t{{{h:#x}ULL, {page:#x}ULL, P{tag}, E{tag}, {n}, {m}}},"
+            for h, page, tag, n, m in records]
+    out.append("};")
+    out.append("static const char *const modules[] = {" +
+               ", ".join(f'"{name}"' for name, _ in modules) + "};")
+    symbols = [(name, start, lifter.index) for _, lifter in modules for name, start in lifter.symbols]
+    out.append("static const uml_unit_symbol symbols[] = {")
+    out += [f'\t{{"{name}", {start:#x}ULL, {m}, 0}},' for name, start, m in symbols]
+    out += ["\t{0, 0, 0, 0},", "};"]
+    out += [f"static const uml_unit_pack pack = {{pages, sizeof pages / sizeof *pages, modules, "
+            f"sizeof modules / sizeof *modules, symbols, {len(symbols)}}};",
+            "__attribute__((constructor)) static void register_pack(void)",
+            "{",
+            "\tuml_unit_register_pack(&pack);",
+            "}", ""]
+    return "\n".join(out)
+
+
+def main():
+    output = sys.argv[1]
+    modules = []
+    for spec in sys.argv[2:]:
+        name, rest = spec.split("=", 1)
+        path, _, ranges = rest.partition("@")
+        lifter = Lifter(len(modules), path)
+        lifter.lift([r for r in ranges.split(",") if r])
+        modules.append((name, lifter))
+        print(f"{name}: {len(lifter.blocks)} blocks, {len(lifter.pages())} pages")
+    open(output, "w").write(render(modules))
+
+
+if __name__ == "__main__":
+    main()

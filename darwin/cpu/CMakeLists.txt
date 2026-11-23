@@ -269,12 +269,27 @@ _uml_add_cpu_objects(uml_arm64_gadgets gadget
     arm64/gadgets/software_floating_helpers.cpp
     arm64/gadgets/software_crypto_helpers.cpp
     arm64/gadgets/complex_memory_helpers.cpp
+    arm64/gadgets/units/unit_runtime.cpp
     arm64/gadgets/engine.S
     ${_uml_arm64_gadget_sme_sources}
     ${_uml_arm64_gadget_a32_sources})
 target_link_libraries(uml_arm64_gadgets PUBLIC uml_arm64_execution_helpers
     uml_arm64_aarch32_decoder uml_arm64_aarch32_semantics
     UML::GadgetHistogramConfiguration)
+
+# A unit pack (arm64/gadgets/units), lifted from the guest's code by
+# lift_a64.py: an image links its objects, so its constructor registers it.
+if(UML_ARM64_UNIT_PACK)
+    add_library(uml_arm64_unit_pack OBJECT "${UML_ARM64_UNIT_PACK}")
+    uml_declare_architecture_target(uml_arm64_unit_pack cpu gadget)
+    set_source_files_properties("${UML_ARM64_UNIT_PACK}" PROPERTIES
+        LANGUAGE CXX)
+    target_include_directories(uml_arm64_unit_pack PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/arm64/gadgets/units")
+    target_compile_options(uml_arm64_unit_pack PRIVATE -O3
+        -Wno-unused-variable -Wno-unused-but-set-variable
+        -Wno-parentheses-equality)
+endif()
 
 # Every image that carries uml_arm64_gadgets or uml_x86_64_gadgets links this,
 # including those that compose their objects directly. It merges each engine's

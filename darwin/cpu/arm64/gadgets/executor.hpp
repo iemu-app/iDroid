@@ -7,6 +7,7 @@
 #include "cpu/arm64/gadgets/guest_sampler.hpp"
 #include "cpu/arm64/gadgets/program.hpp"
 #include "cpu/arm64/gadgets/tlb.hpp"
+#include "cpu/arm64/gadgets/units/unit_runtime.hpp"
 #include "memory/static_guest_memory.hpp"
 
 #include <array>
@@ -163,6 +164,8 @@ private:
 		CpuState &cpu, ::uml::memory::StaticGuestMemory &memory,
 		unsigned long generation, std::uint64_t code_changes,
 		std::size_t &executed);
+	[[nodiscard]] ::uml::cpu::EngineEvent run_unit(
+		const units::UnitBlock &unit, CpuState &cpu, std::size_t &executed);
 
 	unsigned long cache_generation_{};
 	std::uint64_t cache_changes_{};
@@ -170,6 +173,9 @@ private:
 	std::uint64_t mapping_changes_{};
 	std::unique_ptr<ProgramCache> programs_;
 	::uml::memory::Tlb tlb_;
+	/* Lifted units of the system image's code, run in place of streams
+	 * (units/README.md). */
+	units::UnitRuntime units_;
 	CpuState *current_cpu_{};
 	void *execution_context_{};
 	unsigned long execution_generation_{};

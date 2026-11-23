@@ -204,4 +204,7 @@ if(UML_BUILD_ANDROID17_CLI)
         uml-darwin-android17 android17_main.cpp
         "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}")
     target_link_libraries(uml-darwin-android17 PRIVATE UML::AndroidBoot)
+    if(TARGET uml_arm64_unit_pack)
+        target_link_libraries(uml-darwin-android17 PRIVATE uml_arm64_unit_pack)
+    endif()
 endif()
