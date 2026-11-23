@@ -3211,12 +3211,21 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 	     arm64::detail::fpcr_exception_enable_mask) != 0U)
 		return run_trap_enabled_instruction(cpu, memory, executed);
 	/* A block of the system image's code runs as its lifted unit, which
-	 * keeps to the TLB and CpuState as the streams do. */
+	 * keeps to the TLB and CpuState as the streams do. A unit that leaves
+	 * before its first instruction hands it to the streams below, or the
+	 * next run would enter it again at the same PC. */
 	if (units_.enabled() && cpu.tbi_enabled) {
 		units_.enter(memory, tlb_, context, generation,
 			sequences.mapping_changes, sequences.code_changes);
-		if (const auto unit = units_.find(cpu.pc))
-			return run_unit(*unit, cpu, executed);
+		if (const auto unit = units_.find(cpu.pc)) {
+			const auto entry_pc = cpu.pc;
+			const auto event = units::check_enabled() ?
+				check_unit(*unit, cpu, memory, executed) :
+				run_unit(*unit, cpu, executed);
+			if (event != ::uml::cpu::EngineEvent::continued ||
+			    executed != 0 || cpu.pc != entry_pc)
+				return event;
+		}
 	}
 	if (cache_generation_ != generation) {
 		/* Return records name link state of the address space being
@@ -3271,6 +3280,7 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		.tlb_object = &tlb_,
 		.targets = units_.targets(),
 		.runtime = &units_,
+		.shadow = nullptr,
 	};
 	/* As a program's entry does: a live exclusive record is marked, so a
 	 * store-exclusive whose host monitor the executor's own code cleared
@@ -3294,6 +3304,52 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		return ::uml::cpu::EngineEvent::memory_fault;
 	default:
 		return ::uml::cpu::EngineEvent::fatal;
+	}
+}
+
+::uml::cpu::EngineEvent GadgetExecutor::check_unit(
+	const units::UnitBlock &unit, arm64::CpuState &cpu,
+	StaticGuestMemory &memory, std::size_t &executed)
+{
+	const auto run = units::check(unit, cpu, tlb_, units_,
+		[this, &memory](arm64::CpuState &state, std::size_t count) {
+			return replay_gadgets(state, memory, count);
+		});
+	executed = run.retired;
+	return run.event;
+}
+
+units::CheckedRun GadgetExecutor::replay_gadgets(arm64::CpuState &cpu,
+	StaticGuestMemory &memory, std::size_t count)
+{
+	std::size_t total = 0;
+	std::array<std::uint32_t, block_instruction_count> instructions;
+	cpu.gadget_target_tier = nullptr;
+	for (;;) {
+		if (total == count)
+			return {::uml::cpu::EngineEvent::continued, total};
+		const auto fetched = fetch_instruction_window(memory, cpu.pc, instructions);
+		if (fetched == 0)
+			return {fetch_fault(tlb_, memory), total};
+		const auto window = std::span{instructions}.first(
+			std::min(fetched, count - total));
+		const auto built = arm64::gadgets::Builder{}.build(cpu.pc, window, {},
+			std::pmr::get_default_resource(), {}, build_options_);
+		if (built.program.instruction_count() == 0) {
+			cpu.pc = built.stop_address;
+			return {::uml::cpu::EngineEvent::illegal_instruction, total};
+		}
+		std::size_t executed = 0;
+		cpu.gadget_indirect_miss = nullptr;
+		const auto event = arm64::gadgets::execute(built.program, cpu, tlb_, executed);
+		correct_terminal_instruction_count(built.program, event, cpu.pc, executed);
+		cpu.gadget_indirect_miss = nullptr;
+		total += executed;
+		/* A window that ends inside a block ends in the builder's
+		 * synthetic interrupt. */
+		if (event != ::uml::cpu::EngineEvent::continued &&
+		    event != ::uml::cpu::EngineEvent::interrupt)
+			return {event, total};
 	}
 }
 

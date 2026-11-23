@@ -62,3 +62,6 @@ F uint64_t f_leaf_a(uint64_t a) { return a * 5 + 1; }
 F uint64_t f_leaf_b(uint64_t a) { return a ^ (a >> 11); }
 F uint64_t f_callptr(uint64_t a, uint64_t b) { uint64_t (*volatile fp)(uint64_t) = (a & 1) ? f_leaf_a : f_leaf_b; uint64_t r = fp(b); fp = (b & 2) ? f_leaf : f_leaf_a; return r + fp(a) * 3; }
 F uint64_t f_atomic(uint64_t *p, uint32_t *q, uint8_t *r, uint64_t v) { uint64_t a = __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL); uint32_t b = __atomic_exchange_n(q, (uint32_t)v, __ATOMIC_RELAXED); uint8_t e = (uint8_t)a; bool swapped = __atomic_compare_exchange_n(r, &e, (uint8_t)(v >> 8), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return a ^ b ^ e ^ (swapped ? 0x100 : 0); }
+// An instruction the lifter leaves to the streams begins the block after the
+// branch, so that block retires nothing and is no entry.
+F uint64_t f_streams_leader(uint64_t *p, uint64_t v) { uint64_t old; __asm__ volatile(".arch_extension lse\n\tb 1f\n1:\tldaddal %2, %0, [%1]" : "=r"(old) : "r"(p), "r"(v) : "memory"); return old; }

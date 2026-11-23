@@ -242,15 +242,18 @@ set(_uml_arm64_gadget_a32_sources
 set(UML_GADGET_BLOCK_INSTRUCTIONS "64" CACHE STRING
     "Guest instructions fetched per translation attempt")
 # The guest sampler suspends the vCPU carriers and reads their registers
-# (guest_sampler.hpp), and the coverage recorder writes the blocks a run
-# translated (guest_coverage.hpp); an App Store runtime has the disabled
-# stand-ins.
+# (guest_sampler.hpp), the coverage recorder writes the blocks a run
+# translated (guest_coverage.hpp), and the unit checker compares lifted units
+# with the gadgets (units/unit_check.hpp); an App Store runtime has the
+# disabled stand-ins.
 if(UML_APP_STORE_RUNTIME)
     set(_uml_arm64_guest_sampler arm64/gadgets/guest_sampler_disabled.cpp
-        arm64/gadgets/guest_coverage_disabled.cpp)
+        arm64/gadgets/guest_coverage_disabled.cpp
+        arm64/gadgets/units/unit_check_disabled.cpp)
 else()
     set(_uml_arm64_guest_sampler arm64/gadgets/guest_sampler.cpp
-        arm64/gadgets/guest_coverage.cpp)
+        arm64/gadgets/guest_coverage.cpp
+        arm64/gadgets/units/unit_check.cpp)
 endif()
 _uml_add_cpu_objects(uml_arm64_gadgets gadget
     arm64/gadgets/afp_twin.cpp

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "unit_runtime.hpp"
 
+#include "unit_check.hpp"
+
 #include "cpu/arm64/cpu_state.hpp"
 #include "cpu/arm64/detail/floating_exception.hpp"
 #include "memory/guest_address_space.hpp"
@@ -103,7 +105,10 @@ template<typename Copy>
 		const auto length = std::min<unsigned>(size - done,
 			UML_UNIT_PAGE_SIZE - static_cast<unsigned>(
 				current & (UML_UNIT_PAGE_SIZE - 1U)));
-		auto *host = tlb.translate(current, access);
+		auto *host = c->shadow != nullptr ?
+			::uml::cpu::arm64::gadgets::units::shadow_translate(
+				c->shadow, tlb, current, access) :
+			tlb.translate(current, access);
 		if (host == nullptr || parts == hosts.size())
 			return 0;
 		hosts[parts] = host;
@@ -142,6 +147,10 @@ extern "C" std::uint64_t uml_unit_exclusive_load_address(uml_unit_context *c,
 	std::uint64_t address)
 {
 	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
+	if (c->shadow != nullptr)
+		return reinterpret_cast<std::uint64_t>(
+			::uml::cpu::arm64::gadgets::units::shadow_translate_exclusive_load(
+				c->shadow, tlb, address));
 	return reinterpret_cast<std::uint64_t>(tlb.translate_exclusive_load(address));
 }
 
@@ -149,6 +158,10 @@ extern "C" std::uint64_t uml_unit_store_address(uml_unit_context *c,
 	std::uint64_t address)
 {
 	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
+	if (c->shadow != nullptr)
+		return reinterpret_cast<std::uint64_t>(
+			::uml::cpu::arm64::gadgets::units::shadow_translate(
+				c->shadow, tlb, address, ::uml::memory::Access::write));
 	return reinterpret_cast<std::uint64_t>(
 		tlb.translate(address, ::uml::memory::Access::write));
 }
@@ -283,16 +296,30 @@ void UnitRuntime::enter(::uml::memory::StaticGuestMemory &memory,
 	context_ = context;
 }
 
-std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
+const uml_unit_page *UnitRuntime::page_unit(std::uint64_t page)
 {
-	const auto page = pc & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
-	auto &slot = cache_[(pc >> UML_UNIT_PAGE_SHIFT) % cache_.size()];
+	auto &slot = cache_[(page >> UML_UNIT_PAGE_SHIFT) % cache_.size()];
 	if (slot.page != page || slot.generation != generation_ ||
 	    slot.mapping_changes != mapping_changes_ ||
 	    slot.code_changes != code_changes_)
 		slot = {page, generation_, mapping_changes_, code_changes_,
 			identify(page, *memory_, *tlb_, context_)};
-	const auto *unit = slot.unit;
+	return slot.unit;
+}
+
+std::optional<UnitRuntime::Location> UnitRuntime::locate(std::uint64_t pc)
+{
+	const auto page = pc & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
+	const auto *unit = page_unit(page);
+	if (unit == nullptr)
+		return std::nullopt;
+	return Location{pack_->modules[unit->module], unit->module_offset + (pc - page)};
+}
+
+std::optional<UnitBlock> UnitRuntime::find(std::uint64_t pc)
+{
+	const auto page = pc & ~std::uint64_t{UML_UNIT_PAGE_SIZE - 1U};
+	const auto *unit = page_unit(page);
 	if (unit == nullptr)
 		return std::nullopt;
 	const auto offset = static_cast<std::uint32_t>(pc - page);

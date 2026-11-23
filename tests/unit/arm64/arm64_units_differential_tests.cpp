@@ -191,7 +191,7 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	static std::array<uml_unit_target, UML_UNIT_TARGETS> targets{};
 	uml_unit_context context{.cpu = cpu.get(), .tlb = tlb.data(), .retired = 0,
 		.budget = ~0ULL, .depth = 0, .reserved = 0, .tlb_object = nullptr,
-		.targets = targets.data(), .runtime = nullptr};
+		.targets = targets.data(), .runtime = nullptr, .shadow = nullptr};
 	const int result = block(&context, module_base, return_address);
 	bool ok = result == UML_UNIT_RETURNED && cpu->sp == stack_top;
 	for (int i = 19; i <= 29; ++i)
@@ -463,6 +463,26 @@ int main(int argc, char **argv)
 	}
 	for (uint64_t n = 0; n < 20; ++n)
 		check("fib", f_fib(n), lifted("f_fib", n));
+	/* The block after `b 1f` begins with LDADDAL, which the lifter leaves to
+	 * the streams: the function is an entry, that block is not. */
+	bool streams_leader = false;
+	for (size_t i = 0; i < registered->symbol_count; ++i) {
+		if (std::string_view{registered->symbols[i].name} != "f_streams_leader")
+			continue;
+		streams_leader = true;
+		const uint64_t start = registered->symbols[i].offset;
+		uint64_t branch = start;
+		uint32_t word = 0;
+		for (; branch < start + 64; branch += 4) {
+			std::memcpy(&word, module_image.data() + branch, sizeof(word));
+			if (word == 0x14000001U)
+				break;
+		}
+		check("streams leader branch", 0, branch == start + 64);
+		check("streams leader function entry", 0, block_at(start) == nullptr);
+		check("streams leader block entry", 0, block_at(branch + 4) != nullptr);
+	}
+	check("streams leader lifted", 0, !streams_leader);
 	std::printf("%d checks, %d failures\n", checks, failures);
 	return failures == 0 ? 0 : 1;
 }

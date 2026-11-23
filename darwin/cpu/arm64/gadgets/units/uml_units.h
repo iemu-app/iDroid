@@ -96,6 +96,9 @@ typedef struct uml_unit_context {
 	uml_unit_target *targets;
 	/* The executor's unit runtime, for a target the cache lacks. */
 	void *runtime;
+	/* The lockstep checker's copies of the pages this entry touches
+	 * (unit_check.hpp), which the slow paths translate to, or null. */
+	void *shadow;
 } uml_unit_context;
 
 /* What a block returns. RETURNED: a RET reached the return address its caller

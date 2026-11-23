@@ -43,6 +43,14 @@ public:
 
 	[[nodiscard]] std::optional<UnitBlock> find(std::uint64_t pc);
 
+	/* The module and module offset of a guest PC on a page the pack
+	 * holds, for reports. */
+	struct Location final {
+		const char *module;
+		std::uint64_t offset;
+	};
+	[[nodiscard]] std::optional<Location> locate(std::uint64_t pc);
+
 	[[nodiscard]] uml_unit_target *targets() noexcept
 	{
 		return targets_.data();
@@ -61,6 +69,7 @@ private:
 		const uml_unit_page *unit{};
 	};
 
+	[[nodiscard]] const uml_unit_page *page_unit(std::uint64_t page);
 	[[nodiscard]] const uml_unit_page *identify(std::uint64_t page,
 		::uml::memory::StaticGuestMemory &memory, ::uml::memory::Tlb &tlb,
 		void *context) const;

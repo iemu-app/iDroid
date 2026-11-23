@@ -13,6 +13,7 @@ code of the image; nothing is generated or published at run time.
 | `uml_units.h` | The interface between generated units and the executor. |
 | `lift_a64.py` | Lifts ELF functions to a pack. |
 | `unit_runtime.*` | Finds a block for a guest PC, and the slow paths. |
+| `unit_check.*` | The lockstep checker against the gadgets. |
 
 ## Contracts
 
@@ -28,7 +29,10 @@ code of the image; nothing is generated or published at run time.
   floating-point instruction installs the guest's FP environment, both as
   the gadgets do; the run loop's boundary restores the host's. An
   instruction the lifter does not lower ends its block, which leaves with PC
-  at it, so the streams run it.
+  at it, so the streams run it. A block that would leave at its first
+  instruction is no entry, and a unit that leaves where it was entered
+  without retiring anything hands that instruction to the streams, or the
+  executor would enter it again forever.
 - An Advanced SIMD or floating-point data-processing instruction runs as the
   host's own: `lift_a64.py` takes its text from the host toolchain's
   disassembler (`xcrun objdump`) and makes every register an asm operand.
@@ -42,7 +46,9 @@ code of the image; nothing is generated or published at run time.
 - A load- or store-exclusive runs on the host's monitor with the gadgets'
   software record, and a unit entered with a live record marks it as a
   program's entry does (`gadgets/engine/exclusive.inc`), so an exclusive pair
-  split between a unit and a stream completes either way.
+  split between a unit and a stream completes either way. Under the checker,
+  whose copies no one else writes, a store-exclusive the host's monitor lost
+  always completes in software.
 - BL to a lifted block is a native call, nested at most 256 deep; RET returns
   natively only to the address its caller passed, and otherwise leaves. A BLR
   or BR whose target begins a block calls or jumps to it natively: each
@@ -62,10 +68,16 @@ links. `DARWIN_UML_UNITS=0` turns a linked pack off, and
 `DARWIN_UML_UNITS_RANGE=FIRST-END` (hexadecimal module offsets) enters only
 the blocks that begin in that range, to bisect a pack.
 
+`DARWIN_UML_UNITS_CHECK=PATH` checks every unit entry against the gadgets
+and appends what differs to PATH (`unit_check.hpp`); boot the guest with one
+vCPU for it, since the comparison assumes no other writer.
+
 ```sh
-ctest --test-dir .build/presets/macos-unit -R '^arm64-units-differential$'
+ctest --test-dir .build/presets/macos-unit -R '^arm64-units-'
 ```
 
 `arm64-units-differential` lifts a guest build of
 `tests/unit/arm64/units_guest_functions.cpp` and compares every function
-with the native build of the same source.
+with the native build of the same source. `arm64-units-check` runs
+hand-written units in the executor: the checker's report and the hand-over
+of a unit that retires nothing.

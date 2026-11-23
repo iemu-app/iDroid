@@ -1045,7 +1045,7 @@ def lower_exclusive(b, w, off):
         f"if (UML_LIKELY({e}->write_page == ({a} >> UML_UNIT_PAGE_SHIFT))) {{",
         f"uint64_t {h} = {a} + {e}->write_delta;",
         f'__asm__ volatile("{mnemonic} %w0, %{reg}2, [%1]" : "=&r"({status}) : "r"({h}), "r"({value}) : "memory");',
-        f"if (UML_UNLIKELY({status} != 0) && (s->exclusive_key >> 63) != 0)",
+        f"if (UML_UNLIKELY({status} != 0) && ((s->exclusive_key >> 63) != 0 || c->shadow != 0))",
         f"\t{status} = uml_unit_exclusive_complete(c, {h}, {value}, {n}, {o0});",
         "} else {",
         f"uint64_t {h} = uml_unit_store_address(c, {a});",
@@ -1122,6 +1122,10 @@ class Lifter:
         self.linkage = "static UML_UNIT_CC int"
         self.segments, self.data = read_elf_text(path)
         self.blocks = {}       # start -> rendered C
+        # Blocks that leave before their first instruction, which the
+        # streams run: they are no entry, or the executor would enter them
+        # again at the same PC forever.
+        self.empty = set()
         self.leaders = set()
         self.functions = {}    # start -> (start, end)
         self.symbols = []      # (name, start) of functions lifted by symbol
@@ -1284,7 +1288,10 @@ class Lifter:
         for start, end in self.functions.values():
             for leader in sorted(l for l in self.leaders if start <= l < end):
                 if self.blocks[leader] is None:
-                    self.blocks[leader] = self.lift_block(leader, end).render()
+                    block = self.lift_block(leader, end)
+                    self.blocks[leader] = block.render()
+                    if block.count == 0:
+                        self.empty.add(leader)
 
     def declarations(self):
         return [f"{self.linkage} {self.name(l)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret);"
@@ -1294,10 +1301,12 @@ class Lifter:
         return [self.blocks[l] for l in sorted(self.blocks)]
 
     def pages(self):
-        """(hash, module offset, bytes, [block offsets]) of every page with a block."""
+        """(hash, module offset, bytes, [block offsets]) of every page with
+        a block to enter."""
         by_page = {}
         for l in self.blocks:
-            by_page.setdefault(l & ~0xfff, []).append(l)
+            if l not in self.empty:
+                by_page.setdefault(l & ~0xfff, []).append(l)
         out = []
         for page, starts in sorted(by_page.items()):
             content = page_bytes(self.segments, self.data, page)

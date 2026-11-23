@@ -551,6 +551,12 @@
     uml_add_arm64_unit_test(gadget_budget WITHOUT_HARNESS
         OBJECTS ${UML_ARM64_GADGET_RUNTIME_TEST_OBJECTS}
         LABELS tsan)
+    # Lifted units in the executor: the lockstep checker, and a unit that
+    # leaves before its first instruction.
+    uml_add_arm64_unit_test(units_check WITHOUT_HARNESS
+        OBJECTS ${UML_ARM64_GADGET_RUNTIME_TEST_OBJECTS})
+    target_include_directories(uml_arm64_units_check_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/darwin/cpu/arm64/gadgets/units")
     foreach(GADGET_RUNTIME_TEST IN ITEMS cache_validation shared_bodies
             shared_bound dead_space budget)
         target_compile_definitions(uml_arm64_gadget_${GADGET_RUNTIME_TEST}_tests

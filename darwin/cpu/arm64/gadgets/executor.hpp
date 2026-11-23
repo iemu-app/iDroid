@@ -7,6 +7,7 @@
 #include "cpu/arm64/gadgets/guest_sampler.hpp"
 #include "cpu/arm64/gadgets/program.hpp"
 #include "cpu/arm64/gadgets/tlb.hpp"
+#include "cpu/arm64/gadgets/units/unit_check.hpp"
 #include "cpu/arm64/gadgets/units/unit_runtime.hpp"
 #include "memory/static_guest_memory.hpp"
 
@@ -166,6 +167,14 @@ private:
 		std::size_t &executed);
 	[[nodiscard]] ::uml::cpu::EngineEvent run_unit(
 		const units::UnitBlock &unit, CpuState &cpu, std::size_t &executed);
+	/* run_unit under the lockstep checker (units/unit_check.hpp). */
+	[[nodiscard]] ::uml::cpu::EngineEvent check_unit(
+		const units::UnitBlock &unit, CpuState &cpu,
+		::uml::memory::StaticGuestMemory &memory, std::size_t &executed);
+	/* Exactly `count` instructions on fresh, unlinked translations, for
+	 * the checker to compare a unit with. */
+	[[nodiscard]] units::CheckedRun replay_gadgets(CpuState &cpu,
+		::uml::memory::StaticGuestMemory &memory, std::size_t count);
 
 	unsigned long cache_generation_{};
 	std::uint64_t cache_changes_{};
