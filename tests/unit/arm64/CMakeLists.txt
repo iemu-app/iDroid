@@ -73,7 +73,7 @@ add_custom_command(
     OUTPUT "${_uml_units_guest_elf}"
     COMMAND "${CMAKE_CXX_COMPILER}" --target=aarch64-unknown-linux-gnu
         -x c++ -std=c++20 -O2 -fPIC -fvisibility=hidden -fno-vectorize
-        -fno-slp-vectorize -ffreestanding -fno-builtin -fno-stack-protector
+        -fno-slp-vectorize -fno-math-errno -ffreestanding -fno-builtin -fno-stack-protector
         -fno-exceptions -fno-rtti -nostdlib -shared -fuse-ld=lld
         "${CMAKE_CURRENT_SOURCE_DIR}/units_guest_functions.cpp"
         -o "${_uml_units_guest_elf}"

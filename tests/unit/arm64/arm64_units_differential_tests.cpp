@@ -55,6 +55,14 @@ F void f_dcopy(double *, const double *, size_t);
 F void f_fcopy(float *, const float *, size_t);
 F void f_qcopy(uint8_t *, const uint8_t *, size_t);
 F uint64_t f_ordered(uint64_t *, uint32_t *, uint64_t);
+F uint64_t f_fmath(uint64_t, uint64_t);
+F uint32_t f_fmath32(uint32_t, uint32_t);
+F int64_t f_fconv(int64_t, uint64_t);
+F int f_fcmp(uint64_t, uint64_t);
+F uint64_t f_fsel(uint64_t, uint64_t, uint64_t);
+F uint64_t f_neon(const uint8_t *, size_t);
+F void f_fma4(float *, const float *, const float *, size_t);
+F uint64_t f_tbl(const uint8_t *, uint64_t);
 #undef F
 
 namespace {
@@ -197,10 +205,16 @@ extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 	registered = pack;
 }
 
-/* The test's register file is never deferred. */
+/* The test's register file is never deferred, and its FP environment is the
+ * host's default, which is the guest's. */
 extern "C" void uml_unit_access_fp(uml_unit_context *c)
 {
 	c->cpu->fp_loaded = 1;
+}
+
+extern "C" void uml_unit_activate_fp(uml_unit_context *c)
+{
+	c->cpu->fp_active = 1;
 }
 
 extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
@@ -306,6 +320,21 @@ int main()
 			check("ordered", native, lifted("f_ordered", guest(p), guest(q), d));
 			check("ordered memory", 0, std::memcmp(after.data(), host(0x900000), 4096) != 0);
 		}
+		const uint64_t fa = random_value() >> (a & 3U), fb = random_value() >> (b & 3U);
+		check("fmath", f_fmath(fa, fb), lifted("f_fmath", fa, fb));
+		check("fmath32", f_fmath32(static_cast<uint32_t>(fa), static_cast<uint32_t>(fb)),
+			static_cast<uint32_t>(lifted("f_fmath32", fa, fb)));
+		const int64_t ci = static_cast<int64_t>(a) >> (b & 31U);
+		check("fconv", static_cast<uint64_t>(f_fconv(ci, b)), lifted("f_fconv", static_cast<uint64_t>(ci), b));
+		check("fcmp", static_cast<uint32_t>(f_fcmp(fa, fb)), static_cast<uint32_t>(lifted("f_fcmp", fa, fb)));
+		check("fcmp equal", static_cast<uint32_t>(f_fcmp(fa, fa)), static_cast<uint32_t>(lifted("f_fcmp", fa, fa)));
+		check("fsel", f_fsel(fa, fb, c), lifted("f_fsel", fa, fb, c));
+		check("neon", f_neon(host(o + 7), n & 63U), lifted("f_neon", guest(o + 7), n & 63U));
+		check("tbl", f_tbl(host(o + 9), a), lifted("f_tbl", guest(o + 9), a));
+		check_writer("fma4", w + 8,
+			[&] { f_fma4(reinterpret_cast<float *>(host(w + 8)), reinterpret_cast<const float *>(host(o)),
+				reinterpret_cast<const float *>(host(o + 2048)), n & 31U); },
+			[&] { lifted("f_fma4", guest(w + 8), guest(o), guest(o + 2048), n & 31U); });
 		check_writer("bytes", w + 3,
 			[&] { f_bytes(host(w + 3), host(o + 1), n); },
 			[&] { lifted("f_bytes", guest(w + 3), guest(o + 1), n); });

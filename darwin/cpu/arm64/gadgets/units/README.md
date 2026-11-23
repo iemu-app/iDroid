@@ -22,9 +22,16 @@ code of the image; nothing is generated or published at run time.
   kept per static-MMU code-page identity and version, so a write that changes
   the page matches it again, and per guest page in each executor until the
   address space's mappings or code change.
-- A unit reads and writes the general registers, SP, PC and NZCV of CpuState
-  and nothing else. An instruction the lifter does not lower ends its block,
-  which leaves with PC at it, so the streams run it.
+- A unit reads and writes the general and vector registers, SP, PC and NZCV
+  of CpuState. A block that touches a vector register loads a deferred
+  register file and marks it dirty, and one that runs an Advanced SIMD or
+  floating-point instruction installs the guest's FP environment, both as
+  the gadgets do; the run loop's boundary restores the host's. An
+  instruction the lifter does not lower ends its block, which leaves with PC
+  at it, so the streams run it.
+- An Advanced SIMD or floating-point data-processing instruction runs as the
+  host's own: `lift_a64.py` takes its text from the host toolchain's
+  disassembler (`xcrun objdump`) and makes every register an asm operand.
 - Memory goes through the executor's TLB with the gadgets' probe (indexed by
   the page of the first byte, keyed by the page of the last). A miss, a
   crossing and a fault go through `Tlb::translate`, every page before any byte

@@ -44,3 +44,16 @@ F void f_dcopy(double *d, const double *s, size_t n) { for (size_t i = 0; i < n;
 F void f_fcopy(float *d, const float *s, size_t n) { for (size_t i = 0; i < n; i++) d[2 * i] = s[i]; }
 F void f_qcopy(uint8_t *d, const uint8_t *s, size_t n) { for (size_t i = 0; i < n; i++) __builtin_memcpy(d + 48 * i, s + 40 * i, 48); }
 F uint64_t f_ordered(uint64_t *p, uint32_t *q, uint64_t v) { uint64_t a = __atomic_load_n(p, __ATOMIC_ACQUIRE); __atomic_store_n(p, a + v, __ATOMIC_RELEASE); uint32_t b = __atomic_load_n(q, __ATOMIC_ACQUIRE); __atomic_store_n(q, b ^ (uint32_t)v, __ATOMIC_RELEASE); return a * 3 + b; }
+#include <arm_neon.h>
+static inline double as_double(uint64_t v) { double d; __builtin_memcpy(&d, &v, 8); return d; }
+static inline uint64_t double_bits(double d) { uint64_t v; __builtin_memcpy(&v, &d, 8); return v; }
+static inline float as_float(uint32_t v) { float f; __builtin_memcpy(&f, &v, 4); return f; }
+static inline uint32_t float_bits(float f) { uint32_t v; __builtin_memcpy(&v, &f, 4); return v; }
+F uint64_t f_fmath(uint64_t x, uint64_t y) { double a = as_double(x), b = as_double(y); return double_bits(a * b + a / (b + 1.5) - __builtin_sqrt(__builtin_fabs(a)) + __builtin_fma(a, b, 0.25)); }
+F uint32_t f_fmath32(uint32_t x, uint32_t y) { float a = as_float(x), b = as_float(y); return float_bits(a * b - a / (b + 3.0f) + __builtin_sqrtf(__builtin_fabsf(b))); }
+F int64_t f_fconv(int64_t x, uint64_t y) { double d = (double)x * 0.5 + (double)(uint32_t)y; float f = (float)d; return (int64_t)d + (int32_t)f + (int64_t)(uint64_t)__builtin_fabs(d * 0.25) + (int64_t)__builtin_round(d / 3.0); }
+F int f_fcmp(uint64_t x, uint64_t y) { double a = as_double(x), b = as_double(y); return (a < b) + 2 * (a == b) + 4 * (a > b) + 8 * (a != a) + 16 * (a <= b); }
+F uint64_t f_fsel(uint64_t x, uint64_t y, uint64_t z) { double a = as_double(x), b = as_double(y), c = as_double(z); double m = a < b ? a : b; return double_bits(c > m ? c - m : m + c); }
+F uint64_t f_neon(const uint8_t *p, size_t n) { uint32x4_t acc = vdupq_n_u32(0); for (size_t i = 0; i < n; i++) { uint8x16_t v = vld1q_u8(p + 16 * i); acc = vpadalq_u16(acc, vpaddlq_u8(veorq_u8(v, vdupq_n_u8((uint8_t)i)))); } return vaddvq_u32(acc) + vgetq_lane_u32(acc, 2); }
+F void f_fma4(float *d, const float *a, const float *b, size_t n) { for (size_t i = 0; i < n; i++) { float32x4_t x = vld1q_f32(a + 4 * i), y = vld1q_f32(b + 4 * i); vst1q_f32(d + 4 * i, vfmaq_f32(vmulq_n_f32(x, 0.5f), x, y)); } }
+F uint64_t f_tbl(const uint8_t *t, uint64_t idx) { uint8x16x2_t tab = {{vld1q_u8(t), vld1q_u8(t + 16)}}; uint8x8_t r = vtbl2_u8((uint8x8x2_t){{vget_low_u8(tab.val[0]), vget_low_u8(tab.val[1])}}, vcreate_u8(idx & 0x0f0f0f0f0f0f0f0fULL)); uint8x16_t q = vqtbl2q_u8(tab, vcombine_u8(vcreate_u8(idx), vcreate_u8(~idx))); return vget_lane_u64(vreinterpret_u64_u8(r), 0) ^ vgetq_lane_u64(vreinterpretq_u64_u8(q), 1); }

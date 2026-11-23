@@ -14,7 +14,9 @@ The output includes uml_units.h, holds every page that has a block, whole,
 and registers the pack from a constructor.
 """
 
+import re
 import struct
+import subprocess
 import sys
 
 MASK64 = (1 << 64) - 1
@@ -154,6 +156,7 @@ class Block:
         self.count = 0         # instructions completed so far
         self.tmp = 0
         self.uses_fp = False   # touches a vector register
+        self.uses_fp_environment = False  # runs a floating-point or SIMD instruction
 
     # -- registers
 
@@ -263,6 +266,8 @@ class Block:
                 "{",
                 "uml_unit_cpu *__restrict s = c->cpu;",
                 "(void)base;", "(void)ret;"]
+        if self.uses_fp_environment:
+            head += ["if (UML_UNLIKELY(!s->fp_active))", "\tuml_unit_activate_fp(c);"]
         if self.uses_fp:
             head += ["if (UML_UNLIKELY(!s->fp_loaded))", "\tuml_unit_access_fp(c);", "s->fp_dirty = 1;"]
         for r in sorted(self.touched):
@@ -480,6 +485,10 @@ def lower(b, w, off):
         b.set_flags(f"(uint32_t)({v} >> 31 & 1)", f"(uint32_t)({v} >> 30 & 1)",
                     f"(uint32_t)({v} >> 29 & 1)", f"(uint32_t)({v} >> 28 & 1)")
         return None
+
+    # ---- Advanced SIMD and floating point: the host runs the same instruction
+    if bits(w, 27, 25) == 0b111:
+        return lower_passthrough(b, w, off)
 
     # ---- loads and stores
     if bits(w, 26, 26) and not bits(w, 25, 25) and bits(w, 29, 27) in (0b111, 0b101, 0b011):
@@ -877,6 +886,106 @@ def lower_ordered(b, w, off):
     return None
 
 
+OPERAND = re.compile(
+    r"(\{[^}]*\})"                                              # register list
+    r"|\bv(\d+)(\.\d*[bhsdq](?:\[\d+\])?|\.[bhsdq]\[\d+\])?\b"  # vector
+    r"|\b([bhsdq])(\d+)\b"                                       # scalar FP
+    r"|\b([xw])(\d+)\b")                                         # general
+FLAGS_WRITTEN = {"fcmp", "fcmpe", "fccmp", "fccmpe"}
+FLAGS_READ = {"fccmp", "fccmpe", "fcsel"}
+
+
+def lower_passthrough(b, w, off):
+    """An Advanced SIMD or floating-point data-processing instruction, run as
+    the host's own: its disassembly with every register an asm operand. The
+    first register operand is the destination (read and written) except for
+    the comparisons, which write NZCV."""
+    text = b.lifter.disassembly(off)
+    if text is None:
+        raise Unsupported
+    mnemonic, operands = text
+    if not re.fullmatch(r"[a-z0-9.]+", mnemonic) or re.search(r"\b[zp]\d+", operands):
+        raise Unsupported
+    b.uses_fp = b.uses_fp_environment = True
+    vectors = {}   # guest register -> operand name
+    generals = {}
+    order = []     # (kind, register) in operand order
+    lists = []
+
+    def substitute(m):
+        if m.group(1):
+            members = re.findall(r"v(\d+)(\.\d*[bhsdq])", m.group(1))
+            if not members:
+                raise Unsupported
+            names = []
+            for reg, suffix in members:
+                fixed = 24 + len(lists)
+                lists.append((int(reg), fixed))
+                names.append(f"v{fixed}{suffix}")
+            return "{" + ", ".join(names) + "}"
+        if m.group(2) is not None:
+            reg = int(m.group(2))
+            vectors.setdefault(reg, f"v{reg}")
+            order.append(("v", reg))
+            return f"%[v{reg}]{m.group(3) or ''}"
+        if m.group(4) is not None:
+            reg = int(m.group(5))
+            vectors.setdefault(reg, f"v{reg}")
+            order.append(("v", reg))
+            return f"%{m.group(4)}[v{reg}]"
+        reg = int(m.group(7))
+        generals.setdefault(reg, f"x{reg}")
+        order.append(("x", reg))
+        return f"%{m.group(6)}[x{reg}]"
+
+    template = OPERAND.sub(substitute, operands)
+    if len(lists) > 4:
+        raise Unsupported
+    destination = order[0] if order and mnemonic not in FLAGS_WRITTEN else None
+    outputs, inputs, after = [], [], []
+    lines = ["{"]
+    for reg, name in vectors.items():
+        lines.append(f"uml_unit_v16 {name}; memcpy(&{name}, s->v[{reg}], 16);")
+        if destination == ("v", reg):
+            outputs.append(f'[{name}] "+w"({name})')
+            after.append(f"memcpy(s->v[{reg}], &{name}, 16);")
+        else:
+            inputs.append(f'[{name}] "w"({name})')
+    for reg, name in generals.items():
+        lines.append(f"uint64_t {name} = {b.rx(reg, True)};")
+        if destination == ("x", reg):
+            outputs.append(f'[{name}] "+r"({name})')
+        else:
+            inputs.append(f'[{name}] "r"({name})')
+    for index, (reg, fixed) in enumerate(lists):
+        lines.append(f'register uml_unit_v16 l{index} __asm__("v{fixed}"); memcpy(&l{index}, s->v[{reg}], 16);')
+        inputs.append(f'"w"(l{index})')
+    asm = f"{mnemonic} {template}"
+    clobbers = []
+    if mnemonic in FLAGS_READ:
+        b.flags_read()
+        lines.append("uint64_t nzcv_in = (uint64_t)N << 31 | (uint64_t)Z << 30 | (uint64_t)C << 29 | (uint64_t)V << 28;")
+        inputs.append('[nzcv_in] "r"(nzcv_in)')
+        asm = "msr nzcv, %x[nzcv_in]\\n\\t" + asm
+        clobbers.append('"cc"')
+    if mnemonic in FLAGS_WRITTEN:
+        lines.append("uint64_t nzcv_out;")
+        outputs.append('[nzcv_out] "=r"(nzcv_out)')
+        asm += "\\n\\tmrs %x[nzcv_out], nzcv"
+        clobbers.append('"cc"')
+    lines.append(f'__asm__ volatile("{asm}" : {", ".join(outputs)} : {", ".join(inputs)}'
+                 + (f" : {', '.join(clobbers)}" if clobbers else "") + ");")
+    lines += after
+    b.lines += lines
+    if destination is not None and destination[0] == "x":
+        b.wx(destination[1], True, f"x{destination[1]}")
+    if mnemonic in FLAGS_WRITTEN:
+        b.set_flags("(uint32_t)(nzcv_out >> 31 & 1)", "(uint32_t)(nzcv_out >> 30 & 1)",
+                    "(uint32_t)(nzcv_out >> 29 & 1)", "(uint32_t)(nzcv_out >> 28 & 1)")
+    b.lines.append("}")
+    return None
+
+
 def lower_pair(b, w, off):
     opc, typ, L = w >> 30, bits(w, 24, 23), bits(w, 22, 22)
     rt2, rn, rt = bits(w, 14, 10), bits(w, 9, 5), bits(w, 4, 0)
@@ -934,6 +1043,8 @@ def lower_pair(b, w, off):
 class Lifter:
     def __init__(self, index, path):
         self.index = index
+        self.path = path
+        self.text = None
         self.segments, self.data = read_elf_text(path)
         self.blocks = {}       # start -> rendered C
         self.leaders = set()
@@ -942,6 +1053,19 @@ class Lifter:
 
     def name(self, off):
         return f"B{self.index}_{off:x}"
+
+    def disassembly(self, address):
+        """(mnemonic, operands) at `address`, from the host toolchain's
+        disassembler, run once per module."""
+        if self.text is None:
+            out = subprocess.run(["xcrun", "objdump", "-d", "--no-show-raw-insn", self.path],
+                                 capture_output=True, text=True, check=True).stdout
+            self.text = {}
+            for line in out.splitlines():
+                m = re.match(r"\s*([0-9a-f]+):\s+(\S+)(?:\s+(.*))?$", line)
+                if m:
+                    self.text[int(m.group(1), 16)] = (m.group(2), (m.group(3) or "").split("//")[0].strip())
+        return self.text.get(address)
 
     def control_of(self, w, off):
         """Decode one instruction for discovery only: (kind, target) or None."""

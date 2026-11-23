@@ -2,6 +2,7 @@
 #include "unit_runtime.hpp"
 
 #include "cpu/arm64/cpu_state.hpp"
+#include "cpu/arm64/detail/floating_exception.hpp"
 #include "memory/guest_address_space.hpp"
 #include "memory/static_guest_memory.hpp"
 #include "memory/tlb.hpp"
@@ -30,6 +31,9 @@ static_assert(offsetof(CpuState, tls) == offsetof(uml_unit_cpu, tls));
 static_assert(offsetof(CpuState, tbi_enabled) == offsetof(uml_unit_cpu, tbi));
 static_assert(offsetof(CpuState, fp_loaded) == offsetof(uml_unit_cpu, fp_loaded));
 static_assert(offsetof(CpuState, fp_dirty) == offsetof(uml_unit_cpu, fp_dirty));
+static_assert(offsetof(CpuState, gadget_host_fpcr) == offsetof(uml_unit_cpu, host_fpcr));
+static_assert(offsetof(CpuState, gadget_host_fpsr) == offsetof(uml_unit_cpu, host_fpsr));
+static_assert(offsetof(CpuState, gadget_fp_active) == offsetof(uml_unit_cpu, fp_active));
 static_assert(sizeof(::uml::memory::TlbEntry) == sizeof(uml_unit_tlb_entry));
 static_assert(offsetof(::uml::memory::TlbEntry, read_page) ==
 	offsetof(uml_unit_tlb_entry, read_page));
@@ -101,6 +105,24 @@ extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 extern "C" void uml_unit_access_fp(uml_unit_context *c)
 {
 	reinterpret_cast<CpuState *>(c->cpu)->access_fp_state();
+}
+
+extern "C" void uml_unit_activate_fp(uml_unit_context *c)
+{
+	auto &cpu = *reinterpret_cast<CpuState *>(c->cpu);
+	cpu.access_fp_state();
+	std::uint64_t host_fpcr = 0;
+	std::uint64_t host_fpsr = 0;
+	asm volatile("mrs %0, fpcr" : "=r"(host_fpcr));
+	asm volatile("mrs %0, fpsr" : "=r"(host_fpsr));
+	cpu.gadget_host_fpcr = host_fpcr;
+	cpu.gadget_host_fpsr = host_fpsr;
+	cpu.gadget_fp_active = true;
+	const std::uint64_t guest_fpcr =
+		cpu.fpcr & ~::uml::cpu::arm64::detail::fpcr_exception_enable_mask;
+	const std::uint64_t guest_fpsr = cpu.fpsr;
+	asm volatile("msr fpcr, %0" : : "r"(guest_fpcr));
+	asm volatile("msr fpsr, %0" : : "r"(guest_fpsr));
 }
 
 extern "C" int uml_unit_load(uml_unit_context *c, std::uint64_t address,

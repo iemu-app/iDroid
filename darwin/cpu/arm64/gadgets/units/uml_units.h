@@ -33,6 +33,14 @@ typedef struct uml_unit_cpu {
 	 * and marks it dirty, as a stream's FP entry word does. */
 	uint8_t fp_loaded;
 	uint8_t fp_dirty;
+	uint8_t pad2[14];
+	/* CpuState::gadget_host_fpcr, gadget_host_fpsr and gadget_fp_active: a
+	 * block that runs a floating-point or Advanced SIMD instruction installs
+	 * the guest's FPCR and FPSR first (uml_unit_activate_fp), as a gadget's
+	 * ensure_fp_environment does; the run loop's boundary restores the host. */
+	uint64_t host_fpcr;
+	uint64_t host_fpsr;
+	uint8_t fp_active;
 } uml_unit_cpu;
 
 /* memory::TlbEntry: indexed by the guest page of a transfer's first byte and
@@ -122,6 +130,11 @@ int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const v
 
 /* Loads a deferred vector register file into CpuState. */
 void uml_unit_access_fp(uml_unit_context *c);
+/* Installs the guest's FP environment on the host. */
+void uml_unit_activate_fp(uml_unit_context *c);
+
+/* An Advanced SIMD and FP register as an asm operand. */
+typedef unsigned char uml_unit_v16 __attribute__((vector_size(16)));
 
 /* The hash a pack's pages are sorted by; lift_a64.py computes the same. */
 static inline uint64_t uml_unit_page_hash(const void *page)
