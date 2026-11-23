@@ -331,8 +331,8 @@ SHOTS: list[Shot] = [
     system_location("home-location-system-settings-prompt", "Capabilities", "home-location-alert", "Turning Location on after a refusal: Andarium explains and offers Settings.", "revoke"),
     system_location("home-location-system-revoked", "Capabilities", "home-location-on", "Location on, access taken away in Settings while Andarium was in the background, Andarium active again: the switch is off and dimmed.", "grant", "background", "revoke", "foreground"),
     system_camera("home-camera-system-prompt", "Capabilities", "home-camera-ask", "The system's own question when Camera is turned on for the first time (the Simulator's alert), if the Simulator raises one without a camera."),
-    s("settings-adb", "Settings", "settings-adb", "Developer: ADB over network on, the address a computer connects to."),
-    s("settings-adb-no-address", "Settings", "settings-adb-no-address", "Developer: ADB over network on with no network address."),
+    s("settings-adb", "Settings", "settings-adb", "Developer: ADB over network on, the commands for a computer on the network and for an app on this device."),
+    s("settings-adb-no-address", "Settings", "settings-adb-no-address", "Developer: ADB over network on with no network address: the command for an app on this device only."),
     s("settings-adb-off", "Settings", "settings-adb-off", "Developer: ADB over network unavailable because USB debugging is off."),
     # Operations on the guest
     s("overlay-bug-report", "Operations", "bug-report", "The full-screen progress while a bug report is made.", wait=2.0),

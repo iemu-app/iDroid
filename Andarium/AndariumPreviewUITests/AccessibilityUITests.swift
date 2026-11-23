@@ -24,6 +24,7 @@ final class AccessibilityUITests: XCTestCase {
         ("session", "side-keys"), ("session-open", "side-keys-power"), ("session-stats", ""),
         ("session-graphics-notice", ""), ("settings", "Settings"),
         ("settings-accessibility", "settings-talkback"), ("settings-adb", "Settings"),
+        ("settings-adb-no-address", "Settings"),
         ("install-done", ""), ("install-failed", ""), ("space-pause", "space-pause"),
         ("space-pause-running", "space-pause"), ("failed", ""), ("failed-memory", ""),
     ]
