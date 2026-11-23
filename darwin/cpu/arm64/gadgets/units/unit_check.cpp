@@ -451,8 +451,10 @@ CheckedRun check(const UnitBlock &unit, CpuState &cpu, Tlb &tlb, UnitRuntime &ru
 	cpu = entry;
 	const auto gadget_run = replay_on_guest(cpu, tlb, replay, unit_run);
 	count_check(gadget_run.unmapped_code);
-	if (gadget_run.unmapped_code ||
-	    differences(unit_run, unit_state, gadget_run, cpu, shadow).empty())
+	if (gadget_run.unmapped_code)
+		return gadget_run.run;
+	const auto first = differences(unit_run, unit_state, gadget_run, cpu, shadow);
+	if (first.empty())
 		return gadget_run.run;
 
 	/* Narrow the difference to the first stretch between the unit's own
@@ -475,8 +477,11 @@ CheckedRun check(const UnitBlock &unit, CpuState &cpu, Tlb &tlb, UnitRuntime &ru
 			text = "unit entry " + place(runtime, entry.pc) + ": " +
 				std::to_string(unit_run.retired) + " instructions\n";
 			if (found.empty()) {
-				text += "  the whole entry differs, but no stopping point inside it does\n";
-				found = differences(unit_run, unit_state, gadget_run, cpu, shadow);
+				/* Run again, the entry agreed: what differed the first
+				 * time is all there is to report, likely another
+				 * writer's (unit_check.hpp). */
+				text += "  differed once, not when run again\n";
+				found = first;
 			} else {
 				text += "  first differs in instructions " + std::to_string(agreed) + ".." +
 					std::to_string(partial.retired) + ", from " + place(runtime, agreed_pc) +
