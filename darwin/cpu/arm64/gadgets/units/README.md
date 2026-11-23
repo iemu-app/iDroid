@@ -46,7 +46,9 @@ code of the image; nothing is generated or published at run time.
 - A load- or store-exclusive runs on the host's monitor with the gadgets'
   software record, and a unit entered with a live record marks it as a
   program's entry does (`gadgets/engine/exclusive.inc`), so an exclusive pair
-  split between a unit and a stream completes either way. Under the checker,
+  split between a unit and a stream completes either way. An LSE atomic
+  (LD<op>, ST<op>, SWP, CAS) runs as the host's own on the translated
+  address, which must be writable as for a store. Under the checker,
   whose copies no one else writes, a store-exclusive the host's monitor lost
   always completes in software.
 - BL to a lifted block is a native call, nested at most 256 deep; RET returns

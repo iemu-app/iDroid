@@ -63,5 +63,30 @@ F uint64_t f_leaf_b(uint64_t a) { return a ^ (a >> 11); }
 F uint64_t f_callptr(uint64_t a, uint64_t b) { uint64_t (*volatile fp)(uint64_t) = (a & 1) ? f_leaf_a : f_leaf_b; uint64_t r = fp(b); fp = (b & 2) ? f_leaf : f_leaf_a; return r + fp(a) * 3; }
 F uint64_t f_atomic(uint64_t *p, uint32_t *q, uint8_t *r, uint64_t v) { uint64_t a = __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL); uint32_t b = __atomic_exchange_n(q, (uint32_t)v, __ATOMIC_RELAXED); uint8_t e = (uint8_t)a; bool swapped = __atomic_compare_exchange_n(r, &e, (uint8_t)(v >> 8), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return a ^ b ^ e ^ (swapped ? 0x100 : 0); }
 // An instruction the lifter leaves to the streams begins the block after the
-// branch, so that block retires nothing and is no entry.
-F uint64_t f_streams_leader(uint64_t *p, uint64_t v) { uint64_t old; __asm__ volatile(".arch_extension lse\n\tb 1f\n1:\tldaddal %2, %0, [%1]" : "=r"(old) : "r"(p), "r"(v) : "memory"); return old; }
+// branch, so that block retires nothing and is no entry. Never run.
+F void f_streams_leader(void) { __asm__ volatile("b 1f\n1:\tudf #0"); }
+// The LSE atomics of each width and ordering, as the guest's libraries use
+// them; the comparison runs CAS both ways.
+F uint64_t f_lse(uint64_t *p, uint32_t *q, uint8_t *r, uint16_t *h, uint64_t v, uint64_t expected)
+{
+	uint64_t a, e = expected, z = v;
+	uint32_t b, c, w = (uint32_t)v;
+	uint32_t d, f, g = (uint32_t)v;
+	__asm__ volatile(".arch_extension lse\n\t"
+		"ldaddal %x[v], %x[a], [%[p]]\n\t"
+		"ldclr %w[v], %w[b], [%[q]]\n\t"
+		"ldeorlb %w[v], %w[d], [%[r]]\n\t"
+		"ldsetah %w[v], %w[f], [%[h]]\n\t"
+		"ldsmax %w[v], %w[c], [%[q]]\n\t"
+		"lduminl %x[v], xzr, [%[p]]\n\t"
+		"stumax %x[v], [%[p]]\n\t"
+		"swpal %w[w], %w[w], [%[q]]\n\t"
+		"casal %x[e], %x[z], [%[p]]\n\t"
+		"casab %w[g], %w[v], [%[r]]\n\t"
+		: [a] "=&r"(a), [b] "=&r"(b), [c] "=&r"(c), [d] "=&r"(d), [f] "=&r"(f),
+		  [e] "+&r"(e), [w] "+&r"(w), [g] "+&r"(g)
+		: [v] "r"(v), [z] "r"(z), [p] "r"(p), [q] "r"(q), [r] "r"(r), [h] "r"(h)
+		: "memory");
+	return a ^ ((uint64_t)b << 1) ^ ((uint64_t)c << 2) ^ d ^ ((uint64_t)f << 3) ^
+		(e << 5) ^ ((uint64_t)w << 7) ^ ((uint64_t)g << 11);
+}

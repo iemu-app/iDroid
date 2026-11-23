@@ -68,6 +68,7 @@ F uint64_t f_tbl(const uint8_t *, uint64_t);
 F uint64_t f_jump(uint64_t);
 F uint64_t f_callptr(uint64_t, uint64_t);
 F uint64_t f_atomic(uint64_t *, uint32_t *, uint8_t *, uint64_t);
+F uint64_t f_lse(uint64_t *, uint32_t *, uint8_t *, uint16_t *, uint64_t, uint64_t);
 #undef F
 
 namespace {
@@ -159,7 +160,7 @@ int checks = 0;
 }
 
 uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
-	uint64_t a2 = 0, uint64_t a3 = 0)
+	uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0)
 {
 	const uml_unit_symbol *symbol = nullptr;
 	for (size_t i = 0; i < registered->symbol_count; ++i)
@@ -184,6 +185,8 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	cpu->x[1] = a1;
 	cpu->x[2] = a2;
 	cpu->x[3] = a3;
+	cpu->x[4] = a4;
+	cpu->x[5] = a5;
 	cpu->x[30] = return_address;
 	cpu->sp = stack_top;
 	cpu->pc = module_base + symbol->offset;
@@ -457,14 +460,32 @@ int main(int argc, char **argv)
 			[&] { f_fma4(reinterpret_cast<float *>(host(w + 8)), reinterpret_cast<const float *>(host(o)),
 				reinterpret_cast<const float *>(host(o + 2048)), n & 31U); },
 			[&] { lifted("f_fma4", guest(w + 8), guest(o), guest(o + 2048), n & 31U); });
+		{
+			const uint64_t p = 0x900000 + (a & 0xffU) * 8, q = 0x900800 + (b & 0xffU) * 4,
+				       r = 0x900c00 + (c & 0xffU), h = 0x900e00 + (d & 0x7fU) * 2;
+			/* Half the time CAS finds what it expects. */
+			const uint64_t expected = (d & 1U) ? *reinterpret_cast<uint64_t *>(host(p)) : c;
+			if ((d & 2U) != 0U)
+				host(r)[0] = static_cast<uint8_t>(c);
+			std::vector<uint8_t> before(host(0x900000), host(0x900000) + 4096);
+			const uint64_t native = f_lse(reinterpret_cast<uint64_t *>(host(p)),
+				reinterpret_cast<uint32_t *>(host(q)), host(r),
+				reinterpret_cast<uint16_t *>(host(h)), a, expected);
+			std::vector<uint8_t> after(host(0x900000), host(0x900000) + 4096);
+			std::memcpy(host(0x900000), before.data(), before.size());
+			const uint64_t guest_value = lifted("f_lse", guest(p), guest(q), guest(r),
+				guest(h), a, expected);
+			check("lse", native, guest_value);
+			check("lse memory", 0, std::memcmp(after.data(), host(0x900000), 4096) != 0);
+		}
 		check_writer("bytes", w + 3,
 			[&] { f_bytes(host(w + 3), host(o + 1), n); },
 			[&] { lifted("f_bytes", guest(w + 3), guest(o + 1), n); });
 	}
 	for (uint64_t n = 0; n < 20; ++n)
 		check("fib", f_fib(n), lifted("f_fib", n));
-	/* The block after `b 1f` begins with LDADDAL, which the lifter leaves to
-	 * the streams: the function is an entry, that block is not. */
+	/* The block after `b 1f` begins with UDF, which the lifter leaves to the
+	 * streams: the function is an entry, that block is not. */
 	bool streams_leader = false;
 	for (size_t i = 0; i < registered->symbol_count; ++i) {
 		if (std::string_view{registered->symbols[i].name} != "f_streams_leader")

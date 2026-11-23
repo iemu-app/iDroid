@@ -517,6 +517,10 @@ def lower(b, w, off):
     if (w & 0xfffff0ff) == 0xd503305f:  # CLREX
         b.lines += ["s->exclusive_key = 0;", '__asm__ volatile("clrex" ::: "memory");']
         return None
+    if (w & 0x3f200c00) == 0x38200000 and (not bits(w, 15, 15) or bits(w, 14, 12) == 0):
+        return lower_atomic(b, w, off)  # LD<op>, ST<op>, SWP
+    if (w & 0x3fa07c00) == 0x08a07c00:  # CAS
+        return lower_atomic(b, w, off)
     if bits(w, 29, 27) == 0b111 and not bits(w, 26, 26) and not bits(w, 25, 25):
         return lower_load_store(b, w, off)
     if bits(w, 29, 27) == 0b101 and not bits(w, 26, 26) and not bits(w, 25, 25):
@@ -1004,6 +1008,52 @@ def lower_passthrough(b, w, off):
         b.set_flags("(uint32_t)(nzcv_out >> 31 & 1)", "(uint32_t)(nzcv_out >> 30 & 1)",
                     "(uint32_t)(nzcv_out >> 29 & 1)", "(uint32_t)(nzcv_out >> 28 & 1)")
     b.lines.append("}")
+    return None
+
+
+ATOMIC_OPERATIONS = ("ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin")
+
+
+def lower_atomic(b, w, off):
+    """An LSE atomic of one general register (LD<op>, ST<op>, SWP, CAS), run
+    as the host's own instruction on the translated address, which must be
+    writable as for any store. An unaligned one leaves before it, so the
+    streams raise what the architecture asks for."""
+    size = w >> 30
+    n = 1 << size
+    rs, rn, rt = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+    compare = bits(w, 29, 23) == 0b0010001
+    if compare:
+        acquire, release, operation = bits(w, 22, 22), bits(w, 15, 15), "cas"
+    else:
+        acquire, release = bits(w, 23, 23), bits(w, 22, 22)
+        operation = "swp" if bits(w, 15, 15) else ATOMIC_OPERATIONS[bits(w, 14, 12)]
+    mnemonic = operation + ("a" if acquire else "") + ("l" if release else "") + \
+        {1: "b", 2: "h", 4: "", 8: ""}[n]
+    reg = "x" if n == 8 else "w"
+    a, e, h = b.temp(), b.temp(), b.temp()
+    b.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({b.rx(rn, True, sp=True)});")
+    if n > 1:
+        b.lines += [f"if (UML_UNLIKELY({a} & {n - 1})) {{",
+                    *b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_CONTINUE", b.count), "}"]
+    fault = b.fault(off)
+    b.lines += [
+        f"const uml_unit_tlb_entry *{e} = &c->tlb[({a} >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];",
+        f"uint64_t {h};",
+        f"if (UML_LIKELY({e}->write_page == ({a} >> UML_UNIT_PAGE_SHIFT))) {h} = {a} + {e}->write_delta;",
+        f"else if (({h} = uml_unit_store_address(c, {a})) == 0) {{", *fault, "}",
+    ]
+    source, result = b.temp(), b.temp()
+    b.lines.append(f"uint64_t {source} = {b.rx(rs, True)};")
+    if compare:
+        # Rs holds the expected value and receives the old one.
+        b.lines += [f"uint64_t {result} = {b.rx(rt, True)};",
+                    f'__asm__ volatile("{mnemonic} %{reg}0, %{reg}1, [%2]" : "+r"({source}) : "r"({result}), "r"({h}) : "memory");']
+        b.wx(rs, n == 8, source)
+    else:
+        b.lines += [f"uint64_t {result};",
+                    f'__asm__ volatile("{mnemonic} %{reg}1, %{reg}0, [%2]" : "=&r"({result}) : "r"({source}), "r"({h}) : "memory");']
+        b.wx(rt, n == 8, result)
     return None
 
 
