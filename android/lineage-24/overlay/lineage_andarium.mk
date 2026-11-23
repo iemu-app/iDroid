@@ -512,6 +512,12 @@ PRODUCT_PACKAGES += kernarium_wifi_network_script
 # when something uses them.
 PRODUCT_PACKAGES += kernarium_reclaim_boot_apps_script
 
+# Some of those apps start only from a boot receiver that serves nothing this
+# machine has; config/kernarium_boot_components.xml makes those receivers
+# disabled by default, so the apps do not start at all.
+PRODUCT_COPY_FILES += \
+    device/kernarium/andarium/config/kernarium_boot_components.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/kernarium_boot_components.xml
+
 # A new guest starts on GMT and Android's automatic time zone has no source in
 # it, so the host application passes its own time zone at every start
 # (ro.boot.kernarium.timezone). Once boot completes this script applies it
@@ -679,6 +685,14 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.audio.tinyalsa.period_count=4 \
     ro.hardware.audio.tinyalsa.period_size_multiplier=4
+
+# The 4 GiB phone heap values (frameworks/native/build/phone-xhdpi-4096-dalvik-heap.mk)
+# replace the 2 GiB defaults the inherited product sets with ?=: more free heap
+# after each collection, so a starting process collects fewer times.
+PRODUCT_VENDOR_PROPERTIES += \
+    dalvik.vm.heaptargetutilization=0.6 \
+    dalvik.vm.heapminfree=8m \
+    dalvik.vm.heapmaxfree=16m
 
 # The guest boots straight to the home screen, and its swipe lock screen stays
 # available. LockSettingsService writes lockscreen.disabled=1 for user 0 when it

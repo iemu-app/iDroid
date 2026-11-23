@@ -266,6 +266,7 @@ REQUIRED_ENTRIES = {
     "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc",
     "SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh",
     "SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc",
+    "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml",
     "SYSTEM_EXT/bin/kernarium_time_zone.sh",
     "SYSTEM_EXT/etc/init/kernarium_time_zone.rc",
     "SYSTEM_EXT/etc/selinux/system_ext_file_contexts",
@@ -3311,6 +3312,55 @@ CIL_GENFS_RULE = re.compile(
 )
 
 
+# Boot receivers the product disables by default (config/kernarium_boot_components.xml): each
+# starts an application at every boot for nothing this machine has, and listens for
+# BOOT_COMPLETED alone. Each entry is a package and the receiver's class as the file writes it.
+BOOT_COMPONENTS_FILE = "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml"
+BOOT_COMPONENTS = (
+    ("com.android.rkpdapp", ".BootReceiver"),
+    ("android.ext.services", "com.android.adservices.service.common.AdExtBootCompletedReceiver"),
+    ("com.android.federatedcompute.services", ".FederatedComputeBroadcastReceiver"),
+    ("com.android.ondevicepersonalization.services", ".OnDevicePersonalizationBroadcastReceiver"),
+    ("com.android.managedprovisioning", ".BootReminder"),
+)
+# The 4 GiB phone heap values, which replace the inherited 2 GiB ones.
+DALVIK_HEAP_PROPERTIES = {
+    "dalvik.vm.heaptargetutilization": "0.6",
+    "dalvik.vm.heapminfree": "8m",
+    "dalvik.vm.heapmaxfree": "16m",
+}
+
+
+def check_boot_components(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The reviewed boot receivers are disabled by default, and nothing else is overridden."""
+    try:
+        root = ET.fromstring(read_small(archive, infos[BOOT_COMPONENTS_FILE]))
+    except ET.ParseError as parse_error:
+        fail(f"{BOOT_COMPONENTS_FILE} is not XML: {parse_error}")
+    found = []
+    for override in root:
+        if override.tag != "component-override":
+            fail(f"{BOOT_COMPONENTS_FILE} holds <{override.tag}>, not only component overrides")
+        for component in override:
+            if component.tag != "component" or component.get("enabled") != "false":
+                fail(f"{BOOT_COMPONENTS_FILE} does more than disable a component")
+            found.append((override.get("package"), component.get("class")))
+    if tuple(found) != BOOT_COMPONENTS:
+        fail(
+            f"{BOOT_COMPONENTS_FILE} disables {found}, not the reviewed receivers "
+            f"{BOOT_COMPONENTS}: a change to the list is a reviewed change to this verifier too"
+        )
+
+
+def check_dalvik_heap(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The vendor properties carry the product's heap values once each."""
+    lines = read_small(archive, infos["VENDOR/build.prop"]).decode("utf-8", errors="strict").splitlines()
+    for name, expected in DALVIK_HEAP_PROPERTIES.items():
+        values = [line.partition("=")[2].strip() for line in lines if line.partition("=")[0] == name]
+        if values != [expected]:
+            fail(f"unexpected vendor heap property {name}: {values}, expected {expected!r}")
+
+
 def check_lmkd_gpu_reclaim(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """lmkd holds the GPU reclaim of route p0027, and the product turns it on."""
     info = infos.get(LMKD_BINARY)
@@ -4181,6 +4231,8 @@ def main() -> None:
         check_adbd_launch_properties(archive, infos)
         check_adb_root_service(archive, infos)
         check_lmkd_gpu_reclaim(archive, infos)
+        check_boot_components(archive, infos)
+        check_dalvik_heap(archive, infos)
         check_services_jar(archive, infos)
         check_audio_policy(archive, infos)
         check_multilib_properties(archive, infos)

@@ -848,6 +848,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           network_time_variant: str | None = None,
                           flip_variant: str | None = None,
                           reclaim_variant: str | None = None,
+                          boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
                           wallpaper_variant: str | None = None,
                           thermal_hal_variant: str | None = None,
@@ -1454,6 +1455,27 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         reclaim_rc = reclaim_rc.replace(old, new)
                 if reclaim_variant != "missing-rc":
                     archive.writestr("SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc", reclaim_rc)
+                # The boot receivers the product disables by default: the tracked file, and the ways
+                # it can go wrong.
+                boot_components = (
+                    verifier.parents[1] / "overlay/config/kernarium_boot_components.xml"
+                ).read_text()
+                for variant, (old, new) in {
+                    "boot-component-enabled": ('class=".BootReminder" enabled="false"',
+                                               'class=".BootReminder" enabled="true"'),
+                    "extra-boot-component": ("</config>",
+                                             '    <component-override package="com.example.app">\n'
+                                             '        <component class=".Receiver" enabled="false" />\n'
+                                             "    </component-override>\n</config>"),
+                }.items():
+                    if boot_tuning_variant == variant:
+                        if old not in boot_components:
+                            fail(f"the boot components file lacks '{old}' for the {variant} variant")
+                        boot_components = boot_components.replace(old, new)
+                if boot_tuning_variant != "missing-boot-components":
+                    archive.writestr(
+                        "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml", boot_components
+                    )
                 # The script that applies the host's time zone, with its init file: the tracked ones,
                 # and the ways each can go wrong.
                 time_zone_script = (
@@ -2329,6 +2351,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "ro.hardware.audio.tinyalsa.period_count=4\n"
                         "ro.hardware.audio.tinyalsa.period_size_multiplier=4\n",
                     )
+                    # The product's heap values, which replace the inherited 2 GiB ones.
+                    + (
+                        "dalvik.vm.heaptargetutilization=0.75\n"
+                        "dalvik.vm.heapminfree=512k\n"
+                        "dalvik.vm.heapmaxfree=8m\n"
+                        if boot_tuning_variant == "inherited-heap"
+                        else "dalvik.vm.heaptargetutilization=0.6\n"
+                        "dalvik.vm.heapminfree=8m\n"
+                        "dalvik.vm.heapmaxfree=16m\n"
+                    )
                     + (
                         f"ro.hardware.{vendor_hal_property}=selected\n"
                         if vendor_hal_property
@@ -3071,6 +3103,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-reclaim-script", {"reclaim_variant": "missing-script"}),
             ("missing-reclaim-rc", {"reclaim_variant": "missing-rc"}),
             ("reclaim-missing-service", {"reclaim_variant": "missing-service"}),
+            ("missing-boot-components", {"boot_tuning_variant": "missing-boot-components"}),
+            ("boot-component-enabled", {"boot_tuning_variant": "boot-component-enabled"}),
+            ("extra-boot-component", {"boot_tuning_variant": "extra-boot-component"}),
+            ("inherited-heap", {"boot_tuning_variant": "inherited-heap"}),
             ("reclaim-not-oneshot", {"reclaim_variant": "not-oneshot"}),
             ("reclaim-not-disabled", {"reclaim_variant": "not-disabled"}),
             ("reclaim-started-at-boot", {"reclaim_variant": "started-at-boot"}),

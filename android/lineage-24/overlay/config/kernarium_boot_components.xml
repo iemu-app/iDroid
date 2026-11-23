@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+     Copyright 2026 The Android Open Source Project
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+<!--
+     Boot receivers that start an application process at every boot for
+     nothing this machine has: remote key provisioning (the KeyMint here has
+     no provisioned keys), the privacy sandbox's upgrade-from-S cleanup,
+     federated compute, on-device personalization, and the reminder to resume
+     an interrupted managed provisioning. Each receiver listens for
+     BOOT_COMPLETED alone. These are manifest defaults:
+     the package manager applies them at every scan, and `pm enable` still
+     turns a receiver back on. The target-files verifier requires exactly
+     this list.
+-->
+<config>
+    <component-override package="com.android.rkpdapp">
+        <component class=".BootReceiver" enabled="false" />
+    </component-override>
+    <component-override package="android.ext.services">
+        <component class="com.android.adservices.service.common.AdExtBootCompletedReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.federatedcompute.services">
+        <component class=".FederatedComputeBroadcastReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.ondevicepersonalization.services">
+        <component class=".OnDevicePersonalizationBroadcastReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.managedprovisioning">
+        <component class=".BootReminder" enabled="false" />
+    </component-override>
+</config>
