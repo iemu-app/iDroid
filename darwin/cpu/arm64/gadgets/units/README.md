@@ -10,7 +10,8 @@ code of the image; nothing is generated or published at run time.
 
 | Path | Role |
 | --- | --- |
-| `uml_units.h` | The interface between generated units and the executor. |
+| `uml_units.h` | The interface between generated blocks and the executor. |
+| `uml_unit_pack.h` | A pack's tables: its pages, their blocks and its modules. |
 | `lift_a64.py` | Lifts ELF functions to a pack. |
 | `pack_from_coverage.py` | Lifts a coverage recording's ranges to a split pack, in parallel. |
 | `build_release_pack.py` | Builds a release's pack from a coverage recording. |
@@ -21,7 +22,8 @@ code of the image; nothing is generated or published at run time.
 
 - `GadgetExecutor::run_block` asks the runtime before its cache, for a task
   with top-byte ignore on, which every pack is lifted for. A block runs only
-  from a guest code page whose bytes equal a pack page whole; the match is
+  from a guest code page whose SHA-256 is a pack page's (the pack keeps the
+  digest, not the page); the match is
   kept per static-MMU code-page identity and version, so a write that changes
   the page matches it again, and per guest page in each executor while the
   same code page, at the same version, is mapped there. Each matched page

@@ -11,7 +11,7 @@
 #include "runtime_test_route.hpp"
 #include "scratch_directory.hpp"
 
-#include "cpu/arm64/gadgets/units/uml_units.h"
+#include "cpu/arm64/gadgets/units/uml_unit_pack.h"
 
 #include <array>
 #include <cstdint>
@@ -96,8 +96,11 @@ int main()
 	put_word(backing, 8, system_call);
 	put_word(backing, stalled_offset, add_x3);
 	put_word(backing, stalled_offset + 4, system_call);
-	pages[0] = {uml_unit_page_hash(page_bytes.data()), 0, page_bytes.data(),
-		entries.data(), static_cast<std::uint32_t>(entries.size()), 0};
+	pages[0].module_offset = 0;
+	pages[0].entries = entries.data();
+	pages[0].entry_count = static_cast<std::uint32_t>(entries.size());
+	pages[0].module = 0;
+	uml_unit_page_digest(page_bytes.data(), pages[0].digest);
 	pack = {pages.data(), pages.size(), modules, 1, nullptr, 0};
 	uml_unit_register_pack(&pack);
 	const JitMapping mapping{generation, code_base, backing, 1};

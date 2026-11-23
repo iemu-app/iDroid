@@ -73,13 +73,10 @@ def page_bytes(segments, data, page):
     return None
 
 
-def page_hash(page):
-    h = 0x9e3779b97f4a7c15
-    for (w,) in struct.iter_unpack("<Q", page):
-        h ^= w
-        h = (h * 0xff51afd7ed558ccd) & MASK64
-        h ^= h >> 32
-    return h
+def page_digest(page):
+    """The SHA-256 a pack keeps for a page; uml_unit_page_digest computes the same."""
+    import hashlib
+    return hashlib.sha256(page).digest()
 
 
 def word_at(segments, address):
@@ -1392,8 +1389,8 @@ class Lifter:
         return [self.blocks[l] for l in sorted(self.blocks)]
 
     def pages(self):
-        """(hash, module offset, bytes, [block offsets]) of every page with
-        a block to enter."""
+        """(digest, module offset, [block offsets]) of every page with a
+        block to enter."""
         by_page = {}
         for l in self.blocks:
             if l not in self.empty:
@@ -1401,7 +1398,7 @@ class Lifter:
         out = []
         for page, starts in sorted(by_page.items()):
             content = page_bytes(self.segments, self.data, page)
-            out.append((page_hash(content), page, content, sorted(starts)))
+            out.append((page_digest(content), page, sorted(starts)))
         return out
 
 
@@ -1424,7 +1421,7 @@ SPLIT_HEADER = ["#pragma once", '#include "uml_units.h"',
 
 
 def render(modules):
-    out = ['#include "uml_units.h"', ""]
+    out = ['#include "uml_unit_pack.h"', ""]
     for _, lifter in modules:
         out += lifter.declarations()
     out.append("")
@@ -1454,7 +1451,7 @@ def write_index(declarations, tables, directory):
     with open(os.path.join(directory, "units.h"), "w") as out:
         out.write("\n".join(SPLIT_HEADER + declarations) + "\n")
     with open(os.path.join(directory, "pages.cpp"), "w") as out:
-        out.write("\n".join(['#include "units.h"', ""] + render_tables(tables)))
+        out.write("\n".join(['#include "units.h"', '#include "uml_unit_pack.h"', ""] + render_tables(tables)))
 
 
 def render_directory(modules, directory, chunk):
@@ -1472,20 +1469,16 @@ def render_tables(modules):
     out = []
     records = []
     for name, tables in modules:
-        for h, page, content, starts in tables.pages:
+        for digest, page, starts in tables.pages:
             tag = f"{tables.index}_{page:x}"
-            out.append(f"static const uint8_t P{tag}[4096] = {{")
-            for i in range(0, 4096, 32):
-                out.append("\t" + ", ".join(f"{b:#04x}" for b in content[i:i + 32]) + ",")
-            out.append("};")
             out.append(f"static const uml_unit_entry E{tag}[] = {{")
             out += [f"\t{{{s - page:#x}, 0, {block_name(tables.index, s)}}}," for s in starts]
             out.append("};")
-            records.append((h, page, tag, len(starts), tables.index))
+            records.append((digest, page, tag, len(starts), tables.index))
     records.sort()
     out.append("static const uml_unit_page pages[] = {")
-    out += [f"\t{{{h:#x}ULL, {page:#x}ULL, P{tag}, E{tag}, {n}, {m}}},"
-            for h, page, tag, n, m in records]
+    out += [f"\t{{{{{', '.join(f'{b:#04x}' for b in digest)}}}, {page:#x}ULL, E{tag}, {n}, {m}}},"
+            for digest, page, tag, n, m in records]
     out.append("};")
     out.append("static const char *const modules[] = {" +
                ", ".join(f'"{name}"' for name, _ in modules) + "};")

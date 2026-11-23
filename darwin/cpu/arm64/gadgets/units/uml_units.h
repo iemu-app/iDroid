@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * The C interface between lifted A64 units and the gadget executor that runs
- * them (README.md). Generated unit sources include this header alone; the
- * executor checks every layout here against CpuState and memory::Tlb.
+ * them (README.md). Generated blocks include this header alone, and a pack's
+ * tables uml_unit_pack.h as well; the executor checks every layout here
+ * against CpuState and memory::Tlb.
  */
 #ifndef UML_ARM64_UNITS_H
 #define UML_ARM64_UNITS_H
@@ -113,46 +114,6 @@ enum {
 /* Native calls a unit nests before it leaves to the executor instead. */
 #define UML_UNIT_DEPTH_LIMIT 256
 
-/* A block that begins in a page, by its offset in that page. */
-typedef struct uml_unit_entry {
-	uint32_t offset;
-	uint32_t pad0;
-	uml_unit_block block;
-} uml_unit_entry;
-
-/* A guest code page the pack translated: its bytes, which the executor
- * compares whole before it runs any of its blocks, its offset in its module,
- * and its blocks sorted by offset. */
-typedef struct uml_unit_page {
-	uint64_t hash;
-	uint64_t module_offset;
-	const uint8_t *bytes;
-	const uml_unit_entry *entries;
-	uint32_t entry_count;
-	uint32_t module;
-} uml_unit_page;
-
-/* A function the pack lifted, by its module's symbol. */
-typedef struct uml_unit_symbol {
-	const char *name;
-	uint64_t offset;
-	uint32_t module;
-	uint32_t pad0;
-} uml_unit_symbol;
-
-/* Pages sorted by hash. */
-typedef struct uml_unit_pack {
-	const uml_unit_page *pages;
-	size_t page_count;
-	const char *const *modules;
-	size_t module_count;
-	const uml_unit_symbol *symbols;
-	size_t symbol_count;
-} uml_unit_pack;
-
-/* A linked pack registers itself from a constructor. */
-void uml_unit_register_pack(const uml_unit_pack *pack);
-
 /* The slow paths: a miss, a crossing or a fault. Nonzero on success; a fault
  * is recorded in the executor's TLB as a gadget's would be. */
 int uml_unit_load(uml_unit_context *c, uint64_t address, unsigned size, void *out);
@@ -177,21 +138,6 @@ void uml_unit_activate_fp(uml_unit_context *c);
 
 /* An Advanced SIMD and FP register as an asm operand. */
 typedef unsigned char uml_unit_v16 __attribute__((vector_size(16)));
-
-/* The hash a pack's pages are sorted by; lift_a64.py computes the same. */
-static inline uint64_t uml_unit_page_hash(const void *page)
-{
-	const uint8_t *bytes = (const uint8_t *)page;
-	uint64_t h = 0x9e3779b97f4a7c15ULL;
-	for (int i = 0; i < UML_UNIT_PAGE_SIZE; i += 8) {
-		uint64_t w;
-		memcpy(&w, bytes + i, 8);
-		h ^= w;
-		h *= 0xff51afd7ed558ccdULL;
-		h ^= h >> 32;
-	}
-	return h;
-}
 
 #define UML_LIKELY(x) __builtin_expect(!!(x), 1)
 #define UML_UNLIKELY(x) __builtin_expect(!!(x), 0)

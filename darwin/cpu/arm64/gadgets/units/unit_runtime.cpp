@@ -9,6 +9,8 @@
 #include "memory/static_guest_memory.hpp"
 #include "memory/tlb.hpp"
 
+#include <CommonCrypto/CommonDigest.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -147,6 +149,12 @@ template<typename Copy>
 
 } // namespace
 
+extern "C" void uml_unit_page_digest(const void *page, std::uint8_t digest[UML_UNIT_DIGEST_SIZE])
+{
+	static_assert(CC_SHA256_DIGEST_LENGTH == UML_UNIT_DIGEST_SIZE);
+	CC_SHA256(page, UML_UNIT_PAGE_SIZE, digest);
+}
+
 extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 {
 	registered_pack.store(pack, std::memory_order_release);
@@ -279,21 +287,19 @@ const IndexedPage *UnitRuntime::identify(std::uint64_t page,
 	tlb.fault_address = 0;
 	const uml_unit_page *unit = nullptr;
 	if (bytes != nullptr) {
-		const auto hash = uml_unit_page_hash(bytes);
+		std::uint8_t digest[UML_UNIT_DIGEST_SIZE];
+		uml_unit_page_digest(bytes, digest);
 		const auto *begin = pack_->pages;
 		const auto *end = begin + pack_->page_count;
-		for (auto *candidate = std::lower_bound(begin, end, hash,
-			     [](const uml_unit_page &page_record, std::uint64_t value) {
-				     return page_record.hash < value;
-			     });
-		     candidate != end && candidate->hash == hash; ++candidate) {
-			if (std::memcmp(candidate->bytes, bytes, UML_UNIT_PAGE_SIZE) == 0) {
-				if (candidate->module_offset + UML_UNIT_PAGE_SIZE > enabled_range.first &&
-				    candidate->module_offset < enabled_range.end)
-					unit = candidate;
-				break;
-			}
-		}
+		const auto *candidate = std::lower_bound(begin, end, digest,
+			[](const uml_unit_page &page_record, const std::uint8_t *value) {
+				return std::memcmp(page_record.digest, value, UML_UNIT_DIGEST_SIZE) < 0;
+			});
+		if (candidate != end &&
+		    std::memcmp(candidate->digest, digest, UML_UNIT_DIGEST_SIZE) == 0 &&
+		    candidate->module_offset + UML_UNIT_PAGE_SIZE > enabled_range.first &&
+		    candidate->module_offset < enabled_range.end)
+			unit = candidate;
 	}
 	const std::scoped_lock lock{identities_mutex};
 	const auto *index = unit != nullptr ? indexed(unit) : nullptr;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
-#include "uml_units.h"
+#include "uml_unit_pack.h"
 
 #include <array>
 #include <cstdint>
