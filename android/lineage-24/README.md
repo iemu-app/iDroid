@@ -250,6 +250,9 @@ outcomes are known and not defects of the image:
 - A first boot compiles nothing: `tools/precompile-first-boot-apps.py` compiles
   the packages Soong leaves without artifacts, and `build-aosp.sh` verifies the
   packaged tree.
+- ART runs without its JIT (`dalvik.vm.usejit=false` among the vendor
+  properties): code it made at run time could only run on the gadget engine,
+  while the image's compiled code and ART's interpreter run as lifted units.
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.

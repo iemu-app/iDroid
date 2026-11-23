@@ -694,6 +694,12 @@ PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.heapminfree=8m \
     dalvik.vm.heapmaxfree=16m
 
+# ART runs without its JIT: the code a JIT makes at run time could only run on
+# the gadget engine, while the image's compiled code and ART's interpreter run
+# as lifted units. This replaces the inherited system value.
+PRODUCT_VENDOR_PROPERTIES += \
+    dalvik.vm.usejit=false
+
 # The guest boots straight to the home screen, and its swipe lock screen stays
 # available. LockSettingsService writes lockscreen.disabled=1 for user 0 when it
 # creates its database, which a fresh /data does on the first boot; the setting

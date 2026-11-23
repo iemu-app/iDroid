@@ -3324,6 +3324,10 @@ BOOT_COMPONENTS = (
     ("com.android.managedprovisioning", ".BootReminder"),
 )
 # The 4 GiB phone heap values, which replace the inherited 2 GiB ones.
+# ART's JIT is off: the vendor value replaces the system one, and no partition
+# loaded after the vendor's sets it again.
+DALVIK_JIT_PROPERTY = "dalvik.vm.usejit"
+DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
 DALVIK_HEAP_PROPERTIES = {
     "dalvik.vm.heaptargetutilization": "0.6",
     "dalvik.vm.heapminfree": "8m",
@@ -3359,6 +3363,21 @@ def check_dalvik_heap(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
         values = [line.partition("=")[2].strip() for line in lines if line.partition("=")[0] == name]
         if values != [expected]:
             fail(f"unexpected vendor heap property {name}: {values}, expected {expected!r}")
+
+
+def check_dalvik_jit(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The vendor properties turn ART's JIT off, and nothing loaded later turns it on."""
+    def values(name: str) -> list[str]:
+        if name not in infos:
+            return []
+        lines = read_small(archive, infos[name]).decode("utf-8", errors="strict").splitlines()
+        return [line.partition("=")[2].strip() for line in lines
+                if line.partition("=")[0] == DALVIK_JIT_PROPERTY]
+    if values("VENDOR/build.prop") != ["false"]:
+        fail(f"unexpected vendor {DALVIK_JIT_PROPERTY}: {values('VENDOR/build.prop')}, expected 'false'")
+    for name in DALVIK_JIT_LATER_PROPERTIES:
+        if values(name):
+            fail(f"{name} sets {DALVIK_JIT_PROPERTY} after the vendor's: {values(name)}")
 
 
 def check_lmkd_gpu_reclaim(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -4233,6 +4252,7 @@ def main() -> None:
         check_lmkd_gpu_reclaim(archive, infos)
         check_boot_components(archive, infos)
         check_dalvik_heap(archive, infos)
+        check_dalvik_jit(archive, infos)
         check_services_jar(archive, infos)
         check_audio_policy(archive, infos)
         check_multilib_properties(archive, infos)

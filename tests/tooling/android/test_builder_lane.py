@@ -1027,7 +1027,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 )
                 archive.writestr(
                     "PRODUCT/etc/build.prop",
-                    "aaudio.mmap_policy=1\n"
+                    ("dalvik.vm.usejit=true\n" if boot_tuning_variant == "jit-in-product" else "")
+                    + "aaudio.mmap_policy=1\n"
                     "aaudio.mmap_exclusive_policy=1\n"
                     "ro.config.vc_call_vol_steps=15\n"
                     "ro.config.vc_call_vol_default=15\n"
@@ -2361,6 +2362,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "dalvik.vm.heapminfree=8m\n"
                         "dalvik.vm.heapmaxfree=16m\n"
                     )
+                    # ART's JIT is off.
+                    + ("" if boot_tuning_variant == "jit-on" else "dalvik.vm.usejit=false\n")
                     + (
                         f"ro.hardware.{vendor_hal_property}=selected\n"
                         if vendor_hal_property
@@ -3107,6 +3110,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("boot-component-enabled", {"boot_tuning_variant": "boot-component-enabled"}),
             ("extra-boot-component", {"boot_tuning_variant": "extra-boot-component"}),
             ("inherited-heap", {"boot_tuning_variant": "inherited-heap"}),
+            ("jit-on", {"boot_tuning_variant": "jit-on"}),
+            ("jit-in-product", {"boot_tuning_variant": "jit-in-product"}),
             ("reclaim-not-oneshot", {"reclaim_variant": "not-oneshot"}),
             ("reclaim-not-disabled", {"reclaim_variant": "not-disabled"}),
             ("reclaim-started-at-boot", {"reclaim_variant": "started-at-boot"}),
@@ -3334,6 +3339,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         # metadata in any case, and a target ELF whose header is not an
         # AArch64 little-endian ELF64 with whole program-header entries.
         for label, options, reason in (
+            ("jit-on-cause", {"boot_tuning_variant": "jit-on"},
+             "unexpected vendor dalvik.vm.usejit: []"),
+            ("jit-in-product-cause", {"boot_tuning_variant": "jit-in-product"},
+             "PRODUCT/etc/build.prop sets dalvik.vm.usejit after the vendor's"),
             ("module-object-suffix", {"extra_entry": "VENDOR/etc/fixture.ko.xz"}, "kernel module"),
             ("module-metadata", {"extra_entry": "VENDOR/etc/modules.dep"}, "kernel module"),
             ("module-metadata-case", {"extra_entry": "VENDOR/etc/MODULES.Dep"}, "kernel module"),
