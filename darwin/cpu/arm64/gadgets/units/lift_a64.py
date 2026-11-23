@@ -496,6 +496,11 @@ def lower(b, w, off):
     if (w & 0x3f000000) == 0x08000000 and bits(w, 23, 23) and bits(w, 21, 21) == 0 and bits(w, 20, 16) == 31 \
             and bits(w, 14, 10) == 31 and bits(w, 15, 15):  # LDAR / STLR
         return lower_ordered(b, w, off)
+    if (w & 0x3fa07c00) == 0x08007c00:  # LDXR / LDAXR / STXR / STLXR
+        return lower_exclusive(b, w, off)
+    if (w & 0xfffff0ff) == 0xd503305f:  # CLREX
+        b.lines += ["s->exclusive_key = 0;", '__asm__ volatile("clrex" ::: "memory");']
+        return None
     if bits(w, 29, 27) == 0b111 and not bits(w, 26, 26) and not bits(w, 25, 25):
         return lower_load_store(b, w, off)
     if bits(w, 29, 27) == 0b101 and not bits(w, 26, 26) and not bits(w, 25, 25):
@@ -983,6 +988,57 @@ def lower_passthrough(b, w, off):
         b.set_flags("(uint32_t)(nzcv_out >> 31 & 1)", "(uint32_t)(nzcv_out >> 30 & 1)",
                     "(uint32_t)(nzcv_out >> 29 & 1)", "(uint32_t)(nzcv_out >> 28 & 1)")
     b.lines.append("}")
+    return None
+
+
+def lower_exclusive(b, w, off):
+    """A load- or store-exclusive of one general register, on the host's
+    monitor with the gadgets' software record (gadgets/engine/exclusive.inc).
+    An unaligned one leaves before it, so the streams raise what the
+    architecture asks for."""
+    size, L, o0 = w >> 30, bits(w, 22, 22), bits(w, 15, 15)
+    rs, rn, rt = bits(w, 20, 16), bits(w, 9, 5), bits(w, 4, 0)
+    n = 1 << size
+    suffix = {1: "b", 2: "h", 4: "", 8: ""}[n]
+    reg = "x" if n == 8 else "w"
+    a, e, h = b.temp(), b.temp(), b.temp()
+    b.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({b.rx(rn, True, sp=True)});")
+    if n > 1:
+        b.lines += [f"if (UML_UNLIKELY({a} & {n - 1})) {{",
+                    *b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_CONTINUE", b.count), "}"]
+    b.lines.append(f"const uml_unit_tlb_entry *{e} = &c->tlb[({a} >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];")
+    fault = b.leave(f"base + 0x{off:x}ULL", "UML_UNIT_FAULT", b.count)
+    if L:
+        mnemonic = ("ldaxr" if o0 else "ldxr") + suffix
+        v = b.temp()
+        b.lines += [
+            f"uint64_t {h};",
+            f"if (UML_LIKELY({e}->write_page == ({a} >> UML_UNIT_PAGE_SHIFT))) {h} = {a} + {e}->write_delta;",
+            f"else if (({h} = uml_unit_exclusive_load_address(c, {a})) == 0) {{", *fault, "}",
+            f"uint64_t {v};",
+            f'__asm__ volatile("{mnemonic} %{reg}0, [%1]" : "=r"({v}) : "r"({h}) : "memory");',
+            f"s->exclusive_key = {h}; s->exclusive_value = {v};",
+        ]
+        b.wx(rt, True, v)
+        return None
+    mnemonic = ("stlxr" if o0 else "stxr") + suffix
+    value, status = b.temp(), b.temp()
+    b.lines += [
+        f"uint64_t {value} = {b.rx(rt, True)};",
+        f"uint32_t {status};",
+        f"if (UML_LIKELY({e}->write_page == ({a} >> UML_UNIT_PAGE_SHIFT))) {{",
+        f"uint64_t {h} = {a} + {e}->write_delta;",
+        f'__asm__ volatile("{mnemonic} %w0, %{reg}2, [%1]" : "=&r"({status}) : "r"({h}), "r"({value}) : "memory");',
+        f"if (UML_UNLIKELY({status} != 0) && (s->exclusive_key >> 63) != 0)",
+        f"\t{status} = uml_unit_exclusive_complete(c, {h}, {value}, {n}, {o0});",
+        "} else {",
+        f"uint64_t {h} = uml_unit_store_address(c, {a});",
+        f"if ({h} == 0) {{", *fault, "}",
+        f"{status} = uml_unit_exclusive_complete(c, {h}, {value}, {n}, {o0});",
+        "}",
+        "s->exclusive_key = 0;",
+    ]
+    b.wx(rs, False, status)
     return None
 
 

@@ -39,6 +39,10 @@ code of the image; nothing is generated or published at run time.
 - A block leaves with CpuState complete: `CONTINUE` at a target the pack
   lacks or at a back edge or call past the retirement bound a gadget chain
   has, `SYSCALL` with PC past the SVC, `FAULT` with PC at the instruction.
+- A load- or store-exclusive runs on the host's monitor with the gadgets'
+  software record, and a unit entered with a live record marks it as a
+  program's entry does (`gadgets/engine/exclusive.inc`), so an exclusive pair
+  split between a unit and a stream completes either way.
 - BL to a lifted block is a native call, nested at most 256 deep; RET returns
   natively only to the address its caller passed, and otherwise leaves. A BLR
   or BR whose target begins a block calls or jumps to it natively: each

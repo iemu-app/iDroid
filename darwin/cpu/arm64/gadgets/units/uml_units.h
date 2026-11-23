@@ -27,7 +27,14 @@ typedef struct uml_unit_cpu {
 	uint32_t fpsr;
 	uint64_t tls;
 	uint8_t tbi;
-	uint8_t pad1[71];
+	uint8_t pad1[7];
+	/* CpuState's software exclusive monitor (gadgets/engine/exclusive.inc):
+	 * the host address a load-exclusive read, with the re-entry mark in bit
+	 * 63, and the value it read. */
+	uint64_t exclusive_address;
+	uint64_t exclusive_key;
+	uint64_t exclusive_value;
+	uint8_t pad3[40];
 	/* CpuState::fp_loaded and fp_dirty: a block that touches a vector
 	 * register loads a deferred register file first (uml_unit_access_fp)
 	 * and marks it dirty, as a stream's FP entry word does. */
@@ -147,6 +154,15 @@ int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const v
 void uml_unit_access_fp(uml_unit_context *c);
 /* The block an indirect branch to `pc` runs, after the cache missed. */
 uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base);
+
+/* The exclusive monitor's slow paths: the host address of a load-exclusive
+ * (filling the page's write entry when it is writable), the host address of
+ * a store, and the software completion of a store-exclusive the host's
+ * monitor lost: 0 when it stored. */
+uint64_t uml_unit_exclusive_load_address(uml_unit_context *c, uint64_t address);
+uint64_t uml_unit_store_address(uml_unit_context *c, uint64_t address);
+uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t host, uint64_t value,
+	unsigned size, int release);
 
 /* Installs the guest's FP environment on the host. */
 void uml_unit_activate_fp(uml_unit_context *c);

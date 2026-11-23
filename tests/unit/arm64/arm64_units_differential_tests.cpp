@@ -67,6 +67,7 @@ F void f_fma4(float *, const float *, const float *, size_t);
 F uint64_t f_tbl(const uint8_t *, uint64_t);
 F uint64_t f_jump(uint64_t);
 F uint64_t f_callptr(uint64_t, uint64_t);
+F uint64_t f_atomic(uint64_t *, uint32_t *, uint8_t *, uint64_t);
 #undef F
 
 namespace {
@@ -264,6 +265,46 @@ extern "C" void uml_unit_activate_fp(uml_unit_context *c)
 	c->cpu->fp_active = 1;
 }
 
+/* The exclusive monitor's slow paths on the test's flat memory. */
+extern "C" uint64_t uml_unit_exclusive_load_address(uml_unit_context *, uint64_t address)
+{
+	if (!fill(address))
+		return 0;
+	return address + tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK].read_delta;
+}
+
+extern "C" uint64_t uml_unit_store_address(uml_unit_context *, uint64_t address)
+{
+	if (address < guest_base || !fill(address))
+		return 0;
+	return address + tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK].write_delta;
+}
+
+extern "C" uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t host,
+	uint64_t value, unsigned size, int)
+{
+	if ((c->cpu->exclusive_key & ~(uint64_t{1} << 63)) != host)
+		return 1;
+	const uint64_t expected = c->cpu->exclusive_value;
+	switch (size) {
+	case 1: {
+		auto e = static_cast<uint8_t>(expected);
+		return __atomic_compare_exchange_n(reinterpret_cast<uint8_t *>(host), &e,
+			static_cast<uint8_t>(value), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
+	}
+	case 4: {
+		auto e = static_cast<uint32_t>(expected);
+		return __atomic_compare_exchange_n(reinterpret_cast<uint32_t *>(host), &e,
+			static_cast<uint32_t>(value), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
+	}
+	default: {
+		auto e = expected;
+		return __atomic_compare_exchange_n(reinterpret_cast<uint64_t *>(host), &e,
+			value, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
+	}
+	}
+}
+
 /* Indirect targets: every block the pack holds, at the module's base. */
 extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base)
 {
@@ -387,6 +428,19 @@ int main(int argc, char **argv)
 			std::memcpy(host(0x900000), before.data(), before.size());
 			check("ordered", native, lifted("f_ordered", guest(p), guest(q), d));
 			check("ordered memory", 0, std::memcmp(after.data(), host(0x900000), 4096) != 0);
+		}
+		{
+			const uint64_t p = 0x900000 + (a & 0xffU) * 8, q = 0x900800 + (b & 0xffU) * 4,
+				       r = 0x900c00 + (c & 0xffU);
+			if ((c & 3U) == 0)
+				host(r)[0] = static_cast<uint8_t>(*reinterpret_cast<uint64_t *>(host(p)));
+			std::vector<uint8_t> before(host(0x900000), host(0x900000) + 4096);
+			const uint64_t native = f_atomic(reinterpret_cast<uint64_t *>(host(p)),
+				reinterpret_cast<uint32_t *>(host(q)), host(r), d);
+			std::vector<uint8_t> after(host(0x900000), host(0x900000) + 4096);
+			std::memcpy(host(0x900000), before.data(), before.size());
+			check("atomic", native, lifted("f_atomic", guest(p), guest(q), guest(r), d));
+			check("atomic memory", 0, std::memcmp(after.data(), host(0x900000), 4096) != 0);
 		}
 		const uint64_t fa = random_value() >> (a & 3U), fb = random_value() >> (b & 3U);
 		check("fmath", f_fmath(fa, fb), lifted("f_fmath", fa, fb));

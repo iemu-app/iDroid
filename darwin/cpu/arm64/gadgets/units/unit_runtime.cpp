@@ -29,6 +29,9 @@ static_assert(offsetof(CpuState, fpcr) == offsetof(uml_unit_cpu, fpcr));
 static_assert(offsetof(CpuState, fpsr) == offsetof(uml_unit_cpu, fpsr));
 static_assert(offsetof(CpuState, tls) == offsetof(uml_unit_cpu, tls));
 static_assert(offsetof(CpuState, tbi_enabled) == offsetof(uml_unit_cpu, tbi));
+static_assert(offsetof(CpuState, exclusive_address) == offsetof(uml_unit_cpu, exclusive_address));
+static_assert(offsetof(CpuState, exclusive_key) == offsetof(uml_unit_cpu, exclusive_key));
+static_assert(offsetof(CpuState, exclusive_value) == offsetof(uml_unit_cpu, exclusive_value));
 static_assert(offsetof(CpuState, fp_loaded) == offsetof(uml_unit_cpu, fp_loaded));
 static_assert(offsetof(CpuState, fp_dirty) == offsetof(uml_unit_cpu, fp_dirty));
 static_assert(offsetof(CpuState, gadget_host_fpcr) == offsetof(uml_unit_cpu, host_fpcr));
@@ -112,6 +115,52 @@ extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c,
 extern "C" void uml_unit_access_fp(uml_unit_context *c)
 {
 	reinterpret_cast<CpuState *>(c->cpu)->access_fp_state();
+}
+
+extern "C" std::uint64_t uml_unit_exclusive_load_address(uml_unit_context *c,
+	std::uint64_t address)
+{
+	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
+	return reinterpret_cast<std::uint64_t>(tlb.translate_exclusive_load(address));
+}
+
+extern "C" std::uint64_t uml_unit_store_address(uml_unit_context *c,
+	std::uint64_t address)
+{
+	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
+	return reinterpret_cast<std::uint64_t>(
+		tlb.translate(address, ::uml::memory::Access::write));
+}
+
+/* As exclusive_store_complete: one host CAS of the recorded value, when the
+ * record is the store's address. */
+extern "C" std::uint32_t uml_unit_exclusive_complete(uml_unit_context *c,
+	std::uint64_t host, std::uint64_t value, unsigned size, int release)
+{
+	constexpr std::uint64_t reentered = std::uint64_t{1} << 63;
+	auto &cpu = *c->cpu;
+	if ((cpu.exclusive_key & ~reentered) != host)
+		return 1;
+	const auto order = release ? __ATOMIC_RELEASE : __ATOMIC_RELAXED;
+	const auto expected = cpu.exclusive_value;
+	const auto cas = [&](auto *pointer, auto recorded, auto replacement) {
+		auto observed = recorded;
+		return __atomic_compare_exchange_n(pointer, &observed, replacement,
+			false, order, __ATOMIC_RELAXED) ? 0U : 1U;
+	};
+	switch (size) {
+	case 1:
+		return cas(reinterpret_cast<std::uint8_t *>(host),
+			static_cast<std::uint8_t>(expected), static_cast<std::uint8_t>(value));
+	case 2:
+		return cas(reinterpret_cast<std::uint16_t *>(host),
+			static_cast<std::uint16_t>(expected), static_cast<std::uint16_t>(value));
+	case 4:
+		return cas(reinterpret_cast<std::uint32_t *>(host),
+			static_cast<std::uint32_t>(expected), static_cast<std::uint32_t>(value));
+	default:
+		return cas(reinterpret_cast<std::uint64_t *>(host), expected, value);
+	}
 }
 
 extern "C" void uml_unit_activate_fp(uml_unit_context *c)

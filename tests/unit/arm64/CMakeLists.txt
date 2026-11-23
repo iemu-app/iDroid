@@ -72,7 +72,8 @@ set(_uml_units_lifter
 add_custom_command(
     OUTPUT "${_uml_units_guest_elf}"
     COMMAND "${CMAKE_CXX_COMPILER}" --target=aarch64-unknown-linux-gnu
-        -x c++ -std=c++20 -O2 -fPIC -fvisibility=hidden -fno-vectorize
+        -x c++ -std=c++20 -O2 -march=armv8-a -mno-outline-atomics -fPIC
+        -fvisibility=hidden -fno-vectorize
         -fno-slp-vectorize -fno-math-errno -ffreestanding -fno-builtin -fno-stack-protector
         -fno-exceptions -fno-rtti -nostdlib -shared -fuse-ld=lld
         "${CMAKE_CURRENT_SOURCE_DIR}/units_guest_functions.cpp"

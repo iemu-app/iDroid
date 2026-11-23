@@ -3272,7 +3272,18 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		.targets = units_.targets(),
 		.runtime = &units_,
 	};
+	/* As a program's entry does: a live exclusive record is marked, so a
+	 * store-exclusive whose host monitor the executor's own code cleared
+	 * completes in software (engine/exclusive.inc). */
+	constexpr std::uint64_t reentered = std::uint64_t{1}
+		<< UML_GADGET_EXCLUSIVE_KEY_REENTERED_BIT;
+	const bool marked = cpu.exclusive_key != 0U &&
+		(cpu.exclusive_key & reentered) == 0U;
+	if (marked)
+		cpu.exclusive_key |= reentered;
 	const auto result = unit.block(&context, unit.base, ~std::uint64_t{0});
+	if (marked)
+		cpu.exclusive_key &= ~reentered;
 	executed = static_cast<std::size_t>(context.retired);
 	switch (result) {
 	case UML_UNIT_CONTINUE:
