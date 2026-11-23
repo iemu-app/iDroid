@@ -12,7 +12,10 @@ that ran it. Every recorded place is then put in the file loaded around its
 PC in its address space, and its words checked there, so code that occurs in
 many files (an ART method prologue, a library several APEXes carry) counts
 only where it ran. Blocks of one instruction, and code the guest made at run
-time, are not placed.
+time, are not placed. Files with the same bytes (a library several APEXes
+carry) are searched as one, under the first of their paths in sorted order:
+otherwise none of their blocks would be found in one place only, and a unit
+pack matches code by its bytes, not by its path.
 
 The report gives, per file, the bytes of code the run covered against the
 file's code; --ranges writes the covered address ranges per file as JSON.
@@ -29,6 +32,7 @@ import argparse
 import array
 import bisect
 import collections
+import hashlib
 import json
 import multiprocessing
 import pathlib
@@ -78,19 +82,28 @@ def code_sections(data: bytes) -> list[tuple[int, bytes]]:
     return sections
 
 
-def elf_files(arguments: list[pathlib.Path]) -> list[pathlib.Path]:
+def elf_files(arguments: list[pathlib.Path]) -> tuple[list[pathlib.Path], int]:
+    """The ELF files, one path per content, and how many copies were left out."""
     found = []
+    seen: set[bytes] = set()
+    copies = 0
     for argument in arguments:
         paths = sorted(argument.rglob("*")) if argument.is_dir() else [argument]
         for path in paths:
             if path.is_file() and not path.is_symlink():
                 try:
-                    with path.open("rb") as handle:
-                        if handle.read(4) == b"\x7fELF":
-                            found.append(path)
+                    data = path.read_bytes()
                 except OSError:
                     continue
-    return found
+                if data[:4] != b"\x7fELF":
+                    continue
+                digest = hashlib.sha256(data).digest()
+                if digest in seen:
+                    copies += 1
+                    continue
+                seen.add(digest)
+                found.append(path)
+    return found, copies
 
 
 def merge(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -172,7 +185,7 @@ def main() -> int:
 
     blocks, places = read_coverage(arguments.coverage)
     build_index(blocks)
-    files = elf_files(arguments.elves)
+    files, copies = elf_files(arguments.elves)
     # Largest first, so that a big file does not finish the run alone.
     files.sort(key=lambda path: path.stat().st_size, reverse=True)
     spans: dict[str, tuple[int, int, int]] = {}
@@ -257,7 +270,8 @@ def main() -> int:
           f"loads found {len(bases)}")
     print(f"places placed by another address space's load {elsewhere}; not placed {unplaced} "
           f"({unplaced_bytes / 1048576:.1f} MiB, code made at run time or in a load no anchor found)")
-    print(f"files with code {len(spans)} ({code_total / 1048576:.1f} MiB); covered {len(rows)} files, "
+    print(f"files with code {len(spans)} ({code_total / 1048576:.1f} MiB, {copies} copies left out); "
+          f"covered {len(rows)} files, "
           f"{covered_total / 1048576:.2f} MiB ({100 * covered_total / max(1, code_total):.1f}%): "
           + ", ".join(f"{kind} {size / 1048576:.2f} MiB" for kind, size in kinds.most_common()))
     print(f"{'covered':>10} {'of':>10} {'share':>6} {'ranges':>7}  file")
