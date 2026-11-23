@@ -3,3 +3,4 @@ settings	com.android.settings/.Settings	Displayed com\.android\.settings/	60
 3dmark	com.futuremark.dmandroid.application/com.futuremark.flamenco.ui.splash.SplashPageActivity	Displayed com\.futuremark\.dmandroid\.application/\.MainActivity	240
 ab2	com.rovio.baba/com.unity3d.player.UnityPlayerActivity	Scene loaded: \(Main\)	300
 files	com.android.documentsui/.files.FilesActivity	Displayed com\.android\.documentsui/	60
+javabench	com.android.frameworks.andariumjavabench/.BenchActivity	Displayed com\.android\.frameworks\.andariumjavabench/	120

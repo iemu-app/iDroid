@@ -1,0 +1,20 @@
+{
+  "app": "javabench",
+  "description": "AndariumJavaBench (tests/integration/android/javabench): six workloads of the application's own Java, three rounds each, then an eight-second scroll of a list whose rows it computes. It logs every result on one line.",
+  "steps": [],
+  "done": "JavaBench: result ",
+  "limit_seconds": 900,
+  "values": {
+    "calls_ms": "calls=(\\d+)",
+    "arith_ms": "arith=(\\d+)",
+    "collections_ms": "collections=(\\d+)",
+    "strings_ms": "strings=(\\d+)",
+    "objects_ms": "objects=(\\d+)",
+    "floats_ms": "floats=(\\d+)",
+    "cold_ms": "cold=(\\d+)",
+    "scroll_frames": "scroll_frames=(\\d+)",
+    "scroll_mean_us": "scroll_mean_us=(\\d+)",
+    "scroll_p90_us": "scroll_p90_us=(\\d+)",
+    "scroll_janky": "scroll_janky=(\\d+)"
+  }
+}

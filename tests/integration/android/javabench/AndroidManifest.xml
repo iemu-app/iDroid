@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- A benchmark of an application's own Java: work that runs from its dex,
+     whatever ART does with it (interpreted, JIT-compiled or compiled ahead). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.android.frameworks.andariumjavabench">
+    <application android:label="Java bench">
+        <activity android:name=".BenchActivity" android:exported="true" />
+    </application>
+</manifest>

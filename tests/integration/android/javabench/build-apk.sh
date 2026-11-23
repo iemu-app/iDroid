@@ -1,0 +1,42 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Builds AndariumJavaBench.apk from the SDK tools in an Android source tree's prebuilts (aapt2, a JDK, R8's D8,
+# zipalign, apksigner) and signs it with the AOSP test key. It reads the tree and writes only below OUTPUT_DIR, so
+# it needs no Soong run and can run beside a platform build. Usage: build-apk.sh ANDROID_ROOT OUTPUT_DIR
+set -euo pipefail
+export LC_ALL=C
+HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+ROOT=${1:?the Android source tree (its prebuilts are the SDK)}
+OUT=${2:?the output directory (outside the source tree)}
+ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
+mkdir -p "$OUT"
+OUT=$(CDPATH= cd -- "$OUT" && pwd)
+case "$OUT/" in "$ROOT"/*) echo "the output directory must be outside the source tree" >&2; exit 2 ;; esac
+
+TOOLS=$ROOT/prebuilts/sdk/tools/linux
+JDK=$ROOT/prebuilts/jdk/jdk21/linux-x86/bin
+ANDROID_JAR=$ROOT/prebuilts/sdk/current/public/android.jar
+D8=$ROOT/prebuilts/r8/r8.jar
+KEYDIR=$ROOT/build/make/target/product/security
+for f in "$TOOLS/bin/aapt2" "$TOOLS/bin/zipalign" "$TOOLS/lib/apksigner.jar" "$JDK/javac" "$JDK/java" "$ANDROID_JAR" "$D8" \
+	"$KEYDIR/testkey.pk8" "$KEYDIR/testkey.x509.pem"; do
+	[ -e "$f" ] || { echo "missing $f" >&2; exit 2; }
+done
+
+work=$(mktemp -d "$OUT/.work.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/classes" "$work/dex"
+"$JDK/javac" -source 11 -target 11 -Xlint:all -cp "$ANDROID_JAR" -d "$work/classes" \
+	$(find "$HERE/src" -name '*.java' | LC_ALL=C sort)
+"$JDK/java" -cp "$D8" com.android.tools.r8.D8 --lib "$ANDROID_JAR" --min-api 30 --release --output "$work/dex" \
+	$(find "$work/classes" -name '*.class' | LC_ALL=C sort)
+"$TOOLS/bin/aapt2" link --manifest "$HERE/AndroidManifest.xml" -I "$ANDROID_JAR" --min-sdk-version 30 \
+	--target-sdk-version 35 -o "$work/unsigned.apk"
+(CDPATH= cd -- "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
+"$TOOLS/bin/zipalign" -f -p 4 "$work/unsigned.apk" "$work/aligned.apk"
+"$JDK/java" -jar "$TOOLS/lib/apksigner.jar" sign --key "$KEYDIR/testkey.pk8" --cert "$KEYDIR/testkey.x509.pem" \
+	--out "$OUT/AndariumJavaBench.apk" "$work/aligned.apk"
+rm -f "$OUT/AndariumJavaBench.apk.idsig"
+"$TOOLS/bin/aapt2" dump badging "$OUT/AndariumJavaBench.apk" | grep -q "^package: name='com.android.frameworks.andariumjavabench'" ||
+	{ echo "AndariumJavaBench.apk is not the package com.android.frameworks.andariumjavabench" >&2; exit 3; }
+(CDPATH= cd -- "$OUT" && sha256sum AndariumJavaBench.apk)
