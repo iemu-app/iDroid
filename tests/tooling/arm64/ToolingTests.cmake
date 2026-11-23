@@ -1,5 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+# A unit pack from a coverage recording: placing it in identical copies of a
+# library, lifting it and recording where the pack came from.
+uml_add_tooling_test(
+    NAME arm64-unit-pack
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/arm64/test_unit_pack.py
+        --source-root ${PROJECT_SOURCE_DIR}
+    LABELS cpu
+    TIMEOUT 120)
+
 uml_add_tooling_test(
     NAME instruction-corpus-source
     COMMAND ${Python3_EXECUTABLE} -B

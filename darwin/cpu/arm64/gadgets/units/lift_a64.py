@@ -1162,11 +1162,43 @@ def lower_pair(b, w, off):
 # ---------------------------------------------------------------- lifting
 
 
+# (mnemonic, operands) of instruction words, or None for a word the
+# disassembler does not know.
+DISASSEMBLY = {}
+
+
+def disassemble(words):
+    """Fills DISASSEMBLY for `words` from the host toolchain's disassembler.
+    The words are assembled with .inst into an ELF object of their own, so no
+    part of the guest's file reaches the disassembler, whatever its sections
+    hold."""
+    import os
+    import tempfile
+    words = sorted(set(words) - DISASSEMBLY.keys())
+    if not words:
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        source = os.path.join(directory, "words.s")
+        object_file = os.path.join(directory, "words.o")
+        with open(source, "w") as out:
+            out.write(".text\n" + "".join(f".inst {w:#010x}\n" for w in words))
+        subprocess.run(["xcrun", "clang", "--target=aarch64-unknown-linux-gnu", "-c", source,
+                        "-o", object_file], check=True, capture_output=True)
+        text = subprocess.run(["xcrun", "objdump", "-d", "--no-show-raw-insn", object_file],
+                              capture_output=True, text=True, check=True).stdout
+    for w in words:
+        DISASSEMBLY[w] = None
+    for line in text.splitlines():
+        m = re.match(r"\s*([0-9a-f]+):\s+(\S+)(?:\s+(.*))?$", line)
+        if m:
+            DISASSEMBLY[words[int(m.group(1), 16) // 4]] = (
+                m.group(2), (m.group(3) or "").split("//")[0].strip())
+
+
 class Lifter:
     def __init__(self, index, path):
         self.index = index
         self.path = path
-        self.text = None
         # A pack in one file keeps its blocks to that file; one split into
         # several shares them inside the image.
         self.linkage = "static UML_UNIT_CC int"
@@ -1181,20 +1213,27 @@ class Lifter:
         self.symbols = []      # (name, start) of functions lifted by symbol
 
     def name(self, off):
-        return f"B{self.index}_{off:x}"
+        return block_name(self.index, off)
 
     def disassembly(self, address):
-        """(mnemonic, operands) at `address`, from the host toolchain's
-        disassembler, run once per module."""
-        if self.text is None:
-            out = subprocess.run(["xcrun", "objdump", "-d", "--no-show-raw-insn", self.path],
-                                 capture_output=True, text=True, check=True).stdout
-            self.text = {}
-            for line in out.splitlines():
-                m = re.match(r"\s*([0-9a-f]+):\s+(\S+)(?:\s+(.*))?$", line)
-                if m:
-                    self.text[int(m.group(1), 16)] = (m.group(2), (m.group(3) or "").split("//")[0].strip())
-        return self.text.get(address)
+        """(mnemonic, operands) of the instruction at `address`, or None."""
+        w = word_at(self.segments, address)
+        if w is None:
+            return None
+        if w not in DISASSEMBLY:
+            disassemble([w])
+        return DISASSEMBLY[w]
+
+    def prepare_disassembly(self, ranges):
+        """Disassembles every Advanced SIMD and floating-point word of the
+        ranges at once, before lowering asks for them one by one."""
+        words = set()
+        for start, end in ranges:
+            for address in range(start, end, 4):
+                w = word_at(self.segments, address)
+                if w is not None and bits(w, 27, 25) == 0b111:
+                    words.add(w)
+        disassemble(words)
 
     def control_of(self, w, off):
         """Decode one instruction for discovery only: (kind, target) or None."""
@@ -1323,14 +1362,16 @@ class Lifter:
             return b
 
     def lift(self, ranges):
+        functions = []
         for spec in ranges:
             if spec.startswith("sym:"):
                 for name, start, end in function_symbols(self.data, spec[4:]):
                     self.symbols.append((name, start))
-                    self.discover(start, start, end)
-                    self.functions[start] = (start, end)
+                    functions.append((start, end))
                 continue
-            start, end = (int(x, 0) for x in spec.split(":"))
+            functions.append(tuple(int(x, 0) for x in spec.split(":")))
+        self.prepare_disassembly(functions)
+        for start, end in functions:
             self.discover(start, start, end)
             self.functions[start] = (start, end)
         for leader in self.leaders:
@@ -1364,6 +1405,24 @@ class Lifter:
         return out
 
 
+def block_name(index, offset):
+    return f"B{index}_{offset:x}"
+
+
+class Tables:
+    """What the pack's tables need of a lifted module: its index, its pages
+    (hash, module offset, bytes, block offsets) and its symbols."""
+
+    def __init__(self, lifter):
+        self.index = lifter.index
+        self.pages = lifter.pages()
+        self.symbols = list(lifter.symbols)
+
+
+SPLIT_HEADER = ["#pragma once", '#include "uml_units.h"',
+                '#define UML_UNIT_BLOCK __attribute__((visibility("hidden"))) UML_UNIT_CC int', ""]
+
+
 def render(modules):
     out = ['#include "uml_units.h"', ""]
     for _, lifter in modules:
@@ -1372,7 +1431,30 @@ def render(modules):
     for _, lifter in modules:
         out += lifter.definitions()
     out.append("")
-    return "\n".join(out + render_tables(modules))
+    return "\n".join(out + render_tables([(name, Tables(lifter)) for name, lifter in modules]))
+
+
+def write_blocks(lifter, directory, chunk):
+    """A split pack's block files for one module, `chunk` blocks each; how many."""
+    import os
+    definitions = lifter.definitions()
+    files = 0
+    for first in range(0, len(definitions), chunk):
+        body = ['#include "units.h"', ""] + definitions[first:first + chunk]
+        with open(os.path.join(directory, f"blocks_{lifter.index}_{first // chunk}.cpp"), "w") as out:
+            out.write("\n".join(body) + "\n")
+        files += 1
+    return files
+
+
+def write_index(declarations, tables, directory):
+    """A split pack's `units.h`, from every module's declarations, and
+    `pages.cpp`, from their tables (name, Tables)."""
+    import os
+    with open(os.path.join(directory, "units.h"), "w") as out:
+        out.write("\n".join(SPLIT_HEADER + declarations) + "\n")
+    with open(os.path.join(directory, "pages.cpp"), "w") as out:
+        out.write("\n".join(['#include "units.h"', ""] + render_tables(tables)))
 
 
 def render_directory(modules, directory, chunk):
@@ -1380,38 +1462,26 @@ def render_directory(modules, directory, chunk):
     `pages.cpp`, so a large pack compiles in parallel."""
     import os
     os.makedirs(directory, exist_ok=True)
-    header = ["#pragma once", '#include "uml_units.h"',
-              '#define UML_UNIT_BLOCK __attribute__((visibility("hidden"))) UML_UNIT_CC int', ""]
-    for _, lifter in modules:
-        header += lifter.declarations()
-    open(os.path.join(directory, "units.h"), "w").write("\n".join(header) + "\n")
-    files = 0
-    for _, lifter in modules:
-        definitions = lifter.definitions()
-        for first in range(0, len(definitions), chunk):
-            body = ['#include "units.h"', ""] + definitions[first:first + chunk]
-            open(os.path.join(directory, f"blocks_{lifter.index}_{first // chunk}.cpp"), "w").write(
-                "\n".join(body) + "\n")
-            files += 1
-    open(os.path.join(directory, "pages.cpp"), "w").write(
-        "\n".join(['#include "units.h"', ""] + render_tables(modules)))
+    files = sum(write_blocks(lifter, directory, chunk) for _, lifter in modules)
+    write_index([d for _, lifter in modules for d in lifter.declarations()],
+                [(name, Tables(lifter)) for name, lifter in modules], directory)
     return files + 1
 
 
 def render_tables(modules):
     out = []
     records = []
-    for name, lifter in modules:
-        for h, page, content, starts in lifter.pages():
-            tag = f"{lifter.index}_{page:x}"
+    for name, tables in modules:
+        for h, page, content, starts in tables.pages:
+            tag = f"{tables.index}_{page:x}"
             out.append(f"static const uint8_t P{tag}[4096] = {{")
             for i in range(0, 4096, 32):
                 out.append("\t" + ", ".join(f"{b:#04x}" for b in content[i:i + 32]) + ",")
             out.append("};")
             out.append(f"static const uml_unit_entry E{tag}[] = {{")
-            out += [f"\t{{{s - page:#x}, 0, {lifter.name(s)}}}," for s in starts]
+            out += [f"\t{{{s - page:#x}, 0, {block_name(tables.index, s)}}}," for s in starts]
             out.append("};")
-            records.append((h, page, tag, len(starts), lifter.index))
+            records.append((h, page, tag, len(starts), tables.index))
     records.sort()
     out.append("static const uml_unit_page pages[] = {")
     out += [f"\t{{{h:#x}ULL, {page:#x}ULL, P{tag}, E{tag}, {n}, {m}}},"
@@ -1419,7 +1489,7 @@ def render_tables(modules):
     out.append("};")
     out.append("static const char *const modules[] = {" +
                ", ".join(f'"{name}"' for name, _ in modules) + "};")
-    symbols = [(name, start, lifter.index) for _, lifter in modules for name, start in lifter.symbols]
+    symbols = [(name, start, tables.index) for _, tables in modules for name, start in tables.symbols]
     out.append("static const uml_unit_symbol symbols[] = {")
     out += [f'\t{{"{name}", {start:#x}ULL, {m}, 0}},' for name, start, m in symbols]
     out += ["\t{0, 0, 0, 0},", "};"]

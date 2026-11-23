@@ -12,6 +12,8 @@ code of the image; nothing is generated or published at run time.
 | --- | --- |
 | `uml_units.h` | The interface between generated units and the executor. |
 | `lift_a64.py` | Lifts ELF functions to a pack. |
+| `pack_from_coverage.py` | Lifts a coverage recording's ranges to a split pack, in parallel. |
+| `build_release_pack.py` | Builds a release's pack from a coverage recording. |
 | `unit_runtime.*` | Finds a block for a guest PC, and the slow paths. |
 | `unit_check.*` | The lockstep checker against the gadgets. |
 
@@ -35,7 +37,8 @@ code of the image; nothing is generated or published at run time.
   executor would enter it again forever.
 - An Advanced SIMD or floating-point data-processing instruction runs as the
   host's own: `lift_a64.py` takes its text from the host toolchain's
-  disassembler (`xcrun objdump`) and makes every register an asm operand.
+  disassembler, on an object of its own that holds the instruction words
+  alone, and makes every register an asm operand.
 - Memory goes through the executor's TLB with the gadgets' probe (indexed by
   the page of the first byte, keyed by the page of the last). A miss, a
   crossing and a fault go through `Tlb::translate`, every page before any byte
@@ -64,9 +67,20 @@ code of the image; nothing is generated or published at run time.
 ## Build and test
 
 `UML_ARM64_UNIT_PACK` names a pack's source, or a directory of the files
-`pack_from_coverage.py` writes from a coverage recording
-(`tests/perf/locate_guest_coverage.py --ranges`), which the Android launcher
-links. `DARWIN_UML_UNITS=0` turns a linked pack off, and
+`pack_from_coverage.py` writes, which the Android launcher links. A pack is
+built from a release and a `DARWIN_UML_GUEST_COVERAGE` recording of a run of
+it, such as `tests/perf/android_launch_suite.py --env
+DARWIN_UML_GUEST_COVERAGE=PATH` records:
+
+```sh
+python3 darwin/cpu/arm64/gadgets/units/build_release_pack.py RELEASE COVERAGE WORKDIR
+```
+
+It extracts the release's code with
+`android/lineage-24/tools/extract-release-files.py`, places the recording in
+it with `tests/perf/locate_guest_coverage.py`, and lifts the covered ranges
+to `WORKDIR/pack`, whose `pack.json` names the release, the ranges and each
+module's digest. `DARWIN_UML_UNITS=0` turns a linked pack off, and
 `DARWIN_UML_UNITS_RANGE=FIRST-END` (hexadecimal module offsets) enters only
 the blocks that begin in that range, to bisect a pack.
 
@@ -82,4 +96,5 @@ ctest --test-dir .build/presets/macos-unit -R '^arm64-units-'
 `tests/unit/arm64/units_guest_functions.cpp` and compares every function
 with the native build of the same source. `arm64-units-check` runs
 hand-written units in the executor: the checker's report and the hand-over
-of a unit that retires nothing.
+of a unit that retires nothing. The tooling test `arm64-unit-pack` runs the
+recording-to-pack steps on a synthetic library.
