@@ -8,7 +8,8 @@ first path), and darwin/cpu/arm64/gadgets/units/pack_from_coverage.py lifts
 the range into a split pack whose pack.json names the release, the ranges and
 the module, with the floating-point instruction's text from the host
 toolchain's disassembler. A second run replaces the pack, and a directory
-holding anything else is refused.
+holding anything else is refused. tests/perf/unit_pack_expansion.py sizes
+blocks by their mangled symbols.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ __import__("sys").dont_write_bytecode = True
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import struct
 import subprocess
@@ -105,6 +107,20 @@ class UnitPackTests(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("notes.txt", refused.stderr)
         self.assertTrue((pack / "notes.txt").is_file())
+
+    def test_expansion_report(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "unit_pack_expansion", ROOT / "tests/perf/unit_pack_expansion.py")
+        expansion = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(expansion)
+        listing = ["0000000100000000 T __mh_execute_header",
+                   "0000000100001000 t __Z7B0_1000P16uml_unit_contextyy",
+                   "0000000100001040 t __Z7B0_1010P16uml_unit_contextyy",
+                   "0000000100001100 t __Z7B1_2000P16uml_unit_contextyy",
+                   "0000000100001180 T _uml_unit_register_pack"]
+        self.assertEqual(expansion.block_sizes(listing), {0: 0x100, 1: 0x80})
+        self.assertEqual(expansion.covered_bytes({"/a.so": [[0x1000, 0x1020]], "/c.so": [[0, 4]]},
+                                                 ["/a.so", "/b.so"]), {0: 0x20, 1: 0})
 
 
 def main() -> None:
