@@ -92,7 +92,9 @@ class UnitPackTests(unittest.TestCase):
         blocks = (pack / "blocks_0_0.cpp").read_text()
         self.assertIn("B0_1000", blocks)
         self.assertIn('"fadd %d', blocks)
-        self.assertIn("B0_1000", (pack / "pages.cpp").read_text())
+        self.assertIn("E0_1000[] = {", blocks)
+        self.assertIn("UML_UNIT_ENTRIES E0_1000[];", (pack / "pages.cpp").read_text())
+        self.assertNotIn("B0_", (pack / "units.h").read_text())
 
         again = run("darwin/cpu/arm64/gadgets/units/pack_from_coverage.py", str(scratch / "ranges.json"),
                     str(guest), str(pack))

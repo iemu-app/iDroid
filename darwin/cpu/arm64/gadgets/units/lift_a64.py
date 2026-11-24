@@ -184,6 +184,7 @@ class Block:
         self.uses_fp_environment = False  # runs a floating-point or SIMD instruction
         self.has_fault = False  # an access may fault: the block has one fault exit
         self.slow = []         # (label, lines) of each slow path's fault
+        self.targets = set()   # module offsets of the blocks it tail-calls
 
     # -- registers
 
@@ -268,6 +269,7 @@ class Block:
             lines += [f"if ({self.due()})",
                       f"\t__attribute__((musttail)) return uml_unit_leave_continue_at({passing(aux=f'{target:#x}ULL')});"]
         if target in self.lifter.blocks:
+            self.targets.add(target)
             return lines + [f"__attribute__((musttail)) return {self.lifter.name(target)}({passing()});"]
         return lines + [f"__attribute__((musttail)) return uml_unit_leave_continue_at({passing(aux=f'{target:#x}ULL')});"]
 
@@ -1375,6 +1377,7 @@ class Lifter:
         # streams run: they are no entry, or the executor would enter them
         # again at the same PC forever.
         self.empty = set()
+        self.references = {}   # leader -> the blocks its block tail-calls
         self.leaders = set()
         self.functions = {}    # start -> (start, end)
         self.symbols = []      # (name, start) of functions lifted by symbol
@@ -1508,6 +1511,7 @@ class Lifter:
                 if self.blocks[leader] is None:
                     block = self.lift_block(leader, end)
                     self.blocks[leader] = block.render()
+                    self.references[leader] = block.targets
                     if block.count == 0:
                         self.empty.add(leader)
 
@@ -1546,8 +1550,13 @@ class Tables:
         self.counted = lifter.counted
 
 
-SPLIT_HEADER = ["#pragma once", '#include "uml_units.h"',
-                '#define UML_UNIT_BLOCK __attribute__((visibility("hidden"))) UML_UNIT_CC int', ""]
+# A split pack's units.h: what every file of it needs, and no block, since a
+# file that parsed every block's declaration would cost clang far more than
+# its own blocks.
+SPLIT_HEADER = ["#pragma once", '#include "uml_unit_pack.h"',
+                '#define UML_UNIT_BLOCK __attribute__((visibility("hidden"))) UML_UNIT_CC int',
+                '#define UML_UNIT_ENTRIES __attribute__((visibility("hidden"))) extern const uml_unit_entry',
+                ""]
 
 
 def render(modules):
@@ -1561,44 +1570,64 @@ def render(modules):
     return "\n".join(out + render_tables([(name, Tables(lifter)) for name, lifter in modules]))
 
 
-# The source a pack file holds at most: clang -O3 needs about 0.8 GB of memory
-# per MiB of lifted blocks, whatever the block count.
+# The source a pack file holds at most, which bounds the memory its compiler
+# needs (README.md).
 CHUNK_BYTES = 1 << 20
+
+
+def entry_table(index, page, starts, linkage="static const uml_unit_entry"):
+    """The entries of the blocks at `starts` of the module page at `page`."""
+    return ([f"{linkage} E{index}_{page:x}[] = {{"] +
+            [f"\t{{{s - page:#x}, 0, {block_name(index, s)}}}," for s in starts] + ["};"])
 
 
 def write_blocks(lifter, directory, chunk_bytes=CHUNK_BYTES):
     """A split pack's block files for one module, of about `chunk_bytes` of
-    source each (a single larger block gets a file of its own); how many."""
+    source each, split between pages (a single larger page gets a file of its
+    own); each declares the blocks it calls and holds the entry tables of its
+    pages. How many files."""
     import os
     files = 0
-    part, size = [], 0
+    part, called, entries, size = [], set(), [], 0
 
     def flush():
-        nonlocal files, part, size
-        body = ['#include "units.h"', ""] + part
+        nonlocal files, part, called, entries, size
+        body = (['#include "units.h"', ""] +
+                [f"{lifter.linkage} {lifter.name(t)}({PARAMS});" for t in sorted(called)] + [""] +
+                part + [""] + entries)
         with open(os.path.join(directory, f"blocks_{lifter.index}_{files}.cpp"), "w") as out:
             out.write("\n".join(body) + "\n")
         files += 1
-        part, size = [], 0
+        part, called, entries, size = [], set(), [], 0
 
-    for definition in lifter.definitions():
-        if part and size + len(definition) > chunk_bytes:
+    by_page = {}
+    for leader in sorted(lifter.blocks):
+        by_page.setdefault(leader & ~0xfff, []).append(leader)
+    for page, leaders in sorted(by_page.items()):
+        definitions = [lifter.blocks[l] for l in leaders]
+        page_size = sum(len(d) + 1 for d in definitions)
+        if part and size + page_size > chunk_bytes:
             flush()
-        part.append(definition)
-        size += len(definition) + 1
+        part += definitions
+        size += page_size
+        for leader in leaders:
+            called |= lifter.references[leader]
+        starts = [l for l in leaders if l not in lifter.empty]
+        if starts:
+            entries += entry_table(lifter.index, page, starts, "UML_UNIT_ENTRIES")
     if part:
         flush()
     return files
 
 
-def write_index(declarations, tables, directory):
-    """A split pack's `units.h`, from every module's declarations, and
-    `pages.cpp`, from their tables (name, Tables)."""
+def write_index(tables, directory):
+    """A split pack's `units.h`, and `pages.cpp`, from every module's tables
+    (name, Tables)."""
     import os
     with open(os.path.join(directory, "units.h"), "w") as out:
-        out.write("\n".join(SPLIT_HEADER + declarations) + "\n")
+        out.write("\n".join(SPLIT_HEADER) + "\n")
     with open(os.path.join(directory, "pages.cpp"), "w") as out:
-        out.write("\n".join(['#include "units.h"', '#include "uml_unit_pack.h"', ""] + render_tables(tables)))
+        out.write("\n".join(['#include "units.h"', ""] + render_tables(tables, split=True)))
 
 
 def render_directory(modules, directory, chunk_bytes=CHUNK_BYTES):
@@ -1607,20 +1636,21 @@ def render_directory(modules, directory, chunk_bytes=CHUNK_BYTES):
     import os
     os.makedirs(directory, exist_ok=True)
     files = sum(write_blocks(lifter, directory, chunk_bytes) for _, lifter in modules)
-    write_index([d for _, lifter in modules for d in lifter.declarations()],
-                [(name, Tables(lifter)) for name, lifter in modules], directory)
+    write_index([(name, Tables(lifter)) for name, lifter in modules], directory)
     return files + 1
 
 
-def render_tables(modules):
+def render_tables(modules, split=False):
+    """The pack's tables; a split pack's entry tables are in its block files."""
     out = []
     records = []
     for name, tables in modules:
         for digest, page, starts in tables.pages:
             tag = f"{tables.index}_{page:x}"
-            out.append(f"static const uml_unit_entry E{tag}[] = {{")
-            out += [f"\t{{{s - page:#x}, 0, {block_name(tables.index, s)}}}," for s in starts]
-            out.append("};")
+            if split:
+                out.append(f"UML_UNIT_ENTRIES E{tag}[];")
+            else:
+                out += entry_table(tables.index, page, starts)
             records.append((digest, page, tag, len(starts), tables.index))
     records.sort()
     out.append("static const uml_unit_page pages[] = {")

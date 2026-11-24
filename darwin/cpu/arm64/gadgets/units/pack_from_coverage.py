@@ -45,8 +45,7 @@ def lift_module(job):
     files = lift_a64.write_blocks(lifter, output, chunk_bytes)
     with open(local, "rb") as module:
         digest = hashlib.sha256(module.read()).hexdigest()
-    return (index, path, lifter.declarations(), lift_a64.Tables(lifter), files,
-            len(lifter.blocks), digest)
+    return (index, path, lift_a64.Tables(lifter), files, len(lifter.blocks), digest)
 
 
 def clear_previous(output):
@@ -96,10 +95,9 @@ def main():
     with multiprocessing.get_context("fork").Pool(args.jobs) as pool:
         for result in pool.imap_unordered(lift_module, order):
             results.append(result)
-            print(f"{result[1]}: {result[5]} blocks", flush=True)
+            print(f"{result[1]}: {result[4]} blocks", flush=True)
     results.sort()
-    lift_a64.write_index([d for result in results for d in result[2]],
-                         [(result[1], result[3]) for result in results], args.output)
+    lift_a64.write_index([(result[1], result[2]) for result in results], args.output)
     release = None
     record_path = os.path.join(args.root, "release-files.json")
     if os.path.isfile(record_path):
@@ -109,12 +107,12 @@ def main():
         "release_id": release,
         "counted": args.counted,
         "ranges_sha256": hashlib.sha256(ranges_bytes).hexdigest(),
-        "modules": [{"path": result[1], "sha256": result[6], "blocks": result[5]} for result in results],
+        "modules": [{"path": result[1], "sha256": result[5], "blocks": result[4]} for result in results],
     }
     with open(os.path.join(args.output, PACK_RECORD), "w") as out:
         out.write(json.dumps(record, indent=1) + "\n")
-    files = sum(result[4] for result in results) + 1
-    blocks = sum(result[5] for result in results)
+    files = sum(result[3] for result in results) + 1
+    blocks = sum(result[4] for result in results)
     print(f"{len(results)} modules, {blocks} blocks in {files} files under {args.output}")
 
 
