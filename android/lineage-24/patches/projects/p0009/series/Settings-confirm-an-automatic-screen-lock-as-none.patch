@@ -7,20 +7,21 @@ When config_automaticScreenLock is true, every user's screen lock is a
 password that only LockSettingsService knows, so nobody can confirm it.
 ChooseLockSettingsHelper then launches no confirmation, and its callers
 go on as on a device without a screen lock (factory reset, developer
-options, network reset), clearing credentials needs none, and the
-screen lock chooser refuses to start. ConfirmDeviceCredentialActivity
-asks for biometrics whenever the user's storage is unlocked, since the
-keyguard that would clear the strong authentication owed after a boot
-never shows, and it fails when the biometrics are locked out instead of
-falling back to a screen lock nobody knows.
+options, network reset), clearing credentials needs none, the screen
+lock chooser refuses to start, and Safety Center shows the screen lock
+disabled. ConfirmDeviceCredentialActivity asks for biometrics whenever
+the user's storage is unlocked, even when strong authentication is
+owed, since no credential can pay it, and it fails when the biometrics
+are locked out instead of falling back to a screen lock nobody knows.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../settings/password/ChooseLockGeneric.java        |  5 +++++
- .../settings/password/ChooseLockSettingsHelper.java | 13 +++++++++++++
- .../password/ConfirmDeviceCredentialActivity.java   | 13 +++++++++++++
- .../settings/security/CredentialStorage.java        |  3 ++-
- 4 files changed, 33 insertions(+), 1 deletion(-)
+ .../settings/password/ChooseLockGeneric.java    |  5 +++++
+ .../password/ChooseLockSettingsHelper.java      | 13 +++++++++++++
+ .../ConfirmDeviceCredentialActivity.java        | 13 +++++++++++++
+ .../safetycenter/LockScreenSafetySource.java    | 17 +++++++++++++++++
+ .../settings/security/CredentialStorage.java    |  3 ++-
+ 5 files changed, 50 insertions(+), 1 deletion(-)
 
 diff --git a/src/com/android/settings/password/ChooseLockGeneric.java b/src/com/android/settings/password/ChooseLockGeneric.java
 index 1d7ae3205f2856c0eab64e172ad86e8e8ae5e750..4f40758d2c972dabbe68a3a7a7b7098a985d05a0 100644
@@ -77,7 +78,7 @@ index e72625141011f7cd403ccdb1f29a434ec630c7c0..be467f93b81098066cd32feb47a9e44e
              final int effectiveUserId = UserManager
                      .get(mActivity).getCredentialOwnerProfile(userId);
 diff --git a/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java b/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java
-index 240e80d09d240fcd07e09090d2b979440ce09d1a..780d226c6a09a367884bf4b3d704115e715d6f7a 100644
+index 240e80d09d240fcd07e09090d2b979440ce09d1a..98d346927ed800c34125d9b8ca868749d9c0c751 100644
 --- a/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java
 +++ b/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java
 @@ -124,6 +124,14 @@ public class ConfirmDeviceCredentialActivity extends FragmentActivity {
@@ -99,14 +100,49 @@ index 240e80d09d240fcd07e09090d2b979440ce09d1a..780d226c6a09a367884bf4b3d704115e
      // verifyTiedProfileChallenge. In such case, we also wanna show the user message that
      // biometric is disabled due to device restart.
      private boolean isStrongAuthRequired(int effectiveUserId) {
-+        // An automatic screen lock unlocks the user with no keyguard, which never clears the
-+        // strong auth the user owes after a boot or a timeout, and no credential can pay it.
++        // Nobody can enter an automatic screen lock's credential, which strong authentication
++        // (after a timeout, for one) asks for: biometrics are the only authentication there is.
 +        if (ChooseLockSettingsHelper.isAutomaticScreenLock(this)) {
 +            return doesUserStateEnforceStrongAuth(mUserId);
 +        }
          return !mLockPatternUtils.isBiometricAllowedForUser(effectiveUserId)
                  || doesUserStateEnforceStrongAuth(mUserId);
      }
+diff --git a/src/com/android/settings/safetycenter/LockScreenSafetySource.java b/src/com/android/settings/safetycenter/LockScreenSafetySource.java
+index eb652bcedd91a0b82add09b143447101c3921ec7..0a6b198deb4c61fff3d4113c7e26fe667d50325e 100644
+--- a/src/com/android/settings/safetycenter/LockScreenSafetySource.java
++++ b/src/com/android/settings/safetycenter/LockScreenSafetySource.java
+@@ -31,6 +31,7 @@ import android.safetycenter.SafetySourceStatus;
+ 
+ import com.android.settings.R;
+ import com.android.settings.flags.Flags;
++import com.android.settings.password.ChooseLockSettingsHelper;
+ import com.android.settings.security.ScreenLockPreferenceDetailsUtils;
+ import com.android.settingslib.RestrictedLockUtils;
+ import com.android.settingslib.RestrictedLockUtilsInternal;
+@@ -61,6 +62,22 @@ public final class LockScreenSafetySource {
+             return; // LockScreen source only supports primary profile.
+         }
+ 
++        if (ChooseLockSettingsHelper.isAutomaticScreenLock(context)) {
++            // An automatic screen lock can be neither changed nor removed: the entry shows it
++            // and opens nothing.
++            final SafetySourceStatus status =
++                    new SafetySourceStatus.Builder(
++                            context.getString(R.string.unlock_set_unlock_launch_picker_title),
++                            getScreenLockSummary(screenLockPreferenceDetailsUtils),
++                            SafetySourceData.SEVERITY_LEVEL_UNSPECIFIED)
++                            .setEnabled(false)
++                            .build();
++            SafetyCenterManagerWrapper.get()
++                    .setSafetySourceData(context, SAFETY_SOURCE_ID,
++                            new SafetySourceData.Builder().setStatus(status).build(), safetyEvent);
++            return;
++        }
++
+         if (!screenLockPreferenceDetailsUtils.isAvailable()) {
+             SafetyCenterManagerWrapper.get()
+                     .setSafetySourceData(
 diff --git a/src/com/android/settings/security/CredentialStorage.java b/src/com/android/settings/security/CredentialStorage.java
 index 847c96ed692953dce1b322a2cf8df6663a83ad22..a4ebcb2ddc83ca0728657aebfc653a207eb6d40a 100644
 --- a/src/com/android/settings/security/CredentialStorage.java

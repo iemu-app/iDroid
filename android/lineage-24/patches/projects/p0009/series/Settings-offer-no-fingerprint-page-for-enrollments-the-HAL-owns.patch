@@ -7,16 +7,78 @@ Subject: [PATCH] Settings: offer no fingerprint page for enrollments the HAL
 When config_fingerprintHalOwnsEnrollments is true, another system
 manages the fingerprint templates and the framework only mirrors what
 the HAL reports, so Settings shows neither the fingerprint entry nor
-its safety source: there is nothing to enroll, rename or remove.
+its safety sources, and its fingerprint settings and the fingerprint
+and biometric enrollment requests that apps can send finish at once:
+there is nothing to enroll, rename or remove.
 ---
- .../biometrics/fingerprint/FingerprintStatusUtils.java   | 9 +++++++--
- 1 file changed, 7 insertions(+), 2 deletions(-)
+ .../biometrics/BiometricEnrollActivity.java    |  5 ++++-
+ .../fingerprint/FingerprintEnroll.kt           |  6 ++++++
+ .../fingerprint/FingerprintSettings.java       |  5 +++++
+ .../fingerprint/FingerprintStatusUtils.java    | 18 ++++++++++++++++--
+ .../safetycenter/FingerprintSafetySource.java  |  3 ++-
+ 5 files changed, 33 insertions(+), 4 deletions(-)
 
+diff --git a/src/com/android/settings/biometrics/BiometricEnrollActivity.java b/src/com/android/settings/biometrics/BiometricEnrollActivity.java
+index 0ead26ab268530643c16b376131faaed9e5b4f9f..88cd67462ed88bbce8f28643fa65ee04305d2d64 100644
+--- a/src/com/android/settings/biometrics/BiometricEnrollActivity.java
++++ b/src/com/android/settings/biometrics/BiometricEnrollActivity.java
+@@ -55,6 +55,7 @@ import com.android.settings.R;
+ import com.android.settings.SetupWizardUtils;
+ import com.android.settings.Utils;
+ import com.android.settings.biometrics.combination.CombinedBiometricStatusUtils;
++import com.android.settings.biometrics.fingerprint.FingerprintStatusUtils;
+ import com.android.settings.biometrics.metrics.BiometricsLogger;
+ import com.android.settings.biometrics.metrics.OnboardingEvent;
+ import com.android.settings.core.InstrumentedActivity;
+@@ -212,7 +213,9 @@ public class BiometricEnrollActivity extends InstrumentedActivity {
+         }
+ 
+         final PackageManager pm = getApplicationContext().getPackageManager();
+-        mHasFeatureFingerprint = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT);
++        // A fingerprint HAL that owns its enrollments enrolls nothing here.
++        mHasFeatureFingerprint = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
++                && !FingerprintStatusUtils.isEnrollmentOwnedByHal(this);
+         mHasFeatureFace = pm.hasSystemFeature(PackageManager.FEATURE_FACE)
+                 && !(intent.getBooleanExtra(EXTRA_FINGERPRINT_ENROLLMENT_ONLY, false));
+ 
+diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintEnroll.kt b/src/com/android/settings/biometrics/fingerprint/FingerprintEnroll.kt
+index 229f6c462c8601603d7def65b61b7558c3941ea7..3985a7b94ccd40c53a58485d4c4dd26299fd832e 100644
+--- a/src/com/android/settings/biometrics/fingerprint/FingerprintEnroll.kt
++++ b/src/com/android/settings/biometrics/fingerprint/FingerprintEnroll.kt
+@@ -66,6 +66,12 @@ open class FingerprintEnroll: AppCompatActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        if (FingerprintStatusUtils.isEnrollmentOwnedByHal(this)) {
++            // A fingerprint HAL that owns its enrollments enrolls nothing here.
++            Log.i("FingerprintEnroll", "Not enrolling a fingerprint that the HAL owns")
++            finish()
++            return
++        }
+ 
+         if (savedInstanceState != null) {
+             isLaunched = savedInstanceState.getBoolean(KEY_IS_LAUNCHED, isLaunched)
+diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
+index be90827b789776057c231dad2c20dc8bb7579dcf..28ea42e2d6ff39b2841add9e632f4aa94048dc5e 100644
+--- a/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
++++ b/src/com/android/settings/biometrics/fingerprint/FingerprintSettings.java
+@@ -154,6 +154,11 @@ public class FingerprintSettings extends SubSettings {
+     @Override
+     public void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
++        if (FingerprintStatusUtils.isEnrollmentOwnedByHal(this)) {
++            Log.i(TAG, "Not showing fingerprints that the HAL owns");
++            finish();
++            return;
++        }
+         final int userId = getIntent().getIntExtra(Intent.EXTRA_USER_ID, UserHandle.myUserId());
+         CharSequence msg = getText(isPrivateProfile(userId, this)
+                 ? R.string.private_space_fingerprint_unlock_title
 diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java b/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java
-index 99a43f326ed03d5c619601498bc5744a9768fe28..565a13c76f1db18e7c618823a1d4ce8739a688d5 100644
+index 99a43f326ed03d5c619601498bc5744a9768fe28..83024d2a2e3c19f4db6fc4a35072ad2419991d5e 100644
 --- a/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java
 +++ b/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java
-@@ -48,10 +48,15 @@ public class FingerprintStatusUtils {
+@@ -48,10 +48,24 @@ public class FingerprintStatusUtils {
          mUserId = userId;
      }
  
@@ -29,8 +91,31 @@ index 99a43f326ed03d5c619601498bc5744a9768fe28..565a13c76f1db18e7c618823a1d4ce87
          return !Utils.isMultipleBiometricsSupported(mContext)
 -                && Utils.hasFingerprintHardware(mContext);
 +                && Utils.hasFingerprintHardware(mContext)
-+                && !mContext.getResources().getBoolean(
-+                        com.android.internal.R.bool.config_fingerprintHalOwnsEnrollments);
++                && !isEnrollmentOwnedByHal(mContext);
++    }
++
++    /**
++     * Returns whether the fingerprint HAL owns its enrollments
++     * (config_fingerprintHalOwnsEnrollments), so that Settings neither shows, enrolls nor removes
++     * fingerprints.
++     */
++    public static boolean isEnrollmentOwnedByHal(Context context) {
++        return context.getResources().getBoolean(
++                com.android.internal.R.bool.config_fingerprintHalOwnsEnrollments);
      }
  
      /**
+diff --git a/src/com/android/settings/safetycenter/FingerprintSafetySource.java b/src/com/android/settings/safetycenter/FingerprintSafetySource.java
+index 1df5178663625dc386e0cac4a28512efc29ab80a..bf14a8cade7a25ceede30bcfbc3dfa9741dd9315 100644
+--- a/src/com/android/settings/safetycenter/FingerprintSafetySource.java
++++ b/src/com/android/settings/safetycenter/FingerprintSafetySource.java
+@@ -74,7 +74,8 @@ public final class FingerprintSafetySource {
+         }
+         Context profileParentContext = context.createContextAsUser(profileParentUserHandle, 0);
+ 
+-        if (Utils.hasFingerprintHardware(context)) {
++        if (Utils.hasFingerprintHardware(context)
++                && !FingerprintStatusUtils.isEnrollmentOwnedByHal(context)) {
+             boolean isMultipleBiometricsEnrollmentNeeded =
+                     BiometricSourcesUtils.isMultipleBiometricsEnrollmentNeeded(context, userId);
+             String settingClassName = isMultipleBiometricsEnrollmentNeeded

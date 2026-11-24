@@ -405,7 +405,8 @@ fingerprint HAL), whose key signs the auth tokens; a token carries the user's
 secure ID once the framework hands the HAL a Gatekeeper token, as it does after
 each credential check. `config_fingerprintHalOwnsEnrollments` (route `p0007`)
 makes the framework mirror the HAL's template, which the HAL announces again
-whenever it changes, and Settings shows no fingerprint entry (route `p0009`).
+whenever it changes, and Settings shows no fingerprint entry or page and
+enrolls nothing, even when an app asks it to (route `p0009`).
 It runs as `hal_fingerprint_default`, which may listen on vsock.
 
 ## Regions the host fills
