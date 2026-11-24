@@ -34,19 +34,19 @@ CODE = struct.pack("<III", 0x91000400, 0x1E612800, 0xD65F03C0)
 LOAD_BASE = 0x7F0000000000
 
 
-def library() -> bytes:
-    """A 64-bit AArch64 ELF with CODE at CODE_OFFSET, in one executable
+def library(code: bytes = CODE) -> bytes:
+    """A 64-bit AArch64 ELF with `code` at CODE_OFFSET, in one executable
     segment and one executable section."""
-    size = CODE_OFFSET + len(CODE)
+    size = CODE_OFFSET + len(code)
     section_headers = size + (-size % 8)
     data = bytearray(section_headers + 2 * 64)
     data[:16] = b"\x7fELF\x02\x01\x01" + bytes(9)
     struct.pack_into("<HHIQQQIHHHHHH", data, 16, 3, 183, 1, 0, 64, section_headers,
                      0, 64, 56, 1, 64, 2, 0)
     struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, 0, 0, size, size, 0x1000)
-    data[CODE_OFFSET:size] = CODE
+    data[CODE_OFFSET:size] = code
     struct.pack_into("<IIQQQQIIQQ", data, section_headers + 64, 0, 1, 0x6, CODE_OFFSET,
-                     CODE_OFFSET, len(CODE), 0, 0, 4, 0)
+                     CODE_OFFSET, len(code), 0, 0, 4, 0)
     return bytes(data)
 
 
@@ -116,6 +116,22 @@ class UnitPackTests(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("notes.txt", refused.stderr)
         self.assertTrue((pack / "notes.txt").is_file())
+
+    def test_mops_registers_reach_cpu_state(self) -> None:
+        # cpyfp [x0]!, [x1]!, x2!; ret: the runtime runs the stage on
+        # CpuState, so the pinned x0 and x1 must be there before it.
+        spec = importlib.util.spec_from_file_location(
+            "lift_a64", ROOT / "darwin/cpu/arm64/gadgets/units/lift_a64.py")
+        lift_a64 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lift_a64)
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (scratch / "libm.so").write_bytes(library(struct.pack("<II", 0x19010440, 0xD65F03C0)))
+        lifter = lift_a64.Lifter(0, str(scratch / "libm.so"))
+        lifter.lift([f"{CODE_OFFSET:#x}:{CODE_OFFSET + 8:#x}"])
+        text = "\n".join(lifter.definitions())
+        call = text.index("uml_unit_mops(c, 0x19010440U)")
+        for register in (0, 1):
+            self.assertLess(text.index(f"s->x[{register}] = X{register};"), call)
 
     def test_expansion_report(self) -> None:
         spec = importlib.util.spec_from_file_location(

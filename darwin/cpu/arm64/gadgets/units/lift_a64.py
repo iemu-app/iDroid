@@ -969,10 +969,12 @@ def lower_vector_load_store(b, w, off):
 
 def lower_mops(b, w, off):
     """A CPY, CPYF or SET stage, which the runtime runs on CpuState as the
-    gadgets do: the registers go there first and come back after."""
+    gadgets do: the registers go there first, the pinned ones it reads too
+    (a SET reads its value from the source field), and come back after."""
     destination, count, source = bits(w, 4, 0), bits(w, 9, 5), bits(w, 20, 16)
     copies = bits(w, 23, 22) != 3
-    b.lines += b.writeback()
+    b.lines += b.writeback() + [f"s->x[{reg}] = X{reg};" for reg in (destination, count, source)
+                                if reg in PINNED_X]
     r = b.temp()
     b.lines.append(f"int {r} = uml_unit_mops(c, {w:#x}U);")
     for reg in (destination, count) + ((source,) if copies else ()):
