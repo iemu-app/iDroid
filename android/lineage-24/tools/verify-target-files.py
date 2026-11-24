@@ -3328,6 +3328,13 @@ BOOT_COMPONENTS = (
 # loaded after the vendor's sets it again.
 DALVIK_JIT_PROPERTY = "dalvik.vm.usejit"
 DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
+# Every reason ART Service compiles for, which the product compiles speed.
+DEXOPT_REASONS = (
+    "post-boot", "first-boot", "boot-after-ota", "boot-after-mainline-update",
+    "install", "install-fast", "install-bulk", "install-bulk-secondary",
+    "install-bulk-downgraded", "install-bulk-secondary-downgraded", "bg-dexopt",
+    "ab-ota", "inactive", "cmdline", "shared",
+)
 DALVIK_HEAP_PROPERTIES = {
     "dalvik.vm.heaptargetutilization": "0.6",
     "dalvik.vm.heapminfree": "8m",
@@ -3378,6 +3385,29 @@ def check_dalvik_jit(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
     for name in DALVIK_JIT_LATER_PROPERTIES:
         if values(name):
             fail(f"{name} sets {DALVIK_JIT_PROPERTY} after the vendor's: {values(name)}")
+
+
+def check_dexopt_filters(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The vendor properties compile every dexopt reason speed, and nothing loaded later
+    changes one."""
+    def values(name: str) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        if name not in infos:
+            return found
+        for line in read_small(archive, infos[name]).decode("utf-8", errors="strict").splitlines():
+            key, _, value = line.partition("=")
+            if key.startswith("pm.dexopt."):
+                found.setdefault(key, []).append(value.strip())
+        return found
+    vendor = values("VENDOR/build.prop")
+    for reason in DEXOPT_REASONS:
+        key = f"pm.dexopt.{reason}"
+        if vendor.get(key) != ["speed"]:
+            fail(f"unexpected vendor {key}: {vendor.get(key, [])}, expected 'speed'")
+    for name in DALVIK_JIT_LATER_PROPERTIES:
+        later = sorted(key for key in values(name) if key[len("pm.dexopt."):] in DEXOPT_REASONS)
+        if later:
+            fail(f"{name} sets {', '.join(later)} after the vendor's")
 
 
 def check_lmkd_gpu_reclaim(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -4253,6 +4283,7 @@ def main() -> None:
         check_boot_components(archive, infos)
         check_dalvik_heap(archive, infos)
         check_dalvik_jit(archive, infos)
+        check_dexopt_filters(archive, infos)
         check_services_jar(archive, infos)
         check_audio_policy(archive, infos)
         check_multilib_properties(archive, infos)

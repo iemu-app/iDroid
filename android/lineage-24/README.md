@@ -253,6 +253,10 @@ outcomes are known and not defects of the image:
 - ART runs without its JIT (`dalvik.vm.usejit=false` among the vendor
   properties): code it made at run time could only run on the gadget engine,
   while the image's compiled code and ART's interpreter run as lifted units.
+  Everything is therefore compiled `speed`: the boot images, system server jars
+  and preopted packages at build time (`build-aosp.sh` verifies Soong's
+  dexpreopt configuration), and every reason ART Service compiles for on the
+  device (`pm.dexopt.*`, which the target-files verifier requires).
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.

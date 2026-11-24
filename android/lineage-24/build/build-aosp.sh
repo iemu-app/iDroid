@@ -69,9 +69,13 @@ expected = {
     "DisablePreoptBootImages": False,
     "OnlyPreoptArtBootImage": False,
     "HasSystemOther": False,
+    # Everything compiles speed (BoardConfig.mk, lineage_andarium.mk).
+    "DisableGenerateProfile": True,
+    "DefaultCompilerFilter": "speed",
+    "SystemServerCompilerFilter": "speed",
 }
 for key, value in expected.items():
-    if config.get(key) is not value:
+    if type(config.get(key)) is not type(value) or config.get(key) != value:
         raise SystemExit(
             f"generated dexpreopt config has {key}={config.get(key)!r}, "
             f"expected {value!r}"

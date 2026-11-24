@@ -59,6 +59,12 @@ TARGET_BOOTS_16K :=
 # artifacts adjacent to their APKs in the immutable partition images instead.
 BOARD_USES_SYSTEM_OTHER_ODEX :=
 
+# ART runs without its JIT (lineage_andarium.mk), so a method left out of a
+# profile would only ever be interpreted. With no profiles generated, Soong
+# leaves the boot images' compiler filter to dex2oat, whose default is speed;
+# applications and system server jars take the product's filters.
+WITH_DEX_PREOPT_GENERATE_PROFILE := false
+
 # The five immutable partitions are compressed EROFS images, which fstab.uml
 # mounts read-only in the guest. The inherited board gives each its own file
 # system type, so every one is named here. The compressor and the physical

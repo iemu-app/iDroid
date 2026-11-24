@@ -700,6 +700,30 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.usejit=false
 
+# Without the JIT every method runs compiled or interpreted for good, so
+# everything is compiled speed: preopted applications and system server jars
+# here, the boot images through BoardConfig.mk, and every reason ART Service
+# compiles for on the device. These replace the inherited system values
+# (build/make/target/product/runtime_libart.mk).
+PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := speed
+PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
+PRODUCT_VENDOR_PROPERTIES += \
+    pm.dexopt.post-boot=speed \
+    pm.dexopt.first-boot=speed \
+    pm.dexopt.boot-after-ota=speed \
+    pm.dexopt.boot-after-mainline-update=speed \
+    pm.dexopt.install=speed \
+    pm.dexopt.install-fast=speed \
+    pm.dexopt.install-bulk=speed \
+    pm.dexopt.install-bulk-secondary=speed \
+    pm.dexopt.install-bulk-downgraded=speed \
+    pm.dexopt.install-bulk-secondary-downgraded=speed \
+    pm.dexopt.bg-dexopt=speed \
+    pm.dexopt.ab-ota=speed \
+    pm.dexopt.inactive=speed \
+    pm.dexopt.cmdline=speed \
+    pm.dexopt.shared=speed
+
 # The guest boots straight to the home screen, and its swipe lock screen stays
 # available. LockSettingsService writes lockscreen.disabled=1 for user 0 when it
 # creates its database, which a fresh /data does on the first boot; the setting

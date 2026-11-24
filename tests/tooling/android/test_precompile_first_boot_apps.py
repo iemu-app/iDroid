@@ -207,7 +207,7 @@ def build_fixture(root: Path) -> Path:
                 f"--write-invocation-to={invocation}", "--boot-image=/system/framework/boot.art",
                 "-Xbootclasspath:/system/framework/core-oj.jar", f"--dex-location={location}",
                 f"--dex-file=out/{dex}", f"--oat-file=out/{module}/oat/{isa}/x.odex",
-                "--compiler-filter=speed", "--compilation-reason=prebuilt",
+                "--compiler-filter=speed-profile", "--compilation-reason=prebuilt",
                 "--class-loader-context=PCL[]", "--strip", "--generate-debug-info",
                 f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
                 f"--instruction-set-features={features}", f"--oat-symbols=out/{module}/oat/{isa}/x.symbols.odex",
@@ -371,7 +371,7 @@ def check_build_and_verify(tool, scratch: Path) -> None:
              f"and each package gets its whole ISA set: {compiled}")
     entries = {(p["location"], p["isa"]): p for p in manifest["packages"]}
     entry = entries[("/product/app/Foo/Foo.apk", "arm64")]
-    if entry["odex"] != "product/app/Foo/oat/arm64/Foo.odex" or entry["filter"] != "verify":
+    if entry["odex"] != "product/app/Foo/oat/arm64/Foo.odex" or entry["filter"] != "speed":
         fail(f"manifest entry: {entry}")
     if entries[("/product/app/webview/webview.apk", "arm")]["odex"] != \
             "product/app/webview/oat/arm/webview.odex":
@@ -399,7 +399,7 @@ def check_build_and_verify(tool, scratch: Path) -> None:
                          f"--instruction-set-features={features}"] or \
                 "--boot-image=/system/framework/boot.art" not in invocation:
             fail(f"{location} ({isa}) used another ISA's template: {invocation}")
-        for token, wanted in (("--compiler-filter", "verify"), ("--compilation-reason", "prebuilt"),
+        for token, wanted in (("--compiler-filter", "speed"), ("--compilation-reason", "prebuilt"),
                               ("--dex-location", location)):
             values = [a for a in invocation if a.startswith(token + "=")]
             if values != [f"{token}={wanted}"]:

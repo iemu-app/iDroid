@@ -3,7 +3,7 @@
 """Precompile, at build time, every application that first boot would compile.
 
 ART Service compiles every package that lacks a usable artifact on the first
-boot of a fresh /data (reason first-boot, filter verify). Soong dexpreopts the
+boot of a fresh /data (reason first-boot, which the product compiles speed). Soong dexpreopts the
 applications it installs itself, but it never preopts an application inside an
 APEX, and a presigned prebuilt can opt out. The build subcommand runs the host
 dex2oat for exactly those packages, with the flags and class loader context ART
@@ -69,7 +69,7 @@ import android_image  # noqa: E402
 PRIMARY_ISA = "arm64"
 ISAS = ("arm64", "arm")
 ABI_ISA = {"arm64-v8a": "arm64", "armeabi-v7a": "arm", "armeabi": "arm"}   # in SUPPORTED_ABIS order
-FILTER = "verify"
+FILTER = "speed"  # pm.dexopt.first-boot (lineage_andarium.mk)
 REASON = "prebuilt"
 PARTITIONS = ("system", "system_ext", "product", "vendor", "odm")
 COPY_OUT = {

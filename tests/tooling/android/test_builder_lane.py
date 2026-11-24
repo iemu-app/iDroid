@@ -1028,6 +1028,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr(
                     "PRODUCT/etc/build.prop",
                     ("dalvik.vm.usejit=true\n" if boot_tuning_variant == "jit-in-product" else "")
+                    + ("pm.dexopt.bg-dexopt=speed-profile\n"
+                       if boot_tuning_variant == "dexopt-in-product" else "")
                     + "aaudio.mmap_policy=1\n"
                     "aaudio.mmap_exclusive_policy=1\n"
                     "ro.config.vc_call_vol_steps=15\n"
@@ -2364,6 +2366,20 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     # ART's JIT is off.
                     + ("" if boot_tuning_variant == "jit-on" else "dalvik.vm.usejit=false\n")
+                    # Every dexopt reason compiles speed.
+                    + "".join(
+                        f"pm.dexopt.{reason}="
+                        + ("speed-profile" if boot_tuning_variant == "dexopt-install-profile"
+                           and reason == "install" else "speed")
+                        + "\n"
+                        for reason in (
+                            "post-boot", "first-boot", "boot-after-ota",
+                            "boot-after-mainline-update", "install", "install-fast",
+                            "install-bulk", "install-bulk-secondary", "install-bulk-downgraded",
+                            "install-bulk-secondary-downgraded", "bg-dexopt", "ab-ota",
+                            "inactive", "cmdline", "shared",
+                        )
+                    )
                     + (
                         f"ro.hardware.{vendor_hal_property}=selected\n"
                         if vendor_hal_property
@@ -3112,6 +3128,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("inherited-heap", {"boot_tuning_variant": "inherited-heap"}),
             ("jit-on", {"boot_tuning_variant": "jit-on"}),
             ("jit-in-product", {"boot_tuning_variant": "jit-in-product"}),
+            ("dexopt-install-profile", {"boot_tuning_variant": "dexopt-install-profile"}),
+            ("dexopt-in-product", {"boot_tuning_variant": "dexopt-in-product"}),
             ("reclaim-not-oneshot", {"reclaim_variant": "not-oneshot"}),
             ("reclaim-not-disabled", {"reclaim_variant": "not-disabled"}),
             ("reclaim-started-at-boot", {"reclaim_variant": "started-at-boot"}),
@@ -3343,6 +3361,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "unexpected vendor dalvik.vm.usejit: []"),
             ("jit-in-product-cause", {"boot_tuning_variant": "jit-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.usejit after the vendor's"),
+            ("dexopt-install-profile-cause", {"boot_tuning_variant": "dexopt-install-profile"},
+             "unexpected vendor pm.dexopt.install: ['speed-profile'], expected 'speed'"),
+            ("dexopt-in-product-cause", {"boot_tuning_variant": "dexopt-in-product"},
+             "PRODUCT/etc/build.prop sets pm.dexopt.bg-dexopt after the vendor's"),
             ("module-object-suffix", {"extra_entry": "VENDOR/etc/fixture.ko.xz"}, "kernel module"),
             ("module-metadata", {"extra_entry": "VENDOR/etc/modules.dep"}, "kernel module"),
             ("module-metadata-case", {"extra_entry": "VENDOR/etc/MODULES.Dep"}, "kernel module"),
