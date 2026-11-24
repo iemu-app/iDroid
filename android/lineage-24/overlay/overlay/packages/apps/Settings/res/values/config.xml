@@ -7,4 +7,7 @@
     <bool name="config_show_wifi_hotspot_settings">false</bool>
     <bool name="config_show_wifi_hotspot_speed">false</bool>
     <bool name="config_show_wifi_display_enable_menu">false</bool>
+    <!-- No screen lock: the guest never shows a lock screen (the framework overlay's
+         config_disableLockscreenByDefault), and the host app gates it instead. -->
+    <bool name="config_show_unlock_set_or_change">false</bool>
 </resources>

@@ -717,14 +717,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     pm.dexopt.cmdline=speed \
     pm.dexopt.shared=speed
 
-# The guest boots straight to the home screen, and its swipe lock screen stays
-# available. LockSettingsService writes lockscreen.disabled=1 for user 0 when it
-# creates its database, which a fresh /data does on the first boot; the setting
-# can then be changed with `locksettings set-disabled` or the Settings app.
-# config_disableLockscreenByDefault is false for that reason (the overlay's
-# core/res config.xml). The standalone launcher gives every release a new /data.
-# No setup wizard asks for a screen lock, so a fresh guest keeps this default
-# until a person sets a lock in Settings.
+# The guest boots straight to the home screen and never shows a lock screen:
+# the framework overlay disables it whatever the stored setting says
+# (config_disableLockscreenByDefault), Settings offers no screen lock, and the
+# host app gates the guest instead. LockSettingsService still stores this
+# default for user 0 when it creates its database on a fresh /data.
 PRODUCT_PRODUCT_PROPERTIES += \
     ro.lockscreen.disable.default=true
 

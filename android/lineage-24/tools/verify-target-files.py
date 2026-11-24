@@ -1951,6 +1951,44 @@ def check_flip_to_screen_off(archive: zipfile.ZipFile, infos: dict[str, zipfile.
         )
 
 
+# The guest never shows a lock screen, and Settings offers none to set: the host app gates the
+# guest. LockPatternUtils.isLockScreenDisabled ORs the framework flag with the stored setting, so
+# the flag keeps the swipe lock screen away whatever `locksettings set-disabled` or a fresh
+# settings database holds, and Settings hides its screen lock entry when its flag is false.
+LOCK_SCREEN_DISABLED = "config_disableLockscreenByDefault"
+SETTINGS_OVERLAY = "PRODUCT/overlay/Settings__lineage_andarium__auto_generated_rro_product.apk"
+SCREEN_LOCK_ENTRY = "config_show_unlock_set_or_change"
+
+
+def overlay_booleans(
+    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo], name: str
+) -> dict[str, list[bool]]:
+    info = infos.get(name)
+    if info is None:
+        fail(f"{name} is missing")
+    try:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT))) as overlay:
+            return resource_booleans(overlay.read("resources.arsc"))
+    except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
+        fail(f"{name} has no readable resource table: {error}")
+
+
+def check_lock_screen(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """No lock screen: the framework disables it for good, and Settings offers none."""
+    framework = overlay_booleans(archive, infos, FRAMEWORK_OVERLAY)
+    if not framework.get(LOCK_SCREEN_DISABLED) or not all(framework[LOCK_SCREEN_DISABLED]):
+        fail(
+            f"{FRAMEWORK_OVERLAY} does not set {LOCK_SCREEN_DISABLED} true in every definition: "
+            "the guest would show a swipe lock screen, which the host app replaces"
+        )
+    settings = overlay_booleans(archive, infos, SETTINGS_OVERLAY)
+    if SCREEN_LOCK_ENTRY not in settings or any(settings[SCREEN_LOCK_ENTRY]):
+        fail(
+            f"{SETTINGS_OVERLAY} does not set {SCREEN_LOCK_ENTRY} false in every definition: "
+            "Settings would offer a screen lock, which the host app replaces"
+        )
+
+
 # PinnerService's pin sizes are framework resources that the platform does not declare
 # overlayable. A runtime resource overlay may replace a resource its target has not declared
 # overlayable only when the overlay targets SDK 28 or lower; from Android 10 on the target's
@@ -3998,9 +4036,8 @@ def check_audio_policy(
         "ro.config.alarm_vol_default": "7",
         "ro.config.system_vol_default": "7",
         "ro.config.assistant_vol_default": "15",
-        # The guest boots without a lock screen, and `locksettings set-disabled` can turn
-        # it on: LockSettingsService stores this default when it creates its database. No
-        # setup wizard asks for a screen lock, so this is the lock a fresh guest keeps.
+        # The default LockSettingsService stores when it creates its database; the
+        # framework overlay keeps the lock screen off whatever is stored (check_lock_screen).
         "ro.lockscreen.disable.default": "true",
         # Userdata is a plain ext4 mount of its partition, which the mount holds exclusively:
         # apexd's pinned APEX images (a dm-linear table over that partition) fail with EBUSY,
@@ -4203,6 +4240,7 @@ def main() -> None:
         check_launcher_workspace(archive, infos)
         check_network_time(archive, infos)
         check_flip_to_screen_off(archive, infos)
+        check_lock_screen(archive, infos)
         check_pinner_overlay(archive, infos)
         check_application_manifests(archive, infos, build_variant)
         check_thermal_hal(archive, infos)

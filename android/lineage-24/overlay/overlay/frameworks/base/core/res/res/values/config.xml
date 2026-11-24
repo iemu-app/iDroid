@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <resources>
-    <!-- The product boots straight to the home screen, but its lock screen can
-         be turned on: LockPatternUtils.isLockScreenDisabled ORs this flag with
-         the stored lockscreen.disabled value, so a true flag would keep a swipe
-         lock screen off whatever `locksettings set-disabled false` or the
-         Settings app sets. The default lives in ro.lockscreen.disable.default
-         (lineage_andarium.mk), which seeds the stored value when the lock
-         settings database is created. -->
-    <bool name="config_disableLockscreenByDefault">false</bool>
+    <!-- The guest has no lock screen of its own: the host app gates it, with the
+         device owner's authentication when the user asks for that, or not at all.
+         LockPatternUtils.isLockScreenDisabled ORs this flag with the stored
+         lockscreen.disabled value, so neither `locksettings set-disabled false`
+         nor any setting brings back the swipe lock screen, and Settings offers no
+         screen lock to set (its overlay's config_show_unlock_set_or_change). -->
+    <bool name="config_disableLockscreenByDefault">true</bool>
 
     <!-- The power manager's FaceDownDetector turns the screen off when the device is laid face
          down. While it is enabled it holds an accelerometer connection (every 200 ms, batched)

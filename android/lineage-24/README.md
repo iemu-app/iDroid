@@ -187,8 +187,10 @@ stream with a data callback that leaves its capacity unspecified starts with a
 two-burst buffer and grows it by one burst per underrun until the app sets a
 size (route `p0028`). A Virtio battery device reports the Apple host's
 percentage and charging state.
-The swipe lock screen can be turned on: `ro.lockscreen.disable.default` turns it
-off for user 0 of a fresh `/data` only.
+The guest never shows a lock screen and Settings offers no screen lock: the
+framework overlay's `config_disableLockscreenByDefault` disables it whatever the
+stored setting says. The host app gates the guest instead (with the device
+owner's authentication, when the user turns that on).
 
 ### Debugging and adb
 

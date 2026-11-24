@@ -846,6 +846,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           easter_egg_variant: str | None = None,
                           network_time_variant: str | None = None,
                           flip_variant: str | None = None,
+                          lock_variant: str | None = None,
                           reclaim_variant: str | None = None,
                           boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
@@ -2119,7 +2120,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         flip_values = []
                     network_table = synthetic_resource_table(
                         [*network_time.items(), *extra_definitions], utf8=network_time_variant != "utf16-pool",
-                        booleans=[("config_flipToScreenOffEnabled", value) for value in flip_values],
+                        booleans=[("config_flipToScreenOffEnabled", value) for value in flip_values]
+                        # The lock screen stays off for good.
+                        + [("config_disableLockscreenByDefault", lock_variant != "lock-screen-enabled")],
                         compact=flip_variant == "compact",
                     )
                     framework_apk = io.BytesIO()
@@ -2133,6 +2136,18 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "framework-res__lineage_andarium__auto_generated_rro_product.apk",
                         framework_apk.getvalue(),
                     )
+                    # Settings offers no screen lock.
+                    if lock_variant != "settings-overlay-missing":
+                        settings_apk = io.BytesIO()
+                        with zipfile.ZipFile(settings_apk, "w") as overlay:
+                            overlay.writestr("AndroidManifest.xml", release_manifest)
+                            overlay.writestr("resources.arsc", synthetic_resource_table(
+                                [], booleans=[("config_show_unlock_set_or_change",
+                                               lock_variant == "screen-lock-offered")]))
+                        archive.writestr(
+                            "PRODUCT/overlay/Settings__lineage_andarium__auto_generated_rro_product.apk",
+                            settings_apk.getvalue(),
+                        )
                 # The WebView providers, LineageOS's unless a case names others: each is
                 # preoptimized for the product's one ISA.
                 providers = (webview_provider_apks[0],) if webview_providers is None else webview_providers
@@ -3054,6 +3069,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("flip-to-screen-off-enabled-in-a-qualified-definition",
              {"flip_variant": "enabled-in-a-qualified-table"}),
             ("flip-to-screen-off-missing", {"flip_variant": "missing"}),
+            ("lock-screen-enabled", {"lock_variant": "lock-screen-enabled"}),
+            ("screen-lock-offered", {"lock_variant": "screen-lock-offered"}),
+            ("settings-overlay-missing", {"lock_variant": "settings-overlay-missing"}),
             ("statistics-uploader-in-parts-manifest", {"statistics_variant": "parts-manifest"}),
             ("statistics-uploader-in-parts-dex", {"statistics_variant": "parts-dex"}),
             ("statistics-endpoint-in-parts-resources", {"statistics_variant": "parts-endpoint"}),
@@ -3895,6 +3913,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("flip-to-screen-off-enabled-in-a-qualified-definition-cause",
              {"flip_variant": "enabled-in-a-qualified-table"},
              "config_flipToScreenOffEnabled is true in .*framework-res.*FaceDownDetector"),
+            ("lock-screen-enabled-cause", {"lock_variant": "lock-screen-enabled"},
+             "framework-res.* does not set config_disableLockscreenByDefault true in every definition"),
+            ("screen-lock-offered-cause", {"lock_variant": "screen-lock-offered"},
+             "Settings__.* does not set config_show_unlock_set_or_change false in every definition"),
+            ("settings-overlay-missing-cause", {"lock_variant": "settings-overlay-missing"},
+             "Settings__lineage_andarium__auto_generated_rro_product.apk is missing"),
             ("flip-to-screen-off-missing-cause", {"flip_variant": "missing"},
              "framework-res.* does not set config_flipToScreenOffEnabled: .*FaceDownDetector"),
             ("statistics-uploader-in-parts-manifest-cause", {"statistics_variant": "parts-manifest"},
