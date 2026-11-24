@@ -25,6 +25,13 @@ uml_add_tooling_test(
     TIMEOUT 120)
 
 uml_add_tooling_test(
+    NAME memory-guard
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/cmake/test_memory_guard.py
+    LABELS audit
+    TIMEOUT 120)
+
+uml_add_tooling_test(
     NAME patch-series-contract
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/cmake/test_patch_series.py
