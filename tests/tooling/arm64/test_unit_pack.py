@@ -7,9 +7,9 @@ byte-identical copies of the library (copies are searched as one, under the
 first path), and darwin/cpu/arm64/gadgets/units/pack_from_coverage.py lifts
 the range into a split pack whose pack.json names the release, the ranges and
 the module, with the floating-point instruction's text from the host
-toolchain's disassembler. A second run replaces the pack, and a directory
-holding anything else is refused. tests/perf/unit_pack_expansion.py sizes
-blocks by their mangled symbols.
+toolchain's disassembler. A second run replaces the pack, or one a run left
+halfway, and a directory holding anything else is refused.
+tests/perf/unit_pack_expansion.py sizes blocks by their mangled symbols.
 """
 
 from __future__ import annotations
@@ -101,6 +101,15 @@ class UnitPackTests(unittest.TestCase):
         again = run("darwin/cpu/arm64/gadgets/units/pack_from_coverage.py", str(scratch / "ranges.json"),
                     str(guest), str(pack))
         self.assertEqual(again.returncode, 0, again.stderr)
+        # A run that stopped halfway left its mark and some of its files.
+        (pack / "pack.json").write_text('{"complete": false}\n')
+        (pack / "pages.cpp").unlink()
+        (pack / "blocks_9_0.cpp").write_text("")
+        resumed = run("darwin/cpu/arm64/gadgets/units/pack_from_coverage.py", str(scratch / "ranges.json"),
+                      str(guest), str(pack))
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(sorted(path.name for path in pack.iterdir()),
+                         ["blocks_0_0.cpp", "pack.json", "pages.cpp", "units.h"])
         (pack / "notes.txt").write_text("someone else's\n")
         refused = run("darwin/cpu/arm64/gadgets/units/pack_from_coverage.py", str(scratch / "ranges.json"),
                       str(guest), str(pack))
