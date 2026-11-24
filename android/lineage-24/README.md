@@ -92,7 +92,7 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   hearing, Bluetooth pairing, telephony, biometric and USB pages) and hides the
   Wi-Fi hotspot, wireless display and System update pages.
 - **Hardware not advertised.** Telephony, GNSS, NFC, UWB, Thread, camera,
-  biometric, vibrator, secure element, USB, Bluetooth and Trusty. SecureElement
+  face biometrics, vibrator, secure element, USB, Bluetooth and Trusty. SecureElement
   is kept but not persistent (route `p0024`): nothing starts it at boot, and the
   first `SEService` client that binds it starts it.
 - **Diagnostics.** A `user` image needs no guest root for diagnostics: the
@@ -372,6 +372,28 @@ predefined click, double click, tick, thud, pop and heavy click effects; it
 keeps the timing and callbacks itself and sends every command to the host on
 vsock port 5559 (host CID 2 only), which plays it on the device's haptics. It
 runs as `hal_vibrator_default`, which may listen on vsock.
+
+## Fingerprint sensor
+
+`android.hardware.biometrics.fingerprint-service.andarium`
+(`overlay/fingerprint`) is a strong rear fingerprint sensor that stands for the
+host's biometrics. It listens on vsock port 5561 (host CID 2 only): the host
+says whether it can authenticate the device owner, with a digest of its enrolled
+set, and answers each authentication that an application or BiometricPrompt
+starts; the keyguard's never reach it. The sensor has one template exactly while
+the host can authenticate, named after the digest, and the authenticator ID
+follows the digest too, so a new set on the device invalidates the keys bound
+to biometric enrollment. Without a host that answers within 5 seconds of the
+HAL's start there is no template.
+
+The process also takes part in the shared secret negotiation
+(`ISharedSecret/fingerprint`, which keystore reaches as a client of the
+fingerprint HAL), whose key signs the auth tokens; a token carries the user's
+secure ID once the framework hands the HAL a Gatekeeper token, as it does after
+each credential check. `config_fingerprintHalOwnsEnrollments` (route `p0007`)
+makes the framework mirror the HAL's template, which the HAL announces again
+whenever it changes, and Settings shows no fingerprint entry (route `p0009`).
+It runs as `hal_fingerprint_default`, which may listen on vsock.
 
 ## Regions the host fills
 

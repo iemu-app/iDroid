@@ -36,7 +36,7 @@ GET_PROP = re.compile(r"\b(?:get|set)_prop\(\s*vendor_init\s*,\s*(\w+)\s*\)")
 INIT_PROPERTY_TRIGGER = re.compile(r"property:([^=\s&]+)=")
 # Domains that system/sepolicy declares in its vendor policy without the
 # coredomain attribute, and that the overlay's policy lets set a vendor property.
-PLATFORM_VENDOR_DOMAINS = frozenset({"hal_graphics_composer_default"})
+PLATFORM_VENDOR_DOMAINS = frozenset({"hal_fingerprint_default", "hal_graphics_composer_default"})
 ALLOW_SET = re.compile(
     r"\ballow\s+(\w+)\s+(\w+)\s*:\s*property_service\s+(?:set|\{[^}]*\bset\b[^}]*\})\s*;"
 )

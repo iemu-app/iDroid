@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# The fingerprint HAL's shared secret participant, which keystore negotiates
+# with as a client of the fingerprint HAL (hal_fingerprint_default.te).
+android.hardware.security.sharedsecret.ISharedSecret/fingerprint    u:object_r:hal_fingerprint_service:s0

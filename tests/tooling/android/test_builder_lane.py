@@ -648,6 +648,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         # the media module without the software codecs the host replaces.
         audio_service = tool.AUDIO_CODEC_SERVICE
         vibrator_service = tool.VIBRATOR_SERVICE
+        fingerprint_service = tool.FINGERPRINT_SERVICE
+        fingerprint_instances = tool.FINGERPRINT_INSTANCES
         audio_seccomp = tool.AUDIO_CODEC_SECCOMP
         good_audio_label = (
             "/(vendor|system/vendor)/bin/hw/android\\.hardware\\.media\\.c2-service-andarium"
@@ -847,6 +849,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           network_time_variant: str | None = None,
                           flip_variant: str | None = None,
                           lock_variant: str | None = None,
+                          fingerprint_sensor_variant: str | None = None,
                           reclaim_variant: str | None = None,
                           boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
@@ -1905,6 +1908,33 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                  f"service vendor.vibrator /vendor/bin/hw/{vibrator}\n")
                 archive.writestr(f"VENDOR/etc/vintf/manifest/{vibrator}.xml",
                                  '<manifest version="1.0" type="device"/>\n')
+                # The fingerprint sensor that is the host's biometrics, and its feature.
+                fingerprint = fingerprint_service
+                archive.writestr(f"VENDOR/bin/hw/{fingerprint}", synthetic_aarch64_elf(alignment))
+                archive.writestr(f"VENDOR/etc/init/{fingerprint}.rc",
+                                 f"service vendor.fingerprint /vendor/bin/hw/{fingerprint}\n")
+                fingerprint_hals = [
+                    (name, fqname) for name, fqname in fingerprint_instances
+                    if fingerprint_sensor_variant != "no-shared-secret" or "ISharedSecret" not in fqname
+                ]
+                archive.writestr(
+                    f"VENDOR/etc/vintf/manifest/{fingerprint}.xml",
+                    '<manifest version="1.0" type="device">'
+                    + "".join(f'<hal format="aidl"><name>{name}</name><fqname>{fqname}</fqname></hal>'
+                              for name, fqname in fingerprint_hals)
+                    + "</manifest>\n",
+                )
+                if fingerprint_sensor_variant == "second-sensor":
+                    archive.writestr(
+                        "VENDOR/etc/vintf/manifest/fingerprint-virtual.xml",
+                        '<manifest version="1.0" type="device"><hal format="aidl">'
+                        "<name>android.hardware.biometrics.fingerprint</name>"
+                        "<fqname>IFingerprint/virtual</fqname></hal></manifest>\n",
+                    )
+                archive.writestr(
+                    "VENDOR/etc/permissions/android.hardware.fingerprint.xml",
+                    '<permissions><feature name="android.hardware.fingerprint"/></permissions>',
+                )
                 def application_payload(apk: str) -> bytes:
                     # LineageParts is a real archive, so the check that LineageOS's statistics
                     # uploader is gone has members to search; the other applications stay the
@@ -2122,7 +2152,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         [*network_time.items(), *extra_definitions], utf8=network_time_variant != "utf16-pool",
                         booleans=[("config_flipToScreenOffEnabled", value) for value in flip_values]
                         # The lock screen stays off for good.
-                        + [("config_disableLockscreenByDefault", lock_variant != "lock-screen-enabled")],
+                        + [("config_disableLockscreenByDefault", lock_variant != "lock-screen-enabled")]
+                        # The fingerprint HAL owns its enrollments.
+                        + [("config_fingerprintHalOwnsEnrollments",
+                            fingerprint_sensor_variant != "framework-owned")],
                         compact=flip_variant == "compact",
                     )
                     framework_apk = io.BytesIO()
@@ -3072,6 +3105,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("lock-screen-enabled", {"lock_variant": "lock-screen-enabled"}),
             ("screen-lock-offered", {"lock_variant": "screen-lock-offered"}),
             ("settings-overlay-missing", {"lock_variant": "settings-overlay-missing"}),
+            ("fingerprint-shared-secret-undeclared",
+             {"fingerprint_sensor_variant": "no-shared-secret"}),
+            ("fingerprint-enrollments-framework-owned",
+             {"fingerprint_sensor_variant": "framework-owned"}),
+            ("second-fingerprint-hal", {"fingerprint_sensor_variant": "second-sensor"}),
+            ("fingerprint-feature-missing",
+             {"entries": {"VENDOR/etc/permissions/android.hardware.fingerprint.xml": None}}),
             ("statistics-uploader-in-parts-manifest", {"statistics_variant": "parts-manifest"}),
             ("statistics-uploader-in-parts-dex", {"statistics_variant": "parts-dex"}),
             ("statistics-endpoint-in-parts-resources", {"statistics_variant": "parts-endpoint"}),
@@ -3919,6 +3959,18 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "Settings__.* does not set config_show_unlock_set_or_change false in every definition"),
             ("settings-overlay-missing-cause", {"lock_variant": "settings-overlay-missing"},
              "Settings__lineage_andarium__auto_generated_rro_product.apk is missing"),
+            ("fingerprint-shared-secret-undeclared-cause",
+             {"fingerprint_sensor_variant": "no-shared-secret"},
+             "does not declare android\\.hardware\\.security\\.sharedsecret ISharedSecret/fingerprint"),
+            ("fingerprint-enrollments-framework-owned-cause",
+             {"fingerprint_sensor_variant": "framework-owned"},
+             "framework-res.* does not set config_fingerprintHalOwnsEnrollments true in every "
+             "definition"),
+            ("second-fingerprint-hal-cause", {"fingerprint_sensor_variant": "second-sensor"},
+             "fingerprint-virtual\\.xml declares a second fingerprint HAL"),
+            ("fingerprint-feature-missing-cause",
+             {"entries": {"VENDOR/etc/permissions/android.hardware.fingerprint.xml": None}},
+             "permissions/android\\.hardware\\.fingerprint\\.xml"),
             ("flip-to-screen-off-missing-cause", {"flip_variant": "missing"},
              "framework-res.* does not set config_flipToScreenOffEnabled: .*FaceDownDetector"),
             ("statistics-uploader-in-parts-manifest-cause", {"statistics_variant": "parts-manifest"},

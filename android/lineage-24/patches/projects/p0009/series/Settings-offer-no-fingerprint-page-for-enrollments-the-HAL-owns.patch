@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Tue, 24 Nov 2026 11:01:19 +0800
+Subject: [PATCH] Settings: offer no fingerprint page for enrollments the HAL
+ owns
+
+When config_fingerprintHalOwnsEnrollments is true, another system
+manages the fingerprint templates and the framework only mirrors what
+the HAL reports, so Settings shows neither the fingerprint entry nor
+its safety source: there is nothing to enroll, rename or remove.
+---
+ .../biometrics/fingerprint/FingerprintStatusUtils.java   | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java b/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java
+index 99a43f326ed03d5c619601498bc5744a9768fe28..565a13c76f1db18e7c618823a1d4ce8739a688d5 100644
+--- a/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java
++++ b/src/com/android/settings/biometrics/fingerprint/FingerprintStatusUtils.java
+@@ -48,10 +48,15 @@ public class FingerprintStatusUtils {
+         mUserId = userId;
+     }
+ 
+-    /** Returns whether the fingerprint settings entity should be shown. */
++    /**
++     * Returns whether the fingerprint settings entity should be shown. A sensor whose HAL owns
++     * its enrollments (config_fingerprintHalOwnsEnrollments) has nothing to enroll or remove here.
++     */
+     public boolean isAvailable() {
+         return !Utils.isMultipleBiometricsSupported(mContext)
+-                && Utils.hasFingerprintHardware(mContext);
++                && Utils.hasFingerprintHardware(mContext)
++                && !mContext.getResources().getBoolean(
++                        com.android.internal.R.bool.config_fingerprintHalOwnsEnrollments);
+     }
+ 
+     /**

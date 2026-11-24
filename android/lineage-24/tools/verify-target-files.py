@@ -120,6 +120,15 @@ SWCODEC_ABSENT_LIBRARIES = (
 SWCODEC_KEPT_LIBRARY = "lib64/libcodec2_soft_mp3dec.so"
 # The vibrator whose vibrations the host plays (overlay/vibrator).
 VIBRATOR_SERVICE = "android.hardware.vibrator-service.andarium"
+# The fingerprint sensor that is the host's biometrics (overlay/fingerprint). Its process also takes
+# part in the shared secret negotiation, whose key signs its auth tokens, and the framework mirrors
+# the templates the HAL owns. It is the only fingerprint HAL.
+FINGERPRINT_SERVICE = "android.hardware.biometrics.fingerprint-service.andarium"
+FINGERPRINT_INSTANCES = (
+    ("android.hardware.biometrics.fingerprint", "IFingerprint/default"),
+    ("android.hardware.security.sharedsecret", "ISharedSecret/fingerprint"),
+)
+FINGERPRINT_HAL_OWNS_ENROLLMENTS = "config_fingerprintHalOwnsEnrollments"
 MESA_EGL_ENTRIES = {
     f"VENDOR/{abi}/egl/lib{name}_{MESA_EGL_SUFFIX}.so"
     for abi in MESA_ABI_DIRECTORIES
@@ -298,6 +307,10 @@ REQUIRED_ENTRIES = {
     f"VENDOR/bin/hw/{VIBRATOR_SERVICE}",
     f"VENDOR/etc/init/{VIBRATOR_SERVICE}.rc",
     f"VENDOR/etc/vintf/manifest/{VIBRATOR_SERVICE}.xml",
+    f"VENDOR/bin/hw/{FINGERPRINT_SERVICE}",
+    f"VENDOR/etc/init/{FINGERPRINT_SERVICE}.rc",
+    f"VENDOR/etc/vintf/manifest/{FINGERPRINT_SERVICE}.xml",
+    "VENDOR/etc/permissions/android.hardware.fingerprint.xml",
     "VENDOR/lib64/libc2plugin_store.so",
     "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
     "VENDOR/etc/permissions/handheld_core_hardware.xml",
@@ -441,6 +454,8 @@ FORBIDDEN_STATIC_ENTRIES = {
 }
 FORBIDDEN_APEX_FILENAMES = {
     "com.android.hardware.authsecret.apex",
+    "com.android.hardware.biometrics.face.virtual.apex",
+    "com.android.hardware.biometrics.fingerprint.virtual.apex",
     "com.android.hardware.graphics.composer.ranchu.apex",
     "com.android.hardware.input.processor.apex",
     "com.android.hardware.net.nlinterceptor.apex",
@@ -514,7 +529,6 @@ FORBIDDEN_FEATURE_DECLARATIONS = {
     "android.hardware.camera.full.xml",
     "android.hardware.camera.raw.xml",
     "android.hardware.ethernet.xml",
-    "android.hardware.fingerprint.xml",
     "android.hardware.location.gps.xml",
     "android.hardware.telephony.xml",
     "android.hardware.usb.accessory.xml",
@@ -540,6 +554,8 @@ FORBIDDEN_FEATURE_DECLARATIONS = {
 # handheld declaration of the platform carries, and applications call
 # MidiManager without a null check. Virtual MIDI devices (MidiDeviceService)
 # need no hardware transport, so the declaration adds no USB or Bluetooth MIDI.
+# FingerprintService starts only with android.hardware.fingerprint, and the
+# sensor is the host's biometrics (overlay/fingerprint).
 REQUIRED_FEATURE_NAMES = {
     "android.hardware.touchscreen",
     "android.hardware.touchscreen.multitouch",
@@ -552,6 +568,7 @@ REQUIRED_FEATURE_NAMES = {
     "android.software.companion_device_setup",
     "android.software.midi",
     "android.hardware.opengles.aep",
+    "android.hardware.fingerprint",
 }
 FORBIDDEN_FEATURE_NAMES = {
     "android.hardware.bluetooth",
@@ -563,7 +580,6 @@ FORBIDDEN_FEATURE_NAMES = {
     "android.hardware.camera.front",
     "android.hardware.context_hub",
     "android.hardware.ethernet",
-    "android.hardware.fingerprint",
     "android.hardware.location.gps",
     "android.hardware.telephony",
     "android.hardware.usb.accessory",
@@ -2465,6 +2481,38 @@ def check_motion_sensors(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipI
         fail("motion sensor HAL service does not start the multi-HAL binary")
 
 
+def check_fingerprint_sensor(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The host's biometrics are the one fingerprint HAL, and the framework mirrors its templates."""
+    fragment_name = f"VENDOR/etc/vintf/manifest/{FINGERPRINT_SERVICE}.xml"
+    try:
+        fragment = ET.fromstring(read_small(archive, infos[fragment_name]))
+    except ET.ParseError as error:
+        fail(f"cannot parse {fragment_name}: {error}")
+    declared = {
+        (hal.findtext("name"), hal.findtext("fqname"))
+        for hal in fragment.findall("hal") if hal.get("format") == "aidl"
+    }
+    for name, fqname in FINGERPRINT_INSTANCES:
+        if (name, fqname) not in declared:
+            fail(f"{fragment_name} does not declare {name} {fqname}")
+    for name, info in infos.items():
+        if (name == fragment_name or info.is_dir() or not name.endswith(".xml")
+                or "vintf" not in PurePosixPath(name).parts):
+            continue
+        if b"IFingerprint/" in read_small(archive, info):
+            fail(f"{name} declares a second fingerprint HAL")
+    script = read_small(archive, infos[f"VENDOR/etc/init/{FINGERPRINT_SERVICE}.rc"]).decode()
+    if not re.search(rf"^service \S+ /vendor/bin/hw/{re.escape(FINGERPRINT_SERVICE)}$", script, re.M):
+        fail(f"the fingerprint HAL's init script does not start {FINGERPRINT_SERVICE}")
+    framework = overlay_booleans(archive, infos, FRAMEWORK_OVERLAY)
+    values = framework.get(FINGERPRINT_HAL_OWNS_ENROLLMENTS)
+    if not values or not all(values):
+        fail(
+            f"{FRAMEWORK_OVERLAY} does not set {FINGERPRINT_HAL_OWNS_ENROLLMENTS} true in every "
+            "definition: the framework would remove the host's template and offer enrollment"
+        )
+
+
 def check_hardware_features(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 ) -> None:
@@ -4232,6 +4280,7 @@ def main() -> None:
         check_app_dexpreopt(seen)
         check_hardware_features(archive, infos)
         check_motion_sensors(archive, infos)
+        check_fingerprint_sensor(archive, infos)
         check_discrete_ops(archive, infos)
         check_default_wallpaper(archive, infos)
         check_no_statistics_uploader(archive, infos)

@@ -407,7 +407,6 @@ PRODUCT_COPY_FILES_EXCLUDE += \
     frameworks/native/data/etc/android.hardware.biometrics.face.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.biometrics.face.xml \
     frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth.xml \
     frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth_le.xml \
-    frameworks/native/data/etc/android.hardware.fingerprint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.fingerprint.xml \
     frameworks/native/data/etc/android.hardware.camera.concurrent.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.concurrent.xml \
     frameworks/native/data/etc/android.hardware.camera.flash-autofocus.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.flash-autofocus.xml \
     frameworks/native/data/etc/android.hardware.camera.front.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.front.xml \
@@ -593,6 +592,11 @@ PRODUCT_VENDOR_PROPERTIES += \
 # The vibrator: the platform's example vibrator, whose vibrations the host
 # also plays on the device's haptics over vsock 5559 (vibrator/).
 PRODUCT_PACKAGES += android.hardware.vibrator-service.andarium
+
+# The fingerprint sensor is the host's biometrics, asked over vsock 5561
+# (fingerprint/), in place of the inherited virtual HAL. The inherited
+# biometrics_fingerprint product declares android.hardware.fingerprint.
+PRODUCT_PACKAGES += android.hardware.biometrics.fingerprint-service.andarium
 
 # AAC decoding and encoding on the host. The vendor store in codec2/ serves
 # c2.andarium.aac.decoder and c2.andarium.aac.encoder, which hand the stream to

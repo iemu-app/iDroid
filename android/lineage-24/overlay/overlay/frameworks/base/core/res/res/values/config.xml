@@ -9,6 +9,11 @@
          screen lock to set (its overlay's config_show_unlock_set_or_change). -->
     <bool name="config_disableLockscreenByDefault">true</bool>
 
+    <!-- The fingerprint sensor is the host's biometrics (fingerprint/): it has a template
+         exactly when the host can authenticate the device owner, and enrolls nowhere else, so
+         the framework mirrors the HAL's templates and Settings has no fingerprint page. -->
+    <bool name="config_fingerprintHalOwnsEnrollments">true</bool>
+
     <!-- The power manager's FaceDownDetector turns the screen off when the device is laid face
          down. While it is enabled it holds an accelerometer connection (every 200 ms, batched)
          for as long as the screen is on, whatever runs in the guest, so the host keeps reading its
