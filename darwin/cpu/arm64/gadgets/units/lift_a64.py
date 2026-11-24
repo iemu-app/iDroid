@@ -142,8 +142,11 @@ class Unsupported(Exception):
 # The guest registers that every block takes and passes on as arguments, so
 # that they stay in host registers along a chain of blocks (uml_units.h
 # UML_UNIT_PARAMS, in the same order). The others live in CpuState.
-PINNED_X = (0, 1, 8, 9, 10, 19, 20, 21, 22, 23, 30)
-PINNED = tuple(f"X{n}" for n in PINNED_X) + ("SP",)
+PINNED_X = (0, 1, 8, 9, 10, 19, 20, 21, 22, 23, 30, 2, 24)
+# x2 and x24 follow the exit word, in the two argument registers left (x9 and
+# x10): pinning more leaves LLVM too few registers of its own.
+PINNED = tuple(f"X{n}" for n in PINNED_X[:11]) + ("SP",)
+PINNED_LATE = tuple(f"X{n}" for n in PINNED_X[11:])
 PARAMS = "UML_UNIT_PARAMS"
 MODULE_OFFSET = re.compile(r"base \+ (0x[0-9a-f]+)ULL")
 SLOW_TYPES = re.compile(r"u?int(8|16|32|64)_t")
@@ -189,7 +192,7 @@ class Lines(list):
 
 def passing(base_expr="base", aux="aux"):
     """The arguments a block passes on: what it was given, as it stands."""
-    return f"c, tlb, {base_expr}, budget, " + ", ".join(PINNED) + f", {aux}"
+    return f"c, tlb, {base_expr}, budget, " + ", ".join(PINNED + (aux,) + PINNED_LATE)
 
 
 def check_interface():

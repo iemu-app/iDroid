@@ -80,9 +80,9 @@ struct uml_unit_context;
 	const uml_unit_tlb_entry *__restrict tlb, uint64_t base, int64_t budget, \
 	uint64_t X0, uint64_t X1, uint64_t X8, uint64_t X9, uint64_t X10, uint64_t X19, \
 	uint64_t X20, uint64_t X21, uint64_t X22, uint64_t X23, uint64_t X30, uint64_t SP, \
-	uint64_t aux
+	uint64_t aux, uint64_t X2, uint64_t X24
 #define UML_UNIT_ARGS c, tlb, base, budget, X0, X1, X8, X9, X10, X19, X20, X21, X22, \
-	X23, X30, SP, aux
+	X23, X30, SP, aux, X2, X24
 typedef int (UML_UNIT_CC *uml_unit_block)(UML_UNIT_PARAMS);
 
 /* An indirect branch's target: the block that begins at a guest PC and its
@@ -215,7 +215,7 @@ static inline void *uml_unit_write_hit(const uml_unit_context *c, uint64_t a, un
 	uml_unit_cpu *s_ = c->cpu; \
 	s_->x[0] = X0; s_->x[1] = X1; s_->x[8] = X8; s_->x[9] = X9; s_->x[10] = X10; \
 	s_->x[19] = X19; s_->x[20] = X20; s_->x[21] = X21; s_->x[22] = X22; \
-	s_->x[23] = X23; s_->x[30] = X30; s_->sp = SP; \
+	s_->x[23] = X23; s_->x[30] = X30; s_->sp = SP; s_->x[2] = X2; s_->x[24] = X24; \
 	(void)tlb; (void)base; (void)budget; \
 } while (0)
 
@@ -271,7 +271,7 @@ static inline int uml_unit_enter(uml_unit_block block, uml_unit_context *c, uint
 {
 	const uml_unit_cpu *s = c->cpu;
 	return block(c, c->tlb, base, budget, s->x[0], s->x[1], s->x[8], s->x[9], s->x[10],
-		s->x[19], s->x[20], s->x[21], s->x[22], s->x[23], s->x[30], s->sp, 0);
+		s->x[19], s->x[20], s->x[21], s->x[22], s->x[23], s->x[30], s->sp, 0, s->x[2], s->x[24]);
 }
 
 #ifdef __cplusplus

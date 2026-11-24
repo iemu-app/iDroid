@@ -42,7 +42,7 @@ constexpr std::uint32_t stalled_offset = 0x100;
  * already, as a lifted block's exit would store them. */
 #define LEAVE_PINNED_ALONE() ((void)tlb, (void)budget, (void)X0, (void)X1, (void)X8, \
 	(void)X9, (void)X10, (void)X19, (void)X20, (void)X21, (void)X22, (void)X23, \
-	(void)X30, (void)SP, (void)aux)
+	(void)X30, (void)SP, (void)aux, (void)X2, (void)X24)
 
 /* Two additions to x2 and a system call, which this unit counts as three
  * additions. */
