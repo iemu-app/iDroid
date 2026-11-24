@@ -1561,16 +1561,33 @@ def render(modules):
     return "\n".join(out + render_tables([(name, Tables(lifter)) for name, lifter in modules]))
 
 
-def write_blocks(lifter, directory, chunk):
-    """A split pack's block files for one module, `chunk` blocks each; how many."""
+# The source a pack file holds at most: clang -O3 needs about 0.8 GB of memory
+# per MiB of lifted blocks, whatever the block count.
+CHUNK_BYTES = 1 << 20
+
+
+def write_blocks(lifter, directory, chunk_bytes=CHUNK_BYTES):
+    """A split pack's block files for one module, of about `chunk_bytes` of
+    source each (a single larger block gets a file of its own); how many."""
     import os
-    definitions = lifter.definitions()
     files = 0
-    for first in range(0, len(definitions), chunk):
-        body = ['#include "units.h"', ""] + definitions[first:first + chunk]
-        with open(os.path.join(directory, f"blocks_{lifter.index}_{first // chunk}.cpp"), "w") as out:
+    part, size = [], 0
+
+    def flush():
+        nonlocal files, part, size
+        body = ['#include "units.h"', ""] + part
+        with open(os.path.join(directory, f"blocks_{lifter.index}_{files}.cpp"), "w") as out:
             out.write("\n".join(body) + "\n")
         files += 1
+        part, size = [], 0
+
+    for definition in lifter.definitions():
+        if part and size + len(definition) > chunk_bytes:
+            flush()
+        part.append(definition)
+        size += len(definition) + 1
+    if part:
+        flush()
     return files
 
 
@@ -1584,12 +1601,12 @@ def write_index(declarations, tables, directory):
         out.write("\n".join(['#include "units.h"', '#include "uml_unit_pack.h"', ""] + render_tables(tables)))
 
 
-def render_directory(modules, directory, chunk):
-    """The pack as `units.h`, the blocks in files of `chunk` blocks each, and
-    `pages.cpp`, so a large pack compiles in parallel."""
+def render_directory(modules, directory, chunk_bytes=CHUNK_BYTES):
+    """The pack as `units.h`, the blocks in files of about `chunk_bytes` of
+    source each, and `pages.cpp`, so a large pack compiles in parallel."""
     import os
     os.makedirs(directory, exist_ok=True)
-    files = sum(write_blocks(lifter, directory, chunk) for _, lifter in modules)
+    files = sum(write_blocks(lifter, directory, chunk_bytes) for _, lifter in modules)
     write_index([d for _, lifter in modules for d in lifter.declarations()],
                 [(name, Tables(lifter)) for name, lifter in modules], directory)
     return files + 1

@@ -90,7 +90,10 @@ code of the image; nothing is generated or published at run time.
 ## Build and test
 
 `UML_ARM64_UNIT_PACK` names a pack's source, or a directory of the files
-`pack_from_coverage.py` writes, which the Android launcher links. A pack is
+`pack_from_coverage.py` writes, which the Android launcher links. Those files
+hold about 1 MiB of source each, which takes clang `-O3` about a gigabyte,
+and Ninja compiles `UML_ARM64_UNIT_PACK_JOBS` of them at once, one per 4 GiB
+of the host's memory by default, so a pack build cannot exhaust the host. A pack is
 built from a release and a `DARWIN_UML_GUEST_COVERAGE` recording of a run of
 it with the units off, since a recording sees only what the gadgets
 translate: `tests/perf/android_launch_suite.py --env

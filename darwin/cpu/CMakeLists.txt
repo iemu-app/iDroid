@@ -301,6 +301,25 @@ if(UML_ARM64_UNIT_PACK)
     target_compile_options(uml_arm64_unit_pack PRIVATE -O3
         -Wno-unused-variable -Wno-unused-but-set-variable
         -Wno-unused-parameter -Wno-unused-label -Wno-parentheses-equality)
+    # A pack file takes clang -O3 about a gigabyte of memory, and a pack has
+    # thousands of them: more at once than the host's memory holds stalls
+    # the whole host. Ninja runs one per 4 GiB of physical memory.
+    cmake_host_system_information(RESULT _uml_host_memory_mib
+        QUERY TOTAL_PHYSICAL_MEMORY)
+    cmake_host_system_information(RESULT _uml_host_cores
+        QUERY NUMBER_OF_LOGICAL_CORES)
+    math(EXPR _uml_unit_pack_default_jobs "${_uml_host_memory_mib} / 4096")
+    if(_uml_unit_pack_default_jobs LESS 1)
+        set(_uml_unit_pack_default_jobs 1)
+    elseif(_uml_unit_pack_default_jobs GREATER _uml_host_cores)
+        set(_uml_unit_pack_default_jobs ${_uml_host_cores})
+    endif()
+    set(UML_ARM64_UNIT_PACK_JOBS "${_uml_unit_pack_default_jobs}" CACHE STRING
+        "Unit pack files Ninja compiles at once")
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS
+        uml_unit_pack=${UML_ARM64_UNIT_PACK_JOBS})
+    set_property(TARGET uml_arm64_unit_pack PROPERTY JOB_POOL_COMPILE
+        uml_unit_pack)
 endif()
 
 # Every image that carries uml_arm64_gadgets or uml_x86_64_gadgets links this,
