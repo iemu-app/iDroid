@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Tue, 24 Nov 2026 18:37:24 +0800
+Subject: [PATCH] SystemUI: ask for the host's biometrics on a sensor the HAL
+ owns
+
+A fingerprint sensor whose HAL owns its enrollments
+(config_fingerprintHalOwnsEnrollments) stands for biometrics that
+another system checks, such as the owner's Face ID or Touch ID on the
+device a virtual machine runs on, so the biometric prompt's "Touch the
+fingerprint sensor" names a sensor that is not there. The prompt's help
+message for such a sensor is now fingerprint_dialog_host_biometrics,
+"Verify with Face ID or fingerprint", which falls back to English where
+it has no translation rather than to that instruction.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/SystemUI/res/values-de/strings.xml                 | 1 +
+ packages/SystemUI/res/values-es/strings.xml                 | 1 +
+ packages/SystemUI/res/values-fr/strings.xml                 | 1 +
+ packages/SystemUI/res/values-it/strings.xml                 | 1 +
+ packages/SystemUI/res/values-ja/strings.xml                 | 1 +
+ packages/SystemUI/res/values-ko/strings.xml                 | 1 +
+ packages/SystemUI/res/values-pt-rBR/strings.xml             | 1 +
+ packages/SystemUI/res/values-pt/strings.xml                 | 1 +
+ packages/SystemUI/res/values-ru/strings.xml                 | 1 +
+ packages/SystemUI/res/values-zh-rCN/strings.xml             | 1 +
+ packages/SystemUI/res/values-zh-rHK/strings.xml             | 1 +
+ packages/SystemUI/res/values-zh-rTW/strings.xml             | 1 +
+ packages/SystemUI/res/values/strings.xml                    | 5 +++++
+ .../systemui/biometrics/ui/binder/BiometricViewBinder.kt    | 6 ++++++
+ 14 files changed, 23 insertions(+)
+
+diff --git a/packages/SystemUI/res/values-de/strings.xml b/packages/SystemUI/res/values-de/strings.xml
+index 03dafa3d168a41f52f04ac21d8725ca76d697f8a..27efa9515a393805784f986f6b9db19085f0b153 100644
+--- a/packages/SystemUI/res/values-de/strings.xml
++++ b/packages/SystemUI/res/values-de/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"Wenn du die Entsperrung per Fingerabdruck neu einrichtest, werden die aktuellen Bilder und das aktuelle Modell deines Fingerabdrucks gelöscht.\n\nNachdem sie gelöscht wurden, musst du die Entsperrung per Fingerabdruck neu einrichten, damit du deinen Fingerabdruck nutzen kannst, um dein Smartphone zu entsperren oder deine Identität zu bestätigen."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"Die Entsperrung per Fingerabdruck konnte nicht eingerichtet werden. Gehe zu den Einstellungen und versuche es noch einmal."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Berühre den Fingerabdrucksensor"</string>
++    <string name="fingerprint_dialog_host_biometrics">Mit Face ID oder Fingerabdruck bestätigen</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Tippe zum Fortfahren auf das Symbol „Entsperren“"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Gesicht nicht erkannt. Verwende den Fingerabdruck."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-es/strings.xml b/packages/SystemUI/res/values-es/strings.xml
+index 874d842d7549985c21147fb70c228678e251db95..347d26ec86b4b9336133e1afed985f4695da1a0c 100644
+--- a/packages/SystemUI/res/values-es/strings.xml
++++ b/packages/SystemUI/res/values-es/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"Para configurar Desbloqueo con huella digital de nuevo, se eliminarán los modelos e imágenes de tu huella digital.\n\nUna vez eliminados, deberás configurar Desbloqueo con huella digital de nuevo para desbloquear tu teléfono con la huella digital o verificar que eres tú."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"No se ha podido configurar Desbloqueo con huella digital. Ve a Ajustes e inténtalo de nuevo."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Toca el sensor de huellas digitales"</string>
++    <string name="fingerprint_dialog_host_biometrics">Verifica tu identidad con Face ID o la huella digital</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Pulsa el icono de desbloquear para continuar"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Cara no reconocida. Usa la huella digital."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-fr/strings.xml b/packages/SystemUI/res/values-fr/strings.xml
+index 55eb4ec08668c827a7b7514768162732b00d29a4..c461ec19d3f0df4f30454d8d707e6ae1616d48f4 100644
+--- a/packages/SystemUI/res/values-fr/strings.xml
++++ b/packages/SystemUI/res/values-fr/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"Pour reconfigurer le déverrouillage par empreinte digitale, les images et le modèle actuels de votre empreinte digitale seront supprimés.\n\nAprès leur suppression, vous devrez reconfigurer le déverrouillage par empreinte digitale pour déverrouiller votre téléphone ou confirmer votre identité avec votre empreinte digitale."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"Impossible de configurer le déverrouillage par empreinte digitale. Accédez aux paramètres pour réessayer."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Appuyez sur le lecteur d\'empreinte digitale"</string>
++    <string name="fingerprint_dialog_host_biometrics">Validez avec Face ID ou votre empreinte digitale</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Appuyez sur l\'icône de déverrouillage pour continuer"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Visage non reconnu. Utilisez votre empreinte."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-it/strings.xml b/packages/SystemUI/res/values-it/strings.xml
+index 12f69ceb06b23bc7bb90d34471f109a83be410f6..3efcbaef0cc6d4e7e9324450d26dc100edf905ba 100644
+--- a/packages/SystemUI/res/values-it/strings.xml
++++ b/packages/SystemUI/res/values-it/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"Per riconfigurare lo Sblocco con l\'Impronta, il modello e le immagini dell\'impronta correnti verranno eliminati.\n\nDopo la cancellazione, dovrai riconfigurare la funzionalità per usare l\'impronta per sbloccare lo smartphone o verificare la tua identità."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"Impossibile configurare lo Sblocco con l\'Impronta. Vai alle Impostazioni e riprova."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Tocca il sensore di impronte digitali"</string>
++    <string name="fingerprint_dialog_host_biometrics">Verifica con Face ID o l\'impronta</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Premi l\'icona Sblocca per continuare"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Volto non riconosciuto. Usa l\'impronta."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-ja/strings.xml b/packages/SystemUI/res/values-ja/strings.xml
+index d8b33f4112d650139d05d206a00e962362f90649..4e6c2df9bf85756530fa670c2cc8f0e3d323cc28 100644
+--- a/packages/SystemUI/res/values-ja/strings.xml
++++ b/packages/SystemUI/res/values-ja/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"指紋認証をもう一度設定するために、現在の指紋の画像とモデルが削除されます。\n\n削除された後に、スマートフォンのロックの解除や本人確認に指紋を使用するには、指紋認証をもう一度設定する必要があります。"</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"指紋認証を設定できませんでした。[設定] に移動してもう一度お試しください。"</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"指紋認証センサーをタッチ"</string>
++    <string name="fingerprint_dialog_host_biometrics">Face ID または指紋で認証してください</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"ロック解除アイコンを押して続行してください"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"顔を認識できません。指紋認証を使用してください。"</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-ko/strings.xml b/packages/SystemUI/res/values-ko/strings.xml
+index 40131f72a5f558f2fbcdc44a2f9cc88c81981390..9ee3b627876f2bc33738455d172d8f00a0074a8d 100644
+--- a/packages/SystemUI/res/values-ko/strings.xml
++++ b/packages/SystemUI/res/values-ko/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"지문 잠금 해제를 다시 설정하기 위해 현재 지문 이미지와 모델이 삭제됩니다.\n\n삭제된 후 지문을 사용하여 휴대전화 잠금을 해제하거나 본인을 확인하려면 지문 잠금 해제를 다시 설정해야 합니다."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"지문 잠금 해제를 설정할 수 없습니다. 설정으로 이동하여 다시 시도해 보세요."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"지문 센서를 터치하세요."</string>
++    <string name="fingerprint_dialog_host_biometrics">Face ID 또는 지문으로 인증하세요</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"계속하려면 잠금 해제 아이콘을 누르세요."</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"얼굴을 인식할 수 없습니다. 대신 지문을 사용하세요."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-pt-rBR/strings.xml b/packages/SystemUI/res/values-pt-rBR/strings.xml
+index 749c0a26fc3593b00afa5acb3bdc05e99224fd8b..047c372d6b38c7a30f3a6345f9bdd40eaf523ba6 100644
+--- a/packages/SystemUI/res/values-pt-rBR/strings.xml
++++ b/packages/SystemUI/res/values-pt-rBR/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"O modelo e as imagens atuais serão excluídos para reconfigurar o desbloqueio por impressão digital.\n\nDepois disso, você vai precisar configurar esse recurso de novo para desbloquear o smartphone com o dedo ou confirmar sua identidade."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"Não foi possível configurar o desbloqueio por impressão digital. Acesse as Configurações e tente de novo."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Toque no sensor de impressão digital"</string>
++    <string name="fingerprint_dialog_host_biometrics">Confirme com Face ID ou impressão digital</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Pressione o ícone de desbloqueio para continuar"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Rosto não reconhecido. Use a impressão digital."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-pt/strings.xml b/packages/SystemUI/res/values-pt/strings.xml
+index 749c0a26fc3593b00afa5acb3bdc05e99224fd8b..047c372d6b38c7a30f3a6345f9bdd40eaf523ba6 100644
+--- a/packages/SystemUI/res/values-pt/strings.xml
++++ b/packages/SystemUI/res/values-pt/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"O modelo e as imagens atuais serão excluídos para reconfigurar o desbloqueio por impressão digital.\n\nDepois disso, você vai precisar configurar esse recurso de novo para desbloquear o smartphone com o dedo ou confirmar sua identidade."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"Não foi possível configurar o desbloqueio por impressão digital. Acesse as Configurações e tente de novo."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Toque no sensor de impressão digital"</string>
++    <string name="fingerprint_dialog_host_biometrics">Confirme com Face ID ou impressão digital</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Pressione o ícone de desbloqueio para continuar"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Rosto não reconhecido. Use a impressão digital."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-ru/strings.xml b/packages/SystemUI/res/values-ru/strings.xml
+index 41db05797369764ee5295d0f8643e46f88c08156..2bd93b31706c20ff60333a32eb01d73316945fb4 100644
+--- a/packages/SystemUI/res/values-ru/strings.xml
++++ b/packages/SystemUI/res/values-ru/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"Для повторной настройки разблокировки по отпечатку пальца существующие изображения и модель отпечатков будут удалены с устройства.\n\nЧтобы разблокировать телефон по отпечатку пальца, вам потребуется настроить эту функцию заново."</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"Не удается настроить разблокировку по отпечатку пальца. Перейдите в настройки и повторите попытку."</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"Прикоснитесь к сканеру отпечатков пальцев."</string>
++    <string name="fingerprint_dialog_host_biometrics">Подтвердите с помощью Face ID или отпечатка пальца</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"Нажмите на значок разблокировки."</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"Лицо не распознано. Отсканируйте отпечаток пальца."</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-zh-rCN/strings.xml b/packages/SystemUI/res/values-zh-rCN/strings.xml
+index 88f4a1420b3f96655e583a57be6274eb800911c6..548ceadeaa045dfb535a8b9dd30e29a09fc4bb80 100644
+--- a/packages/SystemUI/res/values-zh-rCN/strings.xml
++++ b/packages/SystemUI/res/values-zh-rCN/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"如需重新设置“指纹解锁”功能，系统将删除当前所用的指纹图像和模型。\n\n删除后，您需要重新设置“指纹解锁”功能，才能使用指纹解锁手机或验证身份。"</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"无法设置“指纹解锁”功能。请前往“设置”重试。"</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"请触摸指纹传感器"</string>
++    <string name="fingerprint_dialog_host_biometrics">请通过 Face ID/指纹验证</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"按下解锁图标即可继续"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"无法识别面孔，请改用指纹。"</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-zh-rHK/strings.xml b/packages/SystemUI/res/values-zh-rHK/strings.xml
+index 775f61d0e4547016b7e85c5a6b384b83eec318a5..7096cc0de1339f407f0278e26212acc09f8a9cfa 100644
+--- a/packages/SystemUI/res/values-zh-rHK/strings.xml
++++ b/packages/SystemUI/res/values-zh-rHK/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"如要重新設定「指紋解鎖」功能，必須刪除目前的指紋圖片和模型。\n\n刪除後，你必須重新設定「指紋解鎖」功能，才能使用指紋解鎖手機或驗證身分。"</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"無法設定「指紋解鎖」功能，請前往「設定」再試一次。"</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"請輕觸指紋感應器"</string>
++    <string name="fingerprint_dialog_host_biometrics">請透過 Face ID/指紋驗證</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"按解鎖圖示即可繼續"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"無法辨識面孔，請改用指紋完成驗證。"</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values-zh-rTW/strings.xml b/packages/SystemUI/res/values-zh-rTW/strings.xml
+index 4d0d0705cc1692fd389d0866515f527071bdce42..2c78bacf79ee790c0f1c8d63d63b497eb5a512dd 100644
+--- a/packages/SystemUI/res/values-zh-rTW/strings.xml
++++ b/packages/SystemUI/res/values-zh-rTW/strings.xml
+@@ -358,6 +358,7 @@
+     <string name="fingerprint_re_enroll_dialog_content_singular" msgid="3083663339787381218">"如要重新設定指紋解鎖功能，必須刪除目前的指紋圖像及模型。\n\n刪除後，你必須重新設定指紋解鎖功能，才能使用自己的指紋解鎖手機或驗證身分。"</string>
+     <string name="fingerprint_reenroll_failure_dialog_content" msgid="4733768492747300666">"無法設定指紋解鎖，請前往「設定」再試一次。"</string>
+     <string name="fingerprint_dialog_touch_sensor" msgid="2817887108047658975">"請輕觸指紋感應器"</string>
++    <string name="fingerprint_dialog_host_biometrics">請透過 Face ID/指紋驗證</string>
+     <string name="fingerprint_dialog_authenticated_confirmation" msgid="1603899612957562862">"按下「解鎖」圖示即可繼續操作"</string>
+     <string name="fingerprint_dialog_use_fingerprint_instead" msgid="5542430577183894219">"無法辨識臉孔，請改用指紋完成驗證。"</string>
+     <!-- no translation found for keyguard_face_failed_use_fp (7140293906176164263) -->
+diff --git a/packages/SystemUI/res/values/strings.xml b/packages/SystemUI/res/values/strings.xml
+index d025a3ff3a9dae1410f592b5579b5e4df2ae246c..efd0da1b7c5784a4ed07c9a63a6d860cb00e685f 100644
+--- a/packages/SystemUI/res/values/strings.xml
++++ b/packages/SystemUI/res/values/strings.xml
+@@ -813,6 +813,11 @@
+     <string name="fingerprint_reenroll_failure_dialog_content">Couldn\u2019t set up fingerprint unlock. Go to Settings to try again.</string>
+     <!-- Message shown when the system-provided fingerprint dialog is shown, asking for authentication -->
+     <string name="fingerprint_dialog_touch_sensor">Touch the fingerprint sensor</string>
++    <!-- Message shown to ask the user to authenticate when the fingerprint sensor's HAL owns its
++         enrollments (config_fingerprintHalOwnsEnrollments): another system, such as the owner's
++         Face ID or Touch ID on the device a virtual machine runs on, authenticates, so there is
++         no sensor to touch. [CHAR LIMIT=NONE] -->
++    <string name="fingerprint_dialog_host_biometrics">Verify with Face ID or fingerprint</string>
+     <!-- Content description after successful auth when confirmation required -->
+     <string name="fingerprint_dialog_authenticated_confirmation">Press the unlock icon to continue</string>
+     <!-- Message shown to inform the user a face cannot be recognized and fingerprint should instead be used.[CHAR LIMIT=50] -->
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/ui/binder/BiometricViewBinder.kt b/packages/SystemUI/src/com/android/systemui/biometrics/ui/binder/BiometricViewBinder.kt
+index 2bbb492c21f2c4bddfc938df3fd3d0a9f4816b7d..a9da42f1d0c1404f65773e7e65657fd4ccdf6e04 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/ui/binder/BiometricViewBinder.kt
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/ui/binder/BiometricViewBinder.kt
+@@ -700,6 +700,12 @@ class Spaghetti(
+ 
+ private fun BiometricModalities.asDefaultHelpMessage(context: Context): String =
+     when {
++        // A fingerprint HAL that owns its enrollments stands for biometrics another system checks,
++        // with no sensor here to touch.
++        hasFingerprint &&
++            context.resources.getBoolean(
++                com.android.internal.R.bool.config_fingerprintHalOwnsEnrollments
++            ) -> context.getString(R.string.fingerprint_dialog_host_biometrics)
+         hasFingerprint -> context.getString(R.string.fingerprint_dialog_touch_sensor)
+         else -> ""
+     }
