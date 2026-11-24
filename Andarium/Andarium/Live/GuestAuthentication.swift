@@ -84,7 +84,9 @@ final class GuestAuthentication {
         guard let code = (error as? LAError)?.code else { return .unavailable }
         switch code {
         case .authenticationFailed: return .rejected
-        case .userCancel, .systemCancel, .appCancel, .userFallback: return .canceled
+        // An application in the background can show no prompt, which cancels the
+        // request rather than finding no biometrics.
+        case .userCancel, .systemCancel, .appCancel, .userFallback, .notInteractive: return .canceled
         case .biometryLockout: return .lockedOut
         default: return .unavailable
         }
