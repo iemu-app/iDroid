@@ -87,11 +87,12 @@ typedef int (UML_UNIT_CC *uml_unit_block)(UML_UNIT_PARAMS);
 
 /* An indirect branch's target: the block that begins at a guest PC and its
  * module's load address, or no block. The executor keeps these for the
- * address space as it is; uml_unit_find_target fills a miss. */
+ * address space as it is; uml_unit_slow_find_target fills a miss. */
 typedef struct uml_unit_target {
 	uint64_t pc;
 	uml_unit_block block;
 	uint64_t base;
+	uint64_t pad0;
 } uml_unit_target;
 
 #define UML_UNIT_TARGETS 4096
@@ -125,18 +126,26 @@ enum {
 UML_UNIT_SLOW int uml_unit_load(uml_unit_context *c, uint64_t address, unsigned size, void *out);
 UML_UNIT_SLOW int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const void *in);
 
-/* An integer access of at most 8 bytes misses to an asm stub instead
- * (unit_stubs.S), entered by `adr x17, 1f; b stub; b fault; 1:` with the
- * address in x16 and a store's value in x15: it keeps every other register,
- * returns a load's value in x16 and returns to x17, or to x17 - 4 for a fault.
- * It calls these, for the context that is running on the thread
- * (uml_unit_current), and its executor defines them. */
+/* An access of 1 to 8 or of 16 bytes misses to an asm stub instead, and an
+ * indirect branch the cache lacks goes to one (unit_stubs.S), which keeps
+ * every other register, so a block makes no call. The stubs call these, for
+ * the context that is running on the thread, and its executor defines them;
+ * the bytes forms move 16 bytes through `bytes`. */
 typedef struct uml_unit_loaded {
 	uint64_t value;
 	uint64_t ok;
 } uml_unit_loaded;
 uml_unit_loaded uml_unit_slow_load(uint64_t address, unsigned size);
 int uml_unit_slow_store(uint64_t address, unsigned size, uint64_t value);
+int uml_unit_slow_load_bytes(uint64_t address, unsigned size, void *bytes);
+int uml_unit_slow_store_bytes(uint64_t address, unsigned size, const void *bytes);
+/* The block an indirect branch to `pc` runs, and its module's load address,
+ * after the cache missed. */
+typedef struct uml_unit_found {
+	uml_unit_block block;
+	uint64_t base;
+} uml_unit_found;
+uml_unit_found uml_unit_slow_find_target(uint64_t pc);
 
 /* A CPY, CPYF or SET stage (FEAT_MOPS) on CpuState, as the gadgets run it
  * (cpu/arm64/detail/memory_copy_set.hpp): 1 when it completed, 0 for a fault
@@ -146,8 +155,6 @@ UML_UNIT_SLOW int uml_unit_mops(uml_unit_context *c, uint32_t word);
 
 /* Loads a deferred vector register file into CpuState. */
 UML_UNIT_SLOW void uml_unit_access_fp(uml_unit_context *c);
-/* The block an indirect branch to `pc` runs, after the cache missed. */
-UML_UNIT_SLOW uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base);
 
 /* The exclusive monitor's slow paths: the host address of a load-exclusive
  * (filling the page's write entry when it is writable), the host address of
@@ -185,7 +192,12 @@ static inline uml_unit_block uml_unit_target_block(uml_unit_context *c, uint64_t
 		*base = e->base;
 		return e->block;
 	}
-	return uml_unit_find_target(c, pc, base);
+	register uint64_t block __asm__("x16") = pc;
+	register uint64_t found_base __asm__("x15");
+	__asm__ volatile("adr x17, 1f\n\tb _uml_unit_slow_target\n1:"
+		: "+r"(block), "=r"(found_base) : : "x17", "memory", "cc");
+	*base = found_base;
+	return (uml_unit_block)(uintptr_t)block;
 }
 
 static inline void *uml_unit_write_hit(const uml_unit_context *c, uint64_t a, unsigned size)

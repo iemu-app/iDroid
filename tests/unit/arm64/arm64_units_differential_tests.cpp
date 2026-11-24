@@ -342,17 +342,6 @@ extern "C" UML_UNIT_SLOW uint32_t uml_unit_exclusive_complete(uml_unit_context *
 	}
 }
 
-/* Indirect targets: every block the pack holds, at the module's base. */
-extern "C" UML_UNIT_SLOW uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base)
-{
-	auto &target = c->targets[(pc >> 2) & (UML_UNIT_TARGETS - 1)];
-	target.pc = pc;
-	target.block = pc >= module_base ? block_at(pc - module_base) : nullptr;
-	target.base = module_base;
-	*base = target.base;
-	return target.block;
-}
-
 extern "C" UML_UNIT_SLOW int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
 {
 	for (unsigned i = 0; i < size; ++i) {
@@ -386,6 +375,26 @@ extern "C" uml_unit_loaded uml_unit_slow_load(uint64_t address, unsigned size)
 extern "C" int uml_unit_slow_store(uint64_t address, unsigned size, uint64_t value)
 {
 	return uml_unit_store(current, address, size, &value);
+}
+
+extern "C" int uml_unit_slow_load_bytes(uint64_t address, unsigned size, void *bytes)
+{
+	return uml_unit_load(current, address, size, bytes);
+}
+
+extern "C" int uml_unit_slow_store_bytes(uint64_t address, unsigned size, const void *bytes)
+{
+	return uml_unit_store(current, address, size, bytes);
+}
+
+/* Indirect targets: every block the pack holds, at the module's base. */
+extern "C" uml_unit_found uml_unit_slow_find_target(uint64_t pc)
+{
+	auto &target = current->targets[(pc >> 2) & (UML_UNIT_TARGETS - 1)];
+	target.pc = pc;
+	target.block = pc >= module_base ? block_at(pc - module_base) : nullptr;
+	target.base = module_base;
+	return {target.block, target.base};
 }
 
 int main(int argc, char **argv)

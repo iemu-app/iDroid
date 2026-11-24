@@ -11,7 +11,7 @@ code of the image; nothing is generated or published at run time.
 | Path | Role |
 | --- | --- |
 | `uml_units.h` | The interface between generated blocks and the executor. |
-| `unit_stubs.S` | The slow paths of integer accesses, which keep every register. |
+| `unit_stubs.S` | The slow paths of accesses and indirect branches, which keep every register. |
 | `uml_unit_pack.h` | A pack's tables: its pages, their blocks and its modules. |
 | `lift_a64.py` | Lifts ELF functions to a pack. |
 | `pack_from_coverage.py` | Lifts a coverage recording's ranges to a split pack, in parallel. |
@@ -58,9 +58,10 @@ code of the image; nothing is generated or published at run time.
   the page of the first byte, keyed by the page of the last). A miss, a
   crossing and a fault go through `Tlb::translate`, every page before any byte
   moves, so a fault leaves memory unchanged and reports as a stream's does.
-  An integer access of at most 8 bytes misses to a stub of `unit_stubs.S`,
+  An access of 1 to 8 or of 16 bytes misses to a stub of `unit_stubs.S`,
   which a block enters by a branch rather than a call, so it saves no link
-  register and builds no frame; the stub keeps every other register.
+  register and builds no frame; the stub keeps every other register. Larger
+  accesses call the runtime.
   A CPY, CPYF or SET stage runs in the runtime on CpuState with the gadgets'
   own formatting and transfer (`cpu/arm64/detail/memory_copy_set.hpp`).
 - A block's accesses at constant offsets from the SP it was entered with,
@@ -86,8 +87,9 @@ code of the image; nothing is generated or published at run time.
 - BL sets the link register and jumps to the lifted block; RET, BR and BLR
   go on at the block their target begins, if any, and otherwise leave. Each
   executor keeps the targets it has looked up for the address space as it is
-  (`uml_unit_target_block`): a change of the mappings forgets them, and a
-  change of code only those whose page no longer matches. A range lifted as
+  (`uml_unit_target_block`), and a miss goes to a stub as an access's does: a
+  change of the mappings forgets them, and a change of code only those whose
+  page no longer matches. A range lifted as
   one function has a block at every instruction after a branch, which covers
   jump tables and return addresses.
 - Only the page a unit is entered on is matched: a block that runs on into

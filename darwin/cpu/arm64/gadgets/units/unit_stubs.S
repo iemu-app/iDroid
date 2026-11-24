@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * The slow paths of a lifted unit's integer accesses (uml_units.h). A block
- * enters one with `adr x17, 1f; b stub; b fault; 1:`, the address in x16 and
- * a store's value in x15, and makes no call: the stub keeps every register
- * but x16 and x17, the flags and FPSR, returns a load's value in x16, and
- * returns to x17, or to x17 - 4 for a fault.
+ * The slow paths of a lifted unit's accesses and indirect branches
+ * (uml_units.h). A block enters an access's with `adr x17, 1f; b stub;
+ * b fault; 1:`, the address in x16, and makes no call: the stub keeps every
+ * register but x16 and x17 (and a 16-byte load's x14 and x15), the flags and
+ * FPSR, and returns to x17, or to x17 - 4 for a fault. An access of at most
+ * 8 bytes moves its value in x16 for a load and x15 for a store, one of 16
+ * bytes in x14 (low half) and x15. The target stub, entered with
+ * `adr x17, 1f; b stub; 1:` and the guest PC in x16, returns the block in
+ * x16 (or 0) and its module's load address in x15.
  */
 
 #define CSYM(symbol) _##symbol
@@ -117,6 +121,22 @@ CSYM(uml_unit_slow_store\size):
 	br x17
 .endm
 
+/* A 16-byte access moves the bytes through the saved x14 and x15. */
+.macro BYTES name, function
+.globl CSYM(\name)
+.p2align 2
+CSYM(\name):
+	SAVE
+	mov x0, x16
+	mov w1, #16
+	add x2, sp, #112
+	bl CSYM(\function)
+	cbnz w0, 1f
+	FAULT_RETURN
+1:	RESTORE
+	br x17
+.endm
+
 .text
 LOAD 1
 LOAD 2
@@ -126,3 +146,16 @@ STORE 1
 STORE 2
 STORE 4
 STORE 8
+BYTES uml_unit_slow_load16, uml_unit_slow_load_bytes
+BYTES uml_unit_slow_store16, uml_unit_slow_store_bytes
+
+.globl CSYM(uml_unit_slow_target)
+.p2align 2
+CSYM(uml_unit_slow_target):
+	SAVE
+	mov x0, x16
+	bl CSYM(uml_unit_slow_find_target)
+	mov x16, x0
+	str x1, [sp, #120]
+	RESTORE
+	br x17

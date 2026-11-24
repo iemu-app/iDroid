@@ -147,6 +147,8 @@ PINNED = tuple(f"X{n}" for n in PINNED_X) + ("SP",)
 PARAMS = "UML_UNIT_PARAMS"
 MODULE_OFFSET = re.compile(r"base \+ (0x[0-9a-f]+)ULL")
 SLOW_TYPES = re.compile(r"u?int(8|16|32|64)_t")
+# The access sizes the asm stubs take (unit_stubs.S); others call the runtime.
+STUB_SIZES = (1, 2, 4, 8, 16)
 
 # The stack window: a block's accesses at a constant offset from the SP it
 # was entered with, all in one guest page, which it checks once on entry and
@@ -403,75 +405,74 @@ class Block:
     # -- memory
 
     def access(self, kind, address_expr, size, ctype, pc_off, value=None):
-        """A load into a fresh temporary (returned), or a store of `value`.
-        An integer of at most 8 bytes misses to an asm stub (uml_units.h)
-        that keeps every register, so the block makes no call; others call
-        the slow paths."""
-        host = self.stack_host(address_expr, size, kind == "store")
+        """A load into a fresh temporary (returned), or a store of `value`."""
+        v = self.temp()
+        if kind == "load":
+            self.lines.append(f"{ctype} {v};")
+            self.move(kind, address_expr, v, ctype, size, pc_off)
+            return v
+        self.lines.append(f"{ctype} {v} = ({ctype})({value});")
+        self.move(kind, address_expr, v, ctype, size, pc_off)
+        return None
+
+    def move(self, kind, address_expr, v, ctype, size, pc_off):
+        """Moves `size` bytes between the variable `v` and guest memory at
+        `address_expr`: through the stack window, or the TLB, whose miss goes
+        to an asm stub for a STUB_SIZES size, which keeps every register so
+        the block makes no call, and to the runtime for others."""
+        load = kind == "load"
+        host = self.stack_host(address_expr, size, not load)
         if host is not None:
-            v = self.temp()
-            if kind == "load":
-                self.lines += [f"{ctype} {v};", f"memcpy(&{v}, (const void *)(uintptr_t){host}, {size});"]
-                return v
-            self.lines += [f"{ctype} {v} = ({ctype})({value});",
-                           f"memcpy((void *)(uintptr_t){host}, &{v}, {size});"]
-            return None
-        a = self.temp()
-        e = self.temp()
+            self.lines.append(f"memcpy(&{v}, (const void *)(uintptr_t){host}, {size});" if load else
+                              f"memcpy((void *)(uintptr_t){host}, &{v}, {size});")
+            return
+        a, e = self.temp(), self.temp()
         self.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({address_expr});")
         fault = self.fault(pc_off)
-        page = f"(({a} + {size - 1}) >> UML_UNIT_PAGE_SHIFT)"
-        self.lines.append(f"const uml_unit_tlb_entry *{e} = &tlb[({a} >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];")
-        v = self.temp()
-        if size <= 8 and SLOW_TYPES.fullmatch(ctype):
+        side = "read" if load else "write"
+        self.lines += [
+            f"const uml_unit_tlb_entry *{e} = &tlb[({a} >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];",
+            f"if (UML_LIKELY({e}->{side}_page == (({a} + {size - 1}) >> UML_UNIT_PAGE_SHIFT)))",
+            f"\tmemcpy(&{v}, (const void *)(uintptr_t)({a} + {e}->read_delta), {size});" if load else
+            f"\tmemcpy((void *)(uintptr_t)({a} + {e}->write_delta), &{v}, {size});"]
+        if size in STUB_SIZES:
             label = f"S{self.start:x}_{self.temp()}"
             self.slow.append((label, fault))
-            r = self.temp()
+            self.lines += ["else {", *["\t" + l for l in self.stub(kind, a, size, ctype, v, label)], "}"]
+        else:
+            call = f"uml_unit_{kind}(c, {a}, {size}, &{v})"
+            self.lines += [f"else if (!{call}) {{", *fault, "}"]
+
+    def stub(self, kind, a, size, ctype, v, label):
+        """The slow path of an access of a STUB_SIZES size through its asm
+        stub (unit_stubs.S), which goes to `label` for a fault: the address
+        in x16, a value of at most 8 bytes in x16 (load) or x15 (store), one
+        of 16 in x14 and x15."""
+        r = self.temp()
+        call = f"\"adr x17, 1f\\n\\tb _uml_unit_slow_{kind}{size}\\n\\tb %l[{label}]\\n1:\""
+        clobbers = f": \"x17\", \"memory\", \"cc\" : {label});"
+        lines = [f"register uint64_t {r} asm(\"x16\") = {a};"]
+        integer = SLOW_TYPES.fullmatch(ctype)
+        if size == 16:
+            lo, hi, raw = self.temp(), self.temp(), self.temp()
             if kind == "load":
-                self.lines += [
-                    f"{ctype} {v};",
-                    f"if (UML_LIKELY({e}->read_page == {page}))",
-                    f"\tmemcpy(&{v}, (const void *)(uintptr_t)({a} + {e}->read_delta), {size});",
-                    "else {",
-                    f"\tregister uint64_t {r} asm(\"x16\") = {a};",
-                    f"\tasm goto(\"adr x17, 1f\\n\\tb _uml_unit_slow_load{size}\\n\\tb %l[{label}]\\n1:\""
-                    f" : \"+r\"({r}) : : \"x17\", \"memory\", \"cc\" : {label});",
-                    f"\t{v} = ({ctype}){r};",
-                    "}",
-                ]
-                return v
-            w = self.temp()
-            self.lines += [
-                f"{ctype} {v} = ({ctype})({value});",
-                f"if (UML_LIKELY({e}->write_page == {page}))",
-                f"\tmemcpy((void *)(uintptr_t)({a} + {e}->write_delta), &{v}, {size});",
-                "else {",
-                f"\tregister uint64_t {r} asm(\"x16\") = {a};",
-                f"\tregister uint64_t {w} asm(\"x15\") = (uint64_t)({v});",
-                f"\tasm goto(\"adr x17, 1f\\n\\tb _uml_unit_slow_store{size}\\n\\tb %l[{label}]\\n1:\""
-                f" : : \"r\"({r}), \"r\"({w}) : \"x17\", \"memory\", \"cc\" : {label});",
-                "}",
-            ]
-            return None
+                return lines + [
+                    f"register uint64_t {lo} asm(\"x14\"), {hi} asm(\"x15\");",
+                    f"asm goto({call} : \"+r\"({r}), \"=r\"({lo}), \"=r\"({hi}) : {clobbers}",
+                    f"uint64_t {raw}[2] = {{{lo}, {hi}}}; memcpy(&{v}, {raw}, 16);"]
+            return lines + [
+                f"uint64_t {raw}[2]; memcpy({raw}, &{v}, 16);",
+                f"register uint64_t {lo} asm(\"x14\") = {raw}[0], {hi} asm(\"x15\") = {raw}[1];",
+                f"asm goto({call} : \"+r\"({r}) : \"r\"({lo}), \"r\"({hi}) {clobbers}"]
         if kind == "load":
-            self.lines += [
-                f"{ctype} {v};",
-                f"if (UML_LIKELY({e}->read_page == {page}))",
-                f"\tmemcpy(&{v}, (const void *)(uintptr_t)({a} + {e}->read_delta), {size});",
-                f"else if (!uml_unit_load(c, {a}, {size}, &{v})) {{",
-                *fault,
-                "}",
-            ]
-            return v
-        self.lines += [
-            f"{ctype} {v} = ({ctype})({value});",
-            f"if (UML_LIKELY({e}->write_page == {page}))",
-            f"\tmemcpy((void *)(uintptr_t)({a} + {e}->write_delta), &{v}, {size});",
-            f"else if (!uml_unit_store(c, {a}, {size}, &{v})) {{",
-            *fault,
-            "}",
-        ]
-        return None
+            convert = (f"{v} = ({ctype}){r};" if integer else
+                       f"{{ uint64_t raw_ = {r}; memcpy(&{v}, &raw_, {size}); }}")
+            return lines + [f"asm goto({call} : \"+r\"({r}) : {clobbers}", convert]
+        w = self.temp()
+        value = (f"(uint64_t)({v})" if integer else
+                 f"({{ uint64_t raw_ = 0; memcpy(&raw_, &{v}, {size}); raw_; }})")
+        return lines + [f"register uint64_t {w} asm(\"x15\") = {value};",
+                        f"asm goto({call} : \"+r\"({r}) : \"r\"({w}) {clobbers}"]
 
     def render(self):
         head = [f"{self.lifter.linkage} {self.lifter.name(self.start)}({PARAMS})",
@@ -1166,20 +1167,7 @@ def lower_vector_replicate(b, w, off):
 
 
 def store_pair(b, a, pair, size, off):
-    host = b.stack_host(a, size, True)
-    if host is not None:
-        b.lines.append(f"memcpy((void *)(uintptr_t){host}, &{pair}, {size});")
-        return
-    h, aa = b.temp(), b.temp()
-    fault = b.fault(off)
-    b.lines += [
-        f"uint64_t {aa} = UML_UNIT_ADDR({a});",
-        f"void *{h} = uml_unit_write_hit(c, {aa}, {size});",
-        f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{pair}, {size});",
-        f"else if (!uml_unit_store(c, {aa}, {size}, &{pair})) {{",
-        *fault,
-        "}",
-    ]
+    b.move("store", a, pair, "struct", size, off)
 
 
 def lower_ordered(b, w, off):
@@ -1440,21 +1428,7 @@ def lower_pair(b, w, off):
     else:
         pair = b.temp()
         b.lines.append(f"struct {{ {t} lo, hi; }} {pair} = {{ ({t}){b.rx(rt, True)}, ({t}){b.rx(rt2, True)} }};")
-        host = b.stack_host(a, 2 * esize, True)
-        if host is not None:
-            b.lines.append(f"memcpy((void *)(uintptr_t){host}, &{pair}, {2 * esize});")
-        else:
-            h = b.temp()
-            aa = b.temp()
-            fault = b.fault(off)
-            b.lines += [
-                f"uint64_t {aa} = UML_UNIT_ADDR({a});",
-                f"void *{h} = uml_unit_write_hit(c, {aa}, {2 * esize});",
-                f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{pair}, {2 * esize});",
-                f"else if (!uml_unit_store(c, {aa}, {2 * esize}, &{pair})) {{",
-                *fault,
-                "}",
-            ]
+        store_pair(b, a, pair, 2 * esize, off)
     if writeback == "PRE":
         b.wx(rn, True, a, sp=True)
     elif writeback == "POST":

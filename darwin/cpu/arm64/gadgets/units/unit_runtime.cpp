@@ -161,13 +161,6 @@ extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 	registered_pack.store(pack, std::memory_order_release);
 }
 
-extern "C" UML_UNIT_SLOW uml_unit_block uml_unit_find_target(uml_unit_context *c,
-	std::uint64_t pc, std::uint64_t *base)
-{
-	return static_cast<::uml::cpu::arm64::gadgets::units::UnitRuntime *>(
-		c->runtime)->find_target(pc, *base);
-}
-
 extern "C" UML_UNIT_SLOW void uml_unit_access_fp(uml_unit_context *c)
 {
 	reinterpret_cast<CpuState *>(c->cpu)->access_fp_state();
@@ -346,6 +339,24 @@ extern "C" int uml_unit_slow_store(std::uint64_t address, unsigned size, std::ui
 	return uml_unit_store(current_unit, address, size, &value);
 }
 
+extern "C" int uml_unit_slow_load_bytes(std::uint64_t address, unsigned size, void *bytes)
+{
+	return uml_unit_load(current_unit, address, size, bytes);
+}
+
+extern "C" int uml_unit_slow_store_bytes(std::uint64_t address, unsigned size, const void *bytes)
+{
+	return uml_unit_store(current_unit, address, size, bytes);
+}
+
+extern "C" uml_unit_found uml_unit_slow_find_target(std::uint64_t pc)
+{
+	uml_unit_found found{};
+	found.block = static_cast<::uml::cpu::arm64::gadgets::units::UnitRuntime *>(
+		current_unit->runtime)->find_target(pc, found.base);
+	return found;
+}
+
 namespace uml::cpu::arm64::gadgets::units {
 
 int enter(const UnitBlock &unit, uml_unit_context &context, std::int64_t budget) noexcept
@@ -409,10 +420,10 @@ void UnitRuntime::enter(::uml::memory::StaticGuestMemory &memory,
 	if (generation != generation_ || mapping_changes != mapping_changes_) {
 		if (filled_count_ > filled_.size()) {
 			for (auto &target : targets_)
-				target = {~std::uint64_t{0}, nullptr, 0};
+				target = {~std::uint64_t{0}, nullptr, 0, 0};
 		} else {
 			for (std::size_t i = 0; i < filled_count_; ++i)
-				targets_[filled_[i]] = {~std::uint64_t{0}, nullptr, 0};
+				targets_[filled_[i]] = {~std::uint64_t{0}, nullptr, 0, 0};
 		}
 		filled_count_ = 0;
 		generation_ = generation;
@@ -429,7 +440,7 @@ void UnitRuntime::enter(::uml::memory::StaticGuestMemory &memory,
 				return;
 			const auto found = find(target.pc);
 			if (!found || found->block != target.block || found->base != target.base)
-				target = {~std::uint64_t{0}, nullptr, 0};
+				target = {~std::uint64_t{0}, nullptr, 0, 0};
 		};
 		if (filled_count_ > filled_.size()) {
 			for (auto &target : targets_)
@@ -531,7 +542,7 @@ uml_unit_block UnitRuntime::find_target(std::uint64_t pc, std::uint64_t &base)
 	if (filled_count_ < filled_.size())
 		filled_[filled_count_] = slot;
 	++filled_count_;
-	target = {pc, found ? found->block : nullptr, found ? found->base : 0};
+	target = {pc, found ? found->block : nullptr, found ? found->base : 0, 0};
 	base = target.base;
 	return target.block;
 }
