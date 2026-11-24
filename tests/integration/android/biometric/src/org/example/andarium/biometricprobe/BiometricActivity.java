@@ -2,6 +2,7 @@
 package org.example.andarium.biometricprobe;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.os.Bundle;
@@ -24,13 +25,18 @@ import javax.crypto.SecretKey;
  * auth token whose MAC KeyMint accepts lets the encryption run. Every outcome is one log line,
  * tag AndariumBiometricProbe, "result=<outcome>".
  *
- * Extras: "mode" "status" reports BiometricManager's answer alone; "mode" "reset" deletes the
- * key first, so a new one binds to the authenticator ID that holds now.
+ * Extras: "mode" "status" reports BiometricManager's answers for strong biometrics, alone and
+ * with the screen lock, and whether the device is secure; "mode" "reset" deletes the key first,
+ * so a new one binds to the authenticator ID that holds now; "mode" "credential" uses a key that
+ * strong biometrics or the screen lock authorize, which binds to the user's secure ID, and lets
+ * the prompt offer both.
  */
 public final class BiometricActivity extends Activity {
     private static final String TAG = "AndariumBiometricProbe";
     private static final String KEY = "andarium-biometric-probe";
+    private static final String CREDENTIAL_KEY = "andarium-biometric-probe-credential";
     private static final int STRONG = BiometricManager.Authenticators.BIOMETRIC_STRONG;
+    private static final int CREDENTIAL = BiometricManager.Authenticators.DEVICE_CREDENTIAL;
 
     private TextView mText;
     private CancellationSignal mCancel;
@@ -49,30 +55,42 @@ public final class BiometricActivity extends Activity {
         super.onResume();
         if (mCancel != null) return;
         final String mode = getIntent().getStringExtra("mode");
-        final int status = getSystemService(BiometricManager.class).canAuthenticate(STRONG);
-        if ("status".equals(mode) || status != BiometricManager.BIOMETRIC_SUCCESS) {
+        final boolean credential = "credential".equals(mode);
+        final BiometricManager biometrics = getSystemService(BiometricManager.class);
+        final int status = biometrics.canAuthenticate(STRONG);
+        if ("status".equals(mode)) {
+            report("status " + status + " with-credential "
+                    + biometrics.canAuthenticate(STRONG | CREDENTIAL) + " secure "
+                    + getSystemService(KeyguardManager.class).isDeviceSecure());
+            return;
+        }
+        if (status != BiometricManager.BIOMETRIC_SUCCESS) {
             report("status " + status);
             return;
         }
+        final String alias = credential ? CREDENTIAL_KEY : KEY;
         final Cipher cipher;
         try {
             final KeyStore store = KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
-            if ("reset".equals(mode)) store.deleteEntry(KEY);
-            if (!store.containsAlias(KEY)) {
+            if ("reset".equals(mode)) store.deleteEntry(alias);
+            if (!store.containsAlias(alias)) {
                 final KeyGenerator generator = KeyGenerator.getInstance(
                         KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-                generator.init(new KeyGenParameterSpec.Builder(KEY,
+                generator.init(new KeyGenParameterSpec.Builder(alias,
                         KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                         .setUserAuthenticationRequired(true)
-                        .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                        .setUserAuthenticationParameters(0, credential
+                                ? KeyProperties.AUTH_BIOMETRIC_STRONG
+                                        | KeyProperties.AUTH_DEVICE_CREDENTIAL
+                                : KeyProperties.AUTH_BIOMETRIC_STRONG)
                         .build());
                 generator.generateKey();
             }
             cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, (SecretKey) store.getKey(KEY, null));
+            cipher.init(Cipher.ENCRYPT_MODE, (SecretKey) store.getKey(alias, null));
         } catch (KeyPermanentlyInvalidatedException e) {
             report("invalidated");
             return;
@@ -81,11 +99,17 @@ public final class BiometricActivity extends Activity {
             return;
         }
         mCancel = new CancellationSignal();
-        new BiometricPrompt.Builder(this)
-                .setTitle("Biometric probe")
-                .setAllowedAuthenticators(STRONG)
-                .setNegativeButton("Cancel", getMainExecutor(), (dialog, which) -> report("negative"))
-                .build()
+        final BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(this)
+                .setTitle("Biometric probe");
+        if (credential) {
+            // A prompt that offers the screen lock has no negative button.
+            prompt.setAllowedAuthenticators(STRONG | CREDENTIAL);
+        } else {
+            prompt.setAllowedAuthenticators(STRONG)
+                    .setNegativeButton("Cancel", getMainExecutor(),
+                            (dialog, which) -> report("negative"));
+        }
+        prompt.build()
                 .authenticate(new BiometricPrompt.CryptoObject(cipher), mCancel, getMainExecutor(),
                         new BiometricPrompt.AuthenticationCallback() {
                             @Override
