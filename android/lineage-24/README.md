@@ -199,7 +199,11 @@ screen lock. The password protects nothing at rest. Nothing can change or
 remove it, the power menu offers no lockdown, and BiometricPrompt offers no
 screen lock to fall back on; the
 [fingerprint sensor](#fingerprint-sensor) satisfies keys bound to the screen
-lock. A request for the screen lock alone has no prompt to answer it.
+lock. A request for the screen lock alone has no prompt to answer it. Settings
+confirms the screen lock as none and offers no screen lock to choose (route
+`p0009`); an app's request to confirm it (`KeyguardManager`) asks the
+fingerprint sensor, passes when the host has no biometrics, and fails when
+they are locked out.
 
 ### Debugging and adb
 

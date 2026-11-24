@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Tue, 24 Nov 2026 15:44:20 +0800
+Subject: [PATCH] Settings: confirm an automatic screen lock as none
+
+When config_automaticScreenLock is true, every user's screen lock is a
+password that only LockSettingsService knows, so nobody can confirm it.
+ChooseLockSettingsHelper then launches no confirmation, and its callers
+go on as on a device without a screen lock (factory reset, developer
+options, network reset), clearing credentials needs none, and the
+screen lock chooser refuses to start. ConfirmDeviceCredentialActivity
+asks for biometrics whenever the user's storage is unlocked, since the
+keyguard that would clear the strong authentication owed after a boot
+never shows, and it fails when the biometrics are locked out instead of
+falling back to a screen lock nobody knows.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../settings/password/ChooseLockGeneric.java        |  5 +++++
+ .../settings/password/ChooseLockSettingsHelper.java | 13 +++++++++++++
+ .../password/ConfirmDeviceCredentialActivity.java   | 13 +++++++++++++
+ .../settings/security/CredentialStorage.java        |  3 ++-
+ 4 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/src/com/android/settings/password/ChooseLockGeneric.java b/src/com/android/settings/password/ChooseLockGeneric.java
+index 1d7ae3205f2856c0eab64e172ad86e8e8ae5e750..4f40758d2c972dabbe68a3a7a7b7098a985d05a0 100644
+--- a/src/com/android/settings/password/ChooseLockGeneric.java
++++ b/src/com/android/settings/password/ChooseLockGeneric.java
+@@ -254,6 +254,11 @@ public class ChooseLockGeneric extends SettingsActivity {
+                 activity.finish();
+                 return;
+             }
++            if (ChooseLockSettingsHelper.isAutomaticScreenLock(activity)) {
++                Log.i(TAG, "Refusing to start because the screen lock is automatic");
++                activity.finish();
++                return;
++            }
+             final Intent intent = activity.getIntent();
+             String chooseLockAction = intent.getAction();
+             mEnrollFingerPrintOnly =
+diff --git a/src/com/android/settings/password/ChooseLockSettingsHelper.java b/src/com/android/settings/password/ChooseLockSettingsHelper.java
+index e72625141011f7cd403ccdb1f29a434ec630c7c0..be467f93b81098066cd32feb47a9e44e288b25e2 100644
+--- a/src/com/android/settings/password/ChooseLockSettingsHelper.java
++++ b/src/com/android/settings/password/ChooseLockSettingsHelper.java
+@@ -24,6 +24,7 @@ import android.app.KeyguardManager;
+ import android.app.RemoteLockscreenValidationSession;
+ import android.app.admin.DevicePolicyManager;
+ import android.content.ComponentName;
++import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentSender;
+ import android.os.Bundle;
+@@ -51,6 +52,16 @@ public final class ChooseLockSettingsHelper {
+ 
+     private static final String TAG = "ChooseLockSettingsHelper";
+ 
++    /**
++     * Whether every user's screen lock is automatic (config_automaticScreenLock): a password that
++     * only LockSettingsService knows and nobody can confirm or change. Settings confirms it as no
++     * screen lock at all and offers none to choose.
++     */
++    public static boolean isAutomaticScreenLock(Context context) {
++        return context.getResources().getBoolean(
++                com.android.internal.R.bool.config_automaticScreenLock);
++    }
++
+     public static final String EXTRA_KEY_PASSWORD = "password";
+     public static final String EXTRA_KEY_RETURN_CREDENTIALS = "return_credentials";
+     // Force the verifyCredential path instead of checkCredential path. This will be removed
+@@ -541,6 +552,8 @@ public final class ChooseLockSettingsHelper {
+         int lockType;
+         if (remoteLockscreenValidationSession != null) {
+             lockType = remoteLockscreenValidationSession.getLockType();
++        } else if (isAutomaticScreenLock(mActivity)) {
++            return Optional.empty();
+         } else {
+             final int effectiveUserId = UserManager
+                     .get(mActivity).getCredentialOwnerProfile(userId);
+diff --git a/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java b/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java
+index 240e80d09d240fcd07e09090d2b979440ce09d1a..780d226c6a09a367884bf4b3d704115e715d6f7a 100644
+--- a/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java
++++ b/src/com/android/settings/password/ConfirmDeviceCredentialActivity.java
+@@ -124,6 +124,14 @@ public class ConfirmDeviceCredentialActivity extends FragmentActivity {
+                 if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                         || errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                     finish();
++                } else if ((errorCode == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT
++                        || errorCode == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)
++                        && ChooseLockSettingsHelper.isAutomaticScreenLock(
++                                ConfirmDeviceCredentialActivity.this)) {
++                    // The biometrics refuse the owner, and an automatic screen lock leaves
++                    // nothing to fall back on.
++                    Log.i(TAG, "Finishing, biometrics locked out");
++                    finish();
+                 } else if (mUserManager.getUserInfo(mUserId) == null) {
+                     // This can happen when profile gets wiped due to too many failed auth attempts.
+                     Log.i(TAG, "Finishing, user no longer valid: " + mUserId);
+@@ -506,6 +514,11 @@ public class ConfirmDeviceCredentialActivity extends FragmentActivity {
+     // verifyTiedProfileChallenge. In such case, we also wanna show the user message that
+     // biometric is disabled due to device restart.
+     private boolean isStrongAuthRequired(int effectiveUserId) {
++        // An automatic screen lock unlocks the user with no keyguard, which never clears the
++        // strong auth the user owes after a boot or a timeout, and no credential can pay it.
++        if (ChooseLockSettingsHelper.isAutomaticScreenLock(this)) {
++            return doesUserStateEnforceStrongAuth(mUserId);
++        }
+         return !mLockPatternUtils.isBiometricAllowedForUser(effectiveUserId)
+                 || doesUserStateEnforceStrongAuth(mUserId);
+     }
+diff --git a/src/com/android/settings/security/CredentialStorage.java b/src/com/android/settings/security/CredentialStorage.java
+index 847c96ed692953dce1b322a2cf8df6663a83ad22..a4ebcb2ddc83ca0728657aebfc653a207eb6d40a 100644
+--- a/src/com/android/settings/security/CredentialStorage.java
++++ b/src/com/android/settings/security/CredentialStorage.java
+@@ -192,7 +192,8 @@ public final class CredentialStorage extends FragmentActivity {
+             }
+ 
+             mResetConfirmed = false;
+-            if (!mUtils.isSecure(UserHandle.myUserId())) {
++            if (!mUtils.isSecure(UserHandle.myUserId())
++                    || ChooseLockSettingsHelper.isAutomaticScreenLock(CredentialStorage.this)) {
+                 // This task will call finish() in the end.
+                 new ResetKeyStoreAndKeyChain().execute();
+             } else if (!confirmKeyGuard(CONFIRM_CLEAR_SYSTEM_CREDENTIAL_REQUEST)) {
