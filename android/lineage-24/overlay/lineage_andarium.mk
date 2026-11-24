@@ -701,12 +701,14 @@ PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.usejit=false
 
 # Without the JIT every method runs compiled or interpreted for good, so
-# everything is compiled speed: preopted applications and system server jars
-# here, the boot images through BoardConfig.mk, and every reason ART Service
-# compiles for on the device. These replace the inherited system values
-# (build/make/target/product/runtime_libart.mk).
-PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := speed
-PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
+# everything is compiled speed. Soong passes these flags after the filter it
+# picks (speed-profile wherever a profile exists, which it still generates for
+# the boot images' classes), and dex2oat takes the last one: the boot images,
+# then every preopted application and system server jar. The pm.dexopt values
+# do the same for every reason ART Service compiles for on the device, and
+# replace the inherited system values (build/make/target/product/runtime_libart.mk).
+PRODUCT_DEX_PREOPT_BOOT_FLAGS += --compiler-filter=speed
+PRODUCT_DEX_PREOPT_DEFAULT_FLAGS += --compiler-filter=speed
 PRODUCT_VENDOR_PROPERTIES += \
     pm.dexopt.post-boot=speed \
     pm.dexopt.first-boot=speed \

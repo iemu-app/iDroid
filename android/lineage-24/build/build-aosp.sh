@@ -69,16 +69,22 @@ expected = {
     "DisablePreoptBootImages": False,
     "OnlyPreoptArtBootImage": False,
     "HasSystemOther": False,
-    # Everything compiles speed (BoardConfig.mk, lineage_andarium.mk).
-    "DisableGenerateProfile": True,
-    "DefaultCompilerFilter": "speed",
-    "SystemServerCompilerFilter": "speed",
 }
 for key, value in expected.items():
-    if type(config.get(key)) is not type(value) or config.get(key) != value:
+    if config.get(key) is not value:
         raise SystemExit(
             f"generated dexpreopt config has {key}={config.get(key)!r}, "
             f"expected {value!r}"
+        )
+# Everything compiles speed (lineage_andarium.mk): the last filter of the
+# boot images' flags and of every preopted module's.
+for key, flags in (("BootFlags", str(config.get("BootFlags", "")).split()),
+                   ("PreoptFlags", list(config.get("PreoptFlags") or []))):
+    filters = [flag for flag in flags if flag.startswith("--compiler-filter=")]
+    if filters[-1:] != ["--compiler-filter=speed"]:
+        raise SystemExit(
+            f"generated dexpreopt config has {key} filters {filters!r}, "
+            "expected the last to be --compiler-filter=speed"
         )
 print(f"verified generated dexpreopt policy: {config_path}")
 PY
