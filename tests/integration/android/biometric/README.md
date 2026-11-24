@@ -11,12 +11,10 @@ enrolled set changed since the key was made), or `status <code>` when
 BiometricManager answers other than success. The extra `mode` set to `status`
 reports BiometricManager alone, and `reset` makes a new key first.
 
-Build this directory as an explicit Soong module in the Android workspace
-(`m AndariumBiometricProbe`), with a temporary source copy at
-`test/andarium-biometric`. It is not a product package and is never installed
-in a release image; after exporting the APK, remove that copy and
-`system/app/AndariumBiometricProbe` below the product output before a release
-build, which the target-files verifier refuses otherwise.
+`build-apk.sh ANDROID_ROOT OUTPUT_DIR` builds and signs it with the AOSP test
+key from the SDK tools in an Android source tree's prebuilts, with no Soong run.
+It is not a product package; the target-files verifier refuses it in a release
+image.
 
 In the iOS Simulator, enroll Face ID and answer the prompt with a matching or
 a non-matching face (Features > Face ID).
