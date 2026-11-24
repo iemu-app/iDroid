@@ -11,6 +11,9 @@ pattern, both by the guest's own logcat timestamps. The patterns live in android
 that marks the end of the launch's CPU work (a game's first scene, not its
 splash screen). Records, one JSON object per launch, are appended to
 --output; `--summary FILE...` prints each label's per-application medians.
+--hold SECONDS also records, that long after the emulator started, its CPU
+seconds, cycles and instructions (a "boot" record), the cost of a boot and of
+what the guest does after it; with --launches 0 that is the whole run.
 
 A --scenario file, one per application and repeatable, continues that
 application's launch into a phase the application reports itself: after the
@@ -38,6 +41,7 @@ __import__("sys").dont_write_bytecode = True
 
 import argparse
 import contextlib
+import ctypes
 import dataclasses
 import json
 import os
@@ -127,6 +131,22 @@ def launch_seconds(logcat: str, app: App) -> float | None:
     return None if finished is None else round(finished - started, 3)
 
 
+def cycles_and_instructions(pid: int) -> tuple[int, int] | None:
+    """A process's CPU cycles and retired instructions (proc_pid_rusage,
+    RUSAGE_INFO_V4), which the host's load and core types skew less than its
+    CPU seconds."""
+    class RusageInfoV4(ctypes.Structure):
+        _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [
+            (f"field{index}", ctypes.c_uint64) for index in range(35)]
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+    info = RusageInfoV4()
+    if libproc.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(4),
+                               ctypes.byref(info)) != 0:
+        return None
+    # ri_instructions and ri_cycles follow 29 counters after the UUID.
+    return info.field30, info.field29
+
+
 def cpu_seconds(text: str) -> float:
     """`ps -o time=` as seconds: [[dd-]hh:]mm:ss.ss."""
     days, _, clock = text.strip().rpartition("-")
@@ -147,9 +167,14 @@ def thread_priorities(ps_threads: str) -> dict[str, int]:
 
 
 def summarize(records: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
-    """Per label and application: completed launches and median seconds."""
+    """Per label and application: completed launches and median seconds;
+    per label, the medians of its boot records."""
     grouped: dict[str, dict[str, list[dict]]] = {}
+    boots: dict[str, list[dict]] = {}
     for record in records:
+        if record.get("kind") == "boot":
+            boots.setdefault(record["label"], []).append(record)
+            continue
         grouped.setdefault(record["label"], {}).setdefault(
             record["app"], []).append(record)
     summary = {}
@@ -164,6 +189,14 @@ def summarize(records: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
                 row["median_emulator_cpu"] = statistics.median(
                     run["emulator_cpu"] for run in done)
             summary[label][app] = row
+    for label, runs in boots.items():
+        row = {"boots": len(runs)}
+        for key in ("boot_seconds", "boot_emulator_cpu", "hold_emulator_cpu",
+                    "hold_cycles", "hold_instructions"):
+            values = [run[key] for run in runs if run.get(key) is not None]
+            if values:
+                row[f"median_{key}"] = statistics.median(values)
+        summary.setdefault(label, {})["boot"] = row
     return summary
 
 
@@ -469,7 +502,24 @@ def run(arguments: argparse.Namespace) -> int:
         boot_cpu = cpu_seconds(subprocess.run(
             ["ps", "-o", "time=", "-p", str(emulator_pid)],
             capture_output=True, text=True).stdout)
-        time.sleep(arguments.settle)
+        if arguments.hold is not None:
+            time.sleep(max(0.0, boot_started + arguments.hold - time.monotonic()))
+            counters = cycles_and_instructions(emulator_pid)
+            record = {"label": arguments.label, "kind": "boot",
+                      "cpus": arguments.cpus, "engine": arguments.engine,
+                      "boot_seconds": boot_seconds,
+                      "boot_emulator_cpu": boot_cpu,
+                      "hold_seconds": arguments.hold,
+                      "hold_emulator_cpu": cpu_seconds(subprocess.run(
+                          ["ps", "-o", "time=", "-p", str(emulator_pid)],
+                          capture_output=True, text=True).stdout),
+                      "hold_cycles": counters[0] if counters else None,
+                      "hold_instructions": counters[1] if counters else None}
+            with arguments.output.open("a") as handle:
+                handle.write(json.dumps(record) + "\n")
+            print(json.dumps(record), flush=True)
+        if arguments.launches > 0:
+            time.sleep(arguments.settle)
         installed = guest.shell("pm list packages")
         for round_index in range(arguments.launches):
             for app in selected:
@@ -528,6 +578,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "instance that never left Setup Wizard is "
                              "measured in it")
     parser.add_argument("--settle", type=int, default=45)
+    parser.add_argument("--hold", type=float,
+                        help="record the emulator's CPU seconds, cycles and "
+                             "instructions this many seconds after it started")
     parser.add_argument("--display", choices=("native", "vnc"),
                         default="native")
     parser.add_argument("--vnc-port", type=int, default=5900)
