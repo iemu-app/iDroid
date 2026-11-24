@@ -2153,6 +2153,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         booleans=[("config_flipToScreenOffEnabled", value) for value in flip_values]
                         # The lock screen stays off for good.
                         + [("config_disableLockscreenByDefault", lock_variant != "lock-screen-enabled")]
+                        # Every user's screen lock is automatic.
+                        + [("config_automaticScreenLock", lock_variant != "manual-screen-lock")]
                         # The fingerprint HAL owns its enrollments.
                         + [("config_fingerprintHalOwnsEnrollments",
                             fingerprint_sensor_variant != "framework-owned")],
@@ -3105,6 +3107,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("lock-screen-enabled", {"lock_variant": "lock-screen-enabled"}),
             ("screen-lock-offered", {"lock_variant": "screen-lock-offered"}),
             ("settings-overlay-missing", {"lock_variant": "settings-overlay-missing"}),
+            ("manual-screen-lock", {"lock_variant": "manual-screen-lock"}),
             ("fingerprint-shared-secret-undeclared",
              {"fingerprint_sensor_variant": "no-shared-secret"}),
             ("fingerprint-enrollments-framework-owned",
@@ -3959,6 +3962,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "Settings__.* does not set config_show_unlock_set_or_change false in every definition"),
             ("settings-overlay-missing-cause", {"lock_variant": "settings-overlay-missing"},
              "Settings__lineage_andarium__auto_generated_rro_product.apk is missing"),
+            ("manual-screen-lock-cause", {"lock_variant": "manual-screen-lock"},
+             "framework-res.* does not set config_automaticScreenLock true in every definition"),
             ("fingerprint-shared-secret-undeclared-cause",
              {"fingerprint_sensor_variant": "no-shared-secret"},
              "does not declare android\\.hardware\\.security\\.sharedsecret ISharedSecret/fingerprint"),

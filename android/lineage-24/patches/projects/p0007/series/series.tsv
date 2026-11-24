@@ -21,3 +21,4 @@ patch	clipboard-read-the-text-a-source-defers-when-an-app-first-reads-it.patch
 patch	location-let-an-overlay-serve-GPS-without-a-GNSS-HAL.patch
 patch	ActivityThread-stop-drawing-while-the-iOS-host-holds-the-display.patch
 patch	biometrics-let-a-fingerprint-HAL-own-its-enrollments.patch
+patch	locksettings-keep-an-automatic-screen-lock-that-never-shows.patch

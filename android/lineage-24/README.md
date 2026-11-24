@@ -190,7 +190,16 @@ percentage and charging state.
 The guest never shows a lock screen and Settings offers no screen lock: the
 framework overlay's `config_disableLockscreenByDefault` disables it whatever the
 stored setting says. The host app gates the guest instead (with the device
-owner's authentication, when the user turns that on).
+owner's authentication, when the user turns that on). Every user's screen lock
+is nevertheless automatic (`config_automaticScreenLock`, route `p0007`): once a
+user's storage is first unlocked, LockSettingsService sets a random password
+that it alone knows and keeps in its own storage, and verifies it whenever the
+user starts, so the device is secure for the keys and apps that require a
+screen lock. The password protects nothing at rest. Nothing can change or
+remove it, the power menu offers no lockdown, and BiometricPrompt offers no
+screen lock to fall back on; the
+[fingerprint sensor](#fingerprint-sensor) satisfies keys bound to the screen
+lock. A request for the screen lock alone has no prompt to answer it.
 
 ### Debugging and adb
 

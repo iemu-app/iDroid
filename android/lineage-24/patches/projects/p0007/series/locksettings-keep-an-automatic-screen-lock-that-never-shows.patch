@@ -1,0 +1,290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <gh@hujk.org>
+Date: Tue, 24 Nov 2026 11:34:18 +0800
+Subject: [PATCH] locksettings: keep an automatic screen lock that never shows
+
+A device whose owner authenticates outside Android, such as a virtual
+machine on a phone, still needs a screen lock for the keys that require
+one and for the apps that ask KeyguardManager.isDeviceSecure. When
+config_automaticScreenLock is true, LockSettingsService gives every
+full user that has no screen lock a random password once its storage
+is unlocked, keeps it in its own storage (never readable or writable
+through ILockSettings), and verifies it whenever the user starts, from
+a thread of its own, which unlocks the user's storage and keystore and
+hands the biometric HALs a Gatekeeper token as a keyguard unlock does.
+The screen lock cannot be changed or removed. The lock screen never
+shows (LockPatternUtils.isLockScreenDisabled), the power menu offers
+no lockdown, and BiometricPrompt offers no screen lock to fall back
+on, since nobody knows the password: a biometric satisfies the keys
+bound to the user's secure ID.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../internal/widget/LockPatternUtils.java     |  4 +-
+ core/res/res/values/config.xml                |  7 ++
+ core/res/res/values/symbols.xml               |  1 +
+ .../GlobalActionsDialogLite.java              |  7 +-
+ .../server/biometrics/PreAuthInfo.java        |  5 +-
+ .../locksettings/LockSettingsService.java     | 99 +++++++++++++++++++
+ 6 files changed, 119 insertions(+), 4 deletions(-)
+
+diff --git a/core/java/com/android/internal/widget/LockPatternUtils.java b/core/java/com/android/internal/widget/LockPatternUtils.java
+index d2003753eec8d1ef518fc302a7a293aab0ec8c78..8a8760f710e25049da0e758a116d557bc174ca92 100644
+--- a/core/java/com/android/internal/widget/LockPatternUtils.java
++++ b/core/java/com/android/internal/widget/LockPatternUtils.java
+@@ -709,7 +709,9 @@ public class LockPatternUtils {
+     @UnsupportedAppUsage
+     public boolean isLockScreenDisabled(int userId) {
+         if (isSecure(userId)) {
+-            return false;
++            // An automatic screen lock (config_automaticScreenLock) never shows.
++            return mContext.getResources().getBoolean(
++                    com.android.internal.R.bool.config_automaticScreenLock);
+         }
+         boolean disabledByDefault = mContext.getResources().getBoolean(
+                 com.android.internal.R.bool.config_disableLockscreenByDefault);
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 1bfd2bb7fe2d539c9ac14a6af0286b43dca6241b..f5ed2cf7750eeffa7c495985b860e6921b662367 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -4399,6 +4399,13 @@
+          fingerprint page. -->
+     <bool name="config_fingerprintHalOwnsEnrollments">false</bool>
+ 
++    <!-- Whether every full user's screen lock is automatic: a random password that only
++         LockSettingsService knows, which it gives a user that has no screen lock and with which it
++         unlocks the user whenever the user starts. The lock screen never shows, the screen lock
++         cannot be changed, and BiometricPrompt offers no screen lock to fall back on. The user's
++         keys can then require the screen lock, which their biometrics satisfy. -->
++    <bool name="config_automaticScreenLock">false</bool>
++
+     <!-- The time (in millis) to wait for a power button before sending
+          a successful auth in biometric prompt(for side fingerprint) -->
+     <integer name="config_sidefpsBpPowerPressWindow">300</integer>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index aca726a480612c4c3dccdb6fe15574b7c4684ad1..cb3a91ac20ff4f074c7d2e78813708989dc6187f 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -2920,6 +2920,7 @@
+   <java-symbol type="integer" name="config_fingerprintMaxTemplatesPerUser"/>
+   <java-symbol type="bool" name="config_fingerprintSupportsGestures"/>
+   <java-symbol type="bool" name="config_fingerprintHalOwnsEnrollments"/>
++  <java-symbol type="bool" name="config_automaticScreenLock"/>
+   <java-symbol type="integer" name="config_sidefpsBpPowerPressWindow"/>
+   <java-symbol type="integer" name="config_sidefpsKeyguardPowerPressWindow"/>
+   <java-symbol type="integer" name="config_sidefpsPostAuthDowntime"/>
+diff --git a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
+index 26c5a40aad4a3e5cc029194fab9ca8062a57abfd..b78dba6c2425e1591a4b109e53b8ec549dfe0a85 100644
+--- a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
++++ b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
+@@ -1002,8 +1002,11 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
+ 
+         int userId = user.id;
+ 
+-        // Lockdown is meaningless without a place to go.
+-        if (!mKeyguardStateController.isMethodSecure()) {
++        // Lockdown is meaningless without a place to go, and an automatic screen lock
++        // (config_automaticScreenLock) has none that anybody can open.
++        if (!mKeyguardStateController.isMethodSecure()
++                || mContext.getResources().getBoolean(
++                        com.android.internal.R.bool.config_automaticScreenLock)) {
+             return false;
+         }
+ 
+diff --git a/services/core/java/com/android/server/biometrics/PreAuthInfo.java b/services/core/java/com/android/server/biometrics/PreAuthInfo.java
+index 8ddd960e8f9ca51a6588462d8fdeddd8a6f23806..6175568069ee5ed5fc0f35b2919a6b6336c8911c 100644
+--- a/services/core/java/com/android/server/biometrics/PreAuthInfo.java
++++ b/services/core/java/com/android/server/biometrics/PreAuthInfo.java
+@@ -157,8 +157,11 @@ class PreAuthInfo {
+         final int requestedStrength = Utils.getPublicBiometricStrength(promptInfo);
+         boolean credentialRequested = Utils.isCredentialRequested(promptInfo);
+ 
++        // Nobody knows an automatic screen lock's password (config_automaticScreenLock).
+         final boolean credentialAvailable = trustManager.isDeviceSecure(userId,
+-                context.getDeviceId());
++                context.getDeviceId())
++                && !context.getResources().getBoolean(
++                        com.android.internal.R.bool.config_automaticScreenLock);
+ 
+         // Assuming that biometric authenticators are listed in priority-order, the rest of this
+         // function will attempt to find the first authenticator that's as strong or stronger than
+diff --git a/services/core/java/com/android/server/locksettings/LockSettingsService.java b/services/core/java/com/android/server/locksettings/LockSettingsService.java
+index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..43c608c9015a2eead5b7f3f6eec50ab264ad780b 100644
+--- a/services/core/java/com/android/server/locksettings/LockSettingsService.java
++++ b/services/core/java/com/android/server/locksettings/LockSettingsService.java
+@@ -332,6 +332,11 @@ public class LockSettingsService extends ILockSettings.Stub {
+     @VisibleForTesting
+     protected boolean mHasSecureLockScreen;
+ 
++    // config_automaticScreenLock: every full user's screen lock is a random password that only
++    // this service knows, kept in its storage under AUTOMATIC_CREDENTIAL_KEY.
++    private final boolean mAutomaticScreenLock;
++    private static final String AUTOMATIC_CREDENTIAL_KEY = "lockscreen.automatic_credential";
++
+     @VisibleForTesting
+     protected final Object mHeadlessAuthSecretLock = new Object();
+ 
+@@ -754,6 +759,8 @@ public class LockSettingsService extends ILockSettings.Stub {
+                                         .config_softwareLskfRateLimiterEnforcing);
+         mSoftwareRateLimiter =
+                 new SoftwareRateLimiter(new SoftwareRateLimiterInjector(), enforcing);
++        mAutomaticScreenLock = mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_automaticScreenLock);
+ 
+         IntentFilter filter = new IntentFilter();
+         filter.addAction(Intent.ACTION_USER_STARTING);
+@@ -1339,6 +1346,14 @@ public class LockSettingsService extends ILockSettings.Stub {
+         mContext.enforceCallingOrSelfPermission(ACCESS_KEYGUARD_SECURE_STORAGE, message);
+     }
+ 
++    // The automatic screen lock's password never leaves the service, and only the service writes
++    // it.
++    private static void checkNotAutomaticCredential(String key) {
++        if (AUTOMATIC_CREDENTIAL_KEY.equals(key)) {
++            throw new SecurityException(key + " is private to LockSettingsService");
++        }
++    }
++
+     private void checkDatabaseReadPermission(String requestedKey, int userId) {
+         if (!hasPermission(ACCESS_KEYGUARD_SECURE_STORAGE)) {
+             throw new SecurityException("uid=" + getCallingUid() + " needs permission "
+@@ -1458,6 +1473,7 @@ public class LockSettingsService extends ILockSettings.Stub {
+     @Override
+     public void setBoolean(String key, boolean value, int userId) {
+         checkWritePermission();
++        checkNotAutomaticCredential(key);
+         Objects.requireNonNull(key);
+         mStorage.setBoolean(key, value, userId);
+     }
+@@ -1465,6 +1481,7 @@ public class LockSettingsService extends ILockSettings.Stub {
+     @Override
+     public void setLong(String key, long value, int userId) {
+         checkWritePermission();
++        checkNotAutomaticCredential(key);
+         Objects.requireNonNull(key);
+         mStorage.setLong(key, value, userId);
+     }
+@@ -1472,6 +1489,7 @@ public class LockSettingsService extends ILockSettings.Stub {
+     @Override
+     public void setString(String key, String value, int userId) {
+         checkWritePermission();
++        checkNotAutomaticCredential(key);
+         Objects.requireNonNull(key);
+         mStorage.setString(key, value, userId);
+     }
+@@ -1491,6 +1509,7 @@ public class LockSettingsService extends ILockSettings.Stub {
+     @Override
+     public String getString(String key, String defaultValue, int userId) {
+         checkDatabaseReadPermission(key, userId);
++        checkNotAutomaticCredential(key);
+         return mStorage.getString(key, defaultValue, userId);
+     }
+ 
+@@ -2064,6 +2083,10 @@ public class LockSettingsService extends ILockSettings.Stub {
+     public boolean setLockCredential(LockscreenCredential credential,
+             LockscreenCredential savedCredential, int userId) {
+ 
++        if (mAutomaticScreenLock) {
++            Slogf.w(TAG, "The screen lock of user %d is automatic and cannot be changed", userId);
++            return false;
++        }
+         if (!mHasSecureLockScreen
+                 && credential != null && credential.getType() != CREDENTIAL_TYPE_NONE) {
+             throw new UnsupportedOperationException(
+@@ -2448,6 +2471,28 @@ public class LockSettingsService extends ILockSettings.Stub {
+     @Override
+     public void unlockUserKeyIfUnsecured(@UserIdInt int userId) {
+         checkReadPermission();
++        if (mAutomaticScreenLock && isUserSecure(userId)) {
++            applyAutomaticScreenLockLater(userId);
++            return;
++        }
++        try {
++            unlockUnsecuredUserKey(userId);
++        } finally {
++            if (mAutomaticScreenLock) {
++                applyAutomaticScreenLockLater(userId);
++            }
++        }
++    }
++
++    // The service unlocks a user with its automatic screen lock, or gives an unsecured full user
++    // one once its storage is unlocked, from a thread of its own, as the keyguard verifies a
++    // credential from its own: the caller is the user controller, which the unlock reaches and
++    // waits for.
++    private void applyAutomaticScreenLockLater(@UserIdInt int userId) {
++        new Thread(() -> applyAutomaticScreenLock(userId), "AutomaticScreenLock").start();
++    }
++
++    private void unlockUnsecuredUserKey(@UserIdInt int userId) {
+         synchronized (mSpManager) {
+             if (isCeStorageUnlocked(userId)) {
+                 Slogf.d(TAG, "CE storage for user %d is already unlocked", userId);
+@@ -2474,6 +2519,55 @@ public class LockSettingsService extends ILockSettings.Stub {
+         }
+     }
+ 
++    private void applyAutomaticScreenLock(@UserIdInt int userId) {
++        if (isUserSecure(userId)) {
++            final String password = mStorage.getString(AUTOMATIC_CREDENTIAL_KEY, null, userId);
++            if (password == null || isCeStorageUnlocked(userId)) {
++                return;
++            }
++            final LockscreenCredential credential = LockscreenCredential.createPassword(password);
++            try {
++                final VerifyCredentialResponse response = doVerifyCredential(credential, userId,
++                        /* progressCallback= */ null, /* flags= */ 0);
++                if (!response.isMatched()) {
++                    Slogf.wtf(TAG, "The automatic screen lock of user %d did not unlock it",
++                            userId);
++                }
++            } finally {
++                credential.zeroize();
++            }
++            return;
++        }
++        final UserInfo user = mUserManager.getUserInfo(userId);
++        if (user == null || !user.isFull() || !isCeStorageUnlocked(userId)) {
++            return;
++        }
++        // Stored before it is set, so that no user has a screen lock nobody can open.
++        final byte[] seed = SecureRandomUtils.randomBytes(24);
++        final String password = HexEncoding.encodeToString(seed);
++        ArrayUtils.zeroize(seed);
++        mStorage.setString(AUTOMATIC_CREDENTIAL_KEY, password, userId);
++        final LockscreenCredential credential = LockscreenCredential.createPassword(password);
++        final LockscreenCredential none = LockscreenCredential.createNone();
++        try {
++            synchronized (mSeparateChallengeLock) {
++                if (!setLockCredentialInternal(credential, none, userId,
++                        /* isLockTiedToParent= */ false)) {
++                    Slogf.wtf(TAG, "The automatic screen lock of user %d was not set", userId);
++                    return;
++                }
++                setSeparateProfileChallengeEnabledLocked(userId, true, /* unused */ null);
++                notifyPasswordMetricsChanged(credential, userId);
++            }
++            notifySeparateProfileChallengeChanged(userId);
++            onPostLockCredentialChanged(credential, userId);
++            Slogf.i(TAG, "User %d has an automatic screen lock", userId);
++        } finally {
++            credential.zeroize();
++            none.zeroize();
++        }
++    }
++
+     @Override
+     public void resetKeyStore(int userId) {
+         checkWritePermission();
+@@ -4124,6 +4218,11 @@ public class LockSettingsService extends ILockSettings.Stub {
+         @Override
+         public boolean setLockCredentialWithToken(LockscreenCredential credential, long tokenHandle,
+                 byte[] token, int userId) {
++            if (mAutomaticScreenLock) {
++                Slogf.w(TAG, "The screen lock of user %d is automatic and cannot be changed",
++                        userId);
++                return false;
++            }
+             if (!mHasSecureLockScreen && credential.getType() != CREDENTIAL_TYPE_NONE) {
+                 throw new UnsupportedOperationException(
+                         "This operation requires the lock screen feature.");

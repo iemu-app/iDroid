@@ -6,6 +6,6 @@
 typeattribute hal_fingerprint_default unconstrained_vsock_violators;
 allow hal_fingerprint_default self:vsock_socket { create bind listen accept read write shutdown getattr getopt setopt };
 
-# The users' secure IDs within this boot (vendor.andarium.fingerprint.).
+# The users' secure IDs (persist.vendor.andarium.fingerprint.).
 vendor_internal_prop(vendor_andarium_fingerprint_prop)
 set_prop(hal_fingerprint_default, vendor_andarium_fingerprint_prop)

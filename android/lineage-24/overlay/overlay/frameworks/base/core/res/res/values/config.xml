@@ -9,6 +9,12 @@
          screen lock to set (its overlay's config_show_unlock_set_or_change). -->
     <bool name="config_disableLockscreenByDefault">true</bool>
 
+    <!-- Every user's screen lock is automatic (route p0007): a random password that only
+         LockSettingsService knows and that unlocks the user at every start, so the device is
+         secure for the keys and apps that require a screen lock while no lock screen ever shows.
+         The owner's biometrics on the host (the fingerprint sensor) satisfy those keys. -->
+    <bool name="config_automaticScreenLock">true</bool>
+
     <!-- The fingerprint sensor is the host's biometrics (fingerprint/): it has a template
          exactly when the host can authenticate the device owner, and enrolls nowhere else, so
          the framework mirrors the HAL's templates and Settings has no fingerprint page. -->

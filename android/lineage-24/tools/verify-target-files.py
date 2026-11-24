@@ -1974,6 +1974,9 @@ def check_flip_to_screen_off(archive: zipfile.ZipFile, infos: dict[str, zipfile.
 # the flag keeps the swipe lock screen away whatever `locksettings set-disabled` or a fresh
 # settings database holds, and Settings hides its screen lock entry when its flag is false.
 LOCK_SCREEN_DISABLED = "config_disableLockscreenByDefault"
+# Every user's screen lock is automatic: a random password that LockSettingsService alone knows and
+# verifies at every start (route p0007), so keys and apps can require a screen lock.
+AUTOMATIC_SCREEN_LOCK = "config_automaticScreenLock"
 SETTINGS_OVERLAY = "PRODUCT/overlay/Settings__lineage_andarium__auto_generated_rro_product.apk"
 SCREEN_LOCK_ENTRY = "config_show_unlock_set_or_change"
 
@@ -1998,6 +2001,11 @@ def check_lock_screen(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
         fail(
             f"{FRAMEWORK_OVERLAY} does not set {LOCK_SCREEN_DISABLED} true in every definition: "
             "the guest would show a swipe lock screen, which the host app replaces"
+        )
+    if not framework.get(AUTOMATIC_SCREEN_LOCK) or not all(framework[AUTOMATIC_SCREEN_LOCK]):
+        fail(
+            f"{FRAMEWORK_OVERLAY} does not set {AUTOMATIC_SCREEN_LOCK} true in every definition: "
+            "users would have no screen lock for the keys and apps that require one"
         )
     settings = overlay_booleans(archive, infos, SETTINGS_OVERLAY)
     if SCREEN_LOCK_ENTRY not in settings or any(settings[SCREEN_LOCK_ENTRY]):

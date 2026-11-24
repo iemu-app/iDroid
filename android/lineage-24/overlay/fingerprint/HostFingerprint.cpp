@@ -70,8 +70,10 @@ using Clock = std::chrono::steady_clock;
 constexpr int32_t kSensorId = 1;
 // How long an enumeration waits for the host's first state.
 constexpr auto kStateWait = std::chrono::seconds(5);
-// The user's secure ID within this boot, so that it outlives nothing but the HAL.
-constexpr char kSecureIdProperty[] = "vendor.andarium.fingerprint.sid.";
+// The users' secure IDs, which stay until the user's data does: a boot's first
+// credential check can come before the framework mirrors the template, and
+// only a check with a template hands the HAL a Gatekeeper token.
+constexpr char kSecureIdProperty[] = "persist.vendor.andarium.fingerprint.sid.";
 
 // Runs every task on one thread, in order: all of the sensor's state lives
 // there, and no callback runs under a lock.
