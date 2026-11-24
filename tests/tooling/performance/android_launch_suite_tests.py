@@ -175,6 +175,22 @@ def test_scenarios(suite) -> None:
             pass
         else:
             raise AssertionError("a tap without two coordinates must be rejected")
+        broken.write_text(json.dumps({"app": "x", "steps": [{"shell": ["cmd"]}],
+                                      "done": "y", "limit_seconds": 1}))
+        try:
+            suite.read_scenario(broken)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a shell step must be one command string")
+    compile_scenario = suite.read_scenario(directory / "readyou-compile.json")
+    check(compile_scenario.steps == ({"shell": "cmd package compile -m speed -f me.ash.reader"},),
+          f"unexpected compile steps {compile_scenario.steps}")
+    found = suite.scenario_values(
+        "  10.000  1  1 I dex2oat64: dex2oat took 13.241s (65.432s cpu) (threads: 6) arena alloc=1MB\n",
+        compile_scenario, 5.0)
+    check(found == {"done_at": 10.0, "values": {"wall_seconds": 13.241, "cpu_seconds": 65.432}},
+          f"unexpected compile values {found}")
 
 
 def test_default_cpus(suite) -> None:

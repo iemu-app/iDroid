@@ -12,11 +12,13 @@ that marks the end of the launch's CPU work (a game's first scene, not its
 splash screen). Records, one JSON object per launch, are appended to
 --output; `--summary FILE...` prints each label's per-application medians.
 
-A --scenario file continues one application's launch into a phase the
-application reports itself: after the launch it replays taps and waits, then
-waits for a completion line and records named values captured from it (for a
-benchmark, its own loading time and score), plus the emulator CPU time spent.
-Taps are in guest display pixels, so a scenario belongs to one display size.
+A --scenario file, one per application and repeatable, continues that
+application's launch into a phase the application reports itself: after the
+launch it replays taps, waits and shell commands (started in the background,
+so a command's own log line can complete it), then waits for a completion line
+and records named values captured from it (for a benchmark, its own loading
+time and score), plus the emulator CPU time spent. Taps are in guest display
+pixels, so a scenario that taps belongs to one display size.
 
 The guest is provisioned after its boot (boot_android.py --provision), so a
 source instance prepared on an erased disk, which the product starts in Setup
@@ -41,6 +43,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import signal
 import statistics
@@ -177,9 +180,10 @@ def read_scenario(path: pathlib.Path) -> Scenario:
     data = json.loads(path.read_text())
     steps = tuple(data["steps"])
     for step in steps:
-        if set(step) not in ({"sleep"}, {"tap"}) or (
-                "tap" in step and len(step["tap"]) != 2):
-            raise ValueError(f"{path}: a step is one sleep or one tap: {step}")
+        if set(step) not in ({"sleep"}, {"tap"}, {"shell"}) or (
+                "tap" in step and len(step["tap"]) != 2) or (
+                "shell" in step and not isinstance(step["shell"], str)):
+            raise ValueError(f"{path}: a step is one sleep, one tap or one shell command: {step}")
     return Scenario(data["app"], steps, re.compile(data["done"]),
                     int(data["limit_seconds"]),
                     {name: re.compile(pattern)
@@ -335,6 +339,8 @@ def run_scenario(guest: Guest, scenario: Scenario, logcat_path: pathlib.Path,
     for step in scenario.steps:
         if "sleep" in step:
             time.sleep(float(step["sleep"]))
+        elif "shell" in step:
+            guest.shell(f"nohup sh -c {shlex.quote(step['shell'])} > /dev/null 2>&1 &")
         else:
             guest.shell(f"input tap {step['tap'][0]} {step['tap'][1]}")
     # The guest's own clock marks the end of the steps, as logcat does.
@@ -411,7 +417,12 @@ def launch(guest: Guest, app: App, emulator_pid: int,
 def run(arguments: argparse.Namespace) -> int:
     apps = read_manifest(MANIFEST)
     selected = [apps[name] for name in arguments.apps.split(",")]
-    scenario = read_scenario(arguments.scenario) if arguments.scenario else None
+    scenarios: dict[str, Scenario] = {}
+    for path in arguments.scenario:
+        scenario = read_scenario(path)
+        if scenario.app in scenarios:
+            raise SystemExit(f"two scenarios continue {scenario.app}")
+        scenarios[scenario.app] = scenario
     environment = dict(os.environ)
     for item in arguments.env:
         key, _, value = item.partition("=")
@@ -471,9 +482,7 @@ def run(arguments: argparse.Namespace) -> int:
                     record.update(seconds=None, missing=True)
                 else:
                     record.update(launch(
-                        guest, app, emulator_pid,
-                        scenario if scenario and scenario.app == app.name
-                        else None))
+                        guest, app, emulator_pid, scenarios.get(app.name)))
                 with arguments.output.open("a") as handle:
                     handle.write(json.dumps(record) + "\n")
                 print(json.dumps(record), flush=True)
@@ -522,9 +531,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--display", choices=("native", "vnc"),
                         default="native")
     parser.add_argument("--vnc-port", type=int, default=5900)
-    parser.add_argument("--scenario", type=pathlib.Path,
-                        help="continue one application's launch into a "
-                             "phase it reports (JSON, see android_scenarios/)")
+    parser.add_argument("--scenario", type=pathlib.Path, action="append",
+                        default=[],
+                        help="continue an application's launch into a phase "
+                             "it reports (JSON, see android_scenarios/); "
+                             "repeatable, one per application")
     return parser
 
 

@@ -1,0 +1,11 @@
+{
+  "app": "readyou",
+  "description": "Compiles Read You speed after its launch, as an install does, and waits for dex2oat's own timing line. A coverage recording that runs it places dex2oat and its compiler in the guest's code.",
+  "steps": [{"shell": "cmd package compile -m speed -f me.ash.reader"}],
+  "done": "dex2oat took ",
+  "limit_seconds": 900,
+  "values": {
+    "wall_seconds": "dex2oat took ([0-9.]+)s \\(",
+    "cpu_seconds": "\\(([0-9.]+)s cpu\\)"
+  }
+}

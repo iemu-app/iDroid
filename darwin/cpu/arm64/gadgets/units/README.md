@@ -82,7 +82,9 @@ code of the image; nothing is generated or published at run time.
 built from a release and a `DARWIN_UML_GUEST_COVERAGE` recording of a run of
 it with the units off, since a recording sees only what the gadgets
 translate: `tests/perf/android_launch_suite.py --env
-DARWIN_UML_GUEST_COVERAGE=PATH --env DARWIN_UML_UNITS=0`, for one.
+DARWIN_UML_GUEST_COVERAGE=PATH --env DARWIN_UML_UNITS=0`, for one, with a
+scenario that compiles an application (`android_scenarios/readyou-compile.json`)
+so that dex2oat and its compiler are covered.
 
 ```sh
 python3 darwin/cpu/arm64/gadgets/units/build_release_pack.py RELEASE COVERAGE WORKDIR
