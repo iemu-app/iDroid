@@ -25,10 +25,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  core/res/res/values/config.xml                |   7 ++
  core/res/res/values/symbols.xml               |   1 +
  .../GlobalActionsDialogLite.java              |   7 +-
- .../server/biometrics/BiometricService.java   |   7 ++
+ .../server/biometrics/BiometricService.java   |   9 ++
  .../server/biometrics/PreAuthInfo.java        |   5 +-
  .../locksettings/LockSettingsService.java     | 106 ++++++++++++++++++
- 7 files changed, 133 insertions(+), 4 deletions(-)
+ 7 files changed, 135 insertions(+), 4 deletions(-)
 
 diff --git a/core/java/com/android/internal/widget/LockPatternUtils.java b/core/java/com/android/internal/widget/LockPatternUtils.java
 index d2003753eec8d1ef518fc302a7a293aab0ec8c78..8a8760f710e25049da0e758a116d557bc174ca92 100644
@@ -94,10 +94,10 @@ index 26c5a40aad4a3e5cc029194fab9ca8062a57abfd..b78dba6c2425e1591a4b109e53b8ec54
          }
  
 diff --git a/services/core/java/com/android/server/biometrics/BiometricService.java b/services/core/java/com/android/server/biometrics/BiometricService.java
-index e789bd8de57c8169483891fe351f751a86d9df50..d6525569dd5b6683ce1f62216ecf17e158a20530 100644
+index e789bd8de57c8169483891fe351f751a86d9df50..cf1e1ec985a430f7023c0be20df1d8e2d9592bc3 100644
 --- a/services/core/java/com/android/server/biometrics/BiometricService.java
 +++ b/services/core/java/com/android/server/biometrics/BiometricService.java
-@@ -1926,6 +1926,13 @@ public class BiometricService extends SystemService {
+@@ -1926,6 +1926,15 @@ public class BiometricService extends SystemService {
                      if (preAuthInfo.credentialRequested && preAuthInfo.credentialAvailable
                              && preAuthInfo.eligibleSensors.isEmpty()) {
                          promptInfo.setAuthenticators(Authenticators.DEVICE_CREDENTIAL);
@@ -105,9 +105,11 @@ index e789bd8de57c8169483891fe351f751a86d9df50..d6525569dd5b6683ce1f62216ecf17e1
 +                            && !preAuthInfo.eligibleSensors.isEmpty()) {
 +                        // Conversely, request the biometrics alone when CREDENTIAL is requested
 +                        // but unavailable, such as an automatic screen lock
-+                        // (config_automaticScreenLock), so that SystemUI offers no screen lock.
++                        // (config_automaticScreenLock), so that SystemUI offers no screen lock:
++                        // it reads the flag PreAuthInfo derived from the request.
 +                        promptInfo.setAuthenticators(promptInfo.getAuthenticators()
 +                                & ~Authenticators.DEVICE_CREDENTIAL);
++                        promptInfo.setDeviceCredentialAllowed(false);
                      }
  
                      authenticateInternal(token, requestId, operationId, preAuthInfo.userId,
