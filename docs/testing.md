@@ -475,27 +475,21 @@ A release candidate is qualified on its image, opt-in, on every engine that
 runs Android (the Mac gadgets and JIT engines, the iPad gadgets). A `SIGILL`
 anywhere is a blocker. The candidate must show:
 
-- **Boot.** `boot_completed` with the 64-bit and 32-bit ABI lists, the
-  secondary zygote running without restarts, SELinux enforcing with no denial
-  from the 32-bit processes, and no package compiled on first boot.
-- **Applications.** Real 32-bit applications (`armeabi`-only, `armeabi-v7a`-only,
-  dual-ABI installed with `--abi armeabi-v7a`, Java-only) select the expected
-  primary ABI, descend from the secondary zygote, draw through GLES (and
-  Vulkan where used), and leave no tombstone; a deliberate `SIGSEGV` leaves a symbolized
-  `crash_dump32` tombstone. The legacy `armeabi` smoke uses three unmodified
-  F-Droid archive builds (Simon Tatham's Puzzles 9561.1, Gears ES2 7, Gloomy
-  Dungeons 2013.03.07.0416) on the physical iPad, installed with
-  `--bypass-low-target-sdk-block` and no `--abi`.
-- **CTS.** The 32-bit and 64-bit bionic, binder, OS, JNI, seccomp, ABI-override
-  and ASLR modules; a test that fails only on `armeabi-v7a` is triaged before
-  acceptance. `CtsUiRenderingTestCases` qualifies on the iPad's gadget engine,
+- **Boot.** `boot_completed` with the 64-bit ABI list alone and one zygote
+  running without restarts, SELinux enforcing, and no package compiled on first
+  boot.
+- **Applications.** Real 64-bit and Java-only applications draw through GLES
+  (and Vulkan where used) and leave no tombstone, and a deliberate `SIGSEGV`
+  leaves a symbolized tombstone; an application whose native libraries are all
+  32-bit fails to install with `INSTALL_FAILED_NO_MATCHING_ABIS`.
+- **CTS.** The bionic, binder, OS, JNI, seccomp and ASLR modules. `CtsUiRenderingTestCases` qualifies on the iPad's gadget engine,
   not on the shared Mac, where `ColorSpaceTests#testMultiAtlasGlyphsWithColorSpace`
   can exceed its 60 s wait when other guests load the host; record such a Mac
   failure as load ([G289](optimization-history.md#ios-graphics-and-later-gadget-work)).
 - **Alignment.** The engine probe run from `/data/local/tmp` on both engines
   gives `SIGBUS` for misaligned LDM, STM, LDRD, STRD and VLDM, as on Linux.
 - **Cost.** Boot time (cold and warm, ABBA against the previous release on the
-  same host build), `MemAvailable`, the zygotes' `dumpsys meminfo`, and image
+  same host build), `MemAvailable`, the zygote's `dumpsys meminfo`, and image
   sizes.
 - **Storage.** The read-only partition hashes match the layout, the guest boots
   on a blank data disk it formats itself, recovery's "wipe data" resets

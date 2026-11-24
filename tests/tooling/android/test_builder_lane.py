@@ -97,9 +97,8 @@ def with_imports(payload: bytes, elf64: bool, imports: tuple[str, ...]) -> bytes
     return bytes(data)
 
 
-# What a library built with -D_FILE_OFFSET_BITS=64 imports on a 32-bit target,
-# and what the same source imports on a 64-bit one, where Bionic has one off_t.
-LARGE_FILE_IMPORTS_32 = ("open", "mmap64", "lseek64", "munmap")
+# What a library of the graphics stack imports on the 64-bit target, where
+# Bionic has one off_t.
 LARGE_FILE_IMPORTS_64 = ("open", "mmap", "lseek", "munmap")
 
 
@@ -867,14 +866,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           missing_video_ueventd: bool = False,
                           mesa_gles_alignment: int = 16384,
                           elf_edit: tuple[str, int, int] | None = None,
-                          abilist32: str = "armeabi-v7a,armeabi",
-                          vendor_abilist32: str = "armeabi-v7a,armeabi",
-                          zygote: str = "zygote64_32",
+                          abilist32: str = "",
+                          vendor_abilist32: str = "",
+                          zygote: str = "zygote64",
                           dex2oat64: bool = True,
-                          arm_alignment: int = 4096,
-                          arm_flags: int = 0x05000200,
-                          arm_edit: tuple[str, int, int] | None = None,
-                          missing_arm_gallium_dependency: bool = False,
+                          second_arch: bool = False,
                           entries: dict[str, bytes | None] | None = None,
                           init_variant: str | None = None,
                           extra_entry: str | None = None,
@@ -1088,23 +1084,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"SYSTEM/bin/{tool}",
                         synthetic_aarch64_elf(alignment),
                     )
-                # The 32-bit runtime: the second zygote's process, the
-                # bootstrap linker, the BoringSSL self test and the ART boot
-                # image of the arm ISA.
-                archive.writestr(
-                    "SYSTEM/bin/app_process32",
-                    synthetic_arm_elf(arm_alignment, edit=arm_edit, flags=arm_flags),
-                )
-                for entry in (
-                    "SYSTEM/bin/bootstrap/linker",
-                    "SYSTEM/bin/boringssl_self_test32",
-                    "SYSTEM/framework/arm/boot.oat",
-                    "SYSTEM/framework/arm/boot-framework.oat",
-                ):
-                    archive.writestr(entry, synthetic_arm_elf())
-                archive.writestr(
-                    "SYSTEM/etc/init/hw/init.zygote64_32.rc", "service zygote_secondary\n"
-                )
+                # The one zygote, which is 64-bit.
+                archive.writestr("SYSTEM/etc/init/hw/init.zygote64.rc", "service zygote\n")
                 archive.writestr(
                     "SYSTEM/apex/com.android.fixture.apex",
                     synthetic_apex("ext4" if wrong_apex_filesystem else "erofs"),
@@ -2153,12 +2134,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         framework_apk.getvalue(),
                     )
                 # The WebView providers, LineageOS's unless a case names others: each is
-                # preoptimized for both ABIs.
+                # preoptimized for the product's one ISA.
                 providers = (webview_provider_apks[0],) if webview_providers is None else webview_providers
                 for apk in providers:
                     archive.writestr(apk, application_payload(apk))
                     apk_path = Path(apk)
-                    for isa in ("arm64", "arm"):
+                    for isa in ("arm64",):
                         artifact = apk_path.parent / "oat" / isa / apk_path.stem
                         archive.writestr(f"{artifact}.odex", b"odex")
                         archive.writestr(f"{artifact}.vdex", b"vdex")
@@ -2257,28 +2238,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         )
                     )
                     archive.writestr(entry, payload)
-                for index, entry in enumerate((
-                    "VENDOR/lib/venus_gallium_dri.so",
-                    "VENDOR/lib/egl/libEGL_kernarium.so",
-                    "VENDOR/lib/egl/libGLESv1_CM_kernarium.so",
-                    "VENDOR/lib/egl/libGLESv2_kernarium.so",
-                )):
-                    archive.writestr(
-                        entry,
-                        synthetic_arm_elf(
-                            needed=()
-                            if missing_arm_gallium_dependency or index == 0
-                            else ("venus_gallium_dri.so",),
-                            imports=LARGE_FILE_IMPORTS_32,
-                        ),
-                    )
                 for hal in ("vulkan.virtio", "gralloc.minigbm", "mapper.minigbm"):
                     archive.writestr(
                         f"VENDOR/lib64/hw/{hal}.so",
                         synthetic_aarch64_elf(imports=LARGE_FILE_IMPORTS_64),
-                    )
-                    archive.writestr(
-                        f"VENDOR/lib/hw/{hal}.so", synthetic_arm_elf(imports=LARGE_FILE_IMPORTS_32)
                     )
                 if retired_egl_library:
                     archive.writestr(
@@ -2315,15 +2278,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     + abi_properties("vendor", vendor_abilist32)
                     + f"ro.zygote={zygote}\n"
-                    "# Removed by post_process_props.py because overridden by "
-                    "ro.zygote=zygote64_32\n#ro.zygote?=zygote32\n"
                     + ("dalvik.vm.dex2oat64.enabled=true\n" if dex2oat64 else "")
-                    + "ro.bionic.2nd_arch=arm\n"
-                    "ro.bionic.2nd_cpu_variant=cortex-a53\n"
-                    "dalvik.vm.isa.arm.variant=cortex-a53\n"
+                    + ("ro.bionic.2nd_arch=arm\n" if second_arch else "")
                     # post_process_props.py comments out a denylisted vendor property; the
                     # product denylists the unreliable present fence of the inherited config.
-                    "#ro.vendor.hwc.drm.present_fence_not_reliable=true\n"
+                    + "#ro.vendor.hwc.drm.present_fence_not_reliable=true\n"
                     # The board's own name, and the inherited SoC values, which the denylist
                     # comments out of the vendor partition (the odm file states the SoC).
                     + {
@@ -2414,7 +2373,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 }[soc_variant])
                 archive.writestr(
                     "ODM/etc/build.prop",
-                    abi_properties("odm", "armeabi-v7a,armeabi")
+                    abi_properties("odm", "")
                     + "".join(
                         f"{name}={value}\n"
                         for name, value in soc_properties.items()
@@ -2587,10 +2546,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "VENDOR/lib64/mediacas/libclearkeycasplugin.so",
                         synthetic_aarch64_elf(alignment),
                     )
-                if cas_hal_variant != "no-plugin32":
-                    archive.writestr(
-                        "VENDOR/lib/mediacas/libclearkeycasplugin.so", synthetic_arm_elf()
-                    )
                 if system_other:
                     archive.writestr(
                         "SYSTEM_OTHER/app/Fixture/Fixture.apk", b"apk"
@@ -2741,38 +2696,26 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("dynamic-image", {"dynamic_image": True}),
             ("ota-tool", {"ota_tool": True}),
             ("virtual-ab", {"virtual_ab": True}),
-            ("no-32-bit-abi", {"abilist32": ""}),
-            ("no-32-bit-vendor-abi", {"vendor_abilist32": ""}),
-            ("single-zygote", {"zygote": "zygote64"}),
+            ("32-bit-abi", {"abilist32": "armeabi-v7a,armeabi"}),
+            ("32-bit-vendor-abi", {"vendor_abilist32": "armeabi-v7a,armeabi"}),
+            ("multilib-zygote", {"zygote": "zygote64_32"}),
             ("no-64-bit-compiler", {"dex2oat64": False}),
-            ("missing-32-bit-runtime",
-             {"entries": {"SYSTEM/bin/app_process32": None}}),
+            ("second-architecture", {"second_arch": True}),
+            ("missing-zygote-script",
+             {"entries": {"SYSTEM/etc/init/hw/init.zygote64.rc": None}}),
+            ("32-bit-zygote-script",
+             {"entries": {"SYSTEM/etc/init/hw/init.zygote64_32.rc": b"service zygote_secondary\n"}}),
+            ("32-bit-boot-image",
+             {"entries": {"SYSTEM/framework/arm/boot.art": b"art"}}),
+            ("32-bit-zygote-process",
+             {"entries": {"SYSTEM/bin/app_process32": synthetic_arm_elf()}}),
             ("missing-sgdisk",
              {"entries": {"SYSTEM/bin/sgdisk": None}}),
-            ("missing-32-bit-boot-image",
-             {"entries": {"SYSTEM/framework/arm/boot-framework.oat": None}}),
-            ("missing-32-bit-gallium-driver",
-             {"entries": {"VENDOR/lib/venus_gallium_dri.so": None}}),
-            ("missing-32-bit-egl",
-             {"entries": {"VENDOR/lib/egl/libGLESv2_kernarium.so": None}}),
-            ("missing-32-bit-vulkan-hal",
-             {"entries": {"VENDOR/lib/hw/vulkan.virtio.so": None}}),
-            ("missing-32-bit-gralloc",
-             {"entries": {"VENDOR/lib/hw/gralloc.minigbm.so": None}}),
-            ("missing-32-bit-mapper",
-             {"entries": {"VENDOR/lib/hw/mapper.minigbm.so": None}}),
-            ("32-bit-gallium-dependency", {"missing_arm_gallium_dependency": True}),
-            ("32-bit-egl-is-aarch64",
-             {"entries": {"VENDOR/lib/egl/libEGL_kernarium.so": synthetic_aarch64_elf()}}),
             ("64-bit-egl-is-arm",
              {"entries": {"VENDOR/lib64/egl/libEGL_kernarium.so": synthetic_arm_elf()}}),
-            ("missing-webview-32-bit-odex",
-             {"entries": {"PRODUCT/app/webview/oat/arm/webview.odex": None}}),
-            ("missing-webview-32-bit-vdex",
-             {"entries": {"PRODUCT/app/webview/oat/arm/webview.vdex": None}}),
-            ("32-bit-odex-without-arm64",
-             {"entries": {"PRODUCT/app/Orphan/oat/arm/Orphan.odex": b"odex",
-                          "PRODUCT/app/Orphan/oat/arm/Orphan.vdex": b"vdex"}}),
+            ("32-bit-odex",
+             {"entries": {"PRODUCT/app/LatinIME/oat/arm/LatinIME.odex": b"odex",
+                          "PRODUCT/app/LatinIME/oat/arm/LatinIME.vdex": b"vdex"}}),
             ("unknown-isa",
              {"entries": {"PRODUCT/app/LatinIME/oat/x86_64/LatinIME.odex": b"odex"}}),
             ("32-bit-elf-in-lib64",
@@ -2791,8 +2734,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "VENDOR/etc/vintf/manifest/android.hardware.sensors-multihal.xml": b'<manifest/>'}}),
             ("wrong-motion-service", {"entries": {
                 "VENDOR/etc/init/android.hardware.sensors-service-multihal.rc": b'service sensor /vendor/bin/other\n'}}),
-            ("32-bit-alignment", {"arm_alignment": 2048}),
-            ("32-bit-hard-float", {"arm_flags": 0x05000400}),
             ("alignment", {"alignment": 4096}),
             ("untracked-variant", {"build_variant": other_variant}),
             ("wrong-fstab", {"wrong_fstab": True}),
@@ -3077,7 +3018,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-services-jar", {"services_jar_variant": "missing"}),
             ("adbd-cannot-read-launch-properties", {"adbd_launch_unreadable": True}),
             ("missing-cas-plugin-64", {"cas_hal_variant": "no-plugin64"}),
-            ("missing-cas-plugin-32", {"cas_hal_variant": "no-plugin32"}),
             ("lineage-discrete-ops-list-only", {"discrete_ops_variant": "lineage-list-only"}),
             ("short-discrete-ops-list", {"discrete_ops_variant": "short-device-list"}),
             ("missing-pinner-overlay", {"entries": {"VENDOR/overlay/KernariumPinnerOverlay.apk": None}}),
@@ -3358,11 +3298,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         # AArch64 little-endian ELF64 with whole program-header entries.
         for label, options, reason in (
             ("jit-on-cause", {"boot_tuning_variant": "jit-on"},
-             "unexpected vendor dalvik.vm.usejit: []"),
+             r"unexpected vendor dalvik\.vm\.usejit: \[\]"),
             ("jit-in-product-cause", {"boot_tuning_variant": "jit-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.usejit after the vendor's"),
             ("dexopt-install-profile-cause", {"boot_tuning_variant": "dexopt-install-profile"},
-             "unexpected vendor pm.dexopt.install: ['speed-profile'], expected 'speed'"),
+             r"unexpected vendor pm\.dexopt\.install: \['speed-profile'\], expected 'speed'"),
             ("dexopt-in-product-cause", {"boot_tuning_variant": "dexopt-in-product"},
              "PRODUCT/etc/build.prop sets pm.dexopt.bg-dexopt after the vendor's"),
             ("module-object-suffix", {"extra_entry": "VENDOR/etc/fixture.ko.xz"}, "kernel module"),
@@ -3373,10 +3313,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("elf-big-endian", {"elf_edit": ("<B", 5, 2)}, "little-endian ELF32 or ELF64"),
             ("elf-machine", {"elf_edit": ("<H", 18, 62)}, "not AArch64"),
             ("elf-program-header-size", {"elf_edit": ("<H", 54, 32)}, "program.header"),
-            ("missing-armeabi", {"abilist32": "armeabi-v7a"}, "unexpected ABI"),
-            ("wrong-abi-order", {"abilist32": "armeabi,armeabi-v7a"}, "unexpected ABI"),
-            ("unsupported-abi", {"abilist32": "armeabi-v7a,armeabi,x86"}, "unexpected ABI"),
-            ("no-32-bit-abi-cause", {"abilist32": ""}, "unexpected ABI"),
+            ("32-bit-abi-cause", {"abilist32": "armeabi-v7a,armeabi"}, "unexpected ABI"),
+            ("legacy-32-bit-abi-cause", {"abilist32": "armeabi"}, "unexpected ABI"),
+            ("32-bit-vendor-abi-cause", {"vendor_abilist32": "armeabi-v7a"}, "unexpected ABI"),
             ("product-model-cause", {"wrong_product_model": True},
              "unexpected product identity ro.product.product.model: 'Android 17 on iDroid'"),
             ("darwin-uml-product-identity-cause", {"earlier_product_identity": "darwin"},
@@ -3395,7 +3334,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "unexpected build fingerprint for a .* build: 'Android/generic_system/generic:"),
             ("wrong-type-fingerprint-cause", {"fingerprint_variant": "wrong-type"},
              "unexpected build fingerprint for a .* build: 'iDroid/lineage_andarium/andarium:"),
-            ("single-zygote-cause", {"zygote": "zygote64"}, "zygote"),
+            ("multilib-zygote-cause", {"zygote": "zygote64_32"}, "unexpected zygote"),
             ("blocker-missing-service-cause", {"blocker_variant": "missing-service"},
              "does not declare the suspend_blocker service"),
             ("blocker-class-started-cause", {"blocker_variant": "class-started"},
@@ -3823,8 +3762,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "does not start the vendor.cas-default service"),
             ("missing-cas-plugin-64-cause", {"cas_hal_variant": "no-plugin64"},
              "the ClearKey CAS plugin is missing: VENDOR/lib64/mediacas/libclearkeycasplugin.so"),
-            ("missing-cas-plugin-32-cause", {"cas_hal_variant": "no-plugin32"},
-             "the ClearKey CAS plugin is missing: VENDOR/lib/mediacas/libclearkeycasplugin.so"),
             ("missing-discrete-ops-overlay-cause", {"discrete_ops_variant": "missing-overlay"},
              "SimpleDeviceConfig__lineage_andarium__auto_generated_rro_product.apk is missing"),
             ("missing-framework-overlay-cause", {"wallpaper_variant": "missing-overlay"},
@@ -4189,61 +4126,41 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("extra-input-device-cause", {"extra_input_device": True},
              "only its speaker and built-in microphone"),
             ("no-64-bit-compiler-cause", {"dex2oat64": False}, "dalvik.vm.dex2oat64.enabled"),
-            ("missing-32-bit-runtime-cause",
-             {"entries": {"SYSTEM/bin/app_process32": None}}, "required entries are missing"),
+            ("missing-zygote-script-cause",
+             {"entries": {"SYSTEM/etc/init/hw/init.zygote64.rc": None}},
+             "required entries are missing"),
+            ("second-architecture-cause", {"second_arch": True},
+             "VENDOR/build.prop describes a second architecture: ro.bionic.2nd_arch=arm"),
+            ("32-bit-zygote-script-cause",
+             {"entries": {"SYSTEM/etc/init/hw/init.zygote64_32.rc": b"service zygote_secondary\n"}},
+             "32-bit runtime entry in a 64-bit-only product: SYSTEM/etc/init/hw/init.zygote64_32.rc"),
+            ("32-bit-boot-image-cause",
+             {"entries": {"SYSTEM/framework/arm/boot.art": b"art"}},
+             "32-bit runtime entry in a 64-bit-only product: SYSTEM/framework/arm/boot.art"),
             ("missing-sgdisk-cause",
              {"entries": {"SYSTEM/bin/sgdisk": None}}, "SYSTEM/bin/sgdisk"),
-            ("32-bit-gallium-dependency-cause",
-             {"missing_arm_gallium_dependency": True}, "does not link the gallium driver"),
-            ("32-bit-egl-is-aarch64-cause",
-             {"entries": {"VENDOR/lib/egl/libEGL_kernarium.so": synthetic_aarch64_elf()}},
-             "64-bit ELF in a 32-bit library directory"),
             ("64-bit-egl-is-arm-cause",
              {"entries": {"VENDOR/lib64/egl/libEGL_kernarium.so": synthetic_arm_elf()}},
-             "32-bit ELF outside"),
-            ("missing-webview-32-bit-odex-cause",
-             {"entries": {"PRODUCT/app/webview/oat/arm/webview.odex": None}},
-             "32-bit application dexpreopt artifact is missing"),
-            ("32-bit-odex-without-arm64-cause",
-             {"entries": {"PRODUCT/app/Orphan/oat/arm/Orphan.odex": b"odex",
-                          "PRODUCT/app/Orphan/oat/arm/Orphan.vdex": b"vdex"}},
-             "has no ARM64 one"),
+             "32-bit ELF in a 64-bit-only product"),
+            ("32-bit-odex-cause",
+             {"entries": {"PRODUCT/app/LatinIME/oat/arm/LatinIME.odex": b"odex",
+                          "PRODUCT/app/LatinIME/oat/arm/LatinIME.vdex": b"vdex"}},
+             "not for the product's one ISA, arm64"),
             ("unknown-isa-cause",
              {"entries": {"PRODUCT/app/LatinIME/oat/x86_64/LatinIME.odex": b"odex"}},
-             "not for an ISA of this product"),
+             "not for the product's one ISA, arm64"),
             ("32-bit-elf-in-lib64-cause",
              {"entries": {"VENDOR/lib64/libfixture.so": synthetic_arm_elf()}},
-             "32-bit ELF outside"),
+             "32-bit ELF in a 64-bit-only product"),
             ("64-bit-elf-in-lib-cause",
              {"entries": {"SYSTEM/lib/libfixture.so": synthetic_aarch64_elf()}},
-             "64-bit ELF in a 32-bit library directory"),
+             "64-bit ELF in a lib directory, which only a 32-bit ABI uses"),
             ("32-bit-daemon-cause",
              {"entries": {"SYSTEM/bin/mediaserver": synthetic_arm_elf()}},
-             "32-bit ELF outside"),
-            ("32-bit-alignment-cause", {"arm_alignment": 2048}, "below 4 KiB"),
-            ("32-bit-hard-float-cause", {"arm_flags": 0x05000400}, "hard-float"),
-            ("32-bit-eabi-version", {"arm_flags": 0x04000000}, "EABI version 5"),
-            ("32-bit-machine", {"arm_edit": ("<H", 18, 62)}, "not Arm"),
-            ("32-bit-big-endian", {"arm_edit": ("<B", 5, 2)}, "little-endian ELF32 or ELF64"),
-            ("32-bit-program-header-size", {"arm_edit": ("<H", 42, 16)}, "program.header"),
-            # The Venus ICD built without -D_FILE_OFFSET_BITS=64 imports the
-            # 32-bit-offset mmap and lseek, and fails to map a DRM offset.
-            ("32-bit-vulkan-icd-plain-mmap",
-             {"entries": {"VENDOR/lib/hw/vulkan.virtio.so": synthetic_arm_elf(
-                 imports=("open", "mmap", "lseek64", "munmap"))}},
-             r"32-bit VENDOR/lib/hw/vulkan.virtio.so imports mmap instead of mmap64"),
-            ("32-bit-gallium-plain-lseek",
-             {"entries": {"VENDOR/lib/venus_gallium_dri.so": synthetic_arm_elf(
-                 imports=("open", "mmap64", "lseek"))}},
-             r"venus_gallium_dri.so imports lseek instead of lseek64"),
-            ("32-bit-gralloc-both-plain",
-             {"entries": {"VENDOR/lib/hw/gralloc.minigbm.so": synthetic_arm_elf(
-                 imports=("mmap", "lseek"))}},
-             r"gralloc.minigbm.so imports lseek, mmap instead of lseek64, mmap64"),
-            ("32-bit-stack-without-symbols",
-             {"entries": {"VENDOR/lib/egl/libEGL_kernarium.so": synthetic_arm_elf(
-                 needed=("venus_gallium_dri.so",))}},
-             r"no readable section headers"),
+             "32-bit ELF in a 64-bit-only product"),
+            ("32-bit-zygote-process-cause",
+             {"entries": {"SYSTEM/bin/app_process32": synthetic_arm_elf()}},
+             "SYSTEM/bin/app_process32"),
             ("missing-video-encoder-service-cause",
              {"entries": {f"VENDOR/bin/hw/{video_service}": None}},
              "required entries are missing"),

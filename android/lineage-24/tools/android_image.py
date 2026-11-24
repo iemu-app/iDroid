@@ -38,20 +38,14 @@ ELF_MAGIC = b"\x7fELF"
 ELFCLASS32 = 1
 ELFCLASS64 = 2
 ELFDATA2LSB = 1
-EM_ARM = 40
 EM_AARCH64 = 183
 ELF32_HEADER_SIZE = 52
 ELF32_PROGRAM_HEADER_SIZE = 32
 ELF64_HEADER_SIZE = 64
 ELF64_PROGRAM_HEADER_SIZE = 56
-# The 32-bit userspace is armeabi-v7a: the Arm EABI, version 5, in its softfp
-# form (floating-point arguments in integer registers), never hard-float.
-EF_ARM_EABIMASK = 0xFF000000
-EF_ARM_EABI_VER5 = 0x05000000
-EF_ARM_ABI_FLOAT_HARD = 0x00000400
-# Arm's 32-bit userspace is linked for 4 KiB pages. The kernel's pages are
-# 4 KiB, and no 32-bit library is mapped on a larger page.
-MIN_ARM_PAGE_SIZE = 4096
+# The product is 64-bit only. A 32-bit ELF is still read, to be refused by
+# name; the alignment its class would promise is never checked.
+ELF32_PAGE_SIZE = 4096
 MODULE_METADATA = frozenset({
     "modules.alias",
     "modules.alias.bin",
@@ -532,7 +526,7 @@ class ElfFormat:
 # section index, value, size) in the class's own order.
 ELF32 = ElfFormat(
     ELFCLASS32, ELF32_HEADER_SIZE, 28, "<I", 42, ELF32_PROGRAM_HEADER_SIZE,
-    "<IIIIIIII", "<iI", MIN_ARM_PAGE_SIZE,
+    "<IIIIIIII", "<iI", ELF32_PAGE_SIZE,
     32, 46, "<IIIIIIIIII", "<IIIBBH",
 )
 ELF64 = ElfFormat(
@@ -584,27 +578,6 @@ def check_aarch64_elf_header(name: str, header: bytes, error: Error) -> None:
         raise error(f"target ELF program-header size is malformed: {name}")
 
 
-def check_arm_elf_header(name: str, header: bytes, error: Error) -> None:
-    """Require a little-endian Arm ELF32 header of the softfp EABI, version 5,
-    whose program-header entries are whole, which program_headers relies on."""
-    if (
-        len(header) < ELF32_HEADER_SIZE
-        or header[:4] != ELF_MAGIC
-        or header[4] != ELFCLASS32
-        or header[5] != ELFDATA2LSB
-    ):
-        raise error(f"target ELF is not little-endian ELF32: {name}")
-    if struct.unpack_from("<H", header, 18)[0] != EM_ARM:
-        raise error(f"target ELF is not Arm: {name}")
-    if struct.unpack_from("<H", header, 42)[0] < ELF32_PROGRAM_HEADER_SIZE:
-        raise error(f"target ELF program-header size is malformed: {name}")
-    flags = struct.unpack_from("<I", header, 36)[0]
-    if flags & EF_ARM_EABIMASK != EF_ARM_EABI_VER5:
-        raise error(f"target ELF is not Arm EABI version 5: {name}")
-    if flags & EF_ARM_ABI_FLOAT_HARD:
-        raise error(f"target ELF is hard-float, but armeabi-v7a is softfp: {name}")
-
-
 def program_headers(payload: bytes) -> list[Segment]:
     """Return an ELF payload's program headers; the caller bounds the table
     and has classified the payload with elf_format."""
@@ -625,8 +598,8 @@ def program_headers(payload: bytes) -> list[Segment]:
 
 def check_load_alignment(name: str, payload: bytes, error: Error) -> int:
     """Require load segments aligned to the page size the class promises: the
-    16 KiB maximum of the page-agnostic 64-bit userspace, and the 4 KiB of the
-    32-bit one. Return how many load segments there are."""
+    16 KiB maximum of the page-agnostic 64-bit userspace. Return how many load
+    segments there are."""
     minimum = ELF_FORMATS[payload[4]].min_page_size
     loads = 0
     for segment in program_headers(payload):

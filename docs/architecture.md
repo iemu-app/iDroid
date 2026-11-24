@@ -367,8 +367,8 @@ defines it for both engines, and the corpus holds the results as project-defined
 ### AArch32 and top-byte ignore
 
 Both arm64 engines run a 32-bit Arm guest: AArch32 EL0, A32 and T32 with
-interworking and IT, for the armhf userspace of Debian and Android's
-armeabi-v7a, which needs hardware VFPv4-D32 and Advanced SIMD. The profile is in
+interworking and IT, for the armhf userspace of Debian, which needs hardware
+VFPv4-D32 and Advanced SIMD. The profile is in
 [`cpu/arm64/aarch32/a32_profile.hpp`](../darwin/cpu/arm64/aarch32/a32_profile.hpp)
 and every arm64 product presents all of it with no switch;
 `CpuEngine::run_aarch32` is the entry for a task in AArch32 state. The PC is a

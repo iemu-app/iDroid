@@ -153,7 +153,7 @@ def main() -> None:
             "vendor_api_level": 202704,
             "product": aosp["LINEAGE24_PRODUCT"],
             "release_config": aosp["LINEAGE24_RELEASE_CONFIG"],
-            "abi_list": ["arm64-v8a", "armeabi-v7a", "armeabi"],
+            "abi_list": ["arm64-v8a"],
         },
         "source": {
             "manifest_repository": aosp["LINEAGE24_MANIFEST_REPOSITORY"],

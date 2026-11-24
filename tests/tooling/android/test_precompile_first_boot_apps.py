@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check the first-boot precompile tool: manifest rules, artifact naming per
-instruction set, the ABI-set rules of a multilib image, the PRODUCT_COPY_FILES
-fragment, reuse of earlier output, the packaged-tree check, and the APKs of an
-EROFS APEX payload."""
+"""Check the first-boot precompile tool: manifest rules, artifact naming, the
+refusal of a package with only 32-bit libraries on the 64-bit-only product, the
+PRODUCT_COPY_FILES fragment, reuse of earlier output, the packaged-tree check,
+and the APKs of an EROFS APEX payload."""
 
 from __future__ import annotations
 
@@ -60,15 +60,6 @@ N: android=http://schemas.android.com/apk/res/android (line=2)
           A: http://schemas.android.com/apk/res/android:name(0x01010003)="libold" (Raw: "libold")
           A: http://schemas.android.com/apk/res/android:required(0x0101028e)=(type 0x12)0x0
 """
-
-MULTI_ARCH_ATTRIBUTE = (
-    "        A: http://schemas.android.com/apk/res/android:multiArch(0x010104ee)=(type 0x12)0xffffffff\n")
-MULTI_ARCH_XMLTREE = XMLTREE.replace(
-    "      E: application (line=14)\n", "      E: application (line=14)\n" + MULTI_ARCH_ATTRIBUTE)
-NOT_MULTI_ARCH_XMLTREE = XMLTREE.replace(
-    "      E: application (line=14)\n",
-    "      E: application (line=14)\n"
-    "        A: http://schemas.android.com/apk/res/android:multiArch(0x010104ee)=false\n")
 
 FAKE_AAPT2 = r'''#!/usr/bin/env python3
 import sys, zipfile
@@ -136,14 +127,6 @@ def check_pure_functions(tool) -> None:
     required, _ = tool.apply_backward_compatibility(29, False, [], [])
     if required != [tool.TEST_BASE]:
         fail(f"a Q app gains only android.test.base: {required}")
-    for text, wanted in ((XMLTREE, False), (MULTI_ARCH_XMLTREE, True), (NOT_MULTI_ARCH_XMLTREE, False)):
-        if tool.parse_multi_arch(text) is not wanted:
-            fail(f"multiArch of the application element: expected {wanted}")
-    # Only the application element counts, not an element that merely shares the name.
-    elsewhere = XMLTREE.replace("      E: uses-feature (line=11)\n",
-                                "      E: uses-feature (line=11)\n" + MULTI_ARCH_ATTRIBUTE)
-    if tool.parse_multi_arch(elsewhere):
-        fail("multiArch outside the application element must not count")
     if tool.class_loader_context([]) != "PCL[]":
         fail("empty class loader context")
     if tool.class_loader_context(["/a.jar", "/b.jar"]) != "PCL[]{PCL[/a.jar]#PCL[/b.jar]}":
@@ -160,7 +143,6 @@ def check_makefile(tool, scratch: Path) -> None:
         {"odex": "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.odex",
          "vdex": "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.vdex"},
         {"odex": "product/app/F/oat/arm64/F.odex", "vdex": "product/app/F/oat/arm64/F.vdex"},
-        {"odex": "product/app/F/oat/arm/F.odex", "vdex": "product/app/F/oat/arm/F.vdex"},
     ])
     lines = (out / "first-boot-oat.mk").read_text().splitlines()
     wanted = [
@@ -171,8 +153,8 @@ def check_makefile(tool, scratch: Path) -> None:
         "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.vdex",
         "PRODUCT_COPY_FILES += $(LINEAGE24_FIRST_BOOT_OAT_DIR)product/app/F/oat/arm64/F.vdex"
         ":$(TARGET_COPY_OUT_PRODUCT)/app/F/oat/arm64/F.vdex",
-        "PRODUCT_COPY_FILES += $(LINEAGE24_FIRST_BOOT_OAT_DIR)product/app/F/oat/arm/F.odex"
-        ":$(TARGET_COPY_OUT_PRODUCT)/app/F/oat/arm/F.odex",
+        "PRODUCT_COPY_FILES += $(LINEAGE24_FIRST_BOOT_OAT_DIR)product/app/F/oat/arm64/F.odex"
+        ":$(TARGET_COPY_OUT_PRODUCT)/app/F/oat/arm64/F.odex",
     ]
     for line in wanted:
         if line not in lines:
@@ -189,17 +171,12 @@ def build_fixture(root: Path) -> Path:
     write_executable(bin_dir / "debugfs", "#!/bin/sh\nexit 1\n")
     write_executable(bin_dir / "fsck.erofs", "#!/bin/sh\nexit 1\n")
     write_executable(bin_dir / "dex2oatd64", FAKE_DEX2OAT)
-    # What a multilib product records: an application invocation for the primary
-    # ISA only (Soong preopts an application for its first target), and a
-    # library invocation for each ISA, which differ in the ISA flags and the
-    # output paths alone. The boot image location is the same for both.
-    for isa, variant, features in (("arm64", "cortex-a53", "default"),
-                                   ("arm", "cortex-a7", "div,atomic_ldrd_strd")):
+    # What the product records: an application and a library invocation for
+    # its one ISA.
+    for isa, variant, features in (("arm64", "cortex-a53", "default"),):
         for module, name, dex, location in (
                 ("App", "package.invocation", "App.apk", "/system/app/App/App.apk"),
                 ("Lib", "javalib.invocation", "Lib.jar", "/system/framework/Lib.jar")):
-            if isa == "arm" and module == "App":
-                continue
             invocation = aosp / f"out/soong/.intermediates/x/dexpreopt/{module}/oat/{isa}/{name}"
             invocation.parent.mkdir(parents=True)
             tokens = [
@@ -222,19 +199,15 @@ def build_fixture(root: Path) -> Path:
     (own_oat / "Own.odex").write_text("soong odex")
     (own_oat / "Own.vdex").write_text("soong vdex")
     make_apk(product / "product/app/Resources/Resources.apk", XMLTREE, None)
-    # The ABI-set rules: a multiArch package with both ABIs runs in both ISAs; a
-    # package with both ABIs that is not multiArch takes the first; one with
-    # armeabi-v7a libraries only runs in arm; preinstalled libraries for both ISAs
-    # beside the APK make both.
-    both_abis = ("arm64-v8a", "armeabi-v7a")
-    make_apk(product / "product/app/webview/webview.apk", MULTI_ARCH_XMLTREE, b"dex-web", both_abis)
-    make_apk(product / "product/app/Plain/Plain.apk", NOT_MULTI_ARCH_XMLTREE, b"dex-plain", both_abis)
-    make_apk(product / "product/app/Only32/Only32.apk", XMLTREE, b"dex-only32", ("armeabi-v7a",))
-    make_apk(product / "product/app/Legacy32/Legacy32.apk", XMLTREE, b"dex-legacy32", ("armeabi",))
+    # Every package runs in arm64: one that also carries 32-bit libraries, one
+    # with 64-bit libraries only, and one whose libraries Soong installed beside
+    # it, with Soong's own artifacts.
+    make_apk(product / "product/app/webview/webview.apk", XMLTREE, b"dex-web",
+             ("arm64-v8a", "armeabi-v7a"))
+    make_apk(product / "product/app/Plain/Plain.apk", XMLTREE, b"dex-plain", ("arm64-v8a",))
     make_apk(product / "product/app/Bundled/Bundled.apk", XMLTREE, b"dex-bundled")
-    for isa in ("arm64", "arm"):
-        (product / "product/app/Bundled/lib" / isa).mkdir(parents=True)
-        (product / "product/app/Bundled/lib" / isa / "libnative.so").write_text("elf")
+    (product / "product/app/Bundled/lib/arm64").mkdir(parents=True)
+    (product / "product/app/Bundled/lib/arm64/libnative.so").write_text("elf")
     bundled_oat = product / "product/app/Bundled/oat/arm64"
     bundled_oat.mkdir(parents=True)
     (bundled_oat / "Bundled.odex").write_text("soong odex")
@@ -296,10 +269,7 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     os.environ["FIXTURE_LOG"] = str(log)
     common = ["--aosp-source", str(aosp), "--out-dir", "out"]
 
-    # The arm template is derived, and only from what Soong recorded.
     recorded = aosp / "out/soong/.intermediates/x/dexpreopt"
-    arm_library = recorded / "Lib/oat/arm/javalib.invocation"
-    arm_library_text = arm_library.read_text()
     attempts = 0
 
     def refuse() -> str:
@@ -308,48 +278,30 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         return run_tool(tool, "build", *common, "--product", "andarium",
                         "--output", str(scratch / f"refused-{attempts}"), expect_fail=True)
 
-    def refused(change, wanted: str, why: str) -> None:
-        change()
-        message = refuse()
-        arm_library.write_text(arm_library_text)
-        if wanted not in message:
-            fail(f"{why}: {message}")
-
-    refused(arm_library.unlink, "no library recorded for both arm64 and arm",
-            "an ISA with no application and no library invocation cannot be compiled")
-    refused(lambda: arm_library.write_text(arm_library_text.replace(
-                "-Xbootclasspath:/system/framework/core-oj.jar", "-Xbootclasspath:/elsewhere.jar")),
-            "differs from its arm64 one in more than the ISA flags",
-            "an arm library that differs beyond the ISA flags must refuse the derivation")
-    other = recorded / "Other/oat/arm/javalib.invocation"
-    other.parent.mkdir(parents=True)
-    other.write_text(arm_library_text.replace("cortex-a7", "cortex-a9").replace("/Lib/", "/Other/"))
-    (recorded / "Other/oat/arm64").mkdir()
-    (recorded / "Other/oat/arm64/javalib.invocation").write_text(
-        (recorded / "Lib/oat/arm64/javalib.invocation").read_text().replace("/Lib/", "/Other/"))
-    refused(lambda: None, "different arm ISA flags for different libraries",
-            "libraries that disagree on the ISA flags must refuse the derivation")
-    shutil.rmtree(recorded / "Other")
+    # The template is Soong's recorded application invocation.
     arm64_application = recorded / "App/oat/arm64/package.invocation"
     arm64_text = arm64_application.read_text()
     arm64_application.unlink()
     message = refuse()
     arm64_application.write_text(arm64_text)
     if "no recorded arm64 application dex2oat invocation" not in message:
-        fail(f"without a primary application invocation nothing can be derived: {message}")
+        fail(f"without an application invocation there is no template: {message}")
 
-    # An application invocation Soong did record for the ISA is used as it is.
-    exact = recorded / "Exact/oat/arm/package.invocation"
-    exact.parent.mkdir(parents=True)
-    exact.write_text(arm_library_text.replace("javalib", "package").replace(
-        "cortex-a7", "recorded-variant").replace("Lib.jar", "Exact.apk").replace(
-        "/system/framework/Lib", "/system/app/Exact/Exact").replace("/Lib/", "/Exact/"))
-    run_tool(tool, "build", *common, "--product", "andarium", "--output", str(scratch / "exact"))
-    arm_runs = [a for (_, isa), a in invocations(log).items() if isa == "arm"]
-    if not arm_runs or any("--instruction-set-variant=recorded-variant" not in a for a in arm_runs):
-        fail(f"a recorded arm application invocation must be the arm template: {arm_runs}")
-    shutil.rmtree(recorded / "Exact")
-    log.unlink()
+    # A package whose native libraries are all 32-bit, in the APK or beside it,
+    # could not be installed on the 64-bit-only product.
+    product = aosp / "out/target/product/andarium"
+    for name, abis, beside in (("Only32", ("armeabi-v7a",), False),
+                               ("Legacy32", ("armeabi",), False),
+                               ("Beside32", (), True)):
+        apk = product / f"product/app/{name}/{name}.apk"
+        make_apk(apk, XMLTREE, b"dex-" + name.encode(), abis)
+        if beside:
+            (apk.parent / "lib/arm").mkdir(parents=True)
+            (apk.parent / "lib/arm/libnative.so").write_text("elf")
+        message = refuse()
+        shutil.rmtree(apk.parent)
+        if f"/product/app/{name}/{name}.apk has only 32-bit native libraries" not in message:
+            fail(f"a package with only 32-bit libraries must be refused ({name}): {message}")
 
     first = scratch / "first"
     run_tool(tool, "build", *common, "--product", "andarium", "--output", str(first), "--jobs", "2")
@@ -358,24 +310,17 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         fail("the ISA belongs to each entry, not to the manifest")
     compiled = [(p["location"], p["isa"]) for p in manifest["packages"]]
     expected = [
-        ("/product/app/Bundled/Bundled.apk", "arm"),
         ("/product/app/Foo/Foo.apk", "arm64"),
-        ("/product/app/Legacy32/Legacy32.apk", "arm"),
-        ("/product/app/Only32/Only32.apk", "arm"),
         ("/product/app/Plain/Plain.apk", "arm64"),
         ("/product/app/webview/webview.apk", "arm64"),
-        ("/product/app/webview/webview.apk", "arm"),
     ]
     if compiled != expected:
-        fail("only the ISAs without artifacts are compiled, never Soong's or a dexless package's, "
-             f"and each package gets its whole ISA set: {compiled}")
+        fail("only packages without artifacts are compiled, never Soong's or a dexless package's, "
+             f"each for arm64 alone: {compiled}")
     entries = {(p["location"], p["isa"]): p for p in manifest["packages"]}
     entry = entries[("/product/app/Foo/Foo.apk", "arm64")]
     if entry["odex"] != "product/app/Foo/oat/arm64/Foo.odex" or entry["filter"] != "speed":
         fail(f"manifest entry: {entry}")
-    if entries[("/product/app/webview/webview.apk", "arm")]["odex"] != \
-            "product/app/webview/oat/arm/webview.odex":
-        fail("the arm artifacts belong in oat/arm")
     if entry["target_sdk"] != 36 or entry["class_loader_context"] != \
             "PCL[]{PCL[/system/framework/libreq.jar]#PCL[/system/framework/libopt.jar]}":
         fail(f"class loader context or target SDK: {entry}")
@@ -390,15 +335,12 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         for kept in ("--boot-image", "--instruction-set", "--instruction-set-variant"):
             if kept not in flags:
                 fail(f"{kept} is Soong's flag and must be kept")
-        # Each ISA compiles with the ISA flags Soong recorded for that ISA, and
-        # the boot image location every ISA shares.
-        variant, features = (("cortex-a7", "div,atomic_ldrd_strd") if isa == "arm"
-                             else ("cortex-a53", "default"))
+        # The ISA flags and the boot image location are Soong's.
         isa_flags = [a for a in invocation if a.startswith("--instruction-set")]
-        if isa_flags != [f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
-                         f"--instruction-set-features={features}"] or \
+        if isa_flags != [f"--instruction-set={isa}", "--instruction-set-variant=cortex-a53",
+                         "--instruction-set-features=default"] or \
                 "--boot-image=/system/framework/boot.art" not in invocation:
-            fail(f"{location} ({isa}) used another ISA's template: {invocation}")
+            fail(f"{location} ({isa}) did not keep Soong's ISA flags: {invocation}")
         for token, wanted in (("--compiler-filter", "speed"), ("--compilation-reason", "prebuilt"),
                               ("--dex-location", location)):
             values = [a for a in invocation if a.startswith(token + "=")]
@@ -439,16 +381,10 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     if "first boot would compile /product/app/Foo/Foo.apk for arm64" not in message:
         fail(f"missing odex not reported: {message}")
     target_files_tree(aosp, first, staging)
-    (staging / "PRODUCT/app/webview/oat/arm/webview.vdex").unlink()
+    (staging / "PRODUCT/app/webview/oat/arm64/webview.vdex").unlink()
     message = run_tool(tool, *verify, expect_fail=True)
-    if "first boot would compile /product/app/webview/webview.apk for arm:" not in message or \
-            "webview.apk for arm64" in message:
-        fail(f"a missing artifact of one ISA must name only that ISA: {message}")
-    target_files_tree(aosp, first, staging)
-    (staging / "PRODUCT/app/Bundled/oat/arm/Bundled.odex").unlink()
-    message = run_tool(tool, *verify, expect_fail=True)
-    if "first boot would compile /product/app/Bundled/Bundled.apk for arm:" not in message:
-        fail(f"a package with Soong's arm64 artifacts still needs arm: {message}")
+    if "first boot would compile /product/app/webview/webview.apk for arm64" not in message:
+        fail(f"missing vdex not reported: {message}")
     target_files_tree(aosp, first, staging)
     (staging / "PRODUCT/app/Foo/oat/arm64/Foo.vdex").write_text("tampered")
     message = run_tool(tool, *verify, expect_fail=True)
@@ -464,13 +400,13 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     message = run_tool(tool, *verify, expect_fail=True)
     if "first boot would compile /product/app/Extra/Extra.apk for arm64" not in message:
         fail(f"a new application without artifacts not reported: {message}")
-    # A package that stops carrying 32-bit libraries no longer runs in arm, so its
-    # arm artifacts are stale.
+    # Artifacts of a package the image no longer has are stale.
+    shutil.rmtree(staging)
     target_files_tree(aosp, first, staging)
-    make_apk(staging / "PRODUCT/app/webview/webview.apk", MULTI_ARCH_XMLTREE, b"dex-web", ("arm64-v8a",))
+    shutil.rmtree(staging / "PRODUCT/app/Plain")
     message = run_tool(tool, *verify, expect_fail=True)
-    if "not in the image: /product/app/webview/webview.apk (arm)" not in message:
-        fail(f"artifacts of an ISA the package no longer runs in not reported: {message}")
+    if "not in the image: /product/app/Plain/Plain.apk (arm64)" not in message:
+        fail(f"artifacts of a package the image lacks not reported: {message}")
     # A manifest from before per-ISA artifacts cannot be verified against.
     target_files_tree(aosp, first, staging)
     old = scratch / "old-manifest"

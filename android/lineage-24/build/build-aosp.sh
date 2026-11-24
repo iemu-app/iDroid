@@ -1,8 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build the fixed LineageOS 24 UML product: page-agnostic arm64 userspace with
-# a 32-bit armeabi-v7a second architecture for applications, on the 4 KiB
-# kernel.
+# Build the fixed LineageOS 24 UML product: page-agnostic arm64 userspace, 64-bit
+# only, on the 4 KiB kernel.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -211,24 +210,11 @@ lunch "${LINEAGE24_PRODUCT}-${LINEAGE24_RELEASE_CONFIG}-${LINEAGE24_BUILD_VARIAN
 [[ "$(get_build_var TARGET_BUILD_VARIANT)" == "$LINEAGE24_BUILD_VARIANT" ]] ||
 	fail "lunch selected the wrong build variant"
 [[ "$(get_build_var TARGET_ARCH)" == arm64 ]] || fail "product is not arm64"
-# The second architecture uses the softfp armeabi-v7a ABI and its armeabi
-# fallback. Both use the same arm runtime; IGNORE_PREFER32_ON_DEVICE keeps
-# native daemons 64-bit. Applications run from zygote64_32.
-[[ "$(get_build_var TARGET_2ND_ARCH)" == arm ]] || fail "product has no arm secondary architecture"
-[[ "$(get_build_var TARGET_2ND_ARCH_VARIANT)" == armv8-a ]] ||
-	fail "secondary architecture variant is not armv8-a"
-[[ "$(get_build_var TARGET_2ND_CPU_VARIANT)" == cortex-a53 ]] ||
-	fail "secondary CPU variant is not cortex-a53"
-[[ "$(get_build_var TARGET_2ND_CPU_ABI)" == armeabi-v7a ]] ||
-	fail "secondary ABI is not armeabi-v7a"
-[[ "$(get_build_var TARGET_2ND_CPU_ABI2)" == armeabi ]] ||
-	fail "secondary ABI fallback is not armeabi"
-[[ "$(get_build_var TARGET_SUPPORTS_32_BIT_APPS)" == true ]] ||
-	fail "product does not support 32-bit applications"
-[[ -z "$(get_build_var ZYGOTE_FORCE_64)" ]] ||
-	fail "ZYGOTE_FORCE_64 would leave no 32-bit ABI"
-[[ "$(get_build_var IGNORE_PREFER32_ON_DEVICE)" == true ]] ||
-	fail "native daemons must stay 64-bit (IGNORE_PREFER32_ON_DEVICE)"
+# The product is 64-bit only: no second architecture and no 32-bit
+# applications or zygote.
+[[ -z "$(get_build_var TARGET_2ND_ARCH)" ]] || fail "product has a secondary architecture"
+[[ "$(get_build_var TARGET_SUPPORTS_32_BIT_APPS)" != true ]] ||
+	fail "product supports 32-bit applications"
 [[ "$(get_build_var TARGET_MAX_PAGE_SIZE_SUPPORTED)" == "$LINEAGE24_MAX_PAGE_SIZE_SUPPORTED" ]] ||
 	fail "product maximum page size differs from metadata"
 [[ "$(get_build_var TARGET_NO_BIONIC_PAGE_SIZE_MACRO)" == true ]] ||
@@ -408,7 +394,6 @@ for package in \
 	com.android.virt \
 	com.android.wifi \
 	e2fsck \
-	init.zygote64_32.rc \
 	LatinIME \
 	Launcher3QuickStep \
 	LineageParts \

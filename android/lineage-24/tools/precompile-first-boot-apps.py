@@ -3,9 +3,9 @@
 """Precompile, at build time, every application that first boot would compile.
 
 ART Service compiles every package that lacks a usable artifact on the first
-boot of a fresh /data (reason first-boot, which the product compiles speed). Soong dexpreopts the
-applications it installs itself, but it never preopts an application inside an
-APEX, and a presigned prebuilt can opt out. The build subcommand runs the host
+boot of a fresh /data (reason first-boot, which the product compiles speed).
+Soong dexpreopts the applications it installs itself, but it never preopts an
+application inside an APEX, and a presigned prebuilt can opt out. The build subcommand runs the host
 dex2oat for exactly those packages, with the flags and class loader context ART
 Service uses on the device, and writes the artifacts where ART looks first:
 
@@ -19,27 +19,12 @@ installs them (first-boot-oat.mk) and a manifest. The verify subcommand checks
 a packaged target-files tree: every APK with dex code must carry artifacts, and
 the ones this tool produced must match the manifest byte for byte.
 
-A multilib image runs applications in two instruction sets. ART Service
-compiles a package for every ISA of its ABI set, so each package gets one
-artifact pair per ISA it can run in. The set follows PackageAbiHelperImpl: a
-package without native code runs in the device's preferred ISA (arm64); a
-multiArch package with libraries for both ABIs runs in both; any other package
-runs in the ISA of the first supported ABI it has libraries for; and a package
-with preinstalled libraries for both ISAs next to its APK counts as both. The
-set is the same whichever ABI is primary, so use32bitAbi does not change it.
+The product runs 64-bit code only, so every package runs in arm64 and gets
+one artifact pair, for that ISA. A package whose native libraries are all
+32-bit could not be installed, and the build refuses it.
 
-Soong dexpreopts an application for the targets of its own compile_multilib,
-the first target by default, so a product records an application invocation for
-the primary ISA only; libraries are preopted for every ISA. dex2oat's command
-for an application differs between ISAs in nothing but --instruction-set,
---instruction-set-variant, --instruction-set-features and the output paths
-(dexpreopt.go, dexpreoptCommand: the boot image location is the same for every
-ISA, and dex2oat finds <isa>/boot.art beside it). The tool therefore takes the
-recorded application invocation of the primary ISA and replaces those three
-flags with the ones Soong recorded for libraries of the other ISA. Before it
-does, it checks the rule against Soong's own run: for every library recorded
-for both ISAs, the primary ISA's invocation with the other ISA's flags must be
-that other ISA's invocation, token for token.
+Soong dexpreopts an application for its first target, so a product records an
+application invocation for arm64, which the tool takes as its template.
 """
 
 from __future__ import annotations
@@ -67,8 +52,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_image  # noqa: E402
 
 PRIMARY_ISA = "arm64"
-ISAS = ("arm64", "arm")
-ABI_ISA = {"arm64-v8a": "arm64", "armeabi-v7a": "arm", "armeabi": "arm"}   # in SUPPORTED_ABIS order
+ISAS = ("arm64",)
+ABI_ISA = {"arm64-v8a": "arm64"}
+# 32-bit ABIs, whose libraries a package brought here could not use.
+THIRTY_TWO_BIT_ABIS = ("armeabi-v7a", "armeabi")
 FILTER = "speed"  # pm.dexopt.first-boot (lineage_andarium.mk)
 REASON = "prebuilt"
 PARTITIONS = ("system", "system_ext", "product", "vendor", "odm")
@@ -87,9 +74,6 @@ TEMPLATE_DROP_PREFIXES = (
     "--compiler-filter=", "--compilation-reason=", "--copy-dex-files=",
 )
 TEMPLATE_DROP_FLAGS = ("--strip", "--generate-debug-info", "--abort-on-hard-verifier-error")
-# The flags that name the ISA the artifact is compiled for.
-ISA_FLAG_PREFIXES = ("--instruction-set=", "--instruction-set-variant=", "--instruction-set-features=")
-OAT_ISA_DIRECTORY = re.compile(r"/oat/(?:arm64|arm)/")
 SDK_P = 28
 SDK_Q = 29
 APACHE_HTTP_LEGACY = "org.apache.http.legacy"
@@ -114,7 +98,6 @@ class Package:
     target_sdk: int = 0
     uses_libraries: list[str] = field(default_factory=list)
     uses_optional_libraries: list[str] = field(default_factory=list)
-    multi_arch: bool = False
     isas: tuple[str, ...] = ()
 
     def odex_relative(self, isa: str) -> str:
@@ -169,20 +152,6 @@ def parse_xmltree(text: str) -> tuple[int, list[str], list[str]]:
 
 def is_true(value: str) -> bool:
     return value.strip() not in ("false", "(type 0x12)0x0", "(type 0x12)0x00000000", "0")
-
-
-def parse_multi_arch(text: str) -> bool:
-    """Whether the application element declares android:multiArch."""
-    in_application = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("E: "):
-            in_application = stripped[3:].split()[0] == "application"
-            continue
-        match = re.match(r"A: (?:\S+:)?(\w+)\(0x[0-9a-f]+\)=(.*)$", stripped)
-        if match and in_application and match.group(1) == "multiArch":
-            return is_true(match.group(2))
-    return False
 
 
 def apply_backward_compatibility(
@@ -273,21 +242,9 @@ class Tools:
         """The tokens of every invocation Soong recorded as <name> for one ISA."""
         return [text for _, text in self._index().get((isa, name), [])]
 
-    def library_pairs(self, isa: str) -> list[tuple[list[str], list[str]]]:
-        """The library invocations of the primary ISA and `isa` for each module that has both."""
-        primary = {path.parents[1]: text
-                   for path, text in self._index().get((PRIMARY_ISA, "javalib.invocation"), [])}
-        return [(primary[path.parents[1]], text)
-                for path, text in self._index().get((isa, "javalib.invocation"), [])
-                if path.parents[1] in primary]
-
     def template(self, isa: str) -> list[str]:
-        """Soong's own dex2oat flags for an application of one ISA.
-
-        A recorded application invocation for the ISA is used as it is.
-        Otherwise it is the primary ISA's, with the ISA flags Soong records for
-        libraries of this ISA, once Soong's libraries have shown that these
-        flags are all that separates the ISAs."""
+        """Soong's own dex2oat flags for an application of one ISA: a recorded
+        application invocation for it, used as it is."""
         def complete(text: list[str]) -> bool:
             return (any(t.startswith("--boot-image=") for t in text)
                     and any(t.startswith("-Xbootclasspath:") for t in text)
@@ -296,51 +253,10 @@ class Tools:
         for text in self.recorded(isa, "package.invocation"):
             if complete(text):
                 return text
-        if isa == PRIMARY_ISA:
-            fail(f"no recorded {isa} application dex2oat invocation under "
-                 f"{self.aosp / self.out / 'soong' / '.intermediates'}; "
-                 f"build an application that Soong dexpreopts first")
-        primary = next((t for t in self.recorded(PRIMARY_ISA, "package.invocation") if complete(t)), None)
-        if primary is None:
-            fail(f"no recorded {PRIMARY_ISA} application dex2oat invocation to derive the {isa} one from")
-        pairs = self.library_pairs(isa)
-        if not pairs:
-            fail(f"no recorded {isa} application dex2oat invocation, and no library recorded for "
-                 f"both {PRIMARY_ISA} and {isa} to show how they differ; build the libraries first")
-        flags = isa_flags(pairs[0][1])
-        for primary_library, other_library in pairs:
-            if isa_flags(other_library) != flags:
-                fail(f"Soong recorded different {isa} ISA flags for different libraries: "
-                     f"{isa_flags(other_library)} and {flags}")
-            derived = oat_neutral(retarget(primary_library, flags))
-            recorded = oat_neutral(other_library)
-            if derived != recorded:
-                difference = next((a, b) for a, b in zip(derived, recorded) if a != b) \
-                    if len(derived) == len(recorded) else f"{len(derived)} against {len(recorded)} arguments"
-                fail(f"Soong's {isa} library invocation differs from its {PRIMARY_ISA} one in more than "
-                     f"the ISA flags ({difference}); the application template cannot be derived")
-        return retarget(primary, flags)
-
-
-def isa_flags(tokens: list[str]) -> list[str]:
-    """The ISA flags of an invocation, in the order ISA_FLAG_PREFIXES lists them."""
-    found = [next((t for t in tokens if t.startswith(prefix)), None) for prefix in ISA_FLAG_PREFIXES]
-    if None in found:
-        fail("a recorded dex2oat invocation lacks an ISA flag")
-    return found
-
-
-def retarget(tokens: list[str], flags: list[str]) -> list[str]:
-    """The invocation with its ISA flags replaced by `flags`."""
-    isa_flags(tokens)
-    by_prefix = dict(zip(ISA_FLAG_PREFIXES, flags))
-    return [by_prefix[next(p for p in ISA_FLAG_PREFIXES if t.startswith(p))]
-            if t.startswith(ISA_FLAG_PREFIXES) else t for t in tokens]
-
-
-def oat_neutral(tokens: list[str]) -> list[str]:
-    """The invocation with the ISA directory of its output paths blanked."""
-    return [OAT_ISA_DIRECTORY.sub("/oat/ISA/", t) for t in tokens]
+        fail(f"no recorded {isa} application dex2oat invocation under "
+             f"{self.aosp / self.out / 'soong' / '.intermediates'}; "
+             f"build an application that Soong dexpreopts first")
+        return []
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -388,38 +304,35 @@ def debugfs_files(tools: Tools, image: Path, directory: str) -> list[str]:
     return found
 
 
-def embedded_isas(apk: Path) -> set[str]:
-    """ISAs that have libraries inside the APK."""
+def embedded_abis(apk: Path) -> set[str]:
+    """ABIs that have libraries inside the APK."""
     found: set[str] = set()
     with zipfile.ZipFile(apk) as archive:
         for info in archive.infolist():
             match = re.fullmatch(r"lib/([^/]+)/[^/]+\.so", info.filename)
-            if match and match.group(1) in ABI_ISA:
-                found.add(ABI_ISA[match.group(1)])
+            if match:
+                found.add(match.group(1))
     return found
 
 
 def preinstalled_isas(package: Package) -> set[str]:
-    """ISAs that have a library directory beside the APK (Soong's jni_libs install)."""
+    """ISA directories of libraries beside the APK (Soong's jni_libs install)."""
     if package.apex:
         return set()
-    return {isa for isa in ISAS if (package.host_apk.parent / "lib" / isa).is_dir()}
+    library = package.host_apk.parent / "lib"
+    return {path.name for path in library.iterdir() if path.is_dir()} if library.is_dir() else set()
 
 
-def resolve_isas(tools: Tools, package: Package) -> None:
-    """Set the ISAs the package runs in, as PackageAbiHelperImpl derives its ABIs."""
-    found = preinstalled_isas(package)
-    embedded = embedded_isas(package.host_apk)
-    if len(embedded) > 1:
-        read_manifest(tools, package)
-        # A multiArch package keeps every ABI; any other takes the first one in
-        # SUPPORTED_ABIS order.
-        first = next(isa for isa in ISAS if isa in embedded)
-        found |= embedded if package.multi_arch else {first}
-    else:
-        found |= embedded
-    # A package without native code runs in the device's preferred ISA.
-    package.isas = tuple(isa for isa in ISAS if isa in found) or (PRIMARY_ISA,)
+def resolve_isas(package: Package) -> None:
+    """Set the ISAs the package runs in: arm64, unless its native libraries are
+    all 32-bit, which this product cannot run."""
+    abis = embedded_abis(package.host_apk)
+    preinstalled = preinstalled_isas(package)
+    if (abis or preinstalled) and "arm64-v8a" not in abis and PRIMARY_ISA not in preinstalled:
+        thirty_two = sorted(abis & set(THIRTY_TWO_BIT_ABIS)) or sorted(preinstalled)
+        fail(f"{package.device_location} has only 32-bit native libraries ({', '.join(thirty_two)}), "
+             "which a 64-bit-only product cannot run")
+    package.isas = (PRIMARY_ISA,)
 
 
 def payload_error(message: str) -> SystemExit:
@@ -534,7 +447,6 @@ def read_manifest(tools: Tools, package: Package) -> None:
     if result.returncode != 0:
         fail(f"aapt2 cannot read {package.host_apk}: {result.stderr.strip()}")
     target, required, optional = parse_xmltree(result.stdout)
-    package.multi_arch = parse_multi_arch(result.stdout)
     package.target_sdk = target or 37
     package.uses_libraries, package.uses_optional_libraries = apply_backward_compatibility(
         package.target_sdk, True, required, optional
@@ -657,7 +569,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="first-boot-apps.") as scratch_name:
         work: list[tuple[Package, str]] = []
         for package in apex_packages(layout, tools, Path(scratch_name)) + installed_packages(layout):
-            resolve_isas(tools, package)
+            resolve_isas(package)
             for isa in package.isas:
                 odex, vdex = artifact_paths(layout, package, isa)
                 key = f"{package.partition}/{package.odex_relative(isa)}"
@@ -699,7 +611,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="first-boot-verify.") as scratch_name:
         for package in apex_packages(layout, tools, Path(scratch_name)) + installed_packages(layout):
             packages += 1
-            resolve_isas(tools, package)
+            resolve_isas(package)
             for isa in package.isas:
                 seen.add((package.device_location, isa))
                 odex, vdex = artifact_paths(layout, package, isa)

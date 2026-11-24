@@ -19,9 +19,9 @@ public struct SystemInfo: Equatable, Sendable {
     public var securityPatch: String?
     public var kernel: String
     public var architecture: String
-    /// The application binary interfaces the image enables ("arm64-v8a",
-    /// "armeabi-v7a", "armeabi"), as the release records them
-    /// (`android.abi_list`); empty for a release that records none.
+    /// The application binary interfaces the image enables ("arm64-v8a"), as
+    /// the release records them (`android.abi_list`); empty for a release that
+    /// records none.
     public var abis: [String]
     public var appVersion: String
 

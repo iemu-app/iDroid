@@ -65,12 +65,11 @@ product leaves out, chiefly the Cuttlefish virtual hardware that has no Darwin
 UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
 `Virtual CPU`, which joined are the host's name for its virtual CPU.
 
-- **ABIs.** A 64-bit system with a 32-bit application ABI: `arm64-v8a`,
-  `armeabi-v7a` and `armeabi`, in that order (`zygote64_32`). Daemons, HALs,
-  recovery and the ramdisks stay 64-bit, and WebView renderers too (route
-  `p0007`). The kernel runs 4 KiB pages only, because Android's 32-bit libraries
-  are 4 KiB aligned. ABI support does not lower the minimum installable target
-  SDK; test an older APK with `adb install --bypass-low-target-sdk-block`.
+- **ABIs.** 64-bit only: `arm64-v8a`, with one zygote (`zygote64`). An
+  application whose native libraries are all 32-bit does not install. The
+  kernel runs 4 KiB pages, as every arm64 guest does. ABI support does not lower
+  the minimum installable target SDK; test an older APK with
+  `adb install --bypass-low-target-sdk-block`.
 - **Applications.** Settings, Trebuchet, Files, Package Installer, the LineageOS
   WebView, LatinIME and ThemePicker. There is no browser, app store, install
   restriction, Google or microG. Applications that need absent hardware or

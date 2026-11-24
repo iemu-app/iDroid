@@ -28,7 +28,6 @@ UML_ANDROID_DISABLE_AVF := true
 UML_ANDROID_DISABLE_IDENTITY := true
 UML_ANDROID_DISABLE_REBOOT_ESCROW := true
 UML_ANDROID_DISABLE_LEGACY_VNDK := true
-UML_ANDROID_MULTILIB := true
 # A user build of the inherited Cuttlefish product adds ro.adb.secure=0 to the product
 # partition; this keeps the build type's value (see the adb paragraph below).
 UML_ANDROID_KEEP_ADB_SECURE := true
@@ -650,14 +649,6 @@ PRODUCT_VENDOR_PROPERTY_BLACKLIST += ro.soc.manufacturer ro.soc.model
 # application's key whatever the setting; any other key needs debugging on.
 PRODUCT_PRODUCT_PROPERTIES := $(filter-out \
     persist.sys.usb.config=%,$(PRODUCT_PRODUCT_PROPERTIES))
-
-# The WebView provider declares use32bitAbi. Left alone, that makes its 32-bit
-# libraries primary, and every WebView renderer, including those of 64-bit
-# applications, a 32-bit process. Keep the 64-bit ABI primary: 32-bit
-# applications still load the 32-bit WebView library in their own process and
-# talk to a 64-bit renderer.
-PRODUCT_PRODUCT_PROPERTIES += \
-    ro.config.ignore_use32bitabi=true
 
 # The Virtio sound transport has no MMAP or exclusive hardware path. These
 # read-only defaults seed a fresh Settings database; persisted user volume
