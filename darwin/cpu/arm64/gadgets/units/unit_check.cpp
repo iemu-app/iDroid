@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -245,8 +246,6 @@ struct UnitRun final {
 		.tlb = shadow.view(),
 		.retired = 0,
 		.budget = budget,
-		.depth = 0,
-		.reserved = 0,
 		.tlb_object = &tlb,
 		.targets = runtime.targets(),
 		.runtime = &runtime,
@@ -257,7 +256,7 @@ struct UnitRun final {
 	if (marked)
 		cpu.exclusive_key |= exclusive_key_reentered;
 	tlb.fault_address = 0;
-	const auto result = unit.block(&context, unit.base, ~std::uint64_t{0});
+	const auto result = enter(unit, context, std::numeric_limits<std::int64_t>::max());
 	if (marked)
 		cpu.exclusive_key &= ~exclusive_key_reentered;
 	restore_native_fp_environment(cpu);
@@ -441,6 +440,12 @@ bool check_enabled() noexcept
 CheckedRun check(const UnitBlock &unit, CpuState &cpu, Tlb &tlb, UnitRuntime &runtime,
 	const GadgetReplay &replay)
 {
+	/* Only a counted pack says how many instructions the gadgets replay:
+	 * without one the unit is left alone, and the streams run its code. */
+	if (!runtime.counted()) {
+		write_report(0, 0, "the checker needs a pack lifted with --counted\n", false);
+		return {EngineEvent::continued, 0};
+	}
 	auto &shadow = thread_shadow();
 	restore_native_fp_environment(cpu);
 	cpu.access_fp_state();

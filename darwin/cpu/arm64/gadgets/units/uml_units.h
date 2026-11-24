@@ -64,13 +64,26 @@ typedef struct uml_unit_tlb_entry {
 #define UML_UNIT_PAGE_SIZE 4096
 #define UML_UNIT_TLB_MASK 0x3fffULL
 
-/* Blocks keep no register for their caller: a block's frame is at most its
- * frame record, and a chain of them saves nothing. Its caller saves what it
- * needs, once per entry. */
+/* Blocks keep no register for their caller, and a chain of them passes its
+ * arguments on in the same registers: the context, the TLB, the module's
+ * load address, the back edges left before the unit must leave, the guest
+ * registers lift_a64.py pins (PINNED, in this order) and one word an exit
+ * reads. The other guest registers live in CpuState. */
 #define UML_UNIT_CC __attribute__((preserve_none))
 
+/* The slow paths keep every register of the caller's, so that a block that
+ * calls one keeps its pinned registers where they are. */
+#define UML_UNIT_SLOW __attribute__((preserve_all))
+
 struct uml_unit_context;
-typedef int (UML_UNIT_CC *uml_unit_block)(struct uml_unit_context *c, uint64_t base, uint64_t ret);
+#define UML_UNIT_PARAMS struct uml_unit_context *__restrict c, \
+	const uml_unit_tlb_entry *__restrict tlb, uint64_t base, int64_t budget, \
+	uint64_t X0, uint64_t X1, uint64_t X8, uint64_t X9, uint64_t X10, uint64_t X19, \
+	uint64_t X20, uint64_t X21, uint64_t X22, uint64_t X23, uint64_t X30, uint64_t SP, \
+	uint64_t aux
+#define UML_UNIT_ARGS c, tlb, base, budget, X0, X1, X8, X9, X10, X19, X20, X21, X22, \
+	X23, X30, SP, aux
+typedef int (UML_UNIT_CC *uml_unit_block)(UML_UNIT_PARAMS);
 
 /* An indirect branch's target: the block that begins at a guest PC and its
  * module's load address, or no block. The executor keeps these for the
@@ -86,12 +99,10 @@ typedef struct uml_unit_target {
 typedef struct uml_unit_context {
 	uml_unit_cpu *cpu;
 	uml_unit_tlb_entry *tlb;
-	/* Instructions retired in this entry, and where a back edge or a call
-	 * leaves so the executor can take interrupts, as a gadget chain does. */
+	/* A counted pack's instructions retired in this entry and where they
+	 * leave (lift_a64.py --counted), for the lockstep checker. */
 	uint64_t retired;
 	uint64_t budget;
-	uint32_t depth;
-	uint32_t reserved;
 	/* The executor's memory::Tlb, for the slow paths. */
 	void *tlb_object;
 	uml_unit_target *targets;
@@ -102,45 +113,53 @@ typedef struct uml_unit_context {
 	void *shadow;
 } uml_unit_context;
 
-/* What a block returns. RETURNED: a RET reached the return address its caller
- * passed. Every other value leaves with CpuState complete and pc set. */
+/* What a unit returns, with CpuState complete and pc set. */
 enum {
-	UML_UNIT_RETURNED = -1,
 	UML_UNIT_CONTINUE = 0,
 	UML_UNIT_SYSCALL = 1,
 	UML_UNIT_FAULT = 2,
 };
 
-/* Native calls a unit nests before it leaves to the executor instead. */
-#define UML_UNIT_DEPTH_LIMIT 256
-
 /* The slow paths: a miss, a crossing or a fault. Nonzero on success; a fault
  * is recorded in the executor's TLB as a gadget's would be. */
-int uml_unit_load(uml_unit_context *c, uint64_t address, unsigned size, void *out);
-int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const void *in);
+UML_UNIT_SLOW int uml_unit_load(uml_unit_context *c, uint64_t address, unsigned size, void *out);
+UML_UNIT_SLOW int uml_unit_store(uml_unit_context *c, uint64_t address, unsigned size, const void *in);
+
+/* An integer access of at most 8 bytes misses to an asm stub instead
+ * (unit_stubs.S), entered by `adr x17, 1f; b stub; b fault; 1:` with the
+ * address in x16 and a store's value in x15: it keeps every other register,
+ * returns a load's value in x16 and returns to x17, or to x17 - 4 for a fault.
+ * It calls these, for the context that is running on the thread
+ * (uml_unit_current), and its executor defines them. */
+typedef struct uml_unit_loaded {
+	uint64_t value;
+	uint64_t ok;
+} uml_unit_loaded;
+uml_unit_loaded uml_unit_slow_load(uint64_t address, unsigned size);
+int uml_unit_slow_store(uint64_t address, unsigned size, uint64_t value);
 
 /* A CPY, CPYF or SET stage (FEAT_MOPS) on CpuState, as the gadgets run it
  * (cpu/arm64/detail/memory_copy_set.hpp): 1 when it completed, 0 for a fault
  * recorded as a gadget's would be, with the registers at its last commit, and
  * 2 for one the streams run instead. */
-int uml_unit_mops(uml_unit_context *c, uint32_t word);
+UML_UNIT_SLOW int uml_unit_mops(uml_unit_context *c, uint32_t word);
 
 /* Loads a deferred vector register file into CpuState. */
-void uml_unit_access_fp(uml_unit_context *c);
+UML_UNIT_SLOW void uml_unit_access_fp(uml_unit_context *c);
 /* The block an indirect branch to `pc` runs, after the cache missed. */
-uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base);
+UML_UNIT_SLOW uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base);
 
 /* The exclusive monitor's slow paths: the host address of a load-exclusive
  * (filling the page's write entry when it is writable), the host address of
  * a store, and the software completion of a store-exclusive the host's
  * monitor lost: 0 when it stored. */
-uint64_t uml_unit_exclusive_load_address(uml_unit_context *c, uint64_t address);
-uint64_t uml_unit_store_address(uml_unit_context *c, uint64_t address);
-uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t host, uint64_t value,
+UML_UNIT_SLOW uint64_t uml_unit_exclusive_load_address(uml_unit_context *c, uint64_t address);
+UML_UNIT_SLOW uint64_t uml_unit_store_address(uml_unit_context *c, uint64_t address);
+UML_UNIT_SLOW uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t host, uint64_t value,
 	unsigned size, int release);
 
 /* Installs the guest's FP environment on the host. */
-void uml_unit_activate_fp(uml_unit_context *c);
+UML_UNIT_SLOW void uml_unit_activate_fp(uml_unit_context *c);
 
 /* An Advanced SIMD and FP register as an asm operand. */
 typedef unsigned char uml_unit_v16 __attribute__((vector_size(16)));
@@ -175,6 +194,55 @@ static inline void *uml_unit_write_hit(const uml_unit_context *c, uint64_t a, un
 	if (UML_LIKELY(e->write_page == ((a + size - 1) >> UML_UNIT_PAGE_SHIFT)))
 		return (void *)(uintptr_t)(a + e->write_delta);
 	return 0;
+}
+
+/* The exits: they store the pinned registers in CpuState and return with
+ * pc at aux, or at the module offset in aux. The other registers and the
+ * flags a block wrote are in CpuState already. */
+#define UML_UNIT_STORE_PINNED() do { \
+	uml_unit_cpu *s_ = c->cpu; \
+	s_->x[0] = X0; s_->x[1] = X1; s_->x[8] = X8; s_->x[9] = X9; s_->x[10] = X10; \
+	s_->x[19] = X19; s_->x[20] = X20; s_->x[21] = X21; s_->x[22] = X22; \
+	s_->x[23] = X23; s_->x[30] = X30; s_->sp = SP; \
+	(void)tlb; (void)base; (void)budget; \
+} while (0)
+
+__attribute__((unused, noinline, cold)) static UML_UNIT_CC int uml_unit_leave_continue(UML_UNIT_PARAMS)
+{
+	UML_UNIT_STORE_PINNED();
+	c->cpu->pc = aux;
+	return UML_UNIT_CONTINUE;
+}
+
+__attribute__((unused, noinline, cold)) static UML_UNIT_CC int uml_unit_leave_continue_at(UML_UNIT_PARAMS)
+{
+	UML_UNIT_STORE_PINNED();
+	c->cpu->pc = base + aux;
+	return UML_UNIT_CONTINUE;
+}
+
+__attribute__((unused, noinline, cold)) static UML_UNIT_CC int uml_unit_leave_syscall_at(UML_UNIT_PARAMS)
+{
+	UML_UNIT_STORE_PINNED();
+	c->cpu->pc = base + aux;
+	return UML_UNIT_SYSCALL;
+}
+
+__attribute__((unused, noinline, cold)) static UML_UNIT_CC int uml_unit_leave_fault_at(UML_UNIT_PARAMS)
+{
+	UML_UNIT_STORE_PINNED();
+	c->cpu->pc = base + aux;
+	return UML_UNIT_FAULT;
+}
+
+/* Runs `block` from CpuState until a unit leaves: `budget` back edges and
+ * indirect transfers. */
+static inline int uml_unit_enter(uml_unit_block block, uml_unit_context *c, uint64_t base,
+	int64_t budget)
+{
+	const uml_unit_cpu *s = c->cpu;
+	return block(c, c->tlb, base, budget, s->x[0], s->x[1], s->x[8], s->x[9], s->x[10],
+		s->x[19], s->x[20], s->x[21], s->x[22], s->x[23], s->x[30], s->sp, 0);
 }
 
 #ifdef __cplusplus

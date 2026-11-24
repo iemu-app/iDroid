@@ -23,6 +23,12 @@ struct UnitBlock final {
 	std::uint64_t base;
 };
 
+/* Runs a unit from CpuState until it leaves (uml_units.h), after `budget`
+ * back edges and indirect transfers at most; the asm stubs' slow paths
+ * reach `context` meanwhile. */
+[[nodiscard]] int enter(const UnitBlock &unit, uml_unit_context &context,
+	std::int64_t budget) noexcept;
+
 /* A page of the pack as the runtime looks blocks up in it: the page, and a
  * bit for every instruction slot a block begins at, so that a PC no block
  * begins at is refused without a search. */
@@ -42,6 +48,12 @@ public:
 	[[nodiscard]] bool enabled() const noexcept
 	{
 		return pack_ != nullptr;
+	}
+
+	/* The pack's blocks count what they retire (lift_a64.py --counted). */
+	[[nodiscard]] bool counted() const noexcept
+	{
+		return pack_ != nullptr && pack_->counted != 0;
 	}
 
 	/* Where the next finds look, until the next enter: the address space

@@ -50,6 +50,8 @@ typedef struct uml_unit_pack {
 	size_t module_count;
 	const uml_unit_symbol *symbols;
 	size_t symbol_count;
+	/* Lifted with --counted: blocks count what they retire. */
+	int counted;
 } uml_unit_pack;
 
 /* A linked pack registers itself from a constructor. */

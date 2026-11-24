@@ -3,7 +3,7 @@
 """Lift the code a guest coverage recording ran into a unit pack (README.md).
 
 usage: pack_from_coverage.py RANGES.json ROOT OUTDIR [--module PATTERN]...
-       [--chunk N] [--jobs N]
+       [--chunk N] [--jobs N] [--counted]
 
 RANGES.json is what tests/perf/locate_guest_coverage.py --ranges writes: each
 guest path with the address ranges the run covered. ROOT holds the guest's
@@ -15,7 +15,8 @@ lifted, or all of them without one, each in a worker of its own. OUTDIR
 receives the pack split into files of N blocks each, for UML_ARM64_UNIT_PACK,
 and pack.json: the release ROOT came from (its release-files.json), the
 digest of RANGES.json, and each lifted module's path, digest and block count.
-A pack already in OUTDIR is replaced.
+A pack already in OUTDIR is replaced. --counted lifts blocks that count
+what they retire, for the lockstep checker.
 """
 
 import argparse
@@ -35,9 +36,10 @@ PACK_RECORD = "pack.json"
 def lift_module(job):
     """One module in a worker: its block files written, and what the index
     needs of it."""
-    index, path, local, ranges, output, chunk = job
+    index, path, local, ranges, output, chunk, counted = job
     lifter = lift_a64.Lifter(index, local)
     lifter.linkage = "UML_UNIT_BLOCK"
+    lifter.counted = counted
     lifter.lift([f"{start:#x}:{end:#x}" for start, end in ranges])
     files = lift_a64.write_blocks(lifter, output, chunk)
     with open(local, "rb") as module:
@@ -71,6 +73,7 @@ def main():
     parser.add_argument("--module", action="append", default=[])
     parser.add_argument("--chunk", type=int, default=2000)
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
+    parser.add_argument("--counted", action="store_true")
     args = parser.parse_args()
     with open(args.ranges, "rb") as source:
         ranges_bytes = source.read()
@@ -84,7 +87,7 @@ def main():
         local = os.path.join(args.root, path.lstrip("/"))
         if not os.path.isfile(local):
             raise SystemExit(f"{path}: not under {args.root}")
-        jobs.append((len(jobs), path, local, covered[path], args.output, args.chunk))
+        jobs.append((len(jobs), path, local, covered[path], args.output, args.chunk, args.counted))
     # Largest first, so that a big module does not finish the run alone.
     order = sorted(jobs, key=lambda job: -sum(end - start for start, end in job[3]))
     results = []
@@ -102,6 +105,7 @@ def main():
             release = json.load(source)["release_id"]
     record = {
         "release_id": release,
+        "counted": args.counted,
         "ranges_sha256": hashlib.sha256(ranges_bytes).hexdigest(),
         "modules": [{"path": result[1], "sha256": result[6], "blocks": result[5]} for result in results],
     }

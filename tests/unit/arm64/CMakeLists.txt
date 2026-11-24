@@ -89,9 +89,10 @@ add_custom_command(
     COMMENT "Lifting the units differential test's guest functions"
     VERBATIM)
 set_source_files_properties("${_uml_units_pack}" PROPERTIES COMPILE_OPTIONS
-    "-O3;-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-parentheses-equality")
+    "-O3;-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-unused-parameter;-Wno-unused-label;-Wno-parentheses-equality")
 uml_add_arm64_unit_test(units_differential WITHOUT_HARNESS NO_OBJECTS
     SOURCES units_guest_functions.cpp "${_uml_units_pack}"
+        "${PROJECT_SOURCE_DIR}/darwin/cpu/arm64/gadgets/units/unit_stubs.S"
     ARGS "${_uml_units_guest_elf}")
 target_include_directories(uml_arm64_units_differential_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/darwin/cpu/arm64/gadgets/units")

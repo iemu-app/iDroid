@@ -161,19 +161,19 @@ extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 	registered_pack.store(pack, std::memory_order_release);
 }
 
-extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c,
+extern "C" UML_UNIT_SLOW uml_unit_block uml_unit_find_target(uml_unit_context *c,
 	std::uint64_t pc, std::uint64_t *base)
 {
 	return static_cast<::uml::cpu::arm64::gadgets::units::UnitRuntime *>(
 		c->runtime)->find_target(pc, *base);
 }
 
-extern "C" void uml_unit_access_fp(uml_unit_context *c)
+extern "C" UML_UNIT_SLOW void uml_unit_access_fp(uml_unit_context *c)
 {
 	reinterpret_cast<CpuState *>(c->cpu)->access_fp_state();
 }
 
-extern "C" std::uint64_t uml_unit_exclusive_load_address(uml_unit_context *c,
+extern "C" UML_UNIT_SLOW std::uint64_t uml_unit_exclusive_load_address(uml_unit_context *c,
 	std::uint64_t address)
 {
 	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
@@ -184,7 +184,7 @@ extern "C" std::uint64_t uml_unit_exclusive_load_address(uml_unit_context *c,
 	return reinterpret_cast<std::uint64_t>(tlb.translate_exclusive_load(address));
 }
 
-extern "C" std::uint64_t uml_unit_store_address(uml_unit_context *c,
+extern "C" UML_UNIT_SLOW std::uint64_t uml_unit_store_address(uml_unit_context *c,
 	std::uint64_t address)
 {
 	auto &tlb = *static_cast<::uml::memory::Tlb *>(c->tlb_object);
@@ -198,7 +198,7 @@ extern "C" std::uint64_t uml_unit_store_address(uml_unit_context *c,
 
 /* As exclusive_store_complete: one host CAS of the recorded value, when the
  * record is the store's address. */
-extern "C" std::uint32_t uml_unit_exclusive_complete(uml_unit_context *c,
+extern "C" UML_UNIT_SLOW std::uint32_t uml_unit_exclusive_complete(uml_unit_context *c,
 	std::uint64_t host, std::uint64_t value, unsigned size, int release)
 {
 	constexpr std::uint64_t reentered = std::uint64_t{1} << 63;
@@ -227,7 +227,7 @@ extern "C" std::uint32_t uml_unit_exclusive_complete(uml_unit_context *c,
 	}
 }
 
-extern "C" void uml_unit_activate_fp(uml_unit_context *c)
+extern "C" UML_UNIT_SLOW void uml_unit_activate_fp(uml_unit_context *c)
 {
 	auto &cpu = *reinterpret_cast<CpuState *>(c->cpu);
 	cpu.access_fp_state();
@@ -245,7 +245,7 @@ extern "C" void uml_unit_activate_fp(uml_unit_context *c)
 	asm volatile("msr fpsr, %0" : : "r"(guest_fpsr));
 }
 
-extern "C" int uml_unit_load(uml_unit_context *c, std::uint64_t address,
+extern "C" UML_UNIT_SLOW int uml_unit_load(uml_unit_context *c, std::uint64_t address,
 	unsigned size, void *out)
 {
 	return transfer(c, address, size, ::uml::memory::Access::read,
@@ -254,7 +254,7 @@ extern "C" int uml_unit_load(uml_unit_context *c, std::uint64_t address,
 		});
 }
 
-extern "C" int uml_unit_mops(uml_unit_context *c, std::uint32_t word)
+extern "C" UML_UNIT_SLOW int uml_unit_mops(uml_unit_context *c, std::uint32_t word)
 {
 	using ::uml::cpu::arm64::detail::MopsFamily;
 	using ::uml::cpu::arm64::detail::MopsOutcome;
@@ -317,7 +317,7 @@ extern "C" int uml_unit_mops(uml_unit_context *c, std::uint32_t word)
 	return 2;
 }
 
-extern "C" int uml_unit_store(uml_unit_context *c, std::uint64_t address,
+extern "C" UML_UNIT_SLOW int uml_unit_store(uml_unit_context *c, std::uint64_t address,
 	unsigned size, const void *in)
 {
 	return transfer(c, address, size, ::uml::memory::Access::write,
@@ -326,7 +326,35 @@ extern "C" int uml_unit_store(uml_unit_context *c, std::uint64_t address,
 		});
 }
 
+namespace {
+
+/* The unit running on this thread, for the asm stubs' slow paths. */
+thread_local uml_unit_context *current_unit{};
+
+} // namespace
+
+/* The C side of the asm stubs (unit_stubs.S). */
+extern "C" uml_unit_loaded uml_unit_slow_load(std::uint64_t address, unsigned size)
+{
+	std::uint64_t value = 0;
+	const int ok = uml_unit_load(current_unit, address, size, &value);
+	return {value, static_cast<std::uint64_t>(ok)};
+}
+
+extern "C" int uml_unit_slow_store(std::uint64_t address, unsigned size, std::uint64_t value)
+{
+	return uml_unit_store(current_unit, address, size, &value);
+}
+
 namespace uml::cpu::arm64::gadgets::units {
+
+int enter(const UnitBlock &unit, uml_unit_context &context, std::int64_t budget) noexcept
+{
+	current_unit = &context;
+	const int result = uml_unit_enter(unit.block, &context, unit.base, budget);
+	current_unit = nullptr;
+	return result;
+}
 
 UnitRuntime::UnitRuntime()
 {

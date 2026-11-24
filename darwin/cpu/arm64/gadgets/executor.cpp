@@ -3270,18 +3270,18 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 }
 
 /* A unit runs until it leaves: at a target it lacks, a system call, a fault,
- * or after the same retirement bound a gadget chain has, so the run loop
- * sees interrupts as often. */
+ * or after a bound of back edges and indirect transfers, so the run loop
+ * sees interrupts as a gadget chain lets it. Units count no instructions:
+ * executed stays 0, and run_block tells progress by the PC. */
 ::uml::cpu::EngineEvent GadgetExecutor::run_unit(
 	const units::UnitBlock &unit, arm64::CpuState &cpu, std::size_t &executed)
 {
+	constexpr std::int64_t unit_budget = 4096;
 	uml_unit_context context{
 		.cpu = reinterpret_cast<uml_unit_cpu *>(&cpu),
 		.tlb = reinterpret_cast<uml_unit_tlb_entry *>(tlb_.entries.data()),
 		.retired = 0,
-		.budget = 4096,
-		.depth = 0,
-		.reserved = 0,
+		.budget = 0,
 		.tlb_object = &tlb_,
 		.targets = units_.targets(),
 		.runtime = &units_,
@@ -3296,10 +3296,10 @@ GadgetExecutor::finish_block(ProgramCache &programs, const BuildResult &built,
 		(cpu.exclusive_key & reentered) == 0U;
 	if (marked)
 		cpu.exclusive_key |= reentered;
-	const auto result = unit.block(&context, unit.base, ~std::uint64_t{0});
+	const auto result = units::enter(unit, context, unit_budget);
 	if (marked)
 		cpu.exclusive_key &= ~reentered;
-	executed = static_cast<std::size_t>(context.retired);
+	executed = 0;
 	switch (result) {
 	case UML_UNIT_CONTINUE:
 		return ::uml::cpu::EngineEvent::continued;

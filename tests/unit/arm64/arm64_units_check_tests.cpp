@@ -38,10 +38,17 @@ constexpr std::uint32_t add_x3 = 0x9100'0463U;
 /* Where the second program begins. */
 constexpr std::uint32_t stalled_offset = 0x100;
 
+/* The pinned registers a hand-written block leaves alone are in CpuState
+ * already, as a lifted block's exit would store them. */
+#define LEAVE_PINNED_ALONE() ((void)tlb, (void)budget, (void)X0, (void)X1, (void)X8, \
+	(void)X9, (void)X10, (void)X19, (void)X20, (void)X21, (void)X22, (void)X23, \
+	(void)X30, (void)SP, (void)aux)
+
 /* Two additions to x2 and a system call, which this unit counts as three
  * additions. */
-extern "C" UML_UNIT_CC int wrong_block(uml_unit_context *c, std::uint64_t base, std::uint64_t)
+extern "C" UML_UNIT_CC int wrong_block(UML_UNIT_PARAMS)
 {
+	LEAVE_PINNED_ALONE();
 	c->cpu->x[2] += 3;
 	c->retired += 3;
 	c->cpu->pc = base + 0xc;
@@ -50,8 +57,9 @@ extern "C" UML_UNIT_CC int wrong_block(uml_unit_context *c, std::uint64_t base, 
 
 /* Leaves before its first instruction, as a block does whose first
  * instruction the lifter leaves to the gadgets. */
-extern "C" UML_UNIT_CC int stalled_block(uml_unit_context *c, std::uint64_t base, std::uint64_t)
+extern "C" UML_UNIT_CC int stalled_block(UML_UNIT_PARAMS)
 {
+	LEAVE_PINNED_ALONE();
 	c->cpu->pc = base + stalled_offset;
 	return UML_UNIT_CONTINUE;
 }
@@ -101,7 +109,7 @@ int main()
 	pages[0].entry_count = static_cast<std::uint32_t>(entries.size());
 	pages[0].module = 0;
 	uml_unit_page_digest(page_bytes.data(), pages[0].digest);
-	pack = {pages.data(), pages.size(), modules, 1, nullptr, 0};
+	pack = {pages.data(), pages.size(), modules, 1, nullptr, 0, 1};
 	uml_unit_register_pack(&pack);
 	const JitMapping mapping{generation, code_base, backing, 1};
 	const auto vcpu = std::make_unique<Vcpu>();

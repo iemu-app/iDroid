@@ -11,6 +11,7 @@ code of the image; nothing is generated or published at run time.
 | Path | Role |
 | --- | --- |
 | `uml_units.h` | The interface between generated blocks and the executor. |
+| `unit_stubs.S` | The slow paths of integer accesses, which keep every register. |
 | `uml_unit_pack.h` | A pack's tables: its pages, their blocks and its modules. |
 | `lift_a64.py` | Lifts ELF functions to a pack. |
 | `pack_from_coverage.py` | Lifts a coverage recording's ranges to a split pack, in parallel. |
@@ -29,8 +30,15 @@ code of the image; nothing is generated or published at run time.
   same code page, at the same version, is mapped there. Each matched page
   keeps a bit per instruction slot a block begins at, so a PC no block begins
   at costs no search.
-- A unit reads and writes the general and vector registers, SP, PC and NZCV
-  of CpuState. A block that touches a vector register loads a deferred
+- Every block takes the context, the TLB, its module's load address, a
+  budget, the guest registers `lift_a64.py` pins (`PINNED`, in the order of
+  `UML_UNIT_PARAMS`) and one word for its exit, as `preserve_none` arguments,
+  and passes them on to the next block with a tail call, so the pinned
+  registers stay in host registers along a chain of blocks. The other
+  general registers, the vector registers and NZCV live in CpuState: a block
+  loads what it reads and stores what it wrote before it passes on, and an
+  exit stores the pinned ones, so CpuState is complete whenever a unit
+  leaves. A block that touches a vector register loads a deferred
   register file and marks it dirty, and one that runs an Advanced SIMD or
   floating-point instruction installs the guest's FP environment, both as
   the gadgets do; the run loop's boundary restores the host's. An
@@ -50,11 +58,17 @@ code of the image; nothing is generated or published at run time.
   the page of the first byte, keyed by the page of the last). A miss, a
   crossing and a fault go through `Tlb::translate`, every page before any byte
   moves, so a fault leaves memory unchanged and reports as a stream's does.
+  An integer access of at most 8 bytes misses to a stub of `unit_stubs.S`,
+  which a block enters by a branch rather than a call, so it saves no link
+  register and builds no frame; the stub keeps every other register.
   A CPY, CPYF or SET stage runs in the runtime on CpuState with the gadgets'
   own formatting and transfer (`cpu/arm64/detail/memory_copy_set.hpp`).
 - A block leaves with CpuState complete: `CONTINUE` at a target the pack
-  lacks or at a back edge or call past the retirement bound a gadget chain
-  has, `SYSCALL` with PC past the SVC, `FAULT` with PC at the instruction.
+  lacks or at the back edge or indirect transfer that spends the budget the
+  executor gave, `SYSCALL` with PC past the SVC, `FAULT` with PC at the
+  instruction. Units count no instructions, unless lifted with `--counted`
+  for the lockstep checker, which needs that count and leaves a pack without
+  it to the streams.
 - A load- or store-exclusive runs on the host's monitor with the gadgets'
   software record, and a unit entered with a live record marks it as a
   program's entry does (`gadgets/engine/exclusive.inc`), so an exclusive pair
@@ -63,15 +77,13 @@ code of the image; nothing is generated or published at run time.
   address, which must be writable as for a store. Under the checker,
   whose copies no one else writes, a store-exclusive the host's monitor lost
   always completes in software.
-- BL to a lifted block is a native call, nested at most 256 deep; RET returns
-  natively only to the address its caller passed. From the frame a unit was
-  entered in, RET goes on at the block its target begins, as a BR does, and
-  otherwise leaves. A BLR
-  or BR whose target begins a block calls or jumps to it natively: each
+- BL sets the link register and jumps to the lifted block; RET, BR and BLR
+  go on at the block their target begins, if any, and otherwise leave. Each
   executor keeps the targets it has looked up for the address space as it is
   (`uml_unit_target_block`): a change of the mappings forgets them, and a
-  change of code only those whose page no longer matches. A range lifted as one function has a block at every instruction
-  after a branch, which covers jump tables.
+  change of code only those whose page no longer matches. A range lifted as
+  one function has a block at every instruction after a branch, which covers
+  jump tables and return addresses.
 - Only the page a unit is entered on is matched: a block that runs on into
   the next page relies on both coming from one mapping of the module's file.
 
@@ -98,8 +110,9 @@ module's digest. `DARWIN_UML_UNITS=0` turns a linked pack off, and
 `DARWIN_UML_UNITS_RANGE=FIRST-END` (hexadecimal module offsets) enters only
 the blocks that begin in that range, to bisect a pack.
 
-`DARWIN_UML_UNITS_CHECK=PATH` checks every unit entry against the gadgets
-and appends what differs to PATH (`unit_check.hpp`); boot the guest with one
+`DARWIN_UML_UNITS_CHECK=PATH` checks every unit entry of a pack lifted with
+`--counted` (`pack_from_coverage.py --counted`) against the gadgets and
+appends what differs to PATH (`unit_check.hpp`); boot the guest with one
 vCPU for it, since the comparison assumes no other writer.
 
 ```sh

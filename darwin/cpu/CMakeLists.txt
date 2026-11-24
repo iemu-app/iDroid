@@ -273,6 +273,7 @@ _uml_add_cpu_objects(uml_arm64_gadgets gadget
     arm64/gadgets/software_crypto_helpers.cpp
     arm64/gadgets/complex_memory_helpers.cpp
     arm64/gadgets/units/unit_runtime.cpp
+    arm64/gadgets/units/unit_stubs.S
     arm64/gadgets/engine.S
     ${_uml_arm64_gadget_sme_sources}
     ${_uml_arm64_gadget_a32_sources})
@@ -299,7 +300,7 @@ if(UML_ARM64_UNIT_PACK)
         "${CMAKE_CURRENT_SOURCE_DIR}/arm64/gadgets/units")
     target_compile_options(uml_arm64_unit_pack PRIVATE -O3
         -Wno-unused-variable -Wno-unused-but-set-variable
-        -Wno-parentheses-equality)
+        -Wno-unused-parameter -Wno-unused-label -Wno-parentheses-equality)
 endif()
 
 # Every image that carries uml_arm64_gadgets or uml_x86_64_gadgets links this,

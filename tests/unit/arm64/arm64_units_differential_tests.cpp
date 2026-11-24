@@ -2,10 +2,10 @@
 // The units differential test: units_guest_functions.cpp built for the guest,
 // lifted by lift_a64.py and linked here as a unit pack, against the same
 // source built natively. The pack runs on a flat guest memory of its own
-// through the slow paths this file defines, as the gadget executor's TLB
-// would serve it; every function must return what the native build returns,
-// leave the stack pointer and the callee-saved registers as they were, and
-// write the same bytes.
+// through the slow paths this file defines (and the asm stubs over them), as
+// the gadget executor's TLB would serve it; every function must return to its
+// return address with what the native build returns, leave the stack pointer
+// and the callee-saved registers as they were, and write the same bytes.
 #include "cpu/arm64/gadgets/units/uml_unit_pack.h"
 
 #include <algorithm>
@@ -82,6 +82,8 @@ constexpr uint64_t return_address = 0x00007f99dead0000ULL;
 constexpr uint64_t stack_top = guest_base + guest_size - 0x100;
 
 const uml_unit_pack *registered{};
+/* The unit running, for the asm stubs' slow paths. */
+uml_unit_context *current{};
 uint8_t *memory_bytes{};
 /* The guest ELF's loadable segments at module_base, which its code reads
  * (jump tables, literals). */
@@ -195,10 +197,13 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	cpu->fp_loaded = 1;
 	static std::array<uml_unit_target, UML_UNIT_TARGETS> targets{};
 	uml_unit_context context{.cpu = cpu.get(), .tlb = tlb.data(), .retired = 0,
-		.budget = ~0ULL, .depth = 0, .reserved = 0, .tlb_object = nullptr,
-		.targets = targets.data(), .runtime = nullptr, .shadow = nullptr};
-	const int result = block(&context, module_base, return_address);
-	bool ok = result == UML_UNIT_RETURNED && cpu->sp == stack_top;
+		.budget = 0, .tlb_object = nullptr, .targets = targets.data(),
+		.runtime = nullptr, .shadow = nullptr};
+	current = &context;
+	/* The return address has no block: the unit leaves there. */
+	const int result = uml_unit_enter(block, &context, module_base, int64_t{1} << 40);
+	bool ok = result == UML_UNIT_CONTINUE && cpu->pc == return_address &&
+		cpu->sp == stack_top;
 	for (int i = 19; i <= 29; ++i)
 		ok = ok && cpu->x[i] == saved[static_cast<size_t>(i - 19)];
 	if (!ok) {
@@ -260,32 +265,32 @@ extern "C" void uml_unit_register_pack(const uml_unit_pack *pack)
 
 /* The test's register file is never deferred, and its FP environment is the
  * host's default, which is the guest's. */
-extern "C" void uml_unit_access_fp(uml_unit_context *c)
+extern "C" UML_UNIT_SLOW void uml_unit_access_fp(uml_unit_context *c)
 {
 	c->cpu->fp_loaded = 1;
 }
 
-extern "C" void uml_unit_activate_fp(uml_unit_context *c)
+extern "C" UML_UNIT_SLOW void uml_unit_activate_fp(uml_unit_context *c)
 {
 	c->cpu->fp_active = 1;
 }
 
 /* The exclusive monitor's slow paths on the test's flat memory. */
-extern "C" uint64_t uml_unit_exclusive_load_address(uml_unit_context *, uint64_t address)
+extern "C" UML_UNIT_SLOW uint64_t uml_unit_exclusive_load_address(uml_unit_context *, uint64_t address)
 {
 	if (!fill(address))
 		return 0;
 	return address + tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK].read_delta;
 }
 
-extern "C" uint64_t uml_unit_store_address(uml_unit_context *, uint64_t address)
+extern "C" UML_UNIT_SLOW uint64_t uml_unit_store_address(uml_unit_context *, uint64_t address)
 {
 	if (address < guest_base || !fill(address))
 		return 0;
 	return address + tlb[(address >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK].write_delta;
 }
 
-extern "C" uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t host,
+extern "C" UML_UNIT_SLOW uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t host,
 	uint64_t value, unsigned size, int)
 {
 	if ((c->cpu->exclusive_key & ~(uint64_t{1} << 63)) != host)
@@ -311,7 +316,7 @@ extern "C" uint32_t uml_unit_exclusive_complete(uml_unit_context *c, uint64_t ho
 }
 
 /* Indirect targets: every block the pack holds, at the module's base. */
-extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base)
+extern "C" UML_UNIT_SLOW uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc, uint64_t *base)
 {
 	auto &target = c->targets[(pc >> 2) & (UML_UNIT_TARGETS - 1)];
 	target.pc = pc;
@@ -321,7 +326,7 @@ extern "C" uml_unit_block uml_unit_find_target(uml_unit_context *c, uint64_t pc,
 	return target.block;
 }
 
-extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
+extern "C" UML_UNIT_SLOW int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size, void *out)
 {
 	for (unsigned i = 0; i < size; ++i) {
 		if (!fill(address + i))
@@ -333,7 +338,7 @@ extern "C" int uml_unit_load(uml_unit_context *, uint64_t address, unsigned size
 	return 1;
 }
 
-extern "C" int uml_unit_store(uml_unit_context *, uint64_t address, unsigned size, const void *in)
+extern "C" UML_UNIT_SLOW int uml_unit_store(uml_unit_context *, uint64_t address, unsigned size, const void *in)
 {
 	for (unsigned i = 0; i < size; ++i) {
 		if (address + i < guest_base || !fill(address + i))
@@ -341,6 +346,19 @@ extern "C" int uml_unit_store(uml_unit_context *, uint64_t address, unsigned siz
 		memory_bytes[address + i - guest_base] = static_cast<const uint8_t *>(in)[i];
 	}
 	return 1;
+}
+
+/* The C side of the asm stubs (unit_stubs.S). */
+extern "C" uml_unit_loaded uml_unit_slow_load(uint64_t address, unsigned size)
+{
+	uint64_t value = 0;
+	const int ok = uml_unit_load(current, address, size, &value);
+	return {value, static_cast<uint64_t>(ok)};
+}
+
+extern "C" int uml_unit_slow_store(uint64_t address, unsigned size, uint64_t value)
+{
+	return uml_unit_store(current, address, size, &value);
 }
 
 int main(int argc, char **argv)

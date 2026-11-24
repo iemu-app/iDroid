@@ -3,7 +3,7 @@
 """Lift A64 code of the guest's ELF files to a unit pack, C++ that the gadget
 executor runs in place of streams (README.md).
 
-usage: lift_a64.py OUT.cpp MODULE=ELF@RANGE[,RANGE...] ...
+usage: lift_a64.py [--counted] OUT.cpp MODULE=ELF@RANGE[,RANGE...] ...
 
 A RANGE is START:END, or sym:PREFIX for every function of the ELF's symbol
 table whose name starts with PREFIX.
@@ -11,7 +11,8 @@ table whose name starts with PREFIX.
 Each range is lifted from its START, following direct branches inside it; an
 instruction the lifter lacks ends its block, which then leaves with pc at it.
 The output includes uml_units.h, holds every page that has a block, whole,
-and registers the pack from a constructor.
+and registers the pack from a constructor. --counted makes every block count
+the instructions it retires, which the lockstep checker needs.
 """
 
 import re
@@ -137,6 +138,34 @@ class Unsupported(Exception):
 
 # ---------------------------------------------------------------- emitter
 
+# The guest registers that every block takes and passes on as arguments, so
+# that they stay in host registers along a chain of blocks (uml_units.h
+# UML_UNIT_PARAMS, in the same order). The others live in CpuState.
+PINNED_X = (0, 1, 8, 9, 10, 19, 20, 21, 22, 23, 30)
+PINNED = tuple(f"X{n}" for n in PINNED_X) + ("SP",)
+PARAMS = "UML_UNIT_PARAMS"
+MODULE_OFFSET = re.compile(r"base \+ (0x[0-9a-f]+)ULL")
+SLOW_TYPES = re.compile(r"u?int(8|16|32|64)_t")
+
+
+def passing(base_expr="base", aux="aux"):
+    """The arguments a block passes on: what it was given, as it stands."""
+    return f"c, tlb, {base_expr}, budget, " + ", ".join(PINNED) + f", {aux}"
+
+
+def check_interface():
+    """PINNED must name the registers uml_units.h passes, in its order."""
+    import os
+    header = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uml_units.h")
+    text = open(header).read()
+    m = re.search(r"#define UML_UNIT_ARGS ((?:[^\n]*\\\n)*[^\n]*)", text)
+    args = [a.strip() for a in m.group(1).replace("\\\n", " ").split(",")] if m else []
+    if args != [a.strip() for a in passing().split(",")]:
+        raise SystemExit(f"lift_a64.py: PINNED does not match UML_UNIT_ARGS of {header}")
+
+
+check_interface()
+
 
 class Block:
     """Code of one block, with the state it touches."""
@@ -145,16 +174,16 @@ class Block:
         self.lifter = lifter
         self.start = start
         self.lines = []
-        self.loaded = set()    # registers read before written: loaded at entry
-        self.touched = set()   # registers with a local
-        self.dirty = set()     # registers written
-        self.sp_loaded = self.sp_touched = self.sp_dirty = False
+        self.loaded = set()    # unpinned registers read before written: loaded at entry
+        self.touched = set()   # unpinned registers with a local
+        self.dirty = set()     # unpinned registers written
         self.flags_loaded = self.flags_dirty = False
         self.count = 0         # instructions completed so far
         self.tmp = 0
         self.uses_fp = False   # touches a vector register
         self.uses_fp_environment = False  # runs a floating-point or SIMD instruction
         self.has_fault = False  # an access may fault: the block has one fault exit
+        self.slow = []         # (label, lines) of each slow path's fault
 
     # -- registers
 
@@ -162,25 +191,22 @@ class Block:
         if n == 31:
             if not sp:
                 return "0ULL" if sf else "0U"
-            if not self.sp_dirty:
-                self.sp_loaded = True
-            self.sp_touched = True
             return "SP" if sf else "(uint32_t)SP"
-        if n not in self.dirty:
-            self.loaded.add(n)
-        self.touched.add(n)
+        if n not in PINNED_X:
+            if n not in self.dirty:
+                self.loaded.add(n)
+            self.touched.add(n)
         return f"X{n}" if sf else f"(uint32_t)X{n}"
 
     def wx(self, n, sf, expr, sp=False):
         value = expr if sf else f"(uint64_t)(uint32_t)({expr})"
         if n == 31:
-            if not sp:
-                return
-            self.sp_touched = self.sp_dirty = True
-            self.lines.append(f"SP = {value};")
+            if sp:
+                self.lines.append(f"SP = {value};")
             return
-        self.touched.add(n)
-        self.dirty.add(n)
+        if n not in PINNED_X:
+            self.touched.add(n)
+            self.dirty.add(n)
         self.lines.append(f"X{n} = {value};")
 
     def flags_read(self):
@@ -198,68 +224,123 @@ class Block:
     # -- exits
 
     def writeback(self):
+        """What CpuState must hold before the block passes on: the unpinned
+        registers and the flags it wrote. The pinned ones travel along."""
         out = [f"s->x[{r}] = X{r};" for r in sorted(self.dirty)]
-        if self.sp_dirty:
-            out.append("s->sp = SP;")
         if self.flags_dirty:
             out.append("s->nzcv = (N << 31) | (Z << 30) | (C << 29) | (V << 28);")
         return out
 
+    def counted(self, n):
+        return [f"c->retired += {n};"] if self.lifter.counted else []
+
     def leave(self, pc_expr, reason, retired):
-        return self.writeback() + [
-            f"c->retired += {retired};",
-            f"s->pc = {pc_expr};",
-            f"return {reason};",
-        ]
+        """Leaves through a shared exit, which stores the pinned registers:
+        a module offset rides in aux, as does an absolute PC."""
+        stub = {"UML_UNIT_CONTINUE": "uml_unit_leave_continue",
+                "UML_UNIT_SYSCALL": "uml_unit_leave_syscall"}[reason]
+        lines = self.writeback() + self.counted(retired)
+        m = MODULE_OFFSET.fullmatch(pc_expr.strip())
+        if m:
+            return lines + [f"__attribute__((musttail)) return {stub}_at({passing(aux=m.group(1) + 'ULL')});"]
+        return lines + [f"__attribute__((musttail)) return {stub}({passing(aux=pc_expr)});"]
 
     def fault(self, pc_off):
         """The lines that leave through the block's one fault exit, which
         writes back every register the block writes: they all hold their
         entry values until the block assigns them."""
         self.has_fault = True
-        return [f"{{ fault_pc = {pc_off:#x}ULL; fault_count = {self.count}; goto fault; }}"]
+        count = f" fault_count = {self.count};" if self.lifter.counted else ""
+        return [f"{{ fault_pc = {pc_off:#x}ULL;{count} goto fault; }}"]
+
+    def due(self):
+        """The test a back edge or an indirect transfer makes: whether the
+        unit must leave for the executor."""
+        if self.lifter.counted:
+            return "UML_UNLIKELY(c->retired >= c->budget)"
+        return "UML_UNLIKELY(--budget <= 0)"
 
     def goto(self, target, backward_check=True):
         """Lines that continue at module offset `target` after the current
         instruction (counted in self.count)."""
-        lines = self.writeback() + [f"c->retired += {self.count};"]
-        lifted = target in self.lifter.blocks
+        lines = self.writeback() + self.counted(self.count)
         if backward_check and target <= self.start:
-            lines += [
-                "if (UML_UNLIKELY(c->retired >= c->budget)) {",
-                f"s->pc = base + 0x{target:x}ULL; return UML_UNIT_CONTINUE;",
-                "}",
-            ]
-        if lifted:
-            lines.append(f"__attribute__((musttail)) return {self.lifter.name(target)}(c, base, ret);")
-        else:
-            lines += [f"s->pc = base + 0x{target:x}ULL;", "return UML_UNIT_CONTINUE;"]
-        return lines
+            lines += [f"if ({self.due()})",
+                      f"\t__attribute__((musttail)) return uml_unit_leave_continue_at({passing(aux=f'{target:#x}ULL')});"]
+        if target in self.lifter.blocks:
+            return lines + [f"__attribute__((musttail)) return {self.lifter.name(target)}({passing()});"]
+        return lines + [f"__attribute__((musttail)) return uml_unit_leave_continue_at({passing(aux=f'{target:#x}ULL')});"]
+
+    def indirect(self, t):
+        """A BR, BLR or RET to the guest PC in `t`: on to the block that
+        begins there, if any, else out to the executor."""
+        fn, nb = self.temp(), self.temp()
+        return self.writeback() + self.counted(self.count) + [
+            f"if ({self.due()})",
+            f"\t__attribute__((musttail)) return uml_unit_leave_continue({passing(aux=t)});",
+            f"uint64_t {nb}; uml_unit_block {fn} = uml_unit_target_block(c, {t}, &{nb});",
+            f"if ({fn} != 0)",
+            f"\t__attribute__((musttail)) return {fn}({passing(nb)});",
+            f"__attribute__((musttail)) return uml_unit_leave_continue({passing(aux=t)});"]
 
     # -- memory
 
     def access(self, kind, address_expr, size, ctype, pc_off, value=None):
-        """A load into a fresh temporary (returned), or a store of `value`."""
+        """A load into a fresh temporary (returned), or a store of `value`.
+        An integer of at most 8 bytes misses to an asm stub (uml_units.h)
+        that keeps every register, so the block makes no call; others call
+        the slow paths."""
         a = self.temp()
-        h = self.temp()
+        e = self.temp()
         self.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({address_expr});")
         fault = self.fault(pc_off)
+        page = f"(({a} + {size - 1}) >> UML_UNIT_PAGE_SHIFT)"
+        self.lines.append(f"const uml_unit_tlb_entry *{e} = &tlb[({a} >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];")
+        v = self.temp()
+        if size <= 8 and SLOW_TYPES.fullmatch(ctype):
+            label = f"S{self.start:x}_{self.temp()}"
+            self.slow.append((label, fault))
+            r = self.temp()
+            if kind == "load":
+                self.lines += [
+                    f"{ctype} {v};",
+                    f"if (UML_LIKELY({e}->read_page == {page}))",
+                    f"\tmemcpy(&{v}, (const void *)(uintptr_t)({a} + {e}->read_delta), {size});",
+                    "else {",
+                    f"\tregister uint64_t {r} asm(\"x16\") = {a};",
+                    f"\tasm goto(\"adr x17, 1f\\n\\tb _uml_unit_slow_load{size}\\n\\tb %l[{label}]\\n1:\""
+                    f" : \"+r\"({r}) : : \"x17\", \"memory\", \"cc\" : {label});",
+                    f"\t{v} = ({ctype}){r};",
+                    "}",
+                ]
+                return v
+            w = self.temp()
+            self.lines += [
+                f"{ctype} {v} = ({ctype})({value});",
+                f"if (UML_LIKELY({e}->write_page == {page}))",
+                f"\tmemcpy((void *)(uintptr_t)({a} + {e}->write_delta), &{v}, {size});",
+                "else {",
+                f"\tregister uint64_t {r} asm(\"x16\") = {a};",
+                f"\tregister uint64_t {w} asm(\"x15\") = (uint64_t)({v});",
+                f"\tasm goto(\"adr x17, 1f\\n\\tb _uml_unit_slow_store{size}\\n\\tb %l[{label}]\\n1:\""
+                f" : : \"r\"({r}), \"r\"({w}) : \"x17\", \"memory\", \"cc\" : {label});",
+                "}",
+            ]
+            return None
         if kind == "load":
-            v = self.temp()
             self.lines += [
                 f"{ctype} {v};",
-                f"const void *{h} = uml_unit_read_hit(c, {a}, {size});",
-                f"if (UML_LIKELY({h} != 0)) memcpy(&{v}, {h}, {size});",
+                f"if (UML_LIKELY({e}->read_page == {page}))",
+                f"\tmemcpy(&{v}, (const void *)(uintptr_t)({a} + {e}->read_delta), {size});",
                 f"else if (!uml_unit_load(c, {a}, {size}, &{v})) {{",
                 *fault,
                 "}",
             ]
             return v
-        v = self.temp()
         self.lines += [
             f"{ctype} {v} = ({ctype})({value});",
-            f"void *{h} = uml_unit_write_hit(c, {a}, {size});",
-            f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{v}, {size});",
+            f"if (UML_LIKELY({e}->write_page == {page}))",
+            f"\tmemcpy((void *)(uintptr_t)({a} + {e}->write_delta), &{v}, {size});",
             f"else if (!uml_unit_store(c, {a}, {size}, &{v})) {{",
             *fault,
             "}",
@@ -267,10 +348,10 @@ class Block:
         return None
 
     def render(self):
-        head = [f"{self.lifter.linkage} {self.lifter.name(self.start)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret)",
+        head = [f"{self.lifter.linkage} {self.lifter.name(self.start)}({PARAMS})",
                 "{",
                 "uml_unit_cpu *__restrict s = c->cpu;",
-                "(void)base;", "(void)ret;"]
+                "(void)base;"]
         if self.uses_fp_environment:
             head += ["if (UML_UNLIKELY(!s->fp_active))", "\tuml_unit_activate_fp(c);"]
         if self.uses_fp:
@@ -280,8 +361,6 @@ class Block:
         loaded = self.loaded | (self.dirty if self.has_fault else set())
         for r in sorted(self.touched):
             head.append(f"uint64_t X{r}" + (f" = s->x[{r}];" if r in loaded else ";"))
-        if self.sp_touched:
-            head.append("uint64_t SP" + (" = s->sp;" if self.sp_loaded or (self.has_fault and self.sp_dirty) else ";"))
         if self.flags_loaded or self.flags_dirty:
             if self.flags_loaded or self.has_fault:
                 head.append("uint32_t N = s->nzcv >> 31 & 1, Z = s->nzcv >> 30 & 1, "
@@ -290,10 +369,14 @@ class Block:
                 head.append("uint32_t N, Z, C, V;")
         if not self.has_fault:
             return "\n".join(head + ["\t" + l for l in self.lines] + ["}"])
-        tail = ["fault:"] + ["\t" + l for l in self.writeback()] + [
-            "\tc->retired += fault_count;", "\ts->pc = base + fault_pc;", "\treturn UML_UNIT_FAULT;", "}"]
-        return "\n".join(head + ["uint64_t fault_pc, fault_count;", "{"] +
-                          ["\t" + l for l in self.lines] + ["}"] + tail)
+        tail = []
+        for label, fault in self.slow:
+            tail += [f"{label}:"] + ["\t" + l for l in fault]
+        tail += ["fault:"] + ["\t" + l for l in self.writeback() + self.counted("fault_count")] + [
+            f"\t__attribute__((musttail)) return uml_unit_leave_fault_at({passing(aux='fault_pc')});", "}"]
+        count = " uint64_t fault_count;" if self.lifter.counted else ""
+        return "\n".join(head + [f"uint64_t fault_pc;{count}", "{"] +
+                         ["\t" + l for l in self.lines] + ["}"] + tail)
 
 
 # ---------------------------------------------------------------- lowering
@@ -1295,6 +1378,9 @@ class Lifter:
         self.leaders = set()
         self.functions = {}    # start -> (start, end)
         self.symbols = []      # (name, start) of functions lifted by symbol
+        # Counted blocks add what they retire to the context, for the
+        # lockstep checker (unit_check.hpp); others only count back edges.
+        self.counted = False
 
     def name(self, off):
         return block_name(self.index, off)
@@ -1388,70 +1474,16 @@ class Lifter:
                 b.lines.append("}")
                 b.lines += b.goto(pc + 4, backward_check=False)
             elif kind == "bl":
+                # A call is a jump that sets the link register: the pinned
+                # registers travel on, and the RET finds its block again.
                 b.wx(30, True, f"(base + {pc + 4:#x}ULL)")
-                target = ctl[1]
-                lines = b.writeback() + [f"c->retired += {b.count};"]
-                if target in self.blocks:
-                    lines += [
-                        f"if (UML_UNLIKELY(c->depth >= UML_UNIT_DEPTH_LIMIT || c->retired >= c->budget)) {{",
-                        f"s->pc = base + 0x{target:x}ULL; return UML_UNIT_CONTINUE; }}",
-                        "c->depth++;",
-                        f"int r = {self.name(target)}(c, base, base + {pc + 4:#x}ULL);",
-                        "c->depth--;",
-                        "if (r != UML_UNIT_RETURNED) return r;",
-                    ]
-                    if pc + 4 in self.blocks:
-                        lines.append(f"__attribute__((musttail)) return {self.name(pc + 4)}(c, base, ret);")
-                    else:
-                        lines += [f"s->pc = base + 0x{pc + 4:x}ULL;", "return UML_UNIT_CONTINUE;"]
-                else:
-                    lines += [f"s->pc = base + 0x{target:x}ULL;", "return UML_UNIT_CONTINUE;"]
-                b.lines += lines
-            elif kind in ("br", "blr"):
-                # An indirect target with a block runs natively: a BLR as a
-                # call, a BR (a PLT stub, a jump table, a tail call) as a jump
-                # that keeps its caller's return address.
+                b.lines += b.goto(ctl[1], backward_check=False)
+            elif kind in ("br", "blr", "ret"):
                 t = b.temp()
                 b.lines.append(f"uint64_t {t} = {ctl[1]};")
                 if kind == "blr":
                     b.wx(30, True, f"(base + {pc + 4:#x}ULL)")
-                b.lines += b.writeback() + [f"c->retired += {b.count};"]
-                fn, nb = b.temp(), b.temp()
-                b.lines.append(f"uint64_t {nb}; uml_unit_block {fn} = uml_unit_target_block(c, {t}, &{nb});")
-                if kind == "blr":
-                    b.lines += [
-                        f"if ({fn} != 0 && UML_LIKELY(c->depth < UML_UNIT_DEPTH_LIMIT && c->retired < c->budget)) {{",
-                        "c->depth++;",
-                        f"int r = {fn}(c, {nb}, base + {pc + 4:#x}ULL);",
-                        "c->depth--;",
-                        "if (r != UML_UNIT_RETURNED) return r;",
-                    ]
-                    if pc + 4 in self.blocks:
-                        b.lines.append(f"__attribute__((musttail)) return {self.name(pc + 4)}(c, base, ret);")
-                    else:
-                        b.lines += [f"s->pc = base + 0x{pc + 4:x}ULL;", "return UML_UNIT_CONTINUE;"]
-                    b.lines.append("}")
-                else:
-                    b.lines += [f"if ({fn} != 0 && UML_LIKELY(c->retired < c->budget))",
-                                f"\t__attribute__((musttail)) return {fn}(c, {nb}, ret);"]
-                b.lines += [f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
-            elif kind == "ret":
-                # A return to the address its caller passed is native. One
-                # from the frame a unit was entered in goes on, as a BR does,
-                # at the block its target begins, if any: the executor
-                # entered the unit in the middle of the guest's call chain.
-                t = b.temp()
-                b.lines.append(f"uint64_t {t} = {ctl[1]};")
-                b.lines += b.writeback() + [f"c->retired += {b.count};",
-                                            f"if ({t} == ret) return UML_UNIT_RETURNED;"]
-                fn, nb = b.temp(), b.temp()
-                b.lines += [
-                    f"if (c->depth == 0 && UML_LIKELY(c->retired < c->budget)) {{",
-                    f"uint64_t {nb}; uml_unit_block {fn} = uml_unit_target_block(c, {t}, &{nb});",
-                    f"if ({fn} != 0)",
-                    f"\t__attribute__((musttail)) return {fn}(c, {nb}, ret);",
-                    "}",
-                    f"s->pc = {t};", "return UML_UNIT_CONTINUE;"]
+                b.lines += b.indirect(t)
             elif kind == "svc":
                 b.lines += b.leave(f"base + 0x{pc + 4:x}ULL", "UML_UNIT_SYSCALL", b.count)
             return b
@@ -1480,8 +1512,7 @@ class Lifter:
                         self.empty.add(leader)
 
     def declarations(self):
-        return [f"{self.linkage} {self.name(l)}(uml_unit_context *__restrict c, uint64_t base, uint64_t ret);"
-                for l in sorted(self.blocks)]
+        return [f"{self.linkage} {self.name(l)}({PARAMS});" for l in sorted(self.blocks)]
 
     def definitions(self):
         return [self.blocks[l] for l in sorted(self.blocks)]
@@ -1512,6 +1543,7 @@ class Tables:
         self.index = lifter.index
         self.pages = lifter.pages()
         self.symbols = list(lifter.symbols)
+        self.counted = lifter.counted
 
 
 SPLIT_HEADER = ["#pragma once", '#include "uml_units.h"',
@@ -1584,8 +1616,9 @@ def render_tables(modules):
     out.append("static const uml_unit_symbol symbols[] = {")
     out += [f'\t{{"{name}", {start:#x}ULL, {m}, 0}},' for name, start, m in symbols]
     out += ["\t{0, 0, 0, 0},", "};"]
+    counted = int(any(tables.counted for _, tables in modules))
     out += [f"static const uml_unit_pack pack = {{pages, sizeof pages / sizeof *pages, modules, "
-            f"sizeof modules / sizeof *modules, symbols, {len(symbols)}}};",
+            f"sizeof modules / sizeof *modules, symbols, {len(symbols)}, {counted}}};",
             "__attribute__((constructor)) static void register_pack(void)",
             "{",
             "\tuml_unit_register_pack(&pack);",
@@ -1594,12 +1627,17 @@ def render_tables(modules):
 
 
 def main():
-    output = sys.argv[1]
+    args = sys.argv[1:]
+    counted = bool(args) and args[0] == "--counted"
+    if counted:
+        args = args[1:]
+    output = args[0]
     modules = []
-    for spec in sys.argv[2:]:
+    for spec in args[1:]:
         name, rest = spec.split("=", 1)
         path, _, ranges = rest.partition("@")
         lifter = Lifter(len(modules), path)
+        lifter.counted = counted
         lifter.lift([r for r in ranges.split(",") if r])
         modules.append((name, lifter))
         print(f"{name}: {len(lifter.blocks)} blocks, {len(lifter.pages())} pages")
