@@ -70,6 +70,7 @@ F uint64_t f_callptr(uint64_t, uint64_t);
 F uint64_t f_atomic(uint64_t *, uint32_t *, uint8_t *, uint64_t);
 F uint64_t f_lse(uint64_t *, uint32_t *, uint8_t *, uint16_t *, uint64_t, uint64_t);
 F uint64_t f_crc(uint64_t, uint64_t);
+F uint64_t f_flags_through(uint64_t, uint64_t, uint64_t);
 F uint64_t f_vstruct(uint8_t *, const uint8_t *, uint64_t);
 #undef F
 
@@ -514,6 +515,7 @@ int main(int argc, char **argv)
 		check("neon", f_neon(host(o + 7), n & 63U), lifted("f_neon", guest(o + 7), n & 63U));
 		check("tbl", f_tbl(host(o + 9), a), lifted("f_tbl", guest(o + 9), a));
 		check("crc", f_crc(a, b), lifted("f_crc", a, b));
+		check("flags through", f_flags_through(a, b, c), lifted("f_flags_through", a, b, c));
 		{
 			uint64_t native = 0, guest_value = 0;
 			check_writer("vstruct", w + 16,

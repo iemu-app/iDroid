@@ -100,6 +100,19 @@ F uint64_t f_vstruct(uint8_t *d, const uint8_t *p, uint64_t step)
 		  "v26", "v27", "v31", "memory");
 	return (uint64_t)(p - p0) + (uint64_t)(d - d0) * 1000;
 }
+// The flags a block sets reach a later block through one that leaves them
+// alone, so each block must pass them on.
+F uint64_t f_flags_through(uint64_t a, uint64_t b, uint64_t c)
+{
+	uint64_t r;
+	__asm__ volatile("cmp %x[a], %x[b]\n\t"
+		"b 1f\n"
+		"1:\tadd %x[c], %x[c], #1\n\t"
+		"b 2f\n"
+		"2:\tcsel %x[r], %x[a], %x[c], lt"
+		: [r] "=&r"(r), [c] "+r"(c) : [a] "r"(a), [b] "r"(b) : "cc");
+	return r;
+}
 // An instruction the lifter leaves to the streams begins the block after the
 // branch, so that block retires nothing and is no entry. Never run.
 F void f_streams_leader(void) { __asm__ volatile("b 1f\n1:\tudf #0"); }

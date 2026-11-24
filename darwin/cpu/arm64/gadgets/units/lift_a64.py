@@ -148,6 +148,8 @@ PARAMS = "UML_UNIT_PARAMS"
 MODULE_OFFSET = re.compile(r"base \+ (0x[0-9a-f]+)ULL")
 SLOW_TYPES = re.compile(r"u?int(8|16|32|64)_t")
 # The access sizes the asm stubs take (unit_stubs.S); others call the runtime.
+# A flag store, with the blocks it goes to (Block.writeback).
+FLAGS_STORE = re.compile(r"/\*NZCV ([0-9a-f,*-]+)\*/ ([^\n]*)")
 STUB_SIZES = (1, 2, 4, 8, 16)
 
 # The stack window: a block's accesses at a constant offset from the SP it
@@ -222,6 +224,8 @@ class Block:
         self.touched = set()   # unpinned registers with a local
         self.dirty = set()     # unpinned registers written
         self.flags_loaded = self.flags_dirty = False
+        self.flag_exits = set()  # where the flags it stores go (writeback)
+        self.flag_events = []    # "read", "write" and "fault", in order
         self.count = 0         # instructions completed so far
         self.tmp = 0
         self.uses_fp = False   # touches a vector register
@@ -257,6 +261,26 @@ class Block:
     def flags_read(self):
         if not self.flags_dirty:
             self.flags_loaded = True
+        self.flag_events.append("read")
+
+    def fault_flags(self):
+        """Where the flags the fault exit stores go: nowhere ("-") if after
+        every access that may fault the block writes them before it reads
+        them, else wherever the block passes them on, or "*" if it reads
+        them after one."""
+        exits = False
+        for i, event in enumerate(self.flag_events):
+            if event != "fault":
+                continue
+            following = next((e for e in self.flag_events[i + 1:] if e != "fault"), None)
+            if following == "read":
+                return "*"
+            exits = exits or following is None
+        if not exits:
+            return "-"
+        if "*" in self.flag_exits:
+            return "*"
+        return ",".join(sorted({t for key in self.flag_exits for t in key.split(",")}))
 
     # -- the stack window
 
@@ -333,6 +357,7 @@ class Block:
 
     def set_flags(self, n, z, c, v):
         self.flags_dirty = True
+        self.flag_events.append("write")
         self.lines.append(f"N = {n}; Z = {z}; C = {c}; V = {v};")
 
     def temp(self):
@@ -341,12 +366,18 @@ class Block:
 
     # -- exits
 
-    def writeback(self):
+    def writeback(self, flags_to="*"):
         """What CpuState must hold before the block passes on: the unpinned
-        registers and the flags it wrote. The pinned ones travel along."""
+        registers and the flags it wrote. The pinned ones travel along. The
+        flags' store names where they go, the module offsets of the blocks
+        that run next or "*", so Lifter.resolve_flags can drop it where no
+        block reads them."""
         out = [f"s->x[{r}] = X{r};" for r in sorted(self.dirty)]
+        # Every exit counts, also a block's that leaves the flags alone:
+        # the flags it was given go on there.
+        self.flag_exits.add(flags_to)
         if self.flags_dirty:
-            out.append("s->nzcv = (N << 31) | (Z << 30) | (C << 29) | (V << 28);")
+            out.append(f"/*NZCV {flags_to}*/ s->nzcv = (N << 31) | (Z << 30) | (C << 29) | (V << 28);")
         return out
 
     def counted(self, n):
@@ -368,6 +399,7 @@ class Block:
         writes back every register the block writes: they all hold their
         entry values until the block assigns them."""
         self.has_fault = True
+        self.flag_events.append("fault")
         count = f" fault_count = {self.count};" if self.lifter.counted else ""
         return [f"{{ fault_pc = {pc_off:#x}ULL;{count} goto fault; }}"]
 
@@ -378,10 +410,12 @@ class Block:
             return "UML_UNLIKELY(c->retired >= c->budget)"
         return "UML_UNLIKELY(--budget <= 0)"
 
-    def goto(self, target, backward_check=True):
+    def goto(self, target, backward_check=True, returns_to=None):
         """Lines that continue at module offset `target` after the current
-        instruction (counted in self.count)."""
-        lines = self.writeback() + self.counted(self.count)
+        instruction (counted in self.count); a call's `returns_to` also
+        receives the flags its callee leaves alone."""
+        flags_to = f"{target:x}" + (f",{returns_to:x}" if returns_to is not None else "")
+        lines = self.writeback(flags_to) + self.counted(self.count)
         if backward_check and target <= self.start:
             lines += [f"if ({self.due()})",
                       f"\t__attribute__((musttail)) return uml_unit_leave_continue_at({passing(aux=f'{target:#x}ULL')});"]
@@ -499,7 +533,7 @@ class Block:
         tail = []
         for label, fault in self.slow:
             tail += [f"{label}:"] + ["\t" + l for l in fault]
-        tail += ["fault:"] + ["\t" + l for l in self.writeback() + self.counted("fault_count")] + [
+        tail += ["fault:"] + ["\t" + l for l in self.writeback(self.fault_flags()) + self.counted("fault_count")] + [
             f"\t__attribute__((musttail)) return uml_unit_leave_fault_at({passing(aux='fault_pc')});", "}"]
         count = " uint64_t fault_count;" if self.lifter.counted else ""
         return "\n".join(head + [f"uint64_t fault_pc;{count}", "{"] +
@@ -1486,6 +1520,9 @@ class Lifter:
         # again at the same PC forever.
         self.empty = set()
         self.references = {}   # leader -> the blocks its block tail-calls
+        # leader -> (reads the flags before writing them, writes them, where
+        # its flag stores go), for resolve_flags.
+        self.flag_facts = {}
         self.leaders = set()
         self.functions = {}    # start -> (start, end)
         self.symbols = []      # (name, start) of functions lifted by symbol
@@ -1588,7 +1625,7 @@ class Lifter:
                 # A call is a jump that sets the link register: the pinned
                 # registers travel on, and the RET finds its block again.
                 b.wx(30, True, f"(base + {pc + 4:#x}ULL)")
-                b.lines += b.goto(ctl[1], backward_check=False)
+                b.lines += b.goto(ctl[1], backward_check=False, returns_to=pc + 4)
             elif kind in ("br", "blr", "ret"):
                 t = b.temp()
                 b.lines.append(f"uint64_t {t} = {ctl[1]};")
@@ -1621,8 +1658,51 @@ class Lifter:
                     block = self.lift_block(leader, end)
                     self.blocks[leader] = block.render()
                     self.references[leader] = block.targets
+                    self.flag_facts[leader] = (block.flags_loaded, block.flags_dirty,
+                                               frozenset(block.flag_exits))
                     if block.count == 0:
                         self.empty.add(leader)
+        self.resolve_flags()
+
+    def resolve_flags(self):
+        """Drops each flag store whose blocks all write the flags before
+        they read them, on every path: flags are live into a block that
+        reads them first, or writes none and stores them somewhere live,
+        and live wherever the block that runs next is unknown ("*"), not
+        lifted, or the executor's. A counted pack keeps every store, since
+        the lockstep checker compares the flags at each exit."""
+        facts = self.flag_facts
+        if self.counted:
+            return
+
+        def targets(key):
+            if key == "*":
+                return None
+            return [] if key == "-" else [int(t, 16) for t in key.split(",")]
+
+        live = {l: reads for l, (reads, _, _) in facts.items()}
+        callers = {}
+        for l, (reads, writes, exits) in facts.items():
+            for key in exits:
+                ts = targets(key)
+                if ts is None or any(t not in facts for t in ts):
+                    live[l] = live[l] or not writes
+                    continue
+                for t in ts:
+                    callers.setdefault(t, []).append(l)
+        work = [l for l, v in live.items() if v]
+        while work:
+            t = work.pop()
+            for l in callers.get(t, ()):
+                if not live[l] and not facts[l][1]:
+                    live[l] = True
+                    work.append(l)
+
+        def kept(m):
+            ts = targets(m.group(1))
+            return m.group(2) if ts is None or any(live.get(t, True) for t in ts) else ""
+        for l in facts:
+            self.blocks[l] = FLAGS_STORE.sub(kept, self.blocks[l])
 
     def declarations(self):
         return [f"{self.linkage} {self.name(l)}({PARAMS});" for l in sorted(self.blocks)]
