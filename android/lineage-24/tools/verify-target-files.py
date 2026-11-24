@@ -217,14 +217,14 @@ VENDOR_ABI_PROPERTIES = {
 # 64-bit-only product does not have. The build still writes the bionic ones,
 # empty (ro.bionic.2nd_arch=), so only a value names a second architecture.
 SECOND_ARCH_PROPERTY_PREFIXES = ("ro.bionic.2nd_", "dalvik.vm.isa.arm.")
-# The 32-bit runtime a multilib product adds: the second zygote's process and
-# init scripts, the bootstrap linker that starts 32-bit processes, and ART's
-# images of the arm ISA.
+# The 32-bit runtime a multilib product adds: the second zygote's process, the
+# bootstrap linker that starts 32-bit processes, and ART's images of the arm
+# ISA. The platform installs every zygote init script whatever the product;
+# ro.zygote picks the one init imports, which check_abi_properties requires
+# to be zygote64.
 THIRTY_TWO_BIT_RUNTIME_ENTRIES = {
     "SYSTEM/bin/app_process32",
     "SYSTEM/bin/bootstrap/linker",
-    "SYSTEM/etc/init/hw/init.zygote64_32.rc",
-    "SYSTEM/etc/init/hw/init.zygote32.rc",
 }
 THIRTY_TWO_BIT_RUNTIME_DIRECTORIES = ("SYSTEM/framework/arm/",)
 
