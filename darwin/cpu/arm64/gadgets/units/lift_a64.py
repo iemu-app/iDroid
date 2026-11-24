@@ -461,7 +461,9 @@ class Block:
                               f"memcpy((void *)(uintptr_t){host}, &{v}, {size});")
             return
         a, e = self.temp(), self.temp()
-        self.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({address_expr});")
+        # A tagged address keeps its tag, as in the gadgets' probe: the TLB
+        # keys an entry by the tagged page the guest uses.
+        self.lines.append(f"uint64_t {a} = {address_expr};")
         fault = self.fault(pc_off)
         side = "read" if load else "write"
         self.lines += [

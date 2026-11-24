@@ -129,10 +129,13 @@ template<typename Copy>
 		const auto length = std::min<unsigned>(size - done,
 			UML_UNIT_PAGE_SIZE - static_cast<unsigned>(
 				current & (UML_UNIT_PAGE_SIZE - 1U)));
+		/* A block probes with the tag the guest's address carries, as the
+		 * gadgets do, so a miss keys the entry the same way. */
+		constexpr std::uint64_t untagged = 0x00ff'ffff'ffff'ffffULL;
 		auto *host = c->shadow != nullptr ?
 			::uml::cpu::arm64::gadgets::units::shadow_translate(
-				c->shadow, tlb, current, access) :
-			tlb.translate(current, access);
+				c->shadow, tlb, current & untagged, access) :
+			tlb.translate_tagged(current, access);
 		if (host == nullptr || parts == hosts.size())
 			return 0;
 		hosts[parts] = host;
