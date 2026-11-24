@@ -16,8 +16,8 @@ receives the pack split into files of about N bytes of source each (1 MiB
 by default, which bounds each compiler's memory), for UML_ARM64_UNIT_PACK,
 and pack.json: the release ROOT came from (its release-files.json), the
 digest of RANGES.json, and each lifted module's path, digest and block count.
-A pack already in OUTDIR, or one a run left halfway, is replaced. --counted lifts blocks that count
-what they retire, for the lockstep checker.
+A pack already in OUTDIR, or one a run left halfway, is replaced. --counted
+lifts blocks that count what they retire, for the lockstep checker.
 """
 
 import argparse

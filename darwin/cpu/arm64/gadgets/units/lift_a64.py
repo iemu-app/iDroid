@@ -15,6 +15,7 @@ and registers the pack from a constructor. --counted makes every block count
 the instructions it retires, which the lockstep checker needs.
 """
 
+import bisect
 import re
 import struct
 import subprocess
@@ -1508,8 +1509,9 @@ class Lifter:
             self.functions[start] = (start, end)
         for leader in self.leaders:
             self.blocks[leader] = None
+        leaders = sorted(self.leaders)
         for start, end in self.functions.values():
-            for leader in sorted(l for l in self.leaders if start <= l < end):
+            for leader in leaders[bisect.bisect_left(leaders, start):bisect.bisect_left(leaders, end)]:
                 if self.blocks[leader] is None:
                     block = self.lift_block(leader, end)
                     self.blocks[leader] = block.render()
