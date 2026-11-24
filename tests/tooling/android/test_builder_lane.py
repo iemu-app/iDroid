@@ -2294,7 +2294,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + abi_properties("vendor", vendor_abilist32)
                     + f"ro.zygote={zygote}\n"
                     + ("dalvik.vm.dex2oat64.enabled=true\n" if dex2oat64 else "")
-                    + ("ro.bionic.2nd_arch=arm\n" if second_arch else "")
+                    # A 64-bit-only build writes the bionic variants empty.
+                    + ("ro.bionic.2nd_arch=arm\n" if second_arch else "ro.bionic.2nd_arch=\n")
+                    + "ro.bionic.2nd_cpu_variant=\n"
                     # post_process_props.py comments out a denylisted vendor property; the
                     # product denylists the unreliable present fence of the inherited config.
                     + "#ro.vendor.hwc.drm.present_fence_not_reliable=true\n"

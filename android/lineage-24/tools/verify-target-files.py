@@ -214,7 +214,8 @@ VENDOR_ABI_PROPERTIES = {
     "dalvik.vm.dex2oat64.enabled": "true",
 }
 # The second architecture's variants for bionic and dex2oat, which a
-# 64-bit-only product does not have.
+# 64-bit-only product does not have. The build still writes the bionic ones,
+# empty (ro.bionic.2nd_arch=), so only a value names a second architecture.
 SECOND_ARCH_PROPERTY_PREFIXES = ("ro.bionic.2nd_", "dalvik.vm.isa.arm.")
 # The 32-bit runtime a multilib product adds: the second zygote's process and
 # init scripts, the bootstrap linker that starts 32-bit processes, and ART's
@@ -3585,7 +3586,7 @@ def check_abi_properties(
         if vendor.get(key) != expected:
             fail(f"VENDOR/build.prop lacks {key}={expected}: {vendor.get(key)!r}")
     for key in sorted(vendor):
-        if key.startswith(SECOND_ARCH_PROPERTY_PREFIXES):
+        if key.startswith(SECOND_ARCH_PROPERTY_PREFIXES) and vendor[key]:
             fail(f"VENDOR/build.prop describes a second architecture: {key}={vendor[key]}")
     if vendor.get(INCREMENTAL_PROPERTY) != "1":
         fail(f"VENDOR/build.prop lacks {INCREMENTAL_PROPERTY}=1: {vendor.get(INCREMENTAL_PROPERTY)!r}")
