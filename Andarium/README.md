@@ -326,6 +326,17 @@ requires reopening Andarium.
   `GuestHaptics` reads the image's vibrator on vsock port 5559
   (`VibrationStream`) and plays its one-shots, amplitude and predefined effects
   with Core Haptics; a device without haptics takes no connection.
+- **Biometrics.** While a normal boot runs, `GuestAuthentication` keeps a
+  connection to the image's fingerprint sensor on vsock port 5561
+  (`AuthenticationStream`;
+  [fingerprint sensor](../android/lineage-24/README.md#fingerprint-sensor)):
+  it says whether the device can authenticate its owner with biometrics, or
+  could after the passcode, with a SHA-256 of LocalAuthentication's biometry
+  domain state, and asks the owner, biometrics only, whenever an Android app
+  authenticates. It takes the state again whenever the application becomes
+  active and after an evaluation that locked out or found no biometrics. A
+  device without biometrics, or a person who denies Face ID, leaves the sensor
+  with no template.
 - **AAC.** The runtime serves the image's AAC components on vsock port 5558
   with the device's AudioToolbox
   ([host audio codecs](../darwin/device/audio_codec/README.md)); the

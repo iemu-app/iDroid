@@ -63,6 +63,7 @@ final class LiveRuntime: RuntimeDriver {
     private let motion = MotionSensors()
     let hostServices = HostServices()
     private let haptics = GuestHaptics()
+    private let authentication = GuestAuthentication()
     /// The interface orientation the sensors' axes are mounted to.
     private var motionMount = MotionMount()
     private lazy var rotation = GuestRotationController(
@@ -366,6 +367,7 @@ final class LiveRuntime: RuntimeDriver {
         reachedBootCompleted = false
         normalRun = run.mode == .normal
         motionMount.begin(interface: interfaceMotionAxes)
+        authentication.update(running: normalRun, active: active)
         let bootMode: UInt32 = run.mode == .recovery ? 2 : 1
         let memoryMiB = UInt32(run.guest.memoryMiB)
         let processorCount = UInt32(run.guest.cores)
@@ -642,6 +644,9 @@ final class LiveRuntime: RuntimeDriver {
         // run's end, the application's activity) moves the services too.
         hostServices.update(running: normalRun && reachedBootCompleted, active: active)
         haptics.update(running: normalRun && reachedBootCompleted, active: active)
+        // From the boot's start: the guest's fingerprint sensor reports the
+        // owner's biometrics to the framework before sys.boot_completed.
+        authentication.update(running: normalRun, active: active)
     }
 
     func setMotionSensors(_ on: Bool) {
