@@ -15,6 +15,10 @@
 // Gatekeeper token, as it does after each credential check (resetLockout).
 #define LOG_TAG "AndariumFingerprint"
 
+// First: its keymaster:: names the library's namespace, which the AIDL
+// headers' aidl::android::hardware::keymaster would hide inside aidl::.
+#include "SharedSecret.h"
+
 #include <aidl/android/hardware/biometrics/common/BnCancellationSignal.h>
 #include <aidl/android/hardware/biometrics/fingerprint/BnFingerprint.h>
 #include <aidl/android/hardware/biometrics/fingerprint/BnSession.h>
@@ -46,7 +50,6 @@
 #include <thread>
 #include <vector>
 
-#include "SharedSecret.h"
 #include "authentication_protocol.hpp"
 
 namespace aidl::android::hardware::biometrics::fingerprint {
@@ -455,7 +458,10 @@ class Sensor {
                     finish()->onError(Error::HW_UNAVAILABLE, 0);
                     return;
                 }
-                finish()->onAuthenticationSucceeded(currentView().enrollment, *token);
+                AuthenticateSuccess success;
+                success.enrollmentId = currentView().enrollment;
+                success.hat = std::move(*token);
+                finish()->onAuthenticationSucceededWithResult(success);
                 return;
             }
             case protocol::Outcome::rejected:
