@@ -9,9 +9,10 @@ one and for the apps that ask KeyguardManager.isDeviceSecure. When
 config_automaticScreenLock is true, LockSettingsService gives every
 full user that has no screen lock a random password once its storage
 is unlocked, keeps it in its own storage (never readable or writable
-through ILockSettings), and verifies it whenever the user starts, from
-a thread of its own, which unlocks the user's storage and keystore and
-hands the biometric HALs a Gatekeeper token as a keyguard unlock does.
+through ILockSettings), and verifies it right away and whenever the
+user starts, from a thread of its own, which unlocks the user's storage
+and keystore and hands the biometric HALs a Gatekeeper token as a
+keyguard unlock does.
 The screen lock cannot be changed or removed. The lock screen never
 shows (LockPatternUtils.isLockScreenDisabled), the power menu offers
 no lockdown, and BiometricPrompt offers no screen lock to fall back
@@ -20,13 +21,13 @@ bound to the user's secure ID.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../internal/widget/LockPatternUtils.java     |  4 +-
- core/res/res/values/config.xml                |  7 ++
- core/res/res/values/symbols.xml               |  1 +
- .../GlobalActionsDialogLite.java              |  7 +-
- .../server/biometrics/PreAuthInfo.java        |  5 +-
- .../locksettings/LockSettingsService.java     | 99 +++++++++++++++++++
- 6 files changed, 119 insertions(+), 4 deletions(-)
+ .../internal/widget/LockPatternUtils.java     |   4 +-
+ core/res/res/values/config.xml                |   7 ++
+ core/res/res/values/symbols.xml               |   1 +
+ .../GlobalActionsDialogLite.java              |   7 +-
+ .../server/biometrics/PreAuthInfo.java        |   5 +-
+ .../locksettings/LockSettingsService.java     | 106 ++++++++++++++++++
+ 6 files changed, 126 insertions(+), 4 deletions(-)
 
 diff --git a/core/java/com/android/internal/widget/LockPatternUtils.java b/core/java/com/android/internal/widget/LockPatternUtils.java
 index d2003753eec8d1ef518fc302a7a293aab0ec8c78..8a8760f710e25049da0e758a116d557bc174ca92 100644
@@ -109,7 +110,7 @@ index 8ddd960e8f9ca51a6588462d8fdeddd8a6f23806..6175568069ee5ed5fc0f35b2919a6b63
          // Assuming that biometric authenticators are listed in priority-order, the rest of this
          // function will attempt to find the first authenticator that's as strong or stronger than
 diff --git a/services/core/java/com/android/server/locksettings/LockSettingsService.java b/services/core/java/com/android/server/locksettings/LockSettingsService.java
-index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..43c608c9015a2eead5b7f3f6eec50ab264ad780b 100644
+index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..a75293e86aae5d1dd454bab98292d83ea454f576 100644
 --- a/services/core/java/com/android/server/locksettings/LockSettingsService.java
 +++ b/services/core/java/com/android/server/locksettings/LockSettingsService.java
 @@ -332,6 +332,11 @@ public class LockSettingsService extends ILockSettings.Stub {
@@ -220,7 +221,7 @@ index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..43c608c9015a2eead5b7f3f6eec50ab2
          synchronized (mSpManager) {
              if (isCeStorageUnlocked(userId)) {
                  Slogf.d(TAG, "CE storage for user %d is already unlocked", userId);
-@@ -2474,6 +2519,55 @@ public class LockSettingsService extends ILockSettings.Stub {
+@@ -2474,6 +2519,62 @@ public class LockSettingsService extends ILockSettings.Stub {
          }
      }
  
@@ -232,12 +233,7 @@ index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..43c608c9015a2eead5b7f3f6eec50ab2
 +            }
 +            final LockscreenCredential credential = LockscreenCredential.createPassword(password);
 +            try {
-+                final VerifyCredentialResponse response = doVerifyCredential(credential, userId,
-+                        /* progressCallback= */ null, /* flags= */ 0);
-+                if (!response.isMatched()) {
-+                    Slogf.wtf(TAG, "The automatic screen lock of user %d did not unlock it",
-+                            userId);
-+                }
++                verifyAutomaticScreenLock(credential, userId);
 +            } finally {
 +                credential.zeroize();
 +            }
@@ -267,16 +263,28 @@ index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..43c608c9015a2eead5b7f3f6eec50ab2
 +            notifySeparateProfileChallengeChanged(userId);
 +            onPostLockCredentialChanged(credential, userId);
 +            Slogf.i(TAG, "User %d has an automatic screen lock", userId);
++            // Verified at once, as at every start, so that the biometric HALs get a Gatekeeper
++            // token for the user's new secure ID before the user next starts.
++            verifyAutomaticScreenLock(credential, userId);
 +        } finally {
 +            credential.zeroize();
 +            none.zeroize();
 +        }
 +    }
 +
++    private void verifyAutomaticScreenLock(LockscreenCredential credential,
++            @UserIdInt int userId) {
++        final VerifyCredentialResponse response = doVerifyCredential(credential, userId,
++                /* progressCallback= */ null, /* flags= */ 0);
++        if (!response.isMatched()) {
++            Slogf.wtf(TAG, "The automatic screen lock of user %d did not verify", userId);
++        }
++    }
++
      @Override
      public void resetKeyStore(int userId) {
          checkWritePermission();
-@@ -4124,6 +4218,11 @@ public class LockSettingsService extends ILockSettings.Stub {
+@@ -4124,6 +4225,11 @@ public class LockSettingsService extends ILockSettings.Stub {
          @Override
          public boolean setLockCredentialWithToken(LockscreenCredential credential, long tokenHandle,
                  byte[] token, int userId) {
