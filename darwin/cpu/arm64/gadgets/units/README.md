@@ -63,6 +63,12 @@ code of the image; nothing is generated or published at run time.
   register and builds no frame; the stub keeps every other register.
   A CPY, CPYF or SET stage runs in the runtime on CpuState with the gadgets'
   own formatting and transfer (`cpu/arm64/detail/memory_copy_set.hpp`).
+- A block's accesses at constant offsets from the SP it was entered with,
+  within `STACK_WINDOW_BYTES` of each other, form its stack window: on entry
+  it checks that the TLB holds the window's one page (for writing if it
+  stores there) and then makes them as plain host accesses. A block whose
+  window the TLB lacks leaves before its first instruction, which hands it to
+  the streams.
 - A block leaves with CpuState complete: `CONTINUE` at a target the pack
   lacks or at the back edge or indirect transfer that spends the budget the
   executor gave, `SYSCALL` with PC past the SVC, `FAULT` with PC at the

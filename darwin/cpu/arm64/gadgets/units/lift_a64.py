@@ -148,6 +148,40 @@ PARAMS = "UML_UNIT_PARAMS"
 MODULE_OFFSET = re.compile(r"base \+ (0x[0-9a-f]+)ULL")
 SLOW_TYPES = re.compile(r"u?int(8|16|32|64)_t")
 
+# The stack window: a block's accesses at a constant offset from the SP it
+# was entered with, all in one guest page, which it checks once on entry and
+# then makes as plain host accesses. A window wider than this would cross a
+# page too often, so accesses beyond it are probed one by one.
+STACK_WINDOW_BYTES = 256
+# A statement that gives a temporary or SP a value, and the values a stack
+# offset is followed through: SP or a temporary, plus or minus a constant.
+DEFINITION = re.compile(r"(?:uint64_t )?(t\d+|SP) = (.+);")
+STACK_TERM = re.compile(r"\(?(t\d+|SP)(?: ([-+]) (?:\(uint64_t\))?(0x[0-9a-f]+)(?:ULL)?)?\)?")
+ASSIGNED = re.compile(r"(?<![\w.>])(t\d+|SP)\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|&\s*(t\d+)\b")
+ASM_OUTPUT = re.compile(r"\"[+=]&?\w\"\((t\d+)\)")
+STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+CONDITIONAL = re.compile(r"(if|else|for|while)\b")
+
+
+class Lines(list):
+    """A block's statements, which tell it where its stack offsets stand."""
+
+    def __init__(self, block):
+        super().__init__()
+        self.block = block
+
+    def append(self, line):
+        self.block.track(line)
+        super().append(line)
+
+    def extend(self, lines):
+        for line in lines:
+            self.append(line)
+
+    def __iadd__(self, lines):
+        self.extend(lines)
+        return self
+
 
 def passing(base_expr="base", aux="aux"):
     """The arguments a block passes on: what it was given, as it stands."""
@@ -174,7 +208,14 @@ class Block:
     def __init__(self, lifter, start):
         self.lifter = lifter
         self.start = start
-        self.lines = []
+        # What each temporary, and SP, holds as an offset from the SP the
+        # block was entered with, where it is known; the window's accesses
+        # as (offset, size, store); the nesting of the statement emitted next.
+        self.stack = {"SP": 0}
+        self.window = []
+        self.depth = 0
+        self.conditional = False
+        self.lines = Lines(self)
         self.loaded = set()    # unpinned registers read before written: loaded at entry
         self.touched = set()   # unpinned registers with a local
         self.dirty = set()     # unpinned registers written
@@ -214,6 +255,79 @@ class Block:
     def flags_read(self):
         if not self.flags_dirty:
             self.flags_loaded = True
+
+    # -- the stack window
+
+    def track(self, line):
+        """Follows stack offsets through one emitted statement. A value
+        assigned under a condition, or in any form but SP or a temporary
+        plus or minus a constant, is unknown from there on."""
+        text = line.strip()
+        quoted = '"' in text
+        if quoted:
+            text = STRING.sub('""', text)
+        nested = self.depth > 0 or self.conditional
+        self.depth += text.count("{") - text.count("}")
+        self.conditional = text.startswith(("if", "else", "for", "while")) and \
+            CONDITIONAL.match(text) is not None and not text.endswith((";", "{", "}"))
+        m = DEFINITION.fullmatch(text) if text.startswith(("uint64_t t", "SP =")) else None
+        # Only a definition, or a statement that names what is followed,
+        # can change it.
+        if m is None and not any(name in text for name in self.stack):
+            return
+        names = {a or b for a, b in ASSIGNED.findall(text)}
+        if quoted:
+            names |= set(ASM_OUTPUT.findall(line))
+        if not names:
+            return
+        value = self.stack_offset(m.group(2)) if m and names == {m.group(1)} and not nested else None
+        for name in names:
+            if value is None:
+                self.stack.pop(name, None)
+            else:
+                self.stack[name] = value
+
+    def stack_offset(self, expr):
+        """The offset from the entry SP that `expr` holds, or None."""
+        m = STACK_TERM.fullmatch(expr.strip())
+        if not m or m.group(1) not in self.stack:
+            return None
+        value = self.stack[m.group(1)]
+        if m.group(2):
+            k = int(m.group(3), 16)
+            k = k - (1 << 64) if k >> 63 else k
+            value = value + k if m.group(2) == "+" else value - k
+        return value if abs(value) < 1 << 20 else None
+
+    def stack_host(self, address_expr, size, store):
+        """The host address of an access at `address_expr` that the stack
+        window can hold, or None."""
+        offset = self.stack_offset(address_expr)
+        if offset is None:
+            return None
+        spans = [o for o, _, _ in self.window] + [offset]
+        ends = [o + n for o, n, _ in self.window] + [offset + size]
+        if max(ends) - min(spans) > STACK_WINDOW_BYTES:
+            return None
+        self.window.append((offset, size, store))
+        return f"(SPH + {offset & MASK64:#x}ULL)"
+
+    def stack_check(self):
+        """The window's check on entry: every byte of it in one page the TLB
+        holds, writable if the block stores to it; else the block leaves
+        before its first instruction, which the streams then run."""
+        if not self.window:
+            return []
+        lo = min(o for o, _, _ in self.window)
+        hi = max(o + n for o, n, _ in self.window)
+        kind = "write" if any(store for _, _, store in self.window) else "read"
+        return [
+            f"uint64_t SPA = UML_UNIT_ADDR(SP + {lo & MASK64:#x}ULL);",
+            "const uml_unit_tlb_entry *SPE = &tlb[(SPA >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];",
+            f"if (UML_UNLIKELY(SPE->{kind}_page != ((SPA + {hi - lo - 1:#x}ULL) >> UML_UNIT_PAGE_SHIFT)))",
+            f"\t__attribute__((musttail)) return uml_unit_leave_continue_at({passing(aux=f'{self.start:#x}ULL')});",
+            f"uint64_t SPH = SPA - {lo & MASK64:#x}ULL + SPE->{kind}_delta;",
+        ]
 
     def set_flags(self, n, z, c, v):
         self.flags_dirty = True
@@ -293,6 +407,15 @@ class Block:
         An integer of at most 8 bytes misses to an asm stub (uml_units.h)
         that keeps every register, so the block makes no call; others call
         the slow paths."""
+        host = self.stack_host(address_expr, size, kind == "store")
+        if host is not None:
+            v = self.temp()
+            if kind == "load":
+                self.lines += [f"{ctype} {v};", f"memcpy(&{v}, (const void *)(uintptr_t){host}, {size});"]
+                return v
+            self.lines += [f"{ctype} {v} = ({ctype})({value});",
+                           f"memcpy((void *)(uintptr_t){host}, &{v}, {size});"]
+            return None
         a = self.temp()
         e = self.temp()
         self.lines.append(f"uint64_t {a} = UML_UNIT_ADDR({address_expr});")
@@ -354,7 +477,7 @@ class Block:
         head = [f"{self.lifter.linkage} {self.lifter.name(self.start)}({PARAMS})",
                 "{",
                 "uml_unit_cpu *__restrict s = c->cpu;",
-                "(void)base;"]
+                "(void)base;"] + self.stack_check()
         if self.uses_fp_environment:
             head += ["if (UML_UNLIKELY(!s->fp_active))", "\tuml_unit_activate_fp(c);"]
         if self.uses_fp:
@@ -1043,6 +1166,10 @@ def lower_vector_replicate(b, w, off):
 
 
 def store_pair(b, a, pair, size, off):
+    host = b.stack_host(a, size, True)
+    if host is not None:
+        b.lines.append(f"memcpy((void *)(uintptr_t){host}, &{pair}, {size});")
+        return
     h, aa = b.temp(), b.temp()
     fault = b.fault(off)
     b.lines += [
@@ -1313,17 +1440,21 @@ def lower_pair(b, w, off):
     else:
         pair = b.temp()
         b.lines.append(f"struct {{ {t} lo, hi; }} {pair} = {{ ({t}){b.rx(rt, True)}, ({t}){b.rx(rt2, True)} }};")
-        h = b.temp()
-        aa = b.temp()
-        fault = b.fault(off)
-        b.lines += [
-            f"uint64_t {aa} = UML_UNIT_ADDR({a});",
-            f"void *{h} = uml_unit_write_hit(c, {aa}, {2 * esize});",
-            f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{pair}, {2 * esize});",
-            f"else if (!uml_unit_store(c, {aa}, {2 * esize}, &{pair})) {{",
-            *fault,
-            "}",
-        ]
+        host = b.stack_host(a, 2 * esize, True)
+        if host is not None:
+            b.lines.append(f"memcpy((void *)(uintptr_t){host}, &{pair}, {2 * esize});")
+        else:
+            h = b.temp()
+            aa = b.temp()
+            fault = b.fault(off)
+            b.lines += [
+                f"uint64_t {aa} = UML_UNIT_ADDR({a});",
+                f"void *{h} = uml_unit_write_hit(c, {aa}, {2 * esize});",
+                f"if (UML_LIKELY({h} != 0)) memcpy({h}, &{pair}, {2 * esize});",
+                f"else if (!uml_unit_store(c, {aa}, {2 * esize}, &{pair})) {{",
+                *fault,
+                "}",
+            ]
     if writeback == "PRE":
         b.wx(rn, True, a, sp=True)
     elif writeback == "POST":

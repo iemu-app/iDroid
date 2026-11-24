@@ -163,7 +163,16 @@ int checks = 0;
 	return nullptr;
 }
 
-uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
+/* How a lifted function left: its status, where, and whether the stack
+ * pointer and the callee-saved registers are as it found them. */
+struct Run {
+	int result;
+	uint64_t pc;
+	bool preserved;
+	uint64_t x0;
+};
+
+Run run_lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0)
 {
 	const uml_unit_symbol *symbol = nullptr;
@@ -202,18 +211,36 @@ uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
 	current = &context;
 	/* The return address has no block: the unit leaves there. */
 	const int result = uml_unit_enter(block, &context, module_base, int64_t{1} << 40);
-	bool ok = result == UML_UNIT_CONTINUE && cpu->pc == return_address &&
-		cpu->sp == stack_top;
+	bool preserved = cpu->sp == stack_top;
 	for (int i = 19; i <= 29; ++i)
-		ok = ok && cpu->x[i] == saved[static_cast<size_t>(i - 19)];
-	if (!ok) {
+		preserved = preserved && cpu->x[i] == saved[static_cast<size_t>(i - 19)];
+	return {result, cpu->pc, preserved, cpu->x[0]};
+}
+
+uint64_t lifted(std::string_view name, uint64_t a0, uint64_t a1 = 0,
+	uint64_t a2 = 0, uint64_t a3 = 0, uint64_t a4 = 0, uint64_t a5 = 0)
+{
+	const Run run = run_lifted(name, a0, a1, a2, a3, a4, a5);
+	if (run.result != UML_UNIT_CONTINUE || run.pc != return_address || !run.preserved) {
 		++failures;
-		std::printf("FAIL: %.*s left with %d at %#llx, sp %s\n",
-			static_cast<int>(name.size()), name.data(), result,
-			static_cast<unsigned long long>(cpu->pc - module_base),
-			cpu->sp == stack_top ? "restored" : "moved");
+		std::printf("FAIL: %.*s left with %d at %#llx, %s\n",
+			static_cast<int>(name.size()), name.data(), run.result,
+			static_cast<unsigned long long>(run.pc - module_base),
+			run.preserved ? "registers kept" : "registers changed");
 	}
-	return cpu->x[0];
+	return run.x0;
+}
+
+/* The guest stack's pages, which the streams' own accesses would have
+ * filled; a block's stack window needs them in the TLB. */
+void stack_pages(bool present)
+{
+	for (uint64_t page = stack_top - 0x10000; page <= stack_top; page += UML_UNIT_PAGE_SIZE) {
+		auto &entry = tlb[(page >> UML_UNIT_PAGE_SHIFT) & UML_UNIT_TLB_MASK];
+		entry.read_page = entry.write_page = ~0ULL;
+		if (present && !fill(page))
+			std::abort();
+	}
 }
 
 uint64_t random_value()
@@ -379,6 +406,7 @@ int main(int argc, char **argv)
 		memory_bytes[i] = static_cast<uint8_t>((i * 2654435761U) >> 11);
 	for (auto &entry : tlb)
 		entry.read_page = entry.write_page = ~0ULL;
+	stack_pages(true);
 	for (int iteration = 0; iteration < 2000; ++iteration) {
 		const uint64_t a = random_value(), b = random_value(),
 			       c = random_value(), d = random_value();
@@ -512,6 +540,24 @@ int main(int argc, char **argv)
 	}
 	for (uint64_t n = 0; n < 20; ++n)
 		check("fib", f_fib(n), lifted("f_fib", n));
+	/* A block whose stack window the TLB lacks leaves before its first
+	 * instruction, having written nothing, for the streams to run. */
+	{
+		stack_pages(false);
+		const uint64_t low = stack_top - guest_base - 0x1000;
+		std::vector<uint8_t> before(host(low), host(low) + 0x1100);
+		const Run run = run_lifted("f_stack", 3, 5);
+		const uml_unit_symbol *symbol = nullptr;
+		for (size_t i = 0; i < registered->symbol_count; ++i)
+			if (std::string_view{registered->symbols[i].name} == "f_stack")
+				symbol = &registered->symbols[i];
+		check("stack window leave", 0, run.result != UML_UNIT_CONTINUE || symbol == nullptr ||
+			run.pc != module_base + symbol->offset || !run.preserved);
+		check("stack window leave memory", 0,
+			std::memcmp(before.data(), host(low), before.size()) != 0);
+		stack_pages(true);
+		check("stack window", f_stack(3, 5), lifted("f_stack", 3, 5));
+	}
 	/* The block after `b 1f` begins with UDF, which the lifter leaves to the
 	 * streams: the function is an entry, that block is not. */
 	bool streams_leader = false;
