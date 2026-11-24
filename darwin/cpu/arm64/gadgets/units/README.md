@@ -85,7 +85,8 @@ code of the image; nothing is generated or published at run time.
   whose copies no one else writes, a store-exclusive the host's monitor lost
   always completes in software.
 - BL sets the link register and jumps to the lifted block; RET, BR and BLR
-  go on at the block their target begins, if any, and otherwise leave. Each
+  go on at the block their target begins, if any, and otherwise leave,
+  through one dispatch per pack file (`uml_unit_dispatch`). Each
   executor keeps the targets it has looked up for the address space as it is
   (`uml_unit_target_block`), and a miss goes to a stub as an access's does: a
   change of the mappings forgets them, and a change of code only those whose

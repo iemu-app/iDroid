@@ -247,6 +247,23 @@ __attribute__((unused, noinline, cold)) static UML_UNIT_CC int uml_unit_leave_fa
 	return UML_UNIT_FAULT;
 }
 
+/* An indirect branch's dispatch, to the guest PC in aux, which a block
+ * tail-calls with its registers written back: it spends one of the budget,
+ * goes on at the block the target cache (or its stub) finds there, and
+ * otherwise leaves for the executor. One copy per pack file keeps it out of
+ * every block that ends in a BR, BLR or RET. */
+__attribute__((unused, noinline)) static UML_UNIT_CC int uml_unit_dispatch(UML_UNIT_PARAMS)
+{
+	if (UML_UNLIKELY(--budget <= 0))
+		__attribute__((musttail)) return uml_unit_leave_continue(UML_UNIT_ARGS);
+	uint64_t next_base;
+	const uml_unit_block next = uml_unit_target_block(c, aux, &next_base);
+	if (UML_UNLIKELY(next == 0))
+		__attribute__((musttail)) return uml_unit_leave_continue(UML_UNIT_ARGS);
+	base = next_base;
+	__attribute__((musttail)) return next(UML_UNIT_ARGS);
+}
+
 /* Runs `block` from CpuState until a unit leaves: `budget` back edges and
  * indirect transfers. */
 static inline int uml_unit_enter(uml_unit_block block, uml_unit_context *c, uint64_t base,

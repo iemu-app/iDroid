@@ -426,7 +426,12 @@ class Block:
 
     def indirect(self, t):
         """A BR, BLR or RET to the guest PC in `t`: on to the block that
-        begins there, if any, else out to the executor."""
+        begins there, if any, else out to the executor, through the pack
+        file's one dispatch (uml_units.h). A counted pack checks its budget
+        here."""
+        if not self.lifter.counted:
+            return self.writeback() + [
+                f"__attribute__((musttail)) return uml_unit_dispatch({passing(aux=t)});"]
         fn, nb = self.temp(), self.temp()
         return self.writeback() + self.counted(self.count) + [
             f"if ({self.due()})",
