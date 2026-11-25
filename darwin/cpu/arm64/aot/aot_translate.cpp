@@ -5,15 +5,13 @@
  * time into a translation pack (aot_pack.hpp) for the application's link.
  * Each distinct block is compiled once for every low 12 bits of PC it ran
  * at, position independent and with table links, in the translation mode of
- * an Android guest (top-byte ignore, no SME), for the virtual CPU an engine
- * of the host it runs on presents (--profile: the JIT's, the gadget
- * engine's, what both implement, which is the default, or the host's
- * whole). A block the JIT refuses or whose code would still hold a
+ * an Android guest (top-byte ignore, no SME), for the virtual CPU of the
+ * host it runs on. A block the JIT refuses or whose code would still hold a
  * host address stays out. The blocks share one external prologue, the pack's
  * enter routine.
  *
  * usage: uml-aot-translate COVERAGE OUTPUT [--symbol NAME] [--no-tbi]
- *                          [--limit BLOCKS] [--profile jit|gadgets|common|host]
+ *                          [--limit BLOCKS]
  * writes the pack to OUTPUT.kaot and the assembly that links it, under
  * NAME, to OUTPUT.S. OUTPUT "-" writes neither and reports where the
  * code's words go.
@@ -25,7 +23,6 @@
 #include "cpu/arm64/jit/jit_host_routines.hpp"
 #include "cpu/arm64/jit/jit_linking.hpp"
 #include "cpu/arm64/jit/jit_runtime_contract.hpp"
-#include "cpu/engine_factory.hpp"
 #include "platform/apple/host_features.hpp"
 
 #include <algorithm>
@@ -112,12 +109,10 @@ struct Translated final {
 
 int main(int argc, char **argv) {
     if (argc < 3)
-        fail("usage: uml-aot-translate COVERAGE OUTPUT [--symbol NAME] [--no-tbi] [--limit BLOCKS] "
-             "[--profile jit|gadgets|common|host]");
+        fail("usage: uml-aot-translate COVERAGE OUTPUT [--symbol NAME] [--no-tbi] [--limit BLOCKS]");
     std::string symbol = "uml_aot_pack";
     bool tbi = true;
     std::size_t limit = SIZE_MAX;
-    std::string profile_name = "common";
     for (int index = 3; index < argc; ++index) {
         if (std::strcmp(argv[index], "--symbol") == 0 && index + 1 < argc)
             symbol = argv[++index];
@@ -125,29 +120,13 @@ int main(int argc, char **argv) {
             tbi = false;
         else if (std::strcmp(argv[index], "--limit") == 0 && index + 1 < argc)
             limit = std::strtoull(argv[++index], nullptr, 10);
-        else if (std::strcmp(argv[index], "--profile") == 0 && index + 1 < argc)
-            profile_name = argv[++index];
         else
             fail(std::string("unknown option ") + argv[index]);
     }
     const auto coverage = read_coverage(argv[1]);
     /* The virtual CPU the host's runtime presents, which the lowering
-     * follows (runtime/context.hpp, guest_host_capabilities). */
-    using uml::cpu::EngineKind;
-    using uml::cpu::engine_host_capabilities;
-    const auto &host = uml::platform::apple::probed_host_capabilities();
-    uml::cpu::HostCapabilities profile;
-    if (profile_name == "jit")
-        profile = engine_host_capabilities(EngineKind::jit, host);
-    else if (profile_name == "gadgets")
-        profile = engine_host_capabilities(EngineKind::gadgets, host);
-    else if (profile_name == "common")
-        profile = engine_host_capabilities(EngineKind::gadgets,
-                                           engine_host_capabilities(EngineKind::jit, host));
-    else if (profile_name == "host")
-        profile = host;
-    else
-        fail("unknown profile " + profile_name);
+     * follows. */
+    const auto &profile = uml::platform::apple::probed_host_capabilities();
     const uml::cpu::HostCapabilitiesScope profile_scope{profile};
 
     std::vector<Translated> translated;

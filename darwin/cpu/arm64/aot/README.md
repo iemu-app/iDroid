@@ -19,9 +19,7 @@ memory still runs them natively. It is part of the arm64 JIT: the
 - A block is compiled position independent and with table links
   ([JIT](../jit/README.md#position-independent-translations)), once for every
   low 12 bits of PC it ran at, for one translation mode, top-byte ignore or
-  not, and for the virtual CPU that an engine of the host the tool runs on
-  presents to the guest: the JIT's, the gadget engine's, or what both
-  implement, which a run that combines them presents. The pack holds no
+  not, and for the virtual CPU of the host the tool runs on. The pack holds no
   relocation and no host address: its code calls host routines through the
   chain state's table and links through the executor's link targets.
 - The pack records that virtual CPU's fingerprint, and an executor of another

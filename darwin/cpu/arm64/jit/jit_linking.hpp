@@ -154,16 +154,13 @@ static_assert(offsetof(JitLinkTarget, epoch) == 8);
 static_assert(offsetof(JitLinkTarget, link) == 16);
 static_assert(sizeof(JitLinkTarget) == 32);
 
-inline constexpr std::size_t jit_link_target_bits = 14;
+inline constexpr std::size_t jit_link_target_bits = 12;
 inline constexpr std::size_t jit_link_target_count = std::size_t{1}
                                                      << jit_link_target_bits;
 
-/* The epoch moves the index, so that the same PC of two address spaces, as a
- * library every Android application inherits at one address, takes two
- * entries. */
 [[nodiscard]] constexpr std::size_t
-jit_link_target_index(std::uint64_t pc, std::uint64_t epoch) noexcept {
-  return static_cast<std::size_t>((((pc ^ (pc >> 14)) >> 2) ^ epoch) &
+jit_link_target_index(std::uint64_t pc) noexcept {
+  return static_cast<std::size_t>(((pc ^ (pc >> 14)) >> 2) &
                                   (jit_link_target_count - 1U));
 }
 

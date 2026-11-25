@@ -6,7 +6,7 @@
  * record. Once each block of a direct chain and the target of a register
  * branch has run, one run goes through all of them; the same PCs of another
  * address space, which hold other code, run that code, as an entry trained
- * in one link context never matches in another, and both keep their links. */
+ * in one link context never matches in another. */
 
 #include "jit_test_support.hpp"
 #include "runtime_test_route.hpp"
@@ -155,15 +155,15 @@ void anotherAddressSpaceRunsItsOwnCode() {
       warm(executor, memory, second, cpu);
   }
   executor.end_execution();
-  /* Each context's entries have their own places, so the first address
-   * space's chain still runs whole, through its own blocks. */
+  /* The other's entries replaced the first's at the same PCs, so the first
+   * block's exit finds none of its own context and returns. */
   require(executor.begin_execution(first, cpu.pc));
   cpu.pc = base;
   cpu.registers[0] = 0;
   const auto back = run_block(executor, memory, first, cpu);
-  require(back.event == Event::system_call &&
-              back.executed == links * 2U + 1U && cpu.registers[0] == links,
-          "the first address space ran the other's code or lost its links");
+  require(back.event == Event::continued && back.executed == 2 &&
+              cpu.registers[0] == 1 && cpu.pc == base + 16U,
+          "the first address space ran the other's code");
   executor.end_execution();
 }
 

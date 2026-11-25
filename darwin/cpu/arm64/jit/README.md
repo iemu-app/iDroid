@@ -70,9 +70,7 @@ code holds no host address either; a routine the table lacks, or a link
 operand, leaves `holds_host_address` set on the result. Its exits share one
 epilogue. With table links as well, every direct and indirect exit looks its
 target's key up in the executor's link targets (`JitLinkTarget`), an entry of
-which counts only in the link context it was trained in and is placed by that
-context's epoch too, so that the same PC of every process that inherits a
-library keeps its own, and then makes the
+which counts only in the link context it was trained in, and then makes the
 link record's own checks, so the code holds no link operand and an
 ahead-of-time pack ([`../aot`](../aot/README.md)) links with no relocation
 (`arm64-jit-table-links`). `UML_JIT_POSITION_INDEPENDENT=1` compiles every A64

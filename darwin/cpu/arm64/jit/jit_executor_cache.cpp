@@ -10,8 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <cstdio>
 #include <cstring>
 #include <new>
 #include <span>
@@ -239,14 +237,9 @@ CompiledBlock *JitExecutor::Implementation::install_pack_block(
   const auto mode = translation_key_mode(key);
   if (pack == nullptr || (mode & svcr_mask) != 0U)
     return nullptr;
-  if (!pack_profile_) {
+  if (!pack_profile_)
     pack_profile_ =
         pack->profile() == aot::profile_fingerprint(host_capabilities_);
-    static std::atomic_flag said{};
-    if (!*pack_profile_ && !said.test_and_set())
-      std::fprintf(stderr, "uml: the translation pack is for another "
-                           "virtual CPU; it is not run\n");
-  }
   if (!*pack_profile_)
     return nullptr;
   const auto found = pack->find(translation_key_pc(key),

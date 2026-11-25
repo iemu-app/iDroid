@@ -147,9 +147,8 @@
             --assume-host-feature sme_i16i64 --assume-sme-svl 64)
 
     # The corpus as an ahead-of-time pack (cpu/arm64/aot): the blocks the
-    # gadget lane translates, compiled without top-byte ignore and for the
-    # host's whole profile, as the corpus runs, which the JIT lane must find
-    # and pass every case with.
+    # gadget lane translates, compiled without top-byte ignore as the corpus
+    # runs, which the JIT lane must find and pass every case with.
     set(_uml_aot_corpus ${CMAKE_CURRENT_BINARY_DIR}/aot-corpus/corpus)
     add_custom_command(OUTPUT ${_uml_aot_corpus}.kgcv
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/aot-corpus
@@ -159,8 +158,7 @@
         DEPENDS uml_arm64_instruction_corpus_tests uml_arm64_instruction_corpus
         VERBATIM)
     add_custom_command(OUTPUT ${_uml_aot_corpus}.S ${_uml_aot_corpus}.kaot
-        COMMAND $<TARGET_FILE:uml-aot-translate> ${_uml_aot_corpus}.kgcv ${_uml_aot_corpus}
-            --no-tbi --profile host
+        COMMAND $<TARGET_FILE:uml-aot-translate> ${_uml_aot_corpus}.kgcv ${_uml_aot_corpus} --no-tbi
         DEPENDS uml-aot-translate ${_uml_aot_corpus}.kgcv
         VERBATIM)
     # The image holds the pack alone: this directory's targets link test
