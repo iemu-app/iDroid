@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "jit_executor_internal.hpp"
-#include "jit_emitter.hpp"
-
-#include "cpu/arm64/aot/aot_runtime.hpp"
 
 #include "cpu/arm64/aarch32/guest_key.hpp"
 #include "cpu/arm64/aarch32/guest_validation.hpp"
@@ -230,41 +227,6 @@ CompiledBlock &JitExecutor::Implementation::store_native(unsigned long generatio
   return block;
 }
 
-CompiledBlock *JitExecutor::Implementation::install_pack_block(
-    unsigned long generation, std::uint64_t changes, std::uint64_t key,
-    std::span<const std::uint32_t> guest_words) {
-  const auto *pack = aot::installed_pack();
-  const auto mode = translation_key_mode(key);
-  if (pack == nullptr || (mode & svcr_mask) != 0U)
-    return nullptr;
-  if (!pack_profile_)
-    pack_profile_ =
-        pack->profile() == aot::profile_fingerprint(host_capabilities_);
-  if (!*pack_profile_)
-    return nullptr;
-  const auto found = pack->find(translation_key_pc(key),
-                                (mode & translation_mode_tbi) != 0U,
-                                guest_words);
-  if (!found)
-    return nullptr;
-  const auto &entry = *found->entry;
-  const bool accesses_fp_state =
-      (entry.flags & aot::entry_accesses_fp_state) != 0U;
-  const bool native_fp = (entry.flags & aot::entry_native_fp) != 0U;
-  if (!valid_link_state_metadata(accesses_fp_state, native_fp))
-    return nullptr;
-  /* A full link table leaves the block unlinked, as a refused target. */
-  auto *link = links_.find_or_create(key, generation);
-  return &store_native(
-      generation, changes, key,
-      sign_jit_function<JitFunction>(const_cast<void *>(pack->enter())),
-      found->code, link, {}, 0, guest_words.first(entry.guest_word_count),
-      {}, entry.guest_word_count, entry.guest_word_count,
-      entry.memory_write_mask, entry.direct_memory_write_mask,
-      accesses_fp_state, (entry.flags & aot::entry_link_target_safe) != 0U,
-      native_fp, false);
-}
-
 void JitExecutor::Implementation::clear_cache() noexcept {
   for (auto &set : *block_cache_)
     set = {};
@@ -283,8 +245,6 @@ void JitExecutor::Implementation::clear_cache() noexcept {
   if (a32_targets_ != nullptr)
     std::fill_n(a32_targets_.get(), jit_indirect_target_count,
                 JitIndirectTarget{});
-  if (link_targets_ != nullptr)
-    std::fill_n(link_targets_.get(), jit_link_target_count, JitLinkTarget{});
   pending_indirect_ = {};
   tracked_store_arena_.reset();
   link_generation_ = 0;

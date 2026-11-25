@@ -205,7 +205,6 @@ private:
   bool extended_frame_{};
   bool position_independent_{};
   bool holds_host_address_{};
-  Label shared_epilogue_{unbound};
 };
 
 [[nodiscard]] constexpr std::size_t

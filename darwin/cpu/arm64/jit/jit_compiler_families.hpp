@@ -95,14 +95,6 @@ protected:
   [[nodiscard]] bool position_independent() const noexcept {
     return position_independent_;
   }
-  /* A position-independent translation with table links holds no link
-   * operand either: every direct and indirect exit looks its target up in
-   * the chain state's link targets (JitLinkTarget), which the executor
-   * trains, so that an ahead-of-time pack links with no relocation. */
-  void set_table_links(bool table_links) noexcept {
-    table_links_ = table_links;
-  }
-  [[nodiscard]] bool table_links() const noexcept { return table_links_; }
   static constexpr unsigned pc_base_host = 22U;
 
   void emit(std::uint32_t instruction);
@@ -239,9 +231,6 @@ protected:
   void read_flags(unsigned destination);
   void mark_native_fp() noexcept;
   void emit_linked_exit(std::uint64_t target, std::size_t count);
-  /* The table link of an exit whose target PC is in x8, after the link
-   * transition state is flushed. */
-  void emit_table_link(std::size_t count);
   /* `target_table`: a miss of both cells looks in the executor's table of
    * trained targets (JitIndirectTarget) before it leaves. */
   void emit_indirect_linked_exit(unsigned target_host, bool writes_link,
@@ -440,7 +429,6 @@ private:
   std::uint8_t sme_mode_{};
   bool top_byte_ignore_{};
   bool position_independent_{};
-  bool table_links_{};
   std::uint64_t block_pc_{};
 };
 

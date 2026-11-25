@@ -197,9 +197,6 @@ private:
                            std::uint64_t target_key) noexcept;
   void train_indirect(std::uint64_t source_key,
                       const CompiledBlock &target);
-  /* Names the block's link record in the link targets, for the exits of
-   * translations with table links. */
-  void train_link_target(const CompiledBlock &block) noexcept;
   void discard_links() noexcept;
   void deactivate_links() noexcept;
   void deactivate_indirect_links() noexcept;
@@ -224,12 +221,6 @@ private:
    * (an A64 PC, or an AArch32 key with mode 0), or returns null. The words
    * are the fetched prefix, any padding included, and the translation's
    * identity is a prefix of them. */
-  /* Installs the block of the installed ahead-of-time pack (cpu/arm64/aot)
-   * whose words begin the fetched `guest_words` at the key, or returns
-   * null. */
-  [[nodiscard]] CompiledBlock *install_pack_block(
-      unsigned long generation, std::uint64_t changes, std::uint64_t key,
-      std::span<const std::uint32_t> guest_words);
   [[nodiscard]] CompiledBlock *install_shared_translation(
       unsigned long generation, std::uint64_t changes, std::uint64_t pc,
       std::uint8_t mode, std::span<const std::uint32_t> guest_words);
@@ -322,12 +313,6 @@ private:
   /* The AArch32 translations' second-level table of indirect targets, made
    * by the first AArch32 block (jit_linking.hpp). */
   std::unique_ptr<JitIndirectTarget[]> a32_targets_;
-  /* The link targets of translations compiled with table links (null when
-   * none is; jit_linking.hpp). */
-  std::unique_ptr<JitLinkTarget[]> link_targets_;
-  /* Whether the installed pack was compiled for this executor's virtual
-   * CPU, once a lookup asked. */
-  std::optional<bool> pack_profile_;
   // The inline context directory is included in the fixed executor charge.
   // Records remain bounded by the existing link-table capacities.
   std::array<LinkContext, 64> link_contexts_{};

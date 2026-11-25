@@ -174,11 +174,8 @@ inline constexpr std::uint64_t key_state_bits =
      * tables; the host code, arena and link records all stay private.
      */
     const auto fetched = std::span{instructions}.first(count);
-    auto *shared =
-        install_pack_block(generation, sequences.code_changes, key, fetched);
-    if (shared == nullptr)
-      shared = install_shared_translation(generation, sequences.code_changes,
-                                          cpu.pc, mode, fetched);
+    auto *shared = install_shared_translation(
+        generation, sequences.code_changes, cpu.pc, mode, fetched);
     if (shared != nullptr) {
       block = shared;
     } else {
@@ -290,7 +287,6 @@ inline constexpr std::uint64_t key_state_bits =
   }
   if (pending_source)
     train_indirect(*pending_source, *block);
-  train_link_target(*block);
   std::uint32_t deferred_exclusive = 0;
   const auto execute_native = [&](JitFunction function,
                                   bool tracked_stores) -> Event {
@@ -303,9 +299,6 @@ inline constexpr std::uint64_t key_state_bits =
     JitChainState chain{
         .stores = tracked_stores ? tracked_store_ranges_.data() : nullptr,
         .host_routines = jit::host_routines,
-        .link_targets = link_targets_.get(),
-        .link_target_epoch = link_epoch_,
-        .entry = block->internal_entry,
     };
     if (block->accesses_fp_state) {
       cpu.access_fp_state();
@@ -546,8 +539,6 @@ JitExecutor::Implementation::store_single_translation(
   JitChainState chain{
       .stores = tracked_stores ? tracked_store_ranges_.data() : nullptr,
       .host_routines = jit::host_routines,
-      .link_targets = link_targets_.get(),
-      .link_target_epoch = link_epoch_,
   };
   if (translation.accesses_fp_state) {
     target.access_fp_state();

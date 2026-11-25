@@ -186,10 +186,7 @@ Simulator product, whose GPU prefix alone carries LLVM; prefix verification and
 packaging reject it in the macOS and iOS device slices. On macOS the owner serves
 JIT memory from a window near the host image, because generated code calls into
 it and a far buffer made x87-heavy FEXCore code about a third slower; memory
-served again may hold its old bytes. An ahead-of-time translation pack
-([`cpu/arm64/aot`](../darwin/cpu/arm64/aot/README.md)) is code the application
-links and signs, which the JIT executor runs where it finds a block; it holds no
-relocation and creates no executable memory.
+served again may hold its old bytes.
 
 An iOS device has no `MAP_JIT` for a process that no debugger launched, so the
 owner makes executable memory there from one region that a debugger the user

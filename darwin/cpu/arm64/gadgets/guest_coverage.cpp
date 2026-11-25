@@ -61,7 +61,29 @@ public:
 		changed_ = true;
 	}
 
-	/* Every ten seconds, and when the process exits normally. */
+private:
+	struct Place final {
+		std::uint64_t generation;
+		std::uint64_t pc;
+		std::uint32_t block;
+	};
+
+	void run()
+	{
+		for (;;) {
+			std::this_thread::sleep_for(std::chrono::seconds{10});
+			dump();
+		}
+	}
+
+	template <typename Value>
+	static void put(std::vector<unsigned char> &out, Value value)
+	{
+		unsigned char bytes[sizeof(Value)];
+		std::memcpy(bytes, &value, sizeof(Value));
+		out.insert(out.end(), bytes, bytes + sizeof(Value));
+	}
+
 	void dump() noexcept
 	{
 		std::vector<unsigned char> out;
@@ -100,29 +122,6 @@ public:
 			std::rename(temporary.c_str(), path_.c_str());
 	}
 
-private:
-	struct Place final {
-		std::uint64_t generation;
-		std::uint64_t pc;
-		std::uint32_t block;
-	};
-
-	void run()
-	{
-		for (;;) {
-			std::this_thread::sleep_for(std::chrono::seconds{10});
-			dump();
-		}
-	}
-
-	template <typename Value>
-	static void put(std::vector<unsigned char> &out, Value value)
-	{
-		unsigned char bytes[sizeof(Value)];
-		std::memcpy(bytes, &value, sizeof(Value));
-		out.insert(out.end(), bytes, bytes + sizeof(Value));
-	}
-
 	std::string path_;
 	std::mutex mutex_;
 	std::vector<std::vector<std::uint32_t>> blocks_;
@@ -141,9 +140,7 @@ Coverage *coverage() noexcept
 		if (path == nullptr || *path == '\0')
 			return nullptr;
 		try {
-			auto *made = new Coverage{path};
-			std::atexit([] { coverage()->dump(); });
-			return made;
+			return new Coverage{path};
 		} catch (...) {
 			return nullptr;
 		}

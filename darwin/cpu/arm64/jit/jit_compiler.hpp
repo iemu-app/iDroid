@@ -24,10 +24,6 @@ struct Sm0Spill;
 
 using ::uml::memory::Access;
 
-/* Whether UML_JIT_TABLE_LINKS=1 compiles every A64 translation position
- * independent and with table links, which the executor then provides. */
-[[nodiscard]] bool table_links_from_environment() noexcept;
-
 class JitCompiler final : private jit::JitCompilerFamilies {
 public:
   explicit JitCompiler(void *link_context = nullptr,
@@ -51,7 +47,6 @@ public:
    * says (jit_compiler_families.hpp): the form ahead-of-time translation
    * takes. */
   using jit::JitCompilerFamilies::set_position_independent;
-  using jit::JitCompilerFamilies::set_table_links;
 
   struct Result final {
     std::span<const std::uint32_t> words;

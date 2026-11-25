@@ -818,11 +818,6 @@ void JitCompilerFamilies::emit_linked_exit(std::uint64_t target,
   set_exit_vector_mask(0);
   /* The successor runs in this translation's mode: nothing in a block
    * changes SVCR or top-byte-ignore and then reaches a linked exit. */
-  if (table_links_) {
-    materialize_pc(8, target);
-    emit_table_link(count);
-    return;
-  }
   const auto key = translation_key(target, translation_mode());
   const auto *link =
       link_resolver_ == nullptr
@@ -882,57 +877,6 @@ void JitCompilerFamilies::emit_linked_exit(std::uint64_t target,
   emitter.return_constant(Event::continued, count);
 }
 
-void JitCompilerFamilies::emit_table_link(std::size_t count) {
-  auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
-  const auto fallback = emitter.make_label();
-  /* The entry, then the record, in x12 (x10 where the registers stay in the
-   * host); the key in x17. */
-  const unsigned record = link_pointer_;
-  const unsigned scratch = link_scratch_;
-  /* The key of the target's translation: its PC in this translation's mode,
-   * whose state bits no PC that reaches here has. */
-  const auto key_bits = translation_key(0, translation_mode());
-  emitter.subtract_immediate(20, 20, static_cast<unsigned>(count));
-  emitter.load_x(16, 19, offsetof(JitChainState, link_targets));
-  // eor x12, x8, x8, lsr #14: the index of jit_link_target_index().
-  emitter.emit(0xca40'0000U | (14U << 10) | (8U << 16) | (8U << 5) | record);
-  emitter.ubfm(record, record, 2, 1U + jit_link_target_bits);
-  emitter.add_shifted(record, 16, record, 5);
-  emitter.move_x(17, 8);
-  if ((key_bits & aarch32::a64_tbi_key_bit) != 0U)
-    emitter.emit(0xb243'0231U); // orr x17, x17, #(1 << 61)
-  // orr x17, x17, #1, #2 or #3: the SVCR mode.
-  constexpr std::array<std::uint32_t, 4> svcr_bits{
-      0, 0xb240'0231U, 0xb27f'0231U, 0xb240'0631U};
-  if ((key_bits & svcr_mask) != 0U)
-    emitter.emit(svcr_bits[key_bits & svcr_mask]);
-  emitter.load_pair_x(16, 9, record, 0);
-  emitter.load_x(scratch, 19, offsetof(JitChainState, link_target_epoch));
-  emitter.compare_register(16, 17);
-  // ccmp x9, x13, #0, eq: the entry's epoch, where its key matched.
-  emitter.emit(0xfa40'0000U | (scratch << 16) | (9U << 5));
-  emitter.branch_condition(fallback, 1); // NE
-  emitter.load_x(record, record, offsetof(JitLinkTarget, link));
-
-  /* The record's checks, as a literal link's (emit_linked_exit). */
-  emitter.load_pair_x(16, 9, record, 0);
-  emitter.load_w(scratch, record, offsetof(JitBlockLink, allowed_selectors));
-  emitter.logical_shift_right_variable(scratch, scratch, 21);
-  emitter.test_zero(fallback, scratch, 0, false);
-  emitter.load_x(scratch, record, offsetof(JitBlockLink, internal_entry));
-  emitter.compare_zero(fallback, scratch, true, false);
-  emitter.compare_register(20, 9);
-  emitter.branch_condition(fallback, 3); // LO
-  /* The successor's entry takes its PC, the target, in pc_base_host. */
-  emitter.move_x(pc_base_host, 8);
-  emitter.branch_register(scratch);
-
-  emitter.bind(fallback);
-  emitter.add_immediate(20, 20, static_cast<unsigned>(count));
-  emitter.store_x(8, 15, offsetof(CpuState, pc));
-  emitter.return_constant(Event::continued, count);
-}
-
 void JitCompilerFamilies::emit_indirect_linked_exit(
     unsigned target_host, bool writes_link, std::uint64_t source_pc,
     std::size_t count, bool target_table) {
@@ -959,10 +903,6 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
   set_exit_gpr_mask(resident_across_links_ ? dirty_gpr_mask() : 0);
   set_exit_vector_mask(0);
 
-  if (table_links_) {
-    emit_table_link(count);
-    return;
-  }
   /* The site and every target it trains belong to this translation's mode;
    * its entries compare plain guest PCs with x8. */
   const auto source_key = translation_key(source_pc, translation_mode());

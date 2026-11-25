@@ -406,7 +406,6 @@ set(_uml_cpu_jit_a32_sources
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/a32/a32_vector_operations.cpp)
 
 set(_uml_cpu_jit_sources
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/aot/aot_runtime.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_arena.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_decode.cpp
@@ -461,23 +460,6 @@ function(_uml_add_jit_executor TARGET DIAGNOSTICS)
 endfunction()
 
 _uml_add_jit_executor(uml_arm64_jit_executor 0)
-
-# The ahead-of-time translator (cpu/arm64/aot): a host tool that compiles a
-# guest coverage recording into a translation pack with the JIT's compiler.
-add_executable(uml-aot-translate EXCLUDE_FROM_ALL
-    arm64/aot/aot_translate.cpp
-    $<TARGET_OBJECTS:uml_arm64_jit>
-    $<TARGET_OBJECTS:uml_arm64_jit_executor>
-    $<TARGET_OBJECTS:uml_arm64_execution_helpers>
-    $<TARGET_OBJECTS:uml_arm64_aarch32_decoder>
-    $<TARGET_OBJECTS:uml_arm64_aarch32_semantics>
-    $<TARGET_OBJECTS:uml_static_mmu>
-    $<TARGET_OBJECTS:uml_static_guest_memory>)
-uml_declare_architecture_target(uml-aot-translate cpu native)
-target_include_directories(uml-aot-translate PRIVATE ${PROJECT_SOURCE_DIR}/darwin)
-target_link_libraries(uml-aot-translate PRIVATE
-    UML::BridgeAbi UML::CpuContract uml_cpu_executable_memory uml_memory_heap
-    uml_memory_shared_backing)
 
 if(UML_BUILD_UNIT_TESTS)
     # Counter-heavy cache/link diagnostics are useful for focused unit tests,

@@ -65,8 +65,6 @@ JitExecutor::Implementation::Implementation(
   // allocation and publication-registry bookkeeping in every build flavor.
   static_assert(sizeof(Implementation) <= sizeof(Tlb) + 48U * 1024U);
   relocated_link_pointers_.reserve(maximum_block_instructions);
-  if (table_links_from_environment())
-    link_targets_ = std::make_unique<JitLinkTarget[]>(jit_link_target_count);
   tlb_.unaligned_atomics = host_capabilities_.has(ArmFeature::lse2);
 #if UML_JIT_RUNTIME_DIAGNOSTICS
   cache_validation_diagnostics_.direct_link_table_capacity =

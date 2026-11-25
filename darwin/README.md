@@ -27,8 +27,7 @@ Targets and source lists belong to these directories; `CMakeLists.txt` here
 only composes them. Subsystem contracts are in the README beside the code:
 [platform](platform/README.md), the CPU engines
 ([arm64 gadgets](cpu/arm64/gadgets/README.md),
-[arm64 JIT](cpu/arm64/jit/README.md) and its
-[ahead-of-time packs](cpu/arm64/aot/README.md),
+[arm64 JIT](cpu/arm64/jit/README.md),
 [AArch32](cpu/arm64/aarch32/README.md),
 [x86_64 gadgets](cpu/x86_64/gadgets/README.md),
 [x86_64 JIT](cpu/x86_64/jit/README.md)), and the devices

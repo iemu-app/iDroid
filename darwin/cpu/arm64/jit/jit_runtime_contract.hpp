@@ -208,15 +208,6 @@ struct JitChainState final {
   /* The host routines a position-independent translation calls, by their
    * index in jit::host_routines (jit_host_routines.hpp). */
   const void *const *host_routines{};
-  /* The executor's table of link targets (JitLinkTarget in jit_linking.hpp)
-   * that a translation compiled with table links leaves through, and the
-   * link epoch of the context the chain runs in, which an entry must have
-   * been trained in. */
-  const void *link_targets{};
-  std::uint64_t link_target_epoch{};
-  /* The internal entry of the block the chain starts with, which an
-   * ahead-of-time pack's enter routine branches to (cpu/arm64/aot). */
-  std::uintptr_t entry{};
 };
 
 static_assert(offsetof(JitChainState, remaining_instructions) == 0);
@@ -228,10 +219,7 @@ static_assert(offsetof(JitChainState, indirect_source_pc) == 32);
 static_assert(offsetof(JitChainState, indirect_targets) == 40);
 static_assert(offsetof(JitChainState, indirect_target_tag) == 48);
 static_assert(offsetof(JitChainState, host_routines) == 56);
-static_assert(offsetof(JitChainState, link_targets) == 64);
-static_assert(offsetof(JitChainState, link_target_epoch) == 72);
-static_assert(offsetof(JitChainState, entry) == 80);
-static_assert(sizeof(JitChainState) == 88);
+static_assert(sizeof(JitChainState) == 64);
 static_assert(sizeof(JitStoreRange) == 16);
 static_assert(sizeof(JitChainState::link_selector) == 1);
 
