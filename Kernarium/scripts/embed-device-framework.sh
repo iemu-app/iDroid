@@ -5,11 +5,7 @@
 # phase of an application target that also builds for the iOS Simulator calls
 # it in place of an Embed Frameworks entry.
 #
-# usage: embed-device-framework.sh [--optional] XCFRAMEWORK
-#
-# --optional embeds nothing, and takes out what an earlier build embedded,
-# when XCFRAMEWORK is not there: the translation pack, which a build for a
-# guest release that has none goes without.
+# usage: embed-device-framework.sh XCFRAMEWORK
 #
 # KosmicKrisp is the Vulkan driver of the device's GPU stack and requires
 # Metal 4, which the Simulator does not have, so its XCFramework has a device
@@ -37,12 +33,7 @@ fail()
 	exit 1
 }
 
-OPTIONAL=0
-if [ "${1:-}" = --optional ]; then
-	OPTIONAL=1
-	shift
-fi
-[ "$#" -eq 1 ] || fail "usage: embed-device-framework.sh [--optional] XCFRAMEWORK"
+[ "$#" -eq 1 ] || fail "usage: embed-device-framework.sh XCFRAMEWORK"
 XCFRAMEWORK=$1
 NAME=$(basename -- "$XCFRAMEWORK" .xcframework)
 
@@ -55,17 +46,12 @@ iphoneos) ;;
 esac
 
 SLICE="$XCFRAMEWORK/ios-arm64/$NAME.framework"
+[ -d "$SLICE" ] || fail "$XCFRAMEWORK has no device slice; package it with Kernarium/scripts/package-ios-frameworks.sh"
 [ -n "${TARGET_BUILD_DIR:-}" ] && [ -n "${FRAMEWORKS_FOLDER_PATH:-}" ] &&
 	[ -n "${TARGET_TEMP_DIR:-}" ] || fail "run it from an Xcode build phase"
 
 DESTINATION="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/$NAME.framework"
 STAMP="$TARGET_TEMP_DIR/embed-device-framework-$NAME.stamp"
-if [ "$OPTIONAL" = 1 ] && [ ! -e "$XCFRAMEWORK" ]; then
-	rm -rf -- "$DESTINATION" "$STAMP"
-	printf '%s\n' "$NAME is not packaged: not embedded"
-	exit 0
-fi
-[ -d "$SLICE" ] || fail "$XCFRAMEWORK has no device slice; package it with Kernarium/scripts/package-ios-frameworks.sh"
 
 # tree_digest DIRECTORY: one digest of the mode, content and path of every
 # file and link below DIRECTORY that is embedded, in a fixed order. The names

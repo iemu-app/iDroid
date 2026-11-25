@@ -30,9 +30,7 @@
  },
  "projects": [
   {
-   "frameworks": [
-    "TranslationPack"
-   ],
+   "frameworks": [],
    "components": [],
    "licenses": [
     "apache-2.0"
