@@ -5,7 +5,6 @@
 #include "cpu/jit_memory_status.hpp"
 
 #include <cstddef>
-#include <optional>
 
 namespace uml::cpu {
 
@@ -21,13 +20,6 @@ namespace uml::cpu {
  * configures the engine and derives the guest's HWCAPs from it. */
 [[nodiscard]] HostCapabilities engine_host_capabilities(
 	EngineKind kind, HostCapabilities host) noexcept;
-
-/* The virtual CPU the installed ahead-of-time translation pack was compiled
- * for (cpu/arm64/aot), or none. */
-[[nodiscard]] std::optional<HostCapabilities> pack_host_capabilities() noexcept;
-/* Whether a host of `host`'s profile can present `profile` (the pack's). */
-[[nodiscard]] bool host_profile_within(const HostCapabilities &profile,
-	const HostCapabilities &host) noexcept;
 
 /* Publishes the whole-process budget for translated-code caches and the
  * private per-executor cap. The first valid configuration owns process-wide

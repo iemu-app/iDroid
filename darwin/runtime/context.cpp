@@ -492,26 +492,14 @@ const ::uml::platform::HostCapabilities &guest_host_capabilities(
 {
 	using ::uml::cpu::EngineKind;
 	using ::uml::cpu::engine_host_capabilities;
-	/* A host that has all of an installed translation pack's virtual CPU
-	 * presents that, so that the pack's code is what its engines would
-	 * translate (cpu/arm64/aot). */
-	const auto packed = [](::uml::platform::HostCapabilities presented) {
-		if (const auto pack = ::uml::cpu::pack_host_capabilities();
-		    pack && ::uml::cpu::host_profile_within(*pack, presented))
-			return *pack;
-		return presented;
-	};
-	static const auto gadgets = packed(engine_host_capabilities(
-		EngineKind::gadgets,
-		::uml::platform::apple::probed_host_capabilities()));
-	static const auto jit = packed(engine_host_capabilities(EngineKind::jit,
-		::uml::platform::apple::probed_host_capabilities()));
+	static const auto gadgets = engine_host_capabilities(EngineKind::gadgets,
+		::uml::platform::apple::probed_host_capabilities());
+	static const auto jit = engine_host_capabilities(EngineKind::jit,
+		::uml::platform::apple::probed_host_capabilities());
 	/* Each engine removes only what it lacks, so applying both leaves
 	 * what both implement. */
-	static const auto common = packed(engine_host_capabilities(
-		EngineKind::gadgets,
-		engine_host_capabilities(EngineKind::jit,
-			::uml::platform::apple::probed_host_capabilities())));
+	static const auto common =
+		engine_host_capabilities(EngineKind::gadgets, jit);
 	switch (engine) {
 	case ExecutionEngine::gadgets:
 		return gadgets;

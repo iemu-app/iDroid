@@ -30,62 +30,6 @@ void report() noexcept
 
 } // namespace
 
-namespace {
-
-/* HostCapabilities' flags, in PackProfile::flags' order. */
-constexpr bool ::uml::cpu::HostCapabilities::*profile_flags[] = {
-    &::uml::cpu::HostCapabilities::floating_point, &::uml::cpu::HostCapabilities::advanced_simd,
-    &::uml::cpu::HostCapabilities::fp16,           &::uml::cpu::HostCapabilities::cssc,
-    &::uml::cpu::HostCapabilities::aes,            &::uml::cpu::HostCapabilities::pmull,
-    &::uml::cpu::HostCapabilities::sha1,           &::uml::cpu::HostCapabilities::sha2,
-    &::uml::cpu::HostCapabilities::crc32,          &::uml::cpu::HostCapabilities::sha3,
-    &::uml::cpu::HostCapabilities::sha512,         &::uml::cpu::HostCapabilities::jscvt_subnormal_flags_correct,
-    &::uml::cpu::HostCapabilities::sme_hardware,
-};
-static_assert(::uml::platform::arm_feature_count <= sizeof(PackProfile::features) * 8);
-
-} // namespace
-
-PackProfile pack_profile(const ::uml::cpu::HostCapabilities &profile) noexcept
-{
-    PackProfile packed{};
-    for (std::size_t feature = 0; feature < profile.supported.size(); ++feature)
-        if (profile.supported.test(feature))
-            packed.features[feature / 64] |= std::uint64_t{1} << (feature % 64);
-    for (std::size_t flag = 0; flag < std::size(profile_flags); ++flag)
-        if (profile.*profile_flags[flag])
-            packed.flags |= 1U << flag;
-    packed.sme_svl_bytes = profile.sme_svl_bytes;
-    return packed;
-}
-
-::uml::cpu::HostCapabilities profile_capabilities(const PackProfile &packed) noexcept
-{
-    ::uml::cpu::HostCapabilities profile{};
-    for (std::size_t feature = 0; feature < profile.supported.size(); ++feature)
-        profile.supported.set(feature, (packed.features[feature / 64] >> (feature % 64) & 1U) != 0);
-    for (std::size_t flag = 0; flag < std::size(profile_flags); ++flag)
-        profile.*profile_flags[flag] = (packed.flags >> flag & 1U) != 0;
-    profile.sme_svl_bytes = static_cast<std::uint16_t>(packed.sme_svl_bytes);
-    return profile;
-}
-
-bool profile_within(const ::uml::cpu::HostCapabilities &profile,
-                    const ::uml::cpu::HostCapabilities &host) noexcept
-{
-    if ((profile.supported & ~host.supported).any())
-        return false;
-    for (const auto flag : profile_flags)
-        if (profile.*flag && !(host.*flag))
-            return false;
-    return profile.sme_svl_bytes == 0 || profile.sme_svl_bytes == host.sme_svl_bytes;
-}
-
-::uml::cpu::HostCapabilities Pack::capabilities() const noexcept
-{
-    return profile_capabilities(header_->capabilities);
-}
-
 PackStatistics pack_statistics() noexcept
 {
     return {lookups.load(), hits.load()};
@@ -126,8 +70,7 @@ std::optional<Pack> Pack::open(const void *header) noexcept
         pack->entries + std::uint64_t{pack->entry_count} * sizeof(PackEntry) > pack->size ||
         pack->enter >= pack->size || pack->enter % 4 != 0 || pack->bucket_bits == 0 ||
         pack->bucket_bits > maximum_bucket_bits || pack->buckets % 4 != 0 ||
-        pack->buckets + ((std::uint64_t{1} << pack->bucket_bits) + 1) * 4 > pack->size ||
-        profile_fingerprint(profile_capabilities(pack->capabilities)) != pack->profile)
+        pack->buckets + ((std::uint64_t{1} << pack->bucket_bits) + 1) * 4 > pack->size)
         return std::nullopt;
     const auto *base = static_cast<const std::byte *>(header);
     const std::span<const std::uint32_t> buckets{reinterpret_cast<const std::uint32_t *>(base + pack->buckets),
