@@ -76,13 +76,6 @@ class JitExecutor final {
 public:
 	JitExecutor();
 	explicit JitExecutor(JitExecutorOptions options);
-	/* An executor that runs only the blocks of the installed ahead-of-time
-	 * pack (cpu/arm64/aot), for a runtime that may not create executable
-	 * memory: it compiles nothing, and run_block declines what it would
-	 * have to compile, leaving the CPU as it was, which declined() then
-	 * says. Its cache has a geometry of its own, outside the JIT budget. */
-	struct PackOnly final {};
-	JitExecutor(PackOnly, JitExecutorOptions options);
 #if UML_JIT_RUNTIME_DIAGNOSTICS
 	JitExecutor(JitExecutorOptions options,
 		    JitExecutorDiagnosticsOptions diagnostics);
@@ -116,8 +109,6 @@ public:
 	 * and run_block() fail-closes if called directly despite that result.
 	 */
 	[[nodiscard]] bool budget_admitted() const noexcept;
-	/* Whether the last run_block of a PackOnly executor declined. */
-	[[nodiscard]] bool declined() const noexcept;
 #if UML_JIT_RUNTIME_DIAGNOSTICS
 	[[nodiscard]] JitCacheValidationDiagnostics
 	cache_validation_diagnostics() const noexcept;

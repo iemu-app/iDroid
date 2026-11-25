@@ -161,24 +161,6 @@ JitExecutor::JitExecutor(JitExecutorOptions options)
         );
       }()} {}
 
-JitExecutor::JitExecutor(PackOnly, JitExecutorOptions options)
-    : implementation_{[&] {
-        JitCacheExecutorLease lease{
-            JitCacheExecutorLease::Admission::pack_only};
-        auto implementation = std::make_unique<Implementation>(
-            std::move(lease), options
-#if UML_JIT_RUNTIME_DIAGNOSTICS
-            , JitExecutorDiagnosticsOptions{}
-#endif
-        );
-        implementation->set_pack_only();
-        return implementation;
-      }()} {}
-
-bool JitExecutor::declined() const noexcept {
-  return implementation_ != nullptr && implementation_->declined();
-}
-
 std::unique_ptr<JitExecutor>
 JitExecutor::make_for_managed_pool(JitExecutorOptions options) {
   return std::unique_ptr<JitExecutor>{

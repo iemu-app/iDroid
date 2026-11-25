@@ -47,18 +47,6 @@ inline constexpr std::uint64_t key_state_bits =
   const ::uml::cpu::HostCapabilitiesScope capabilities_scope{
       host_capabilities_};
   executed = 0;
-  declined_ = false;
-  /* What a pack-only executor cannot run without compiling it: the CPU is
-   * left as it was. */
-  const auto decline = [&] {
-    declined_ = true;
-    return Event::continued;
-  };
-  /* The exclusive a pack's block left at cpu.pc is the gadget engine's. */
-  if (pack_only_ && cpu.pc == declined_exclusive_pc_) {
-    declined_exclusive_pc_ = ~std::uint64_t{0};
-    return decline();
-  }
   floating_point_syndrome_ = 0;
   tlb_.fault_alignment = 0;
   select_cpu(cpu);
@@ -94,8 +82,6 @@ inline constexpr std::uint64_t key_state_bits =
    * an unmapped address does.
    */
   if ((cpu.pc & key_state_bits) != 0U) [[unlikely]] {
-    if (pack_only_)
-      return decline();
     pending_indirect_ = {};
     std::uint32_t unmapped{};
     (void)fetch_instruction(memory, cpu.pc, unmapped);
@@ -110,8 +96,6 @@ inline constexpr std::uint64_t key_state_bits =
    * dispatch path.
    */
   if (guest_sme_mode(cpu) != 0U) [[unlikely]] {
-    if (pack_only_)
-      return decline();
     if (cpu.sme_registers == nullptr || !implements_sme(host_capabilities_))
       return Event::fatal;
     if ((cpu.pc & (alignof(std::uint32_t) - 1U)) != 0U)
@@ -141,8 +125,6 @@ inline constexpr std::uint64_t key_state_bits =
   if (single_step_ ||
       (arm64::detail::enabled_exception_flags(guest_fpcr) != 0U &&
        (cpu.svcr & svcr_sm) == 0U)) {
-    if (pack_only_)
-      return decline();
 #if UML_JIT_RUNTIME_DIAGNOSTICS
     indirect_link_diagnostics_.unsafe_target_refusals +=
         pending_source.has_value();
@@ -182,8 +164,6 @@ inline constexpr std::uint64_t key_state_bits =
       }
     }
     if (count == 0) {
-      if (pack_only_)
-        return decline();
       record_fetch_fault(memory);
       return Event::memory_fault;
     }
@@ -196,11 +176,6 @@ inline constexpr std::uint64_t key_state_bits =
     const auto fetched = std::span{instructions}.first(count);
     auto *shared =
         install_pack_block(generation, sequences.code_changes, key, fetched);
-    if (shared == nullptr && pack_only_) {
-      (void)install_foreign_marker(generation, sequences.code_changes, key,
-                                   fetched);
-      return decline();
-    }
     if (shared == nullptr)
       shared = install_shared_translation(generation, sequences.code_changes,
                                           cpu.pc, mode, fetched);
@@ -313,17 +288,12 @@ inline constexpr std::uint64_t key_state_bits =
       }
     }
   }
-  if (block->foreign)
-    return decline();
   if (pending_source)
     train_indirect(*pending_source, *block);
   train_link_target(*block);
   std::uint32_t deferred_exclusive = 0;
-  /* A pack's block records its direct stores whatever the publication
-   * asks, so it always has the ranges; they are invalidated only when the
-   * publication tracks. */
-  const auto execute_native = [&](JitFunction function, bool tracked_stores,
-                                  bool invalidate_stores) -> Event {
+  const auto execute_native = [&](JitFunction function,
+                                  bool tracked_stores) -> Event {
     if (tracked_stores)
       tracked_store_ranges_.fill({});
     std::uint8_t link_capabilities =
@@ -350,7 +320,7 @@ inline constexpr std::uint64_t key_state_bits =
     chain.link_selector = checked_link_selector(link_capabilities);
     const auto result = function(&cpu, &tlb_, &chain);
     debug_check_host_streaming_state(host_capabilities_);
-    if (tracked_stores && invalidate_stores)
+    if (tracked_stores)
       jit::semantic::invalidate_store_ranges(
           cpu, std::span<const JitStoreRange>{tracked_store_ranges_}.first(
                    block->instruction_count));
@@ -371,23 +341,19 @@ inline constexpr std::uint64_t key_state_bits =
   };
 
   if (block->direct_memory_write_mask == 0)
-    return execute_native(block->function, block->pack, false);
+    return execute_native(block->function, false);
   Event event{};
   bool tracked_unavailable = false;
   {
     JitBlockPublication publication{store_participant_};
     if (!publication.needs_tracking()) {
-      event = execute_native(block->function, block->pack, false);
-    } else if (block->pack) {
-      event = execute_native(block->function, true, true);
-    } else if (pack_only_) {
-      return decline();
+      event = execute_native(block->function, false);
     } else {
       const auto tracked = tracked_store_function(*block, memory);
       if (tracked == nullptr)
         tracked_unavailable = true;
       else
-        event = execute_native(tracked, true, true);
+        event = execute_native(tracked, true);
     }
   }
   if (tracked_unavailable) {
@@ -402,12 +368,7 @@ inline constexpr std::uint64_t key_state_bits =
       return Event::memory_fault;
     return run_single_instruction(cpu, instruction, executed);
   }
-  /* A pack-only executor leaves the exclusive, not retired, at cpu.pc, for
-   * the next entry to decline once the publication has ended: a block of the
-   * pack that began there would defer it again. */
-  if (deferred_exclusive != 0U && pack_only_)
-    declined_exclusive_pc_ = cpu.pc;
-  if (deferred_exclusive != 0U && !pack_only_) {
+  if (deferred_exclusive != 0U) {
     const auto retired_prefix = executed;
     std::size_t exclusive_executed = 0;
     event = run_deferred_exclusive_instruction(cpu, deferred_exclusive,

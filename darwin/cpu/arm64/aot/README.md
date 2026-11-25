@@ -19,8 +19,7 @@ memory still runs them natively. It is part of the arm64 JIT: the
 - A recorded block is compiled as the JIT's blocks that begin in it, since
   the JIT's end at a conditional branch, each position independent and with
   table links ([JIT](../jit/README.md#position-independent-translations)),
-  recording its direct stores as a tracked translation does, once for every
-  low 12 bits of PC it ran at, for one translation mode, top-byte ignore or
+  once for every low 12 bits of PC it ran at, for one translation mode, top-byte ignore or
   not, and for the virtual CPU that an engine of the host the tool runs on
   presents to the guest: the JIT's, the gadget engine's, or what both
   implement, which a run that combines them presents. The pack holds no
@@ -34,17 +33,8 @@ memory still runs them natively. It is part of the arm64 JIT: the
   other translation. The executor enters it through the pack's enter routine,
   the blocks' one shared external prologue.
 - A process runs the `uml_aot_pack` symbol linked into it, or else that of the
-  image `UML_AOT_PACK` names, which reports its lookups as the process runs.
-  The JIT executor looks a block up there before it compiles one, and runs it
-  as a tracked translation whose ranges count only when the publication
-  tracks.
-- With a pack, the gadget engine runs each block the pack holds on a JIT
-  executor that compiles nothing and holds no executable memory
-  (`JitExecutor::PackOnly`), and every other itself: that executor declines
-  what it would have to compile, leaving the CPU as it was, and remembers the
-  words the pack lacks. The gadget engine is asked only for what the pack
-  declines, so its links to the pack's blocks stay unlinked and return to the
-  composer (`cpu/engine_factory.cpp`).
+  image `UML_AOT_PACK` names, which reports its lookups when the process exits.
+  The JIT executor looks a block up there before it compiles one.
 - A pack belongs to the guest code it was recorded from: the coverage
   recording (`DARWIN_UML_GUEST_COVERAGE`, `tests/perf/locate_guest_coverage.py`)
   is made again whenever that code changes.
@@ -59,5 +49,4 @@ ctest --test-dir .build/presets/macos-unit -R '^arm64-instruction-corpus-aot-pac
 `arm64-instruction-corpus-aot-pack` translates the blocks the
 [instruction corpus](../../../../tests/unit/arm64/corpus/README.md)'s gadget
 lane runs into a pack, and its JIT lane must find most of its blocks there and
-pass every case; `arm64-instruction-corpus-packed-gadgets` runs its gadget
-lane on the gadget engine with that pack.
+pass every case.

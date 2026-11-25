@@ -6,11 +6,7 @@
 #include "cpu/arm64/fp_environment.hpp"
 #include "cpu/arm64/sme_profile.hpp"
 #if UML_ARM64_JIT_ENGINE
-#include "cpu/arm64/aot/aot_runtime.hpp"
-#include "cpu/arm64/engine_execution.hpp"
-#include "cpu/arm64/gadgets/executor.hpp"
 #include "cpu/arm64/jit/jit_cache_geometry.hpp"
-#include "cpu/arm64/jit/jit_executor.hpp"
 #include "cpu/arm64/jit/jit_memory_preparation.hpp"
 #include "cpu/arm64/jit/jit_sme_support.hpp"
 #endif
@@ -29,165 +25,11 @@ static_assert(arm64::gadgets::sme_support >= arm64::SmeSupport::complete);
 static_assert(arm64::jit::sme_support >= arm64::SmeSupport::complete);
 #endif
 
-#if UML_ARM64_JIT_ENGINE
-namespace {
-
-/* The gadget engine of a process with an ahead-of-time pack (cpu/arm64/aot):
- * each block the pack holds runs natively, on an executor of the JIT's that
- * runs nothing else and needs no executable memory, and every other on the
- * gadget engine. The gadget engine is asked only for what the pack declines,
- * so it translates no block the pack holds, and its links to one stay
- * unlinked: they return here, and the pack runs the block. */
-class PackedExecutor final {
-public:
-	explicit PackedExecutor(EngineConfiguration configuration)
-		: gadgets_{arm64::gadgets::BuildOptions{
-			  .host_capabilities = configuration.host_capabilities,
-		  }},
-		  pack_{arm64::JitExecutor::PackOnly{}, configuration}
-	{
-	}
-
-	[[nodiscard]] bool begin_execution(unsigned long generation,
-		std::uint64_t guest_pc)
-	{
-		if (!gadgets_.begin_execution(generation, guest_pc))
-			return false;
-		pack_running_ = pack_.begin_execution(generation, guest_pc);
-		last_ = Last::gadgets;
-		return true;
-	}
-
-	void end_execution() noexcept
-	{
-		if (pack_running_)
-			pack_.end_execution();
-		pack_running_ = false;
-		gadgets_.end_execution();
-	}
-
-	[[nodiscard]] EngineEvent run_block(arm64::CpuState &cpu,
-		::uml::memory::StaticGuestMemory &memory,
-		unsigned long generation, std::size_t &executed)
-	{
-		if (pack_running_) {
-			const auto event =
-				pack_.run_block(cpu, memory, generation, executed);
-			if (!pack_.declined()) {
-				last_ = Last::pack;
-				return event;
-			}
-		}
-		last_ = Last::gadgets;
-		return gadgets_.run_block(cpu, memory, generation, executed);
-	}
-
-	[[nodiscard]] EngineEvent run_a32_block(arm64::CpuState &cpu,
-		::uml::memory::StaticGuestMemory &memory,
-		unsigned long generation, std::size_t &executed)
-	{
-		last_ = Last::gadgets;
-		return gadgets_.run_a32_block(cpu, memory, generation, executed);
-	}
-
-	static void enter_aarch32(arm64::CpuState &cpu) noexcept
-	{
-		arm64::gadgets::GadgetExecutor::enter_aarch32(cpu);
-	}
-
-	void set_single_step(bool enabled) noexcept
-	{
-		gadgets_.set_single_step(enabled);
-		pack_.set_single_step(enabled);
-	}
-
-	[[nodiscard]] bool preempted() const noexcept
-	{
-		return last_ == Last::pack ? pack_.preempted() :
-					     gadgets_.preempted();
-	}
-	[[nodiscard]] std::uint64_t fault_address() const noexcept
-	{
-		return last_ == Last::pack ? pack_.fault_address() :
-					     gadgets_.fault_address();
-	}
-	[[nodiscard]] ::uml::memory::Access fault_access() const noexcept
-	{
-		return last_ == Last::pack ? pack_.fault_access() :
-					     gadgets_.fault_access();
-	}
-	[[nodiscard]] bool fault_alignment() const noexcept
-	{
-		return last_ == Last::pack ? pack_.fault_alignment() :
-					     gadgets_.fault_alignment();
-	}
-	[[nodiscard]] std::uint32_t floating_point_syndrome() const noexcept
-	{
-		return last_ == Last::pack ? pack_.floating_point_syndrome() :
-					     gadgets_.floating_point_syndrome();
-	}
-	[[nodiscard]] std::uint32_t breakpoint_immediate() const noexcept
-	{
-		return gadgets_.breakpoint_immediate();
-	}
-
-private:
-	enum class Last { gadgets, pack };
-	arm64::gadgets::GadgetExecutor gadgets_;
-	arm64::JitExecutor pack_;
-	bool pack_running_{};
-	Last last_{Last::gadgets};
-};
-
-class PackedGadgetEngine final : public CpuEngine {
-public:
-	explicit PackedGadgetEngine(EngineConfiguration configuration)
-		: executor_{configuration}
-	{
-	}
-
-	[[nodiscard]] EngineKind kind() const noexcept override
-	{
-		return EngineKind::gadgets;
-	}
-
-	[[nodiscard]] ExecutionResult run(
-		ExecutionRequest &request) noexcept override
-	{
-		try {
-			return arm64::detail::run_translated(executor_, request);
-		} catch (...) {
-			return {.reason = ExitReason::fatal};
-		}
-	}
-
-	[[nodiscard]] ExecutionResult run_aarch32(
-		ExecutionRequest &request) noexcept override
-	{
-		try {
-			return arm64::detail::run_translated_aarch32_blocks(
-				executor_, request);
-		} catch (...) {
-			return {.reason = ExitReason::fatal};
-		}
-	}
-
-private:
-	PackedExecutor executor_;
-};
-
-} // namespace
-#endif
-
 std::unique_ptr<CpuEngine> make_cpu_engine(
 	EngineKind kind, EngineConfiguration configuration)
 {
 	switch (kind) {
 	case EngineKind::gadgets:
-#if UML_ARM64_JIT_ENGINE
-		if (arm64::aot::installed_pack() != nullptr)
-			return std::make_unique<PackedGadgetEngine>(configuration);
-#endif
 		return arm64::detail::make_gadget_engine(configuration);
 	case EngineKind::jit:
 #if UML_ARM64_JIT_ENGINE
