@@ -16,10 +16,9 @@ memory still runs them natively. It is part of the arm64 JIT: the
 
 ## Contracts
 
-- A recorded block is compiled as the JIT's blocks that begin in it, since
-  the JIT's end at a conditional branch, each position independent and with
-  table links ([JIT](../jit/README.md#position-independent-translations)),
-  once for every low 12 bits of PC it ran at, for one translation mode, top-byte ignore or
+- A block is compiled position independent and with table links
+  ([JIT](../jit/README.md#position-independent-translations)), once for every
+  low 12 bits of PC it ran at, for one translation mode, top-byte ignore or
   not, and for the virtual CPU that an engine of the host the tool runs on
   presents to the guest: the JIT's, the gadget engine's, or what both
   implement, which a run that combines them presents. The pack holds no

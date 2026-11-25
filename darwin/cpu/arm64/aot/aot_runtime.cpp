@@ -68,16 +68,10 @@ std::optional<Pack> Pack::open(const void *header) noexcept
         pack->host_routines > jit::host_routine_count ||
         pack->entries % alignof(PackEntry) != 0 ||
         pack->entries + std::uint64_t{pack->entry_count} * sizeof(PackEntry) > pack->size ||
-        pack->enter >= pack->size || pack->enter % 4 != 0 || pack->bucket_bits == 0 ||
-        pack->bucket_bits > maximum_bucket_bits || pack->buckets % 4 != 0 ||
-        pack->buckets + ((std::uint64_t{1} << pack->bucket_bits) + 1) * 4 > pack->size)
+        pack->enter >= pack->size || pack->enter % 4 != 0)
         return std::nullopt;
     const auto *base = static_cast<const std::byte *>(header);
-    const std::span<const std::uint32_t> buckets{reinterpret_cast<const std::uint32_t *>(base + pack->buckets),
-                                                 (std::size_t{1} << pack->bucket_bits) + 1};
-    if (buckets.back() != pack->entry_count)
-        return std::nullopt;
-    return Pack{pack, {reinterpret_cast<const PackEntry *>(base + pack->entries), pack->entry_count}, buckets};
+    return Pack{pack, {reinterpret_cast<const PackEntry *>(base + pack->entries), pack->entry_count}};
 }
 
 std::span<const std::uint32_t> Pack::guest_words(const PackEntry &entry) const noexcept
@@ -89,32 +83,31 @@ std::optional<Pack::Block> Pack::find(std::uint64_t pc, bool tbi,
                                       std::span<const std::uint32_t> words) const noexcept
 {
     lookups.fetch_add(1, std::memory_order_relaxed);
-    if (words.empty())
-        return std::nullopt;
     const auto where = placement(pc, tbi);
     /* A block of at least maximum_key_words words is keyed by that many, a
      * shorter one by all of its own: the longest key the fetch allows finds
-     * the longest blocks, and a shorter one those its recording cut short. */
-    const PackEntry *best = nullptr;
+     * the longest blocks. */
     for (auto hashed = key_words(static_cast<std::uint32_t>(std::min<std::size_t>(words.size(), maximum_key_words)));
-         hashed != 0 && best == nullptr; --hashed) {
+         hashed != 0; --hashed) {
         const auto key = block_key(words.data(), hashed, where);
-        const auto bucket = static_cast<std::size_t>(key >> (64U - header_->bucket_bits));
-        for (auto index = buckets_[bucket]; index < buckets_[bucket + 1]; ++index) {
-            const auto &entry = entries_[index];
-            if (entry.key != key || entry.placement != where || entry.guest_word_count > words.size() ||
-                key_words(entry.guest_word_count) != hashed ||
-                (best != nullptr && entry.guest_word_count <= best->guest_word_count))
+        const auto first = std::lower_bound(entries_.begin(), entries_.end(), key,
+                                            [](const PackEntry &entry, std::uint64_t value) { return entry.key < value; });
+        const PackEntry *best = nullptr;
+        for (auto entry = first; entry != entries_.end() && entry->key == key; ++entry) {
+            if (entry->placement != where || entry->guest_word_count > words.size() ||
+                key_words(entry->guest_word_count) != hashed ||
+                (best != nullptr && entry->guest_word_count <= best->guest_word_count))
                 continue;
-            const auto guest = guest_words(entry);
+            const auto guest = guest_words(*entry);
             if (std::equal(guest.begin(), guest.end(), words.begin()))
-                best = &entry;
+                best = &*entry;
+        }
+        if (best != nullptr) {
+            hits.fetch_add(1, std::memory_order_relaxed);
+            return Block{best, reinterpret_cast<std::uintptr_t>(base_ + best->code)};
         }
     }
-    if (best == nullptr)
-        return std::nullopt;
-    hits.fetch_add(1, std::memory_order_relaxed);
-    return Block{best, reinterpret_cast<std::uintptr_t>(base_ + best->code)};
+    return std::nullopt;
 }
 
 const Pack *installed_pack() noexcept

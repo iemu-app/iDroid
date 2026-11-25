@@ -16,11 +16,7 @@ namespace uml::cpu::arm64::aot {
  * words lie at a PC with the same low bits, since the two PCs then differ by
  * whole pages. A lookup hashes the first key_words() words at a PC
  * (block_key()), and an entry it finds is the block only if all of the
- * block's words match. The entries are sorted by key, and the bucket table
- * holds, for each value of a key's top bucket_bits bits, the index of the
- * first entry whose key has it or a greater one, and then the entry count.
- * The code is laid out in the order the coverage recording first saw the
- * blocks, so that blocks that run together lie together.
+ * block's words match.
  *
  * The blocks are compiled with table links (JitCompilerFamilies::
  * set_table_links), so they link with one another, and with the JIT's
@@ -43,8 +39,6 @@ struct PackHeader final {
     std::uint32_t code;
     std::uint32_t enter;
     std::uint32_t size;
-    std::uint32_t buckets;
-    std::uint32_t bucket_bits;
     std::uint32_t reserved;
     /* The virtual CPU the code was compiled for (profile_fingerprint() in
      * aot_runtime.hpp): the JIT's lowering depends on it, so only an
@@ -70,18 +64,17 @@ struct PackEntry final {
     std::uint32_t reserved;
 };
 
-static_assert(sizeof(PackHeader) == 56);
+static_assert(sizeof(PackHeader) == 48);
 static_assert(sizeof(PackEntry) == 48);
 
 inline constexpr std::uint32_t pack_magic = 0x544f414bU;
-inline constexpr std::uint32_t pack_version = 2;
+inline constexpr std::uint32_t pack_version = 1;
 inline constexpr std::uint32_t placement_tbi = 1U << 16;
 inline constexpr std::uint32_t entry_accesses_fp_state = 1U << 0;
 inline constexpr std::uint32_t entry_native_fp = 1U << 1;
 inline constexpr std::uint32_t entry_link_target_safe = 1U << 2;
 /* The words a key hashes: a block of fewer is keyed by all of its own. */
 inline constexpr std::uint32_t maximum_key_words = 4;
-inline constexpr std::uint32_t maximum_bucket_bits = 24;
 
 [[nodiscard]] constexpr std::uint32_t
 placement(std::uint64_t pc, bool tbi) noexcept {
