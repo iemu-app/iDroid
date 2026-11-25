@@ -60,9 +60,6 @@ public:
       link_targets_ = std::make_unique<JitLinkTarget[]>(jit_link_target_count);
   }
   [[nodiscard]] bool declined() const noexcept { return declined_; }
-  [[nodiscard]] bool declined_for_now() const noexcept {
-    return declined_ && declined_for_now_;
-  }
   [[nodiscard]] Event run_block(CpuState &cpu, StaticGuestMemory &memory,
                                 unsigned long generation,
                                 std::size_t &executed);
@@ -342,7 +339,6 @@ private:
   /* What the last run_block of a pack-only executor did: declined, so the
    * CPU is as it was. */
   bool declined_{};
-  bool declined_for_now_{};
   std::uint64_t declined_exclusive_pc_{~std::uint64_t{0}};
   /* A pack-only executor's record that the pack has no block for the
    * fetched words at the key, which it then declines. */

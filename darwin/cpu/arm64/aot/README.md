@@ -25,11 +25,9 @@ memory still runs them natively. It is part of the arm64 JIT: the
   presents to the guest: the JIT's, the gadget engine's, or what both
   implement, which a run that combines them presents. The pack holds no
   relocation and no host address: its code calls host routines through the
-  chain state's table and links through the executor's link targets. An
-  exclusive that the block cannot run as one native interval, on the host's
-  monitor, is left to its executor (`JitCompiler::set_defer_exclusives`),
-  since the semantic helper's software reservation is one the gadget
-  engine's stores never end.
+  chain state's table and links through the executor's link targets. A block
+  that holds a load or store exclusive is left out, for the engine that runs
+  the pack's misses.
 - The pack records that virtual CPU, by default the part of the gadget
   engine's that every supported iOS device has, and an executor of another
   profile never runs it: the JIT's lowering depends on the profile. A runtime
@@ -51,15 +49,12 @@ memory still runs them natively. It is part of the arm64 JIT: the
 - With a pack, the gadget engine runs each block the pack holds on a JIT
   executor that compiles nothing and holds no executable memory
   (`JitExecutor::PackOnly`), and every other itself: that executor declines
-  what it would have to compile, and an exclusive a block left, leaving the
-  CPU as it was, and remembers the words the pack lacks. The gadget engine
-  is asked only for what the pack declines, so its links to the pack's
-  blocks stay unlinked and return to the composer (`cpu/engine_factory.cpp`).
-  The composer keeps one of the two in the guest's execution context at a
-  time, leaving one before it enters the other, and gives each its own guest
-  memory. A PC the pack declined goes to the gadget engine from then on,
-  unless it declined only that time: a fetch fault, or an exclusive left to
-  the gadget engine.
+  what it would have to compile, leaving the CPU as it was, and remembers the
+  words the pack lacks. The gadget engine is asked only for what the pack
+  declines, so its links to the pack's blocks stay unlinked and return to the
+  composer (`cpu/engine_factory.cpp`). The composer keeps one of the two in
+  the guest's execution context at a time, leaving one before it enters the
+  other.
 - A pack belongs to the guest code it was recorded from: the coverage
   recording (`DARWIN_UML_GUEST_COVERAGE`, `tests/perf/locate_guest_coverage.py`)
   is made again whenever that code changes.
@@ -67,7 +62,7 @@ memory still runs them natively. It is part of the arm64 JIT: the
 ## Build and test
 
 ```sh
-cmake --build --preset unit-test-binaries
+cmake --build --preset macos-unit --target uml-aot-translate
 ctest --test-dir .build/presets/macos-unit -R '^arm64-instruction-corpus-aot-pack$'
 ```
 

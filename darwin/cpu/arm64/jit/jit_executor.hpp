@@ -116,11 +116,8 @@ public:
 	 * and run_block() fail-closes if called directly despite that result.
 	 */
 	[[nodiscard]] bool budget_admitted() const noexcept;
-	/* Whether the last run_block of a PackOnly executor declined, and
-	 * whether only this time: a fetch fault, or an exclusive whose block
-	 * left it to the other engine. */
+	/* Whether the last run_block of a PackOnly executor declined. */
 	[[nodiscard]] bool declined() const noexcept;
-	[[nodiscard]] bool declined_for_now() const noexcept;
 #if UML_JIT_RUNTIME_DIAGNOSTICS
 	[[nodiscard]] JitCacheValidationDiagnostics
 	cache_validation_diagnostics() const noexcept;

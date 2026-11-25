@@ -254,7 +254,7 @@ JitCompiler::Result JitCompiler::compile_once(std::uint64_t guest_pc,
          * the other publication while that vCPU waits for the turn with its
          * own publication still active.
          */
-        if (direct_memory_write_mask_ != 0U || defer_exclusives_)
+        if (direct_memory_write_mask_ != 0U)
           emit_deferred_exclusive_slow(cold.instruction, cold.pc,
                                        cold.count);
         else
