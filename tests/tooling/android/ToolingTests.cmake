@@ -249,28 +249,6 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 60)
 
-# The Old app compatibility runner without a guest: the probe packages (manifests,
-# the stand-in library, the probe's script), the parsers, and every step against
-# a scripted image that follows the contract and differs one way at a time.
-uml_add_tooling_test(
-    NAME android17-oldapp-switch-runner
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_oldapp_switch_runner.py
-    LABELS android
-    TIMEOUT 120)
-
-# The Old app compatibility shell command's logic on a plain JVM: the eligibility
-# rule, the listing, the writes and the exit statuses against a fake platform. It
-# skips (77) where the host has no JDK.
-uml_add_tooling_test(
-    NAME android17-oldapp-switch-command
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_oldapp_switch_command.py
-    LABELS android
-    TIMEOUT 300)
-set_tests_properties(android17-oldapp-switch-command PROPERTIES
-    SKIP_RETURN_CODE 77)
-
 # The icon renderer (android/lineage-24/overlay/app_icons, the app KernariumIcons): what it shares with
 # kernarium_apps (the shell user's uid, the shape of a request, a path's rules, the sizes and bounds) on a plain
 # JVM and again with one rule removed at a time, where the named rows must fail; and, as text with a mutant for
@@ -332,16 +310,6 @@ uml_add_tooling_test(
 set_tests_properties(android17-sms-service PROPERTIES
     SKIP_RETURN_CODE 77)
 
-# The old-application runner without a guest: the probe application's two
-# packages (manifest, DEX file, libraries built for armv7 when the host has the
-# tools), the verdicts, the permission review and the commands it sends.
-uml_add_tooling_test(
-    NAME android17-oldapp-runner
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_oldapp_runner.py
-    LABELS android
-    TIMEOUT 120)
-
 # The compass runner without a guest: the wire against the golden frames (the
 # magnetic field records and the 20-byte "ANC3" frame), the oracle of the four
 # mounts and the compass points, the parsers of what the guest prints, its host
@@ -388,10 +356,10 @@ uml_add_tooling_test(
     TIMEOUT 30)
 
 # The start_guest of the thermal, keyboard and mouse, gamepad, camera, Wi-Fi
-# network and orientation runners (the compass and old-application runners
-# start through the orientation runner's) against a stand-in emulator and an
-# adb that does nothing: a start that fails or is interrupted stops the
-# emulator it launched, and a guest that booted is returned running.
+# network and orientation runners (the compass runner starts through the
+# orientation runner's) against a stand-in emulator and an adb that does
+# nothing: a start that fails or is interrupted stops the emulator it launched,
+# and a guest that booted is returned running.
 uml_add_tooling_test(
     NAME android17-runner-start-failure
     COMMAND ${Python3_EXECUTABLE} -B

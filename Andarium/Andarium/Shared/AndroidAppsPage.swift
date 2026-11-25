@@ -192,7 +192,7 @@ struct AddToHomeScreenPage: View {
             ContentUnavailableView {
                 Label(AndroidAppsWords.failedTitle, systemImage: "apps.iphone")
             } description: {
-                Text(OldAppsWords.failed)
+                Text(AndroidAppsWords.failedText)
             } actions: {
                 Button(AndroidAppsWords.tryAgain) { Task { await model.refreshAndroidApps() } }
                     .buttonStyle(.bordered)

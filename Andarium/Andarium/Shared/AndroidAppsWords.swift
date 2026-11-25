@@ -23,6 +23,7 @@ nonisolated enum AndroidAppsWords {
     static let tryAgain = String(localized: "Try again")
     static let emptyTitle = String(localized: "No Android apps yet")
     static let failedTitle = String(localized: "Couldn\u{2019}t read Android\u{2019}s apps")
+    static let failedText = String(localized: "The virtual machine didn\u{2019}t answer. Try again.")
     static let emptyText = String(localized: "Android has no app with an icon to add.")
     static let noResultsText = String(localized: "No app in Android has this name.")
     static let searchSwitch = String(localized: "Show in Search")

@@ -586,10 +586,6 @@ PRODUCT_PACKAGES += KernariumSms kernarium_sms_listener kernarium_sms_wake_scrip
 # its own.
 PRODUCT_PACKAGES += kernarium_wifi_network_script
 
-# The product is 64-bit only, so it builds no old-application layer
-# (overlay/oldapp): that 32-bit library serves very old 32-bit games, and no
-# 32-bit application runs here.
-
 # Cached apps the system starts at boot (privacy sandbox, backup, key
 # provisioning, domain verification, Health Connect) keep memory until the low
 # memory killer wants it. Once boot has settled this script kills the cached
@@ -616,15 +612,9 @@ PRODUCT_PACKAGES += kernarium_time_zone_script
 # an older release created with it on. It runs from system_ext in a core domain of its own.
 PRODUCT_PACKAGES += kernarium_keyboard_default_script
 
-# Old app compatibility is a choice per application (persist.sys.kernarium.oldapp.<package>,
-# typed by sepolicy/system_ext/private/kernarium_oldapp_prop.te). The adb shell user lists the
-# applications it can apply to and sets the choice with this command, which Andarium runs; it is
-# a Java tool, so the package manager can give the labels in the guest's language.
-PRODUCT_PACKAGES += kernarium_oldapp
-
 # Andarium's Add to Home Screen needs the launcher applications with their labels (in the guest's
 # language) and icons, and a safe way to start one. The adb shell user runs this command: a Java tool
-# started through app_process like kernarium_oldapp, so it needs no service and no permission of its own
+# started through app_process, so it needs no service and no permission of its own
 # (overlay/app_shortcuts). It draws no icon: KernariumIcons (overlay/app_icons) does, in an isolated process
 # behind a provider that only the shell user may use. That application is an ordinary one, signed with the
 # default key and with no SELinux rule of its own.

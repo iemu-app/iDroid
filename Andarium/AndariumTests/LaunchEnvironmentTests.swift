@@ -148,8 +148,8 @@ struct LaunchEnvironmentTests {
         let marks: [[String: String]] = [
             ["ANDARIUM_JIT": "0"], ["ANDARIUM_JIT": "1"],
             ["ANDARIUM_THERMAL_STATE": "serious"], ["ANDARIUM_HEAT_LIMIT": "0"],
-            ["ANDARIUM_INPUT_PROBE": "1"], ["ANDARIUM_OLD_APPS_PROBE": "1"],
-            ["ANDARIUM_ANDROID_APPS_PROBE": "1"], ["XCTestConfigurationFilePath": "/tmp/x"],
+            ["ANDARIUM_INPUT_PROBE": "1"], ["ANDARIUM_ANDROID_APPS_PROBE": "1"],
+            ["XCTestConfigurationFilePath": "/tmp/x"],
         ]
         for environment in marks {
             let overrides = LaunchOverrides(environment: environment, processorCount: 4)

@@ -88,8 +88,8 @@ struct WhatsNewTests {
     /// Build 16 as a device without Add to Home Screen is told it.
     private static let buildSixteenIDsWithoutAddToHomeScreen = buildSixteenIDs.filter { $0 != "add-to-home-screen" }
 
-    /// Build 12 as written.
-    private static let buildTwelveIDs = ["old-app-compatibility", "fixes-and-improvements"]
+    /// Build 12 as kept: its fixes.
+    private static let buildTwelveIDs = ["fixes-and-improvements"]
 
     /// Build 11 as written, and as an iPhone with haptics and a camera and an
     /// iPad with a camera are told it.
@@ -121,18 +121,15 @@ struct WhatsNewTests {
             sixteenFixes.title == "Fixes and improvements" && sixteenFixes.text == nil
                 && sixteenFixes.points.count == 5)
         #expect(sixteenFixes.place == nil && sixteenFixes.requirement == nil)
-        // Build 12's notes are kept as they were.
+        // Build 12's notes are its fixes.
         let twelve = try #require(releases.dropFirst().first?.entries)
         #expect(twelve.map(\.id) == Self.buildTwelveIDs)
-        #expect(twelve.first?.title == "Old app compatibility")
-        // The old-app switch is found in Settings.
-        #expect(twelve.first?.place == .sessionSettings && twelve.first?.requirement == nil)
         let twelveFixes = try #require(twelve.last)
         #expect(
             twelveFixes.title == "Fixes and improvements" && twelveFixes.text == nil
                 && twelveFixes.points.count == 5)
         #expect(twelveFixes.place == nil && twelveFixes.requirement == nil)
-        // So are build 11's.
+        // Build 11's are kept as they were.
         let eleven = try #require(releases.dropFirst(2).first?.entries)
         #expect(eleven.map(\.id) == Self.buildElevenIDs)
         #expect(eleven.first?.title == "Snapshots")
@@ -190,7 +187,7 @@ struct WhatsNewTests {
             "Frame rate when hot", "Text messages", "Update notice", "Fixes and improvements",
         ])
         let twelveTitles = try #require(releases.first { $0.build == 12 }).entries.map(\.title)
-        #expect(twelveTitles == ["Old app compatibility", "Fixes and improvements"])
+        #expect(twelveTitles == ["Fixes and improvements"])
         let titles = try #require(releases.first { $0.build == 11 }).entries.map(\.title)
         #expect(titles == [
             "Snapshots", "Resolution", "Rotation on iPad", "Keyboard, mouse and controllers", "Location", "Camera",
@@ -207,7 +204,7 @@ struct WhatsNewTests {
             WhatsNewRibbon.summary(sixteenTitles, naming: 3)
                 == "Root access\(separator)AOT\(separator)120 Hz\(separator)6 more")
         #expect(WhatsNewRibbon.summary(sixteenTitles, naming: 0) == "9 new features")
-        #expect(WhatsNewRibbon.summary(twelveTitles, naming: 0) == "2 new features")
+        #expect(WhatsNewRibbon.summary(twelveTitles, naming: 0) == "1 new feature")
     }
 
     /// A language that breaks between any two characters gets plain spaces: a
@@ -221,9 +218,9 @@ struct WhatsNewTests {
         #expect(WhatsNewRibbon.summary(["A", "B", "C"], naming: 1, language: "ja") == "A \u{00B7} 2 more")
     }
 
-    /// The ribbon lists what the device is told, in the order written: nineteen
+    /// The ribbon lists what the device is told, in the order written: eighteen
     /// entries each (an update from build 9 carries builds 16, 12 and 11), but
-    /// not the same nineteen.
+    /// not the same eighteen.
     @Test func theRibbonNamesWhatAnIPhoneAndAnIPadAreTold() {
         func ribbon(on host: HostDevice, naming named: Int) -> String {
             withDefaultsReturning { defaults in
@@ -238,15 +235,15 @@ struct WhatsNewTests {
             "Root access", "AOT", "120 Hz", "Add to Home Screen", "VoiceOver and TalkBack",
             "Frame rate when hot", "Text messages", "Update notice", "Fixes and improvements",
         ]
-        let twelve = ["Old app compatibility", "Fixes and improvements"]
-        #expect(ribbon(on: host(maximumMiB: 4096), naming: 14) == (sixteen + twelve + [
+        let twelve = ["Fixes and improvements"]
+        #expect(ribbon(on: host(maximumMiB: 4096), naming: 13) == (sixteen + twelve + [
             "Snapshots", "Resolution", "Keyboard, mouse and controllers", "5 more",
         ]).joined(separator: separator))
-        #expect(ribbon(on: host(maximumMiB: 4096, idiom: .pad, hasHaptics: false), naming: 14) == (sixteen + twelve + [
+        #expect(ribbon(on: host(maximumMiB: 4096, idiom: .pad, hasHaptics: false), naming: 13) == (sixteen + twelve + [
             "Snapshots", "Resolution", "Rotation on iPad", "5 more",
         ]).joined(separator: separator))
-        #expect(ribbon(on: host(maximumMiB: 4096), naming: 0) == "19 new features")
-        #expect(ribbon(on: host(maximumMiB: 4096, idiom: .pad, hasHaptics: false), naming: 0) == "19 new features")
+        #expect(ribbon(on: host(maximumMiB: 4096), naming: 0) == "18 new features")
+        #expect(ribbon(on: host(maximumMiB: 4096, idiom: .pad, hasHaptics: false), naming: 0) == "18 new features")
     }
 
     @Test func eachKindOfDeviceIsToldItsOwnEntries() {

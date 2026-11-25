@@ -77,13 +77,6 @@
     "version": "1.0 (12)",
     "entries": [
       {
-        "id": "old-app-compatibility",
-        "title": "Old app compatibility",
-        "text": "If an app built for an Android version before 4.0 crashes, turn on Old app compatibility for it. Android then runs that app more like older versions did.",
-        "symbol": "clock.arrow.2.circlepath",
-        "place": "sessionSettings"
-      },
-      {
         "id": "fixes-and-improvements",
         "title": "Fixes and improvements",
         "points": [

@@ -9,13 +9,12 @@ interrupted, raised before it returned, so the caller had no guest to stop and
 the emulator ran on. start_guest owns the emulator until it returns the guest.
 
 Every row runs the runner's own start_guest (the thermal, keyboard and mouse,
-gamepad, camera, Wi-Fi network and orientation runners; the compass and the
-old-application runners start through the orientation runner's) against a
-bounded stand-in for the emulator and an adb that does nothing, with the
-waits made to time out, fail or be interrupted: the stand-in is gone each
-time, adb is disconnected, and a guest that booted is returned running. The
-video-suspend runner's, which the sync and vDSO runners share, is in
-test_video_suspend_runner.py.
+gamepad, camera, Wi-Fi network and orientation runners; the compass runner
+starts through the orientation runner's) against a bounded stand-in for the
+emulator and an adb that does nothing, with the waits made to time out, fail
+or be interrupted: the stand-in is gone each time, adb is disconnected, and a
+guest that booted is returned running. The video-suspend runner's, which the
+sync and vDSO runners share, is in test_video_suspend_runner.py.
 """
 
 from __future__ import annotations
@@ -339,8 +338,7 @@ class OrientationEarlyHostStart(OrientationStart):
 
 
 class CompassStart(Family, unittest.TestCase):
-    """The compass runner (and the two old-application runners, which build their options the same way) start
-    through the orientation runner's start_guest, from their own copy of it."""
+    """The compass runner starts through the orientation runner's start_guest, from its own copy of it."""
 
     def setUp(self) -> None:
         self.module = load("run_android_compass")

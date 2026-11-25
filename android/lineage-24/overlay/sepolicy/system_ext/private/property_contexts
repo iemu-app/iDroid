@@ -18,12 +18,6 @@ persist.sys.kernarium.timezone_applied    u:object_r:kernarium_time_zone_prop:s0
 # turns it on afterwards keeps it on.
 persist.sys.kernarium.keyboard_default    u:object_r:kernarium_keyboard_default_prop:s0 exact bool
 
-# One property per package, `persist.sys.kernarium.oldapp.<package>`: the time
-# (epoch seconds) the person turned Old app compatibility on for that
-# application; empty or unset means off. Every application domain reads it, the
-# shell domain sets it (kernarium_oldapp_prop.te).
-persist.sys.kernarium.oldapp.    u:object_r:kernarium_oldapp_prop:s0
-
 # Starts the script that starts the text message service. Its holder sets it, and init, which owns the property
 # service, and no other domain (kernarium_sms_listener.te).
 ctl.start$kernarium_sms_wake    u:object_r:ctl_kernarium_sms_wake_prop:s0 exact

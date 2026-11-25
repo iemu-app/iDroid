@@ -550,19 +550,6 @@ do nothing unless `TEST_RUNNER_ANDARIUM_CAPTURE_DIR` names a folder.
 `GuestRecoveryTests` check that a recovery the guest asked for is a recovery
 session and its reboot a normal one.
 
-`OldAppCompatibilityTests` (`andarium-core`) read the image's old-app command on
-canned output of its specification (the version line and the five fields, an
-unknown trailing field, a label with odd characters, a missing command, an
-unknown version, a usage error, a refusal) and send it nothing that is not a
-package name; `OldAppsModelTests` play the page's model against a stub runtime
-and a scripted list (the run's first listing with Settings never opened, when
-the virtual machine is asked, a listing older than a change, an alert for a
-page that was closed, what each switch asks first, what a refused change
-leaves, the hint after Install anyway), `OldAppsScreenTests` host
-Settings and the page, `OldAppsOperationTests` run the adapter through the
-application's adb channel against the fake adbd, and `OldAppsWordsTests` read the
-words in each language.
-
 `AndariumUITests` is the UI-test target of the same scheme
 (`xcodebuild test -scheme Andarium -only-testing:AndariumUITests`, with
 `-parallel-testing-enabled NO`), run on an iPad Simulator and an iPhone
@@ -581,11 +568,7 @@ a session: an iPad's interface follows, an iPhone's stays portrait. The
 results carry how many attempts each repeated step took. The Simulator produces
 no Escape, Delete, Caps Lock, F13, lone Shift or Globe key, and no raw mouse
 motion under the pointer lock. `SideKeysTipUITests` leaves the side keys' tip
-on and taps the keys once: they open. `OldAppsUITests` reach Settings > Apps > Old
-app compatibility in a probe session with a scripted list of old apps
-(`ANDARIUM_OLD_APPS_PROBE`) and flip the switches: the alert that asks before
-turning on, the one for an open app turned off, a change the virtual machine
-refuses, and no row without the command. `NoGoogleNoticeUITests` holds the one
+on and taps the keys once: they open. `NoGoogleNoticeUITests` holds the one
 test of the target that is not a probe session, and boots a real guest: it
 creates a virtual machine in the Simulator and starts it for real, so it needs
 the Simulator Android runtime packaged and the system image staged
@@ -1261,41 +1244,6 @@ through Android's input dump and the probe's log, that the host's devices
 plug, are configured as the image says, deliver keys, the cursor, buttons and
 wheel, pass pointer capture both ways and unplug; `--instance` names the
 previous release's data disk to check the one-time on-screen keyboard change.
-`android-oldapp-switch` (integration) registers when
-`UML_ANDROID_OLDAPP_SWITCH_RELEASE` names a release built with the Old app
-compatibility command ([README](../android/lineage-24/README.md#old-application-switch)):
-as the adb shell user, `kernarium_oldapp` is in the image and lists an eligible
-probe application (installed past the block on old targets, with an armeabi-v7a
-stand-in library and no code: Android 17 refuses a package that declares code it
-lacks) with its label, off and last-update time, and none that fails
-one clause of the rule (a target level of 14 or more, no 32-bit native code, a
-shared user ID, a system application, an unknown package); `set on` refuses those
-with status 2, `set off` accepts them, a name that cannot be a property name is
-refused for both, and unknown arguments give status 64; `set on` stores the time
-and `list` shows it; an ordinary application (`untrusted_app_29`) reads the value
-and its attempt to set it is refused; `set off` clears it; and a choice is
-cleared by the next listing after a reinstall (at once, whatever the clock says),
-an update in place (same key, installation unchanged) by a package that is no
-longer eligible, a replacement by a shared user ID, an uninstall, or a value
-that names no installation, and the command's lock is a file that only the shell user
-can open (a loosened one is tightened by the next `set`, or by a `list` that
-clears a stale choice, the only listing that uses the lock). `--hook` (an image
-that also carries the framework hook) adds an old application's own process
-(`untrusted_app_25`, started after its permission review is completed): it
-reads the property and cannot set it (the refused `setprop` leaves an avc line of
-that `setprop` process in the application's domain, at the property service's
-socket on a user build, which the runner requires and prints; a log that cannot
-be read fails the rows), switching on or off ends it, the layer's
-library is mapped into the next process exactly while the switch is on, and a
-stale choice loads nothing. The restart of a guest (the choice survives it, an
-Android update and a snapshot restore) is the image proof's own step.
-`--real-apk`, `--real-package` and `--real-label` also list an application you
-provide whose label is a resource. `android17-oldapp-switch-runner` (tooling)
-runs the packages, parsers and steps against a scripted image that keeps
-packages, install times and processes, and `android17-oldapp-switch-command`
-(tooling; skipped without a JDK) runs the command's rule, listing, cleanup,
-lock file (on real files), writes and exit statuses on a plain JVM; the Android
-calls need a built image.
 `android-app-shortcuts` (integration) registers when
 `UML_ANDROID_APP_SHORTCUTS_RELEASE` names a release built with the launcher-application
 command ([README](../android/lineage-24/README.md#launcher-applications)): as the adb shell
@@ -1549,66 +1497,6 @@ image (manifest schema 0), which no installed-release reader takes, on a fresh
 instance.
 `android17-sms-runner` (tooling) runs its wire, record file, parsers and
 judgements without a guest.
-`android-oldapp` (integration) registers when `UML_ANDROID_OLDAPP_RELEASE`
-names a release built with the old-application layer
-([README](../android/lineage-24/README.md#old-applications)): a probe application
-of its own (`oldapp_probe_apk.py`, native code built for armeabi-v7a with the
-host's `clang++` and `ld.lld`) is installed as a package that targets API 10, past
-the block on old targets, and as one that targets API 29. The old package, once
-the runner switches it on (after a run without that, which must not load the
-layer), reads a Java `byte[]` through the Dalvik offsets, hands it back to Java
-and the array functions, from a second thread too, writes it through the array
-functions, compares it with a global reference and the original, locks it, keeps
-it while more results arrive, pops it out of a local frame, has Java fill it and
-reads it again, writes it through the raw pointer without a release and hands it
-to a Java method that reads it, opens it through its own critical pointer and the
-block's at once, keeps a pointer to an array Java holds through a thousand later
-blocks and collections and gets the same block back when the array is obtained
-again (64 such arrays, 100 times each), keeps a pointer from `GetByteArrayElements` that it never
-releases through later blocks and collections, releases a copy through the array's other reference,
-uses the reference of an ended block for a hundred frames of calls and writes from both sides, clones it
-after a write through `GetByteArrayElements`, reads
-a committed write through a second reference to the array (pointers from
-`GetByteArrayElements` and `GetPrimitiveArrayCritical`), grows
-a malloc buffer with `getline`, asks `malloc_usable_size`, reallocates and
-frees a block libc allocated, finds the function tables
-read-only again and allocates below 2 GiB, and passes; the runner also asserts
-the library's SELinux label and that the log names the first declined shadow once. It switches the package on
-with the image's own `kernarium_oldapp set` as the adb shell user (a user build has no root shell) and writes
-the store's property as root only on a release without that command. A swap row loads the probe's library from
-another path over the range a closed library of the modern package left, registers its native method and calls
-it 600 times: the layer classifies a binding from the loader's current state, so these calls end their
-references. The runner presses the permission review's Continue with
-`permission_review.py`, which the runners of the old-application switch share. The probe also records, without
-judging them, what a call costs: an empty native method, a Java call passed a 1 MiB block (written and clean), a
-result and its deletion, and a `Get...Elements` or critical pair on an array of the application's own. The modern
-package gets no layer, the raw read fails
-and the array operations give the runtime's own answers. `--host-shim` boots a
-release without the layer and loads a host-built copy from the old package after
-a control run without it, which qualifies the library and not the framework hook.
-The scene row is the acceptance of the block ends: an application's render thread (a
-`java.lang.Thread` that Java starts, whose loop enters one lazily bound native init method and one per frame, which
-get 5000 or more `byte[]` results of seeded lengths from a Java asset reader and
-never delete them) runs in a process of its own in every variant, and once more
-debuggable (CheckJNI); with the layer the log shows no declined result, no
-allocation that left the arena and a thread peak below the limit (the note records, without
-judging it, the longest a critical region the layer opened stayed open). A shorter run
-on a native thread that attaches itself is the second row (`scene_attached`), and the scene runs
-once more in a process named other than its package (`android:process`).
-`android17-oldapp-runner` (tooling) runs the package (manifest, DEX file, armv7
-build), the verdicts and the commands without a guest. The unit tests
-(`andarium-oldapp-*`) run the JNI interposer against a fake runtime that accepts
-live references only (rows revoke the block's own references at a wrapper's first
-runtime call, end a block from a callback during a call, and run a second thread
-inside a synchronization through hooks in the fake's region and release
-functions, place a Java or application write at the layer's first store into a
-page with a page-protection handler, and model the collector's thread-flip rule;
-the fake fails a runtime call that arrives with the layer's mutex held unless the
-mutex rule in the code lists it (no critical get at all), any runtime call inside
-a critical region the layer opened except that region's release, and models which
-critical gets raise a thread's flip count: movable arrays and uncompressed
-strings do, large and non-moving arrays and compressed strings do not), the
-allocator arena, the ELF relocation scan and the page protection window.
 `android-camera` (integration) registers when `UML_ANDROID_CAMERA_RELEASE`
 names the release: the runner boots it with the launcher's synthetic camera
 (`--camera=synthetic|blocked`, `--camera-profile=`) and a layout on the vendor

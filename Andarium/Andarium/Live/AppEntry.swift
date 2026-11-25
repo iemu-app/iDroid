@@ -325,17 +325,6 @@ struct AppEntry {
         model.phase = .running(.normal)
         runtime.beginInputProbe()
         if thermalStated { runtime.beginThermalProbe() }
-        if let script = OldAppsProbeLaunch.script(in: environment) {
-            let scripted = ScriptedOldApps(open: ["com.example.rally"])
-            switch script {
-            case .apps: break
-            case .refuse: scripted.writeAnswer = .failed
-            case .none: scripted.listingAnswer = .unavailable
-            }
-            model.scriptedOldApps = scripted
-            // What the first listing of a run does once Android's storage is up.
-            Task { await model.refreshOldApps() }
-        }
         if AndroidAppsProbeLaunch.requested(in: environment) {
             model.scriptedAndroidApps = ScriptedAndroidApps()
             // What the first listing of a run does once Android's storage is up.

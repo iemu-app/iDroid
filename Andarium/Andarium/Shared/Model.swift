@@ -28,8 +28,6 @@ struct SessionPreset: Equatable {
     /// Settings scrolls to the section with this identifier ("stats" or
     /// "capabilities").
     var settingsScroll: String?
-    /// Settings opens on the Old app compatibility page (the preview).
-    var oldAppsPage = false
     /// Settings opens on the Add to Home Screen page (the preview), and on the
     /// guide of the app with this identifier when one is stated.
     var addToHomePage = false
@@ -70,8 +68,6 @@ final class SessionState {
     /// has been. Android ends its boot some seconds before it, and the file
     /// browser waits for it.
     var storageReady: Bool?
-    /// What the session knows of Old app compatibility (`OldApps.swift`).
-    let oldApps = OldAppsState()
     var showStats = false
     var readout = Readout()
     /// The side keys are open. The session owns it because a touch on the
@@ -1309,7 +1305,6 @@ final class AppModel {
         session.usbDebugging = nil
         session.storageReady = nil
         session.adbProblem = nil
-        session.oldApps.reset()
     }
 
     /// The address a computer connects to, which changes with the network.
@@ -1346,8 +1341,6 @@ final class AppModel {
         let value = await driver.storageReady()
         guard session === current, case .running(.normal) = phase, let value else { return }
         if current.storageReady != value { current.storageReady = value }
-        // The file browser's check is the moment Android is up for the apps too.
-        await listOldAppsOnce()
     }
 
     /// While Settings is open: the address and the settings, read again every
@@ -1361,11 +1354,9 @@ final class AppModel {
             refreshAdbAddress()
             async let debugging: Void = refreshUsbDebugging()
             async let storage: Void = refreshStorage()
-            // A listing that got no answer is asked again while Settings is open.
-            async let oldApps: Void = listOldAppsOnce()
             // The screen reader's switch follows a change made in Android meanwhile.
             async let screenReader: Void = refreshScreenReader()
-            _ = await (debugging, storage, oldApps, screenReader)
+            _ = await (debugging, storage, screenReader)
             try? await Task.sleep(for: .seconds(3))
         }
     }
@@ -1654,13 +1645,13 @@ final class AppModel {
         runOperation(
             BusyState(title: String(localized: "Installing app"), detail: detail, progress: 0),
             failure: Self.installFailure,
-            ending: { (result: ApkInstallResult) in result.outcome.words(fileName: name, oldAppHint: result.oldAppHint) },
+            ending: { (outcome: ApkInstallOutcome) in outcome.words(fileName: name) },
             { [driver] update in
                 defer {
                     endAccess()
                     staged?.discard()
                 }
-                let end = try await self.installAskingAboutLegacyApps(detail: detail) { bypass, update in
+                let outcome = try await self.installAskingAboutLegacyApps(detail: detail) { bypass, update in
                     if let driver {
                         return try await driver.installApk(at: url, bypassLowTargetSdkBlock: bypass, update: update)
                     } else {
@@ -1668,22 +1659,13 @@ final class AppModel {
                         return self.previewInstallOutcome
                     }
                 }
-                // The app is in. Old app compatibility lists it if it applies; after an
-                // Install anyway of an app built for an Android before 4.0 the result
-                // says where the switch is, when the listing names the app the install added.
-                var hint = false
-                if let before = end.oldAppsBefore {
-                    hint = await self.installAddedOldApp(listedBefore: before)
-                } else {
-                    Task { await self.refreshOldApps() }
-                }
                 // The app is in Android's list now: the apps Andarium offers follow it.
                 Task { await self.refreshAndroidApps(afterAChange: true) }
                 // 100% for a moment, then the result. Nothing is left to stop, so
                 // the Cancel that came back for an app's data goes.
                 update(BusyUpdate(progress: 1, cancellable: false))
                 try? await Task.sleep(for: .milliseconds(500))
-                return ApkInstallResult(outcome: end.outcome, oldAppHint: hint)
+                return outcome
             }
         )
     }
@@ -1698,11 +1680,10 @@ final class AppModel {
     private func installAskingAboutLegacyApps(
         detail: String,
         attempt: (_ bypassLowTargetSdkBlock: Bool, _ update: @escaping @Sendable (BusyUpdate) -> Void) async throws -> ApkInstallOutcome
-    ) async throws -> LegacyInstallEnd {
+    ) async throws -> ApkInstallOutcome {
         let epoch = operationEpoch
         var flow = LegacyInstallFlow()
         var outcome = ApkInstallOutcome.installed
-        var oldAppsBefore: [OldApp]?
         while true {
             switch flow.step {
             case let .attempt(bypass):
@@ -1734,17 +1715,11 @@ final class AppModel {
                     continue
                 }
                 flow.answered(installAnyway: installAnyway)
-                if installAnyway {
-                    // The bar starts over for the second attempt.
-                    busy?.progress = 0
-                    // An app built for an Android before 4.0 may be one Old app
-                    // compatibility lists: the listing as the file goes again is what
-                    // the listing after it is compared with.
-                    if OldAppInstallHint.isOldTarget(target) { oldAppsBefore = await oldAppsBeforeInstall() }
-                }
+                // The bar starts over for the second attempt.
+                if installAnyway { busy?.progress = 0 }
             case let .finished(ending):
                 switch ending {
-                case .installed: return LegacyInstallEnd(outcome: outcome, oldAppsBefore: oldAppsBefore)
+                case .installed: return outcome
                 case .cancelled: throw CancellationError()
                 // Today only a second too-old refusal ends this way, and
                 // `ApkInstall` words one of those as an ordinary failure
@@ -1807,10 +1782,6 @@ final class AppModel {
     /// How the preview's install ends; an install ends as installed by default.
     @ObservationIgnored
     var previewInstallOutcome = ApkInstallOutcome.installed
-    /// The list of old apps the preview and a UI test's probe session play,
-    /// in place of the runtime's (`ScriptedOldApps`).
-    @ObservationIgnored
-    var scriptedOldApps: (any OldAppsSource)?
     /// Android's apps and the way to open one that a preview or a UI test's
     /// probe session plays in place of the runtime's (`ScriptedAndroidApps`).
     @ObservationIgnored
@@ -1921,8 +1892,6 @@ final class AppModel {
         if kind != .recovery { screenReaderBootFinished() }
         if driver != nil {
             persistNow()
-            // Android is up: the old apps are listed once, with Settings closed.
-            listOldAppsAtStart()
         } else if kind != .recovery {
             // The preview plays the instance too: the first start sets
             // Android up, and an update or a retry ends.

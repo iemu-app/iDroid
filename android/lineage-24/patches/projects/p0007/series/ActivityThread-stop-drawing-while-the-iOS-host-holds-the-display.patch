@@ -29,10 +29,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 45 insertions(+), 7 deletions(-)
 
 diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
-index e3ee271609443be92e011d856f5cf8b070193515..0639dd659ca9c70bf50c02f1677fff2b82290cf8 100644
+index b7d9f653023e91bc8c9145f0f6bf3014f921503c..807271c0ac22cac7c0db8e7e89ea30fd171e8c35 100644
 --- a/core/java/android/app/ActivityThread.java
 +++ b/core/java/android/app/ActivityThread.java
-@@ -9377,6 +9377,36 @@ public final class ActivityThread extends ClientTransactionHandler
+@@ -9339,6 +9339,36 @@ public final class ActivityThread extends ClientTransactionHandler
              }
          };
          ViewRootImpl.addConfigCallback(configChangedCallback);

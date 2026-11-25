@@ -19,8 +19,8 @@ package {
 }
 
 // The shell-user command that lists the launcher applications with their labels
-// and icons and starts one, for Andarium's Add to Home Screen. Like
-// kernarium_oldapp it is a Java tool started through app_process, as the
+// and icons and starts one, for Andarium's Add to Home Screen. It is a
+// Java tool started through app_process, as the
 // platform's own `content` is, so it is installed on system_ext with its wrapper
 // script, runs only as the adb shell user, holds no permission of its own and
 // writes nothing: no file, no property, no setting. It draws no icon: it names

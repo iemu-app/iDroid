@@ -20,8 +20,6 @@ struct SessionSettingsSheet: View {
     @State private var filesBarInset: CGFloat = 0
     @State private var filesBarHeight: CGFloat = 0
     @State private var detent: PresentationDetent
-    /// The Old app compatibility page is pushed.
-    @State private var oldAppsOpen = false
     /// The Add to Home Screen page is pushed.
     @State private var addToHomeOpen = false
 
@@ -54,11 +52,6 @@ struct SessionSettingsSheet: View {
                 }
                 .task {
                     // A launch argument of the preview opens the page directly.
-                    guard model.sessionPreset.oldAppsPage else { return }
-                    try? await Task.sleep(for: .milliseconds(400))
-                    oldAppsOpen = true
-                }
-                .task {
                     guard model.sessionPreset.addToHomePage, model.hostOffersAddToHomeScreen else { return }
                     try? await Task.sleep(for: .milliseconds(400))
                     addToHomeOpen = true
@@ -78,7 +71,6 @@ struct SessionSettingsSheet: View {
                     FolderPage(browser: browser, route: route, close: close)
                 }
             }
-            .navigationDestination(isPresented: $oldAppsOpen) { OldAppsPage() }
             .navigationDestination(isPresented: $addToHomeOpen) {
                 AddToHomeScreenPage(query: model.sessionPreset.addToHomeQuery ?? "")
             }
@@ -295,8 +287,6 @@ struct SessionSettingsSheet: View {
                 }
             }
             .disabled(model.fileBrowser?.busy == true)
-            // Offered only when the last listing found an app it can apply to.
-            if model.session.oldApps.offered { OldAppsRow { oldAppsOpen = true } }
             // Offered while Android runs and its image lists apps.
             if model.offersAddToHomeScreen { AddToHomeScreenRow { addToHomeOpen = true } }
         }
