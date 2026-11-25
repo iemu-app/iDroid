@@ -3,10 +3,13 @@
 #define UML_DEVICE_BLOCK_ANDROID_BOOT_HPP
 
 #include "android_data_disk.hpp"
+#include "android_identity.hpp"
 #include "android_layout.hpp"
+#include "android_release_identity.hpp"
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,9 +28,37 @@ struct FileRange {
 	std::uint64_t size;
 };
 
+/* Which normal-boot ramdisk the guest starts with: the release's own
+ * `init_boot`, or the copy of it that has Magisk patched in, which the release
+ * carries beside its system disk (`releaseRootBootImage`). Recovery always
+ * boots its own ramdisk. */
+enum class RootMode : std::uint32_t {
+	off = 0,
+	on = 1,
+};
+
+/* Which of the release's ramdisks a selection boots. */
+enum class RamdiskKind : std::uint32_t {
+	stock = 0,
+	root = 1,
+	recovery = 2,
+};
+
 struct BootSelection {
 	BootMode mode;
 	FileRange ramdisk;
+	/* The boot image the ramdisk lies in, when it is not the system disk's
+	 * partition: the release's root image. Empty for the system disk. */
+	std::filesystem::path ramdiskFile;
+
+	/* What the boot that this selection starts runs: recovery's own
+	 * ramdisk, the root image's, or the system disk's `init_boot`. */
+	[[nodiscard]] RamdiskKind kind() const noexcept
+	{
+		if (mode == BootMode::recovery)
+			return RamdiskKind::recovery;
+		return ramdiskFile.empty() ? RamdiskKind::stock : RamdiskKind::root;
+	}
 };
 
 struct RestartBoot {
@@ -42,6 +73,11 @@ struct RestartBoot {
 inline constexpr std::string_view releaseSystemDisk{"guest/system.img"};
 inline constexpr std::string_view releaseLayout{"guest/partition-layout.json"};
 inline constexpr std::string_view releaseCommandLine{"boot/kernel-command-line.txt"};
+/* The release's own `init_boot` with Magisk patched in (a kernel-less boot
+ * image v4 like the partition), present only in a release that carries root.
+ * It is the one file the host takes a ramdisk from besides the system disk;
+ * no path of the caller's ever names one. */
+inline constexpr std::string_view releaseRootBootImage{"root/init_boot-magisk.img"};
 
 /* The only block devices an Android guest has: the release's system disk as
  * `ubd0r` and the instance's own data disk as `ubd1`, whose platform devices
@@ -63,6 +99,14 @@ public:
 	Storage(std::filesystem::path release, std::filesystem::path dataDisk);
 
 	const Layout &layout() const noexcept { return layout_; }
+	/* What this release says it is (android_release_identity.hpp), for the
+	 * launch to tell the emulator which system it boots. It is the release's
+	 * own declared digests, not a hash of the partition's bytes at each launch:
+	 * the per-page SHA-256 check keeps unmatched bytes out of translated code. */
+	std::optional<ReleaseIdentity> releaseIdentity() const noexcept
+	{
+		return readReleaseIdentity(release_, layout_);
+	}
 	const std::filesystem::path &release() const noexcept { return release_; }
 	const std::filesystem::path &systemDisk() const noexcept { return systemDisk_; }
 	const std::filesystem::path &dataDisk() const noexcept { return dataDisk_; }
@@ -70,10 +114,25 @@ public:
 	/* Checks both disks and that they are different files. */
 	void validate() const;
 
+	/* Whether the release carries the root ramdisk (releaseRootBootImage). It
+	 * says nothing of the image's content: selectBoot validates that. */
+	bool carriesRoot() const noexcept;
+
 	/* The ramdisk of the boot the guest should make. In automatic mode the
 	 * data disk's bootloader message decides between recovery and a normal
-	 * boot. */
-	BootSelection selectBoot(BootMode requestedMode) const;
+	 * boot.
+	 *
+	 * RootMode::on takes the normal boot's ramdisk from the release's root
+	 * image in place of the system disk's `init_boot`, on this boot and, by
+	 * the same argument to selectRestartBoot, on every restart. Only the
+	 * ramdisk is read: the image's kernel and command line are never used, and
+	 * recovery keeps the release's own ramdisk whatever the mode. The image
+	 * must be a regular file of at most 256 MiB, with the header of the
+	 * release's own `init_boot` form and a ramdisk in a format the kernel
+	 * unpacks; a release without one, and anything malformed, throw
+	 * std::invalid_argument. */
+	BootSelection selectBoot(BootMode requestedMode,
+				 RootMode root = RootMode::off) const;
 
 	/* There is no bootloader to take the one-shot request that `reboot
 	 * bootloader` leaves in the misc partition's bootloader message (its
@@ -91,7 +150,7 @@ public:
 	 * first boot was given, so that `reboot recovery` boots recovery and
 	 * anything else boots normally. Recovery clears its own "boot-recovery"
 	 * request when it is done. */
-	RestartBoot selectRestartBoot() const;
+	RestartBoot selectRestartBoot(RootMode root = RootMode::off) const;
 
 	/* With /data in a host directory the data disk's userdata partition
 	 * holds nothing, and only recovery writes it: its wipe of user data
@@ -129,15 +188,31 @@ inline constexpr std::string_view bootDevicesArgument{
  * argument cannot carry as itself (see uml::block::usable_ubd_path). */
 void validateUbdPath(const std::filesystem::path &path, std::string_view label);
 
+/* `text` without its quote characters (`"` and `'`), which Android's
+ * command-line reader removes before it looks at an argument: a word written
+ * `"androidboot.serialno=x"` sets a serial number like the plain one. */
+[[nodiscard]] std::string withoutQuotes(std::string_view text);
+
+/* Whether a whitespace-separated word of `text`, quotes removed, starts with
+ * `prefix`. A launcher argument that carries a word of the arguments it sets
+ * itself must be refused whole, the compound `quiet androidboot.serialno=x`
+ * included, because UML joins its arguments with spaces. */
+[[nodiscard]] bool carriesPrefix(std::string_view text,
+				 std::string_view prefix);
+
 /* The whitespace-separated arguments of a release's kernel command-line file.
  * Throws when the file is not a readable regular file, when it holds no
- * argument, when an argument starts with one of `launcherPrefixes`, which the
- * launcher sets itself, or with one of storageArgumentPrefixes(), or when it
- * lacks bootDevicesArgument. A launcher that lists hwTimeoutMultiplierPrefix
- * has the one argument legacyHwTimeoutMultiplierArgument dropped from the
- * result instead of refused, and an argument that starts with one of
- * `replacedPrefixes`, which this launch sets in place of the release's, is
- * dropped too. */
+ * argument, when a `"` group spans white space or a `"` never closes (the
+ * words would no longer be the arguments Android reads, and the launcher's own
+ * come after them), when an argument, quotes removed, starts with one of
+ * `launcherPrefixes`, which the launcher sets itself, or with one of
+ * storageArgumentPrefixes(), or when it lacks bootDevicesArgument. A launcher
+ * that lists hwTimeoutMultiplierPrefix has the one argument
+ * legacyHwTimeoutMultiplierArgument dropped from the result instead of refused,
+ * and one that lists serialPrefix (android_identity.hpp) the same for
+ * legacySerialArgument, so the guest gets exactly one serial number. An
+ * argument that starts with one of `replacedPrefixes`, which this launch sets
+ * in place of the release's, is dropped too. */
 std::vector<std::string> readKernelCommandLine(
 	const std::filesystem::path &path,
 	std::span<const std::string_view> launcherPrefixes,

@@ -18,7 +18,11 @@ struct HomeView: View {
             GeometryReader { geo in
                 let wide = geo.size.width >= 700
                 Group {
-                    if model.guest != nil {
+                    if model.guest != nil, let fold = model.fold,
+                        let pages = HomePages(fold, frame: geo.frame(in: .global))
+                    {
+                        pagesLayout(pages)
+                    } else if model.guest != nil {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 if wide && geo.size.width > geo.size.height {
@@ -47,13 +51,12 @@ struct HomeView: View {
             .navigationTitle(AppName.display)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.sheet = .info
-                    } label: {
-                        Label("Info", systemImage: "info")
-                    }
+                    HomeInfoButton()
                 }
             }
+            // Looks for a newer version of Andarium a few seconds after Home
+            // shows; a start cancels it, and it never stands before Start.
+            .task { await model.readAppUpdateWhenHomeShows() }
         }
         .sheet(item: $model.sheet) { kind in
             // On a Mac, SwiftUI reads a sheet's presentation preferences
@@ -64,30 +67,98 @@ struct HomeView: View {
                 case .create: NewGuestSheet()
                 case .resize: ResizeSheet()
                 case .system: SystemSheet()
+                case .resolution: ResolutionSheet()
                 case .info: InfoSheet(page: hints.infoPage)
+                case .snapshots: SnapshotsSheet()
                 case .whatsNew:
-                    WhatsNewSheet(releases: model.whatsNew.pending)
+                    WhatsNewSheet(releases: model.whatsNew.announced)
                         .modifier(ZoomFrom(id: Self.ribbonID, namespace: whatsNewZoom, enabled: !reduceMotion))
+                case .appUpdate:
+                    if let notice = model.appUpdate {
+                        UpdateDetailSheet(notice: notice) { StackMark(lit: true, width: 62) }
+                    }
                 }
             }
             .environment(model)
+            .foldSheet(model)
         }
         .microphoneAccessAlert()
-        .alert("Erase guest?", isPresented: $model.confirmingErase) {
-            Button("Erase guest", role: .destructive) { model.erase() }
+        .locationAccessAlert()
+        .cameraAccessAlert()
+        .rootWarningAlert()
+        .alert("Erase virtual machine?", isPresented: $model.confirmingErase) {
+            Button("Erase virtual machine", role: .destructive) { model.erase() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Everything the guest has stored is deleted. This can\u{2019}t be undone.")
+            Text(SnapshotWords.eraseMessage(snapshots: model.snapshots.count).keepingTogether)
         }
-        .alert(StartSpace.title, isPresented: $model.startBlocked) {
+        .alert(StartSpaceWords.title, isPresented: $model.startBlocked) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(StartSpace(neededBytes: Limits.startReserveBytes, freeBytes: model.host.freeStorageBytes)
-                .message(device: model.host.name))
+            Text(StartSpaceWords.message(
+                neededBytes: Limits.startReserveBytes, freeBytes: model.host.freeStorageBytes, device: model.host.name).keepingTogether)
         }
     }
 
     // MARK: Layouts
+
+    /// The inner display of a folding iPhone while it is bent at the fold: one
+    /// page of Home on each side of it, each scrolling on its own, and Start at
+    /// the foot of the first. Upright, the virtual machine and Start on the
+    /// leading page and what it may use on the trailing one; turned, the
+    /// virtual machine and Start above the fold and the rest below it. Flat,
+    /// Home is laid out as on an iPad: `HomePages` is nil.
+    @ViewBuilder
+    private func pagesLayout(_ pages: HomePages) -> some View {
+        let first = ScrollView {
+            VStack(spacing: 22) {
+                notices
+                SystemSection()
+                if pages.upright { developmentSections }
+            }
+            .padding(.horizontal, pages.upright ? 20 : 28)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+        }
+        .safeAreaBar(edge: .bottom) { startBar(wide: false) }
+        let second = ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 22) {
+                    if pages.upright {
+                        guestSections
+                    } else {
+                        developmentSections
+                        guestSections
+                    }
+                    EraseCard()
+                        .id("erase")
+                }
+                .padding(.horizontal, pages.upright ? 20 : 28)
+                .padding(.top, pages.upright ? 8 : 20)
+                .padding(.bottom, 20)
+            }
+            .onAppear {
+                if let target = hints.scrollTarget {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        proxy.scrollTo(target, anchor: .bottom)
+                    }
+                }
+            }
+        }
+        if pages.upright {
+            HStack(spacing: 0) {
+                first.frame(width: pages.first)
+                Color.clear.frame(width: pages.gap)
+                second.frame(width: pages.second)
+            }
+        } else {
+            VStack(spacing: 0) {
+                first.frame(height: pages.first)
+                Color.clear.frame(height: pages.gap)
+                second.frame(height: pages.second)
+            }
+        }
+    }
 
     private var narrowLayout: some View {
         VStack(spacing: 22) {
@@ -95,7 +166,7 @@ struct HomeView: View {
             SystemSection()
             developmentSections
             guestSections
-            RecoveryErasePanel()
+            EraseCard()
                 .id("erase")
         }
         .padding(.horizontal, 16)
@@ -104,14 +175,14 @@ struct HomeView: View {
     }
 
     /// iPad in portrait or a tall window: the controls across the top, the
-    /// options and Recovery and erase beneath.
+    /// options and the Erase card beneath.
     private var tallLayout: some View {
         VStack(spacing: 28) {
             notices
             SystemSection()
             developmentSections
             guestSections
-            RecoveryErasePanel()
+            EraseCard()
                 .id("erase")
         }
         .frame(maxWidth: 680)
@@ -131,7 +202,7 @@ struct HomeView: View {
             .frame(maxWidth: 520)
             VStack(spacing: 22) {
                 guestSections
-                RecoveryErasePanel()
+                EraseCard()
                     .id("erase")
             }
             .frame(maxWidth: 400)
@@ -142,26 +213,31 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// JIT, right below Guest system, in the builds that have it. An App Store
-    /// build has none and nothing takes its place.
+    /// Performance (120 Hz, AOT where the build carries it, and JIT), right below
+    /// Virtual machine.
     @ViewBuilder
     private var developmentSections: some View {
-        #if !APP_STORE
-        JitSection()
-        #endif
+        HomePerformanceSection()
     }
 
-    /// Display, Capabilities and Backup: what the guest shows and may use.
+    /// Capabilities, Root and Backup: what the guest may use.
     @ViewBuilder
     private var guestSections: some View {
-        DisplaySection()
         CapabilitiesSection()
+        RootSection()
         BackupSection()
     }
 
     @ViewBuilder
     private var notices: some View {
         @Bindable var model = model
+        // A newer version of Andarium comes first among the notices.
+        AppUpdateCard()
+        // An app an icon, Shortcuts, Search or Siri asked to open waits for the
+        // answer the notices below ask: the card says which, above them.
+        if let pending = model.androidApps.open.pending, case let .waiting(hold, _) = pending.stage, hold != .snapshot {
+            AppOpenWaitingCard(request: pending.request, hold: hold)
+        }
         if !model.host.runsGuestGraphics {
             NoticeCard(
                 symbol: "cpu", color: .orange,
@@ -169,11 +245,26 @@ struct HomeView: View {
                 text: DeviceRequirement.explanation(deviceName: model.host.name)
             )
         }
+        if let restored = model.restoredSnapshot {
+            NoticeCard(
+                symbol: "clock.arrow.circlepath", color: .accentColor,
+                title: SnapshotWords.restoredTitle, text: SnapshotWords.restoredText(restored),
+                onClose: { withAnimation { model.restoredSnapshot = nil } }
+            )
+        }
+        if let text = model.snapshots.unfinishedRestoreText {
+            NoticeCard(
+                symbol: "exclamationmark.arrow.triangle.2.circlepath", color: .orange,
+                title: SnapshotWords.unfinishedTitle, text: text
+            )
+        }
         if model.lowSpace {
             NoticeCard(
                 symbol: "externaldrive.badge.exclamationmark", color: .orange,
-                title: "\(Formats.size(bytes: model.host.freeStorageBytes)) free on this \(model.host.name)",
-                text: "The guest needs \(Formats.size(bytes: Limits.startReserveBytes)) free to start. Free up space in Settings › General › \(model.host.name) Storage."
+                title: String(localized: "\(Formats.size(bytes: model.host.freeStorageBytes)) free on this \(model.host.name)"),
+                text: SnapshotWords.lowSpaceText(
+                    hasSnapshots: model.snapshots.count > 0, startReserve: Formats.size(bytes: Limits.startReserveBytes),
+                    device: model.host.name)
             )
         }
         if let guest = model.guest, model.host.memory.isAboveSafe(guest.memoryMiB, vCPUs: guest.cores) {
@@ -187,21 +278,36 @@ struct HomeView: View {
                 )
             )
         }
+        if let denial = model.networkDenialShowing {
+            NoticeCard(
+                symbol: NetworkWords.symbol(for: denial), color: .orange,
+                title: NetworkWords.title(for: denial), text: NetworkWords.text(for: denial),
+                action: NoticeAction(
+                    label: NetworkWords.settingsLabel, hint: NetworkWords.settingsHint,
+                    identifier: "network-notice-settings", perform: { model.openSettings() }),
+                closeLabel: NetworkWords.dismissLabel,
+                onClose: { withAnimation { model.dismissNetworkNotice() } }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("home-network-notice")
+        }
         switch model.plan {
-        case .update(_, let release):
+        case .update(_, let release) where model.updateNoticeIsShown:
+            // A restored older snapshot says itself that the next start updates it.
             NoticeCard(
                 symbol: "arrow.down.circle.fill", color: .accentColor,
-                title: "System image updated",
-                text: "\(AppName.display) system image is updated to \(ReleaseLabel.revision(of: release)). The next start finishes the update and takes a little longer."
+                title: String(localized: "System image updated"),
+                text: String(localized: "\(AppName.display) system image is updated to \(ReleaseLabel.revision(of: release)). The next start finishes the update and takes a little longer.")
             )
         case .unfinishedUpdate(let release, let canRetry, let canRestore):
             UnfinishedUpdateCard(release: release, canRetry: canRetry, canRestore: canRestore)
         case .blocked(let reason):
             NoticeCard(
                 symbol: "exclamationmark.triangle.fill", color: .orange,
-                title: reason.title, text: reason.explanation
+                title: reason.title,
+                text: model.snapshots.blockedText(reason)
             )
-        case .firstStart, .normal:
+        case .firstStart, .normal, .update:
             EmptyView()
         }
         if let notice = model.notice {
@@ -209,8 +315,8 @@ struct HomeView: View {
             case .closedInBackground:
                 NoticeCard(
                     symbol: "moon.zzz.fill", color: .secondary,
-                    title: "iOS closed \(AppName.display)",
-                    text: "The guest was shut down in the background.",
+                    title: String(localized: "iOS closed \(AppName.display)"),
+                    text: String(localized: "The virtual machine was shut down in the background."),
                     onClose: { withAnimation { model.notice = nil } }
                 )
             case .sessionEnded(let ended):
@@ -221,6 +327,7 @@ struct HomeView: View {
                 )
             }
         }
+        RootNoticeCard()
     }
 
     // MARK: Start
@@ -269,8 +376,7 @@ struct HomeView: View {
     }
 }
 
-/// The main action starts Android normally. Recovery lives in the Recovery
-/// and Erase section.
+/// The main action starts Android normally.
 struct StartButton: View {
     @Environment(AppModel.self) private var model
 
@@ -295,18 +401,31 @@ struct StartButton: View {
     private var blocked: Bool { !model.plan.allowsStart || !model.host.runsGuestGraphics }
 
     private var title: String {
-        guard model.guest != nil, model.plan.allowsStart else { return "Start" }
+        guard model.guest != nil, model.plan.allowsStart else { return String(localized: "Start") }
         switch model.bootKind(.normal) {
-        case .firstStart: return "Start and set up"
-        case .upgrade: return "Update and start"
-        default: return "Start"
+        case .firstStart: return String(localized: "Start and set up")
+        case .upgrade: return String(localized: "Update and start")
+        default: return String(localized: "Start")
+        }
+    }
+}
+
+/// Home's Info button, the toolbar's trailing item.
+struct HomeInfoButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            model.sheet = .info
+        } label: {
+            Label("Info", systemImage: "info")
         }
     }
 }
 
 /// The rounded square that marks every row: a white glyph on the accent. The
 /// glyph is an SF Symbol, or an image of the asset catalog that is already
-/// white (it is shown as it is, never tinted).
+/// white (it is shown as it is) or a template image (drawn white).
 struct IconTile: View {
     private enum Glyph {
         case symbol(String)
@@ -330,6 +449,8 @@ struct IconTile: View {
         glyphView
             .frame(width: 30, height: 30)
             .background(color.gradient, in: .rect(cornerRadius: 8, style: .continuous))
+            // It marks a row whose words say it all.
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var glyphView: some View {
@@ -343,6 +464,7 @@ struct IconTile: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)
+                .foregroundStyle(.white)
         }
     }
 }
@@ -352,12 +474,22 @@ struct WelcomeView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        // While the device is bent a half can be shorter than the column: it
+        // scrolls only then.
+        column
+            .scrollsWhenTall()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onCardHalf(.welcome)
+    }
+
+    private var column: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
             StackMark(lit: false, width: 150)
                 .padding(.bottom, 34)
-            Text("No guest yet")
+            Text("No virtual machine yet")
                 .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
             if !model.host.runsGuestGraphics {
                 NoticeCard(
                     symbol: "cpu", color: .orange,
@@ -370,7 +502,7 @@ struct WelcomeView: View {
             Button {
                 model.sheet = .create
             } label: {
-                Text("Set up guest")
+                Text("Set up virtual machine")
                     .font(.body.weight(.semibold))
                     .frame(width: 220, height: 50)
             }
@@ -384,16 +516,36 @@ struct WelcomeView: View {
                 .padding(.bottom, 12)
         }
         .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+/// A button under a card's message: the way to what the message asks.
+struct NoticeAction {
+    let label: String
+    var hint: String?
+    var identifier: String?
+    let perform: () -> Void
 }
 
 /// A dismissible message above the controls.
 struct NoticeCard: View {
+    private func actionButton(_ action: NoticeAction) -> some View {
+        Button(action.label, action: action.perform)
+            .buttonStyle(.glass)
+            .controlSize(.small)
+            .accessibilityHint(action.hint ?? "")
+            .accessibilityIdentifier(action.identifier ?? "")
+    }
+
     let symbol: String
     let color: Color
     let title: String
     let text: String
+    var action: NoticeAction?
+    /// A second button beside the first (`RootNoticeCard`).
+    var secondAction: NoticeAction?
+    /// What VoiceOver says for the close button.
+    var closeLabel = String(localized: "Dismiss")
     var onClose: (() -> Void)?
 
     var body: some View {
@@ -402,27 +554,45 @@ struct NoticeCard: View {
                 .font(.title3)
                 .foregroundStyle(color)
                 .frame(width: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(text)
+                Text(title.keepingTogether).font(.subheadline.weight(.semibold))
+                Text(text.keepingTogether)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let action, let secondAction {
+                    // Two buttons share a line while both fit, and stack otherwise.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { actionButton(action); actionButton(secondAction) }
+                        VStack(alignment: .leading, spacing: 8) { actionButton(action); actionButton(secondAction) }
+                    }
+                    .padding(.top, 8)
+                } else if let action {
+                    actionButton(action)
+                        .padding(.top, 8)
+                }
             }
+            // The title and its words are read as one.
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        // A 44-point target, drawn as the 28-point mark.
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
+                .padding(-8)
+                .accessibilityLabel(closeLabel)
             }
         }
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -441,16 +611,18 @@ struct UnfinishedUpdateCard: View {
                     .font(.title3)
                     .foregroundStyle(Color.orange)
                     .frame(width: 28)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(AppName.display)'s update didn't finish").font(.subheadline.weight(.semibold))
+                    Text("System image update didn’t finish").font(.subheadline.weight(.semibold))
                     Text(text)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)
             }
             if canRestore {
-                Button("Restore") { model.restoreUpdate() }
+                Button("Restore") { Task { await model.restoreUpdate() } }
                     .buttonStyle(.glass)
                     .controlSize(.regular)
                     .accessibilityIdentifier("home-update-restore")
@@ -465,68 +637,42 @@ struct UnfinishedUpdateCard: View {
         let revision = ReleaseLabel.revision(of: release)
         return switch (canRetry, canRestore) {
         case (true, true):
-            "The start that updates to \(revision) did not reach its end. Start tries it again, or Restore puts back your data from before the update."
+            String(localized: "The update to \(revision) did not finish. Update and start tries it again, or Restore puts back your data from before the update.")
         case (true, false):
-            "The start that updates to \(revision) did not reach its end. Start tries it again, or erase the guest to start over."
+            String(localized: "The update to \(revision) did not finish. Update and start tries it again, or erase the virtual machine to start over.")
         case (false, true):
-            "This app version carries a different release than the update that did not finish. Restore puts back your data from before it, or erase the guest to start over."
+            String(localized: "This app version carries a different release than the update that did not finish. Restore puts back your data from before it, or erase the virtual machine to start over.")
         case (false, false):
-            "The start that updates to \(revision) did not reach its end, and nothing from before it is left to put back. Erase the guest to start over."
+            String(localized: "The update to \(revision) did not finish, and nothing from before it is left to put back. Erase the virtual machine to start over.")
         }
     }
 }
 
-/// Recovery and erasing the guest share one section. Its title is not
-/// "Restore", the name of the unfinished-update card's button.
-struct RecoveryErasePanel: View {
+/// Erasing the guest: the one row, in a card of its own after the sections,
+/// with no heading and the spacing the other cards have.
+struct EraseCard: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recovery and erase")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 18)
-            VStack(spacing: 0) {
-                Button {
-                    model.start(.recovery)
-                } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "wrench.adjustable.fill", color: .gray)
-                        Text("Start in recovery")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 54)
-                    .contentShape(Rectangle())
+        Button {
+            model.confirmingErase = true
+        } label: {
+            HStack(spacing: 12) {
+                IconTile(symbol: "trash.fill", color: .red)
+                Text("Erase virtual machine…")
+                    .foregroundStyle(.red)
+                Spacer()
+                if let guest = model.guest {
+                    Text(Formats.size(bytes: guest.usedBytes))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.plan.offersRecovery || !model.host.runsGuestGraphics)
-                Divider().padding(.leading, 58)
-                Button {
-                    model.confirmingErase = true
-                } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "trash.fill", color: .red)
-                        Text("Erase guest…")
-                            .foregroundStyle(.red)
-                        Spacer()
-                        if let guest = model.guest {
-                            Text(Formats.size(bytes: guest.usedBytes))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 54)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
     }
 }
 

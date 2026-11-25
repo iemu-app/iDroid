@@ -6,6 +6,7 @@
 #include "host_directories.hpp"
 #include "platform/guest_timer_mask.hpp"
 #include "options.hpp"
+#include "carrier_activity.hpp"
 #include "context.hpp"
 #include "guest_sync.hpp"
 #include "guest_console.hpp"
@@ -13,10 +14,14 @@
 #include "guest_hibernation.hpp"
 #include "guest_statistics.hpp"
 #include "kernel_signal_scope.hpp"
+#include "memory_pressure_response.hpp"
 #include "native_kernel_layout.hpp"
 #include "session_record.hpp"
+#include "stall_watch.hpp"
+#include "start_refusal.hpp"
 #include "thread_fence.hpp"
 #include "virtual_jetsam.hpp"
+#include "x86_runtime_support.hpp"
 #include "testing.hpp"
 #include "uml_darwin_abi.h"
 
@@ -55,24 +60,139 @@ namespace uml::emulator {
 
 namespace {
 
-/* The guest reports that its writeback started, not that it finished. This is
- * the bound the host waits before flushing what the guest handed it: long
- * enough for an ordinary writeback to reach the block layer, short enough to
- * fit inside the few seconds an application has when it is being put away. */
+/* A kernel without the console's "sync" command can only be asked for SysRq
+ * 's', which reports that its writeback started, not that it finished. This
+ * is the bound the host then waits before flushing what the guest handed it:
+ * long enough for an ordinary writeback to reach the block layer, short enough
+ * to fit inside the few seconds an application has when it is being put away. */
 constexpr unsigned int guest_writeback_settle_ms = 1500U;
+
+/* The waits for the guest's "sync" reply, which says the guest wrote its
+ * filesystems back and so is the only confirmation. Each is one budget for the
+ * whole request, the fallback of a kernel without the command and its settling
+ * period included, and is chosen for the call that makes it, so that the calls
+ * together stay inside what the SysRq request and its fixed settling period
+ * took before (2 s and 1.5 s):
+ *  - a sync alone waits at most guest_sync_wait_ms for the lifecycle lock and
+ *    the reply together, the lock for at most guest_sync_lock_wait_ms of it;
+ *  - the sync that opens a quiesce waits guest_quiesce_sync_wait_ms. It orders
+ *    the writeback before the trim, and is the confirmation the quiesce
+ *    reports, so a guest that needs longer costs the quiesce no more than that
+ *    wait and leaves the storage unconfirmed;
+ *  - the writeback after a suspend that failed waits guest_final_sync_wait_ms,
+ *    since a guest that did not answer the first is not asked again. */
+constexpr unsigned int guest_sync_wait_ms = 3500U;
+constexpr unsigned int guest_sync_lock_wait_ms = 1000U;
+constexpr unsigned int guest_quiesce_sync_wait_ms = 2000U;
+constexpr unsigned int guest_final_sync_wait_ms = 1500U;
 
 /* A guest about to be suspended hands its cold page cache and free memory to
  * the host first, since it keeps whatever it holds until it runs again. The
  * guest reclaims for at most a second and compacts for at most another, so
  * this also covers the release and the reply. A pass still running when it
  * expires finishes before the guest takes the suspend request queued behind
- * it. */
+ * it. A quiesce counts it from its call. */
 constexpr unsigned int guest_trim_wait_ms = 3000U;
+
+/* A trim that must still be sent after its allowance went to the wait for the
+ * mutex waits this long for the reply, which is the request and no more. */
+constexpr unsigned int guest_trim_send_wait_ms = 1U;
+
+using SteadyTime = std::chrono::steady_clock::time_point;
+
+[[nodiscard]] SteadyTime steady_now() noexcept
+{
+	return std::chrono::steady_clock::now();
+}
+
+#if UML_EMULATOR_TESTING
+/* The clock the lifecycle calls count their waits by; a test replaces it. */
+std::atomic<SteadyTime (*)() noexcept> lifecycle_clock{&steady_now};
+#endif
+
+[[nodiscard]] SteadyTime lifecycle_now() noexcept
+{
+#if UML_EMULATOR_TESTING
+	return lifecycle_clock.load()();
+#else
+	return steady_now();
+#endif
+}
+
+/* What is left of the guest trim's reply-wait allowance for a call made at
+ * `called` that took the lifecycle mutex at `locked`: the time the call spent
+ * waiting for the mutex counts against it, and the writeback that now comes
+ * first in a quiesce does not. It is not an end-to-end bound of three
+ * seconds: a console user that holds the console mutex once the remainder is
+ * computed delays the request after it, as it did before. */
+[[nodiscard]] unsigned int trim_wait_left(SteadyTime called,
+	SteadyTime locked) noexcept
+{
+	const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+		locked - called).count();
+	if (waited >= static_cast<std::int64_t>(guest_trim_wait_ms))
+		return 0U;
+	return guest_trim_wait_ms -
+		static_cast<unsigned int>(std::max<std::int64_t>(waited, 0));
+}
 
 /* The most a request for the guest's memory figures waits for its reply. The
  * guest answers from its console interrupt, so a reply that has not come by
  * now is not coming soon, and the caller is not held longer for it. */
 constexpr std::chrono::milliseconds guest_memory_wait {500};
+
+/* What a call that settles the guest's storage reports of the guest. */
+struct SettleOutcome final {
+	::uml::runtime::GuestStorage storage;
+	::uml::runtime::SettleSuspension suspension;
+};
+
+/* What a writeback request that ended as `writeback` says of the guest's
+ * storage. A console that cannot be reached means there is no guest to settle
+ * when none runs, and a guest the host cannot ask when one does. */
+[[nodiscard]] ::uml::runtime::GuestStorage storage_after(
+	::uml::device::GuestWriteback writeback, bool guest_running) noexcept
+{
+	using ::uml::device::GuestWriteback;
+	using ::uml::runtime::GuestStorage;
+	switch (writeback) {
+	case GuestWriteback::done:
+		return GuestStorage::confirmed;
+	case GuestWriteback::started:
+	case GuestWriteback::busy:
+	case GuestWriteback::unanswered:
+		return GuestStorage::unconfirmed;
+	case GuestWriteback::refused:
+		return GuestStorage::refused;
+	case GuestWriteback::unreachable:
+		break;
+	}
+	return guest_running ? GuestStorage::unreachable : GuestStorage::no_guest;
+}
+
+/* The public report's values are the runtime's, so the record and the API say
+ * the same word. The zero value claims nothing. */
+static_assert(static_cast<int>(::uml::runtime::GuestStorage::not_reported) ==
+	UML_EMULATOR_GUEST_STORAGE_NOT_REPORTED);
+static_assert(UML_EMULATOR_GUEST_STORAGE_NOT_REPORTED == 0);
+static_assert(static_cast<int>(::uml::runtime::GuestStorage::confirmed) ==
+	UML_EMULATOR_GUEST_STORAGE_CONFIRMED);
+static_assert(static_cast<int>(::uml::runtime::GuestStorage::no_guest) ==
+	UML_EMULATOR_GUEST_STORAGE_NO_GUEST);
+static_assert(static_cast<int>(::uml::runtime::GuestStorage::unconfirmed) ==
+	UML_EMULATOR_GUEST_STORAGE_UNCONFIRMED);
+static_assert(static_cast<int>(::uml::runtime::GuestStorage::refused) ==
+	UML_EMULATOR_GUEST_STORAGE_REFUSED);
+static_assert(static_cast<int>(::uml::runtime::GuestStorage::unreachable) ==
+	UML_EMULATOR_GUEST_STORAGE_UNREACHABLE);
+static_assert(static_cast<int>(
+	::uml::runtime::SettleSuspension::not_asked) ==
+	UML_EMULATOR_GUEST_SUSPENSION_NOT_ASKED);
+static_assert(static_cast<int>(::uml::runtime::SettleSuspension::suspended) ==
+	UML_EMULATOR_GUEST_SUSPENSION_SUSPENDED);
+static_assert(static_cast<int>(
+	::uml::runtime::SettleSuspension::not_suspended) ==
+	UML_EMULATOR_GUEST_SUSPENSION_NOT_SUSPENDED);
 
 /* A line written with write(2) alone: it takes no lock and allocates
  * nothing, so it can be written while the guest's threads are held. */
@@ -112,8 +232,10 @@ void write_line(const char *before, unsigned number,
 {
 	switch (request) {
 	case ::uml::device::GuestRequest::done:
+	case ::uml::device::GuestRequest::sent:
 		return UML_EMULATOR_OK;
 	case ::uml::device::GuestRequest::unanswered:
+	case ::uml::device::GuestRequest::busy:
 		return -UML_EMULATOR_RUNTIME_ERROR;
 	case ::uml::device::GuestRequest::unreachable:
 	case ::uml::device::GuestRequest::refused:
@@ -231,6 +353,11 @@ constexpr std::uintptr_t default_test_native_window_start = 0;
 #endif
 std::atomic<std::uintptr_t> test_native_kernel_window_start{
 	default_test_native_window_start};
+/* Where the pre-start RAM trial of a run is made, instead of in the run's
+ * window; 0 for the window. */
+std::atomic<std::uintptr_t> test_guest_ram_trial_start{0};
+/* Whether every run's window is one the host places, as on an iOS device. */
+std::atomic_bool test_native_kernel_window_by_the_host{false};
 #endif
 
 /* Where a run's native kernel window goes: the product's placement, or in the
@@ -244,6 +371,14 @@ std::atomic<std::uintptr_t> test_native_kernel_window_start{
 	const auto start = test_native_kernel_window_start.load(
 		std::memory_order_acquire);
 	auto product = ::uml::runtime::native_kernel_placement(guest_memory);
+	if (test_native_kernel_window_by_the_host.load(
+		    std::memory_order_acquire) &&
+	    product.geometry.valid) {
+		const auto layout = ::uml::runtime::reserve_process_native_window(
+			product.geometry, ::uml::runtime::WindowPlacement::anywhere);
+		return layout.valid ? layout :
+			::uml::runtime::NativeKernelLayout{.reservation_failed = true};
+	}
 	if (start != 0 && product.geometry.valid &&
 	    product.placement == ::uml::runtime::WindowPlacement::exact) {
 		auto &geometry = product.geometry;
@@ -259,6 +394,57 @@ std::atomic<std::uintptr_t> test_native_kernel_window_start{
 #endif
 	return ::uml::runtime::prepare_native_kernel_layout(guest_memory);
 }
+
+/* The layout the pre-start RAM trial is made in: the run's own. A test
+ * variant can make it elsewhere, where the host maps no RAM. */
+[[nodiscard]] ::uml::runtime::NativeKernelLayout guest_ram_trial_layout(
+	::uml::runtime::NativeKernelLayout layout) noexcept
+{
+#if UML_EMULATOR_TESTING
+	if (const auto start =
+		    test_guest_ram_trial_start.load(std::memory_order_acquire);
+	    start != 0) {
+		const auto length = layout.window_end - layout.window_start;
+		layout.window_start = start;
+		layout.window_end = start + length;
+	}
+#endif
+	return layout;
+}
+
+/* The ahead-of-time choice a start takes, put back unless the run reaches its
+ * guest: every way a start can fail after the choice and before the guest
+ * runs leaves the session's choice as it was before the start. A run that
+ * restarts keeps its session's, whichever way its next start ends. It is
+ * held under the process admission, which the choice also belongs to. */
+class AotChoiceScope final {
+public:
+	AotChoiceScope() noexcept : before_{::uml::runtime::aot_choice()} {}
+
+	~AotChoiceScope()
+	{
+		if (!kept_)
+			::uml::runtime::restore_aot_choice(before_);
+	}
+
+	/* The guest runs: the choice is the session's now. */
+	void keep() noexcept { kept_ = true; }
+
+	AotChoiceScope(const AotChoiceScope &) = delete;
+	AotChoiceScope &operator=(const AotChoiceScope &) = delete;
+
+private:
+	int before_;
+	bool kept_{};
+};
+
+#if UML_EMULATOR_HAS_KERNEL_RUNNER
+/* What the loader calls as it enters the kernel (uml_elf_run). */
+void keep_aot_choice(void *scope) noexcept
+{
+	static_cast<AotChoiceScope *>(scope)->keep();
+}
+#endif
 
 class ProcessAddressSpaceAdmission final {
 public:
@@ -342,6 +528,17 @@ void place_native_kernel_window(std::uintptr_t start) noexcept
 	test_native_kernel_window_start.store(start, std::memory_order_release);
 }
 
+void place_native_kernel_window_by_the_host(bool by_the_host) noexcept
+{
+	test_native_kernel_window_by_the_host.store(
+		by_the_host, std::memory_order_release);
+}
+
+void place_guest_ram_trial(std::uintptr_t start) noexcept
+{
+	test_guest_ram_trial_start.store(start, std::memory_order_release);
+}
+
 void set_guest_hand_back_hook(GuestHandBackHook hook, void *context) noexcept
 {
 	guest_hand_back_hook_context.store(context, std::memory_order_release);
@@ -407,14 +604,22 @@ public:
 		if (!process_admission.enter(runtime_))
 			return -UML_EMULATOR_RUNTIME_ERROR;
 		const int result = hand_back_guest();
-		if (result == 0)
+		if (result == 0) {
 			power_off_pending_ = false;
+			/* The session is over and none of its executors exists: the
+			 * next one chooses its ahead-of-time component afresh. */
+			::uml::runtime::end_aot_session();
+		}
 		return result;
 	}
 
 	[[nodiscard]] int run(int argc, const char *const argv[],
 			      const char *const envp[])
 	{
+		/* The mark of the last run of this handle is gone before anything of
+		 * this one can fail, so that a result this run returns for another
+		 * reason never reads as a refusal for memory. */
+		start_refused_for_memory_.store(false, std::memory_order_release);
 		if (argc < 0 || (argc != 0 && argv == nullptr))
 			return -UML_EMULATOR_INVALID_ARGUMENT;
 		if (kernel_view_.empty())
@@ -446,9 +651,61 @@ public:
 		if (runtime_.set_execution_engine(prepared.engine) != 0)
 			return -UML_EMULATOR_UNSUPPORTED;
 		runtime_.set_top_byte_ignore(prepared.top_byte_ignore);
+		runtime_.set_x86_jit_tier(prepared.jit_tier_instructions);
+		/* What this handle's own run keeps (the engine, the top-byte setting
+		 * and the tier belong to its context) is set here; what the whole
+		 * process keeps waits for the run to own the process. */
+		auto &arguments = prepared.arguments;
+		std::vector<char *> argument_pointers;
+		argument_pointers.reserve(arguments.size() + 1);
+		for (auto &argument : arguments)
+			argument_pointers.push_back(argument.data());
+		argument_pointers.push_back(nullptr);
+
+		std::vector<std::string> environment_strings;
+		if (envp != nullptr) {
+			for (auto entry = envp; *entry != nullptr; ++entry)
+				environment_strings.emplace_back(*entry);
+		}
+		std::vector<char *> environment_pointers;
+		environment_pointers.reserve(environment_strings.size() + 1);
+		for (auto &entry : environment_strings)
+			environment_pointers.push_back(entry.data());
+		environment_pointers.push_back(nullptr);
+		if (!process_admission.enter(runtime_))
+			return -UML_EMULATOR_RUNTIME_ERROR;
+		/* Another run may have claimed the guest while this one waited for
+		 * admission. */
+		if (!restartable_ && ::uml::runtime::process_guest_spent())
+			return -UML_EMULATOR_UNSUPPORTED;
+		/* Before any executor reads it, so before any table of the
+		 * component exists: the component runs only with the release it was
+		 * made from, which the launcher states. A launch that asks for it
+		 * where the build, the framework or the release does not have it
+		 * does not start; a launch that states no release (a Linux guest)
+		 * gets none. The choice belongs to the session of the run that owns
+		 * the process: it is taken once the run is admitted, after the
+		 * session before it has ended (release_guest ends it while it holds
+		 * the admission), and a run the process refuses never reaches it.
+		 * A start that fails after it and before its guest runs puts the
+		 * session's choice back (AotChoiceScope). */
+		AotChoiceScope choice_scope;
+		if (!prepared.informational) {
+			::uml::runtime::AotRelease release{
+				.id = prepared.aot_release_id,
+				.manifest_sha256 = prepared.aot_manifest_sha256,
+				.system_sha256 = prepared.aot_system_sha256};
+			if (!::uml::runtime::select_aot(prepared.aot,
+				    prepared.aot_release_stated ? &release : nullptr))
+				return -UML_EMULATOR_UNSUPPORTED;
+		}
+		/* The settings the whole process keeps, published only once the run owns
+		 * the process and its start is valid: a start the process refuses (the
+		 * guest spent, the component refused) leaves none of them behind, and a
+		 * start that waits for admission cannot change what the run before it
+		 * is using. */
 		if (!prepared.informational)
 			prepare_guest_hibernation(prepared.guest_hibernation);
-		runtime_.set_x86_jit_tier(prepared.jit_tier_instructions);
 		const bool jit_run = !prepared.informational &&
 			runtime_.execution_engine() ==
 				::uml::runtime::ExecutionEngine::jit;
@@ -476,43 +733,46 @@ public:
 		/* A JIT run activates the managed multi-vCPU executor pool. */
 		if (!translation_cache_run.enter(jit_run))
 			return -UML_EMULATOR_RUNTIME_ERROR;
-		auto &arguments = prepared.arguments;
-		std::vector<char *> argument_pointers;
-		argument_pointers.reserve(arguments.size() + 1);
-		for (auto &argument : arguments)
-			argument_pointers.push_back(argument.data());
-		argument_pointers.push_back(nullptr);
-
-		std::vector<std::string> environment_strings;
-		if (envp != nullptr) {
-			for (auto entry = envp; *entry != nullptr; ++entry)
-				environment_strings.emplace_back(*entry);
-		}
-		std::vector<char *> environment_pointers;
-		environment_pointers.reserve(environment_strings.size() + 1);
-		for (auto &entry : environment_strings)
-			environment_pointers.push_back(entry.data());
-		environment_pointers.push_back(nullptr);
-		if (!process_admission.enter(runtime_))
-			return -UML_EMULATOR_RUNTIME_ERROR;
-		/* Another run may have claimed the guest while this one waited for
-		 * admission. */
 		if (restartable_) {
 			if (const int refused = hand_back_guest(); refused != 0)
 				return refused;
-		} else if (::uml::runtime::process_guest_spent()) {
-			return -UML_EMULATOR_UNSUPPORTED;
 		}
 		/* Readies the guest console's location before the guest binds it,
 		 * and removes it when the run returns, however the guest ended. */
 		const ::uml::device::GuestConsoleRun console_run{
 			!prepared.informational && prepared.host_console_directory};
+		/* The geometry of the guest's size is checked, and the window it
+		 * needs reserved, before anything else is: a size the product has no
+		 * layout for reserves nothing. A host that has not the address space
+		 * or the memory limit for the guest's size says so here, before the
+		 * kernel starts, and the run fails with a result of its own: past
+		 * this point the kernel answers a refused mapping by ending the
+		 * process. */
 		const auto native_layout = run_native_kernel_layout(
 			prepared.guest_memory_bytes);
 		if (!native_layout.valid)
 			return native_layout.reservation_failed ?
-				-UML_EMULATOR_RUNTIME_ERROR :
+				refused_for_memory() :
 				-UML_EMULATOR_INVALID_ARGUMENT;
+		/* The kernel's first block of RAM comes from the process's heap
+		 * region, which the window may have left no room for. A start
+		 * refused for it leaves the process's window as it was before the
+		 * start (THE RULE, runtime/native_kernel_layout.hpp), so that the
+		 * guest tried next has the address space it had; every other start
+		 * keeps what it reserved. An informational run asks for no heap
+		 * region and loads a kernel, whose kept text the window then holds:
+		 * it keeps its window. */
+		if (!prepared.informational &&
+		    !::uml::runtime::reserve_process_heap()) {
+			::uml::runtime::undo_process_window();
+			return refused_for_memory();
+		}
+		::uml::runtime::commit_process_window();
+		if (!prepared.informational &&
+		    !::uml::runtime::native_guest_memory_mappable(
+			    guest_ram_trial_layout(native_layout),
+			    prepared.guest_memory_bytes))
+			return refused_for_memory();
 		const ::uml::runtime::NativeKernelLayoutScope layout_scope{
 			native_layout};
 		if (!layout_scope.entered())
@@ -602,19 +862,30 @@ public:
 		/* An informational run prints and returns: it ran no guest, so it
 		 * has no end to record. */
 		std::optional<RunEndRecorder> run_end_recorder;
+		/* Declared after the recorder, so that it ends first and records an
+		 * event in progress before the session ends. */
+		std::unique_ptr<::uml::runtime::StallWatch> stall_watch;
+		/* Ends before the watch: its trim reaches this handle. A test variant
+		 * never listens to the system, whose real events would reach the
+		 * guest consoles the tests count. */
+		std::unique_ptr<::uml::runtime::MemoryPressureWatch> memory_pressure;
 #if UML_EMULATOR_TESTING
 		if (const auto entry = test_kernel_entry(kernel_view_);
 		    entry != nullptr) {
 			if (!prepared.informational) {
 				::uml::runtime::set_memory_terms_reader(
 					&::uml::runtime::memory_terms);
+				::uml::runtime::set_run_figures_reader(
+					&::uml::runtime::run_figures);
 				(void)::uml::runtime::begin_session_record(
 					prepared.session_record_path, arguments);
 				run_end_recorder.emplace(*this);
+				stall_watch = ::uml::runtime::start_stall_watch();
 			}
 			/* The kernel's own process state is the run's to restore, as
 			 * the loader restores it around a real kernel. */
 			const ::uml::runtime::KernelSignalScope kernel_signals{0, 0};
+			choice_scope.keep();
 			return entry(static_cast<int>(arguments.size()),
 				argument_pointers.data(), environment_pointers.data());
 		}
@@ -623,16 +894,25 @@ public:
 		if (!prepared.informational) {
 			::uml::runtime::set_memory_terms_reader(
 				&::uml::runtime::memory_terms);
+			::uml::runtime::set_run_figures_reader(
+				&::uml::runtime::run_figures);
 			(void)::uml::runtime::begin_session_record(
 				prepared.session_record_path, arguments);
 			run_end_recorder.emplace(*this);
+			stall_watch = ::uml::runtime::start_stall_watch();
+#if !UML_EMULATOR_TESTING
+			memory_pressure = ::uml::runtime::start_memory_pressure_response(
+				&Emulator::trim_for_memory_pressure_of, this);
+#endif
 		}
+		/* The choice is the session's once the loader is about to enter the
+		 * kernel: a kernel image it refuses leaves it as it was. */
 		const auto result = uml_elf_run(kernel_view_.data(),
 			kernel_view_.size(), native_layout.load_bias,
 			native_layout.reserved ? native_layout.window_start : 0U,
 			native_layout.reserved ? native_layout.window_end : 0U,
 			static_cast<int>(arguments.size()), argument_pointers.data(),
-			environment_pointers.data());
+			environment_pointers.data(), keep_aot_choice, &choice_scope);
 		return result;
 #else
 		return -UML_EMULATOR_UNSUPPORTED;
@@ -657,21 +937,151 @@ public:
 		process_address_space_changed.notify_all();
 	}
 
+	/* Writes the guest's storage back and reports it, then flushes the host's
+	 * files. The lifecycle lock is bounded: a lifecycle call that keeps it
+	 * for longer leaves the storage unconfirmed, and the host files are
+	 * flushed all the same. */
+	[[nodiscard]] int sync(SettleOutcome &outcome) noexcept
+	{
+		const SteadyTime called = lifecycle_now();
+		{
+			BoundedLifecycleLock lock{*this,
+				std::chrono::milliseconds{guest_sync_lock_wait_ms}};
+			if (!lock.held()) {
+				outcome = {::uml::runtime::GuestStorage::unconfirmed,
+					::uml::runtime::SettleSuspension::not_asked};
+			} else if (guest_held()) {
+				/* Asking would end the suspend, and nothing writes while
+				 * the host holds the guest. A guest it does not hold, as
+				 * when its threads could not be held or its suspend was
+				 * not confirmed, can have written since: it is asked. */
+				outcome = quiesce_outcome_;
+			} else {
+				::uml::runtime::note_host_wake();
+				const auto waited =
+					std::chrono::duration_cast<std::chrono::milliseconds>(
+						lifecycle_now() - called);
+				const auto wait = std::max(
+					std::chrono::milliseconds{guest_sync_wait_ms} - waited,
+					std::chrono::milliseconds{1});
+				outcome = {storage_after(
+					::uml::device::request_guest_writeback(wait,
+						guest_writeback_settle_ms), guest_running()),
+					::uml::runtime::SettleSuspension::not_asked};
+			}
+		}
+		::uml::runtime::note_guest_settle(
+			::uml::runtime::SettleKind::sync, outcome.storage,
+			outcome.suspension);
+		const auto result = ::uml::runtime::sync_guest_files();
+		return static_cast<int>(result.failed);
+	}
+
 	/* `resident` keeps the guest's RAM in the process: nothing is hibernated,
 	 * and the threads are held by the handle's own fence. */
-	[[nodiscard]] int quiesce(bool resident = false) noexcept
+	[[nodiscard]] int quiesce(SettleOutcome &outcome,
+		bool resident = false) noexcept
 	{
-		std::lock_guard lock{guest_lifecycle_mutex_};
-		if (guest_suspension_ == ::uml::device::GuestSuspension::none) {
-			(void)::uml::device::trim_guest_page_cache(
-				guest_trim_wait_ms);
-			guest_suspension_ = ::uml::device::suspend_guest(
-				guest_writeback_settle_ms);
+		/* The trim's reply wait is counted from the call: the time spent
+		 * behind a lifecycle call or a pressure trim is taken from it. The
+		 * pressure trims sent so far are noted just before, to know whether
+		 * one was sent for this guest while the call waited: one that ends
+		 * between the two reads counts, as the guest was just trimmed. */
+		const std::uint64_t pressure_trims_at_call =
+			pressure_trims_sent_.load();
+		const SteadyTime called = lifecycle_now();
+		const LifecycleLock lock{*this};
+		const SteadyTime locked = lifecycle_now();
+		if (!guest_held()) {
+			/* The guest runs, or is not held and may have run since: a
+			 * saved outcome says nothing of what it wrote after it. */
+			const auto earlier = guest_suspension_;
+			/* A console request ends a suspend the guest took itself. */
+			::uml::runtime::note_host_wake();
+			const bool running = guest_running();
+			/* The guest's data goes first: what it dirtied reaches the
+			 * host, and becomes reclaimable for the trim, before the trim
+			 * spends the time that the sync needs. Its reply is bounded,
+			 * and the fixed settling period of a kernel that can only be
+			 * asked for SysRq 's' is left to the writeback after a failed
+			 * suspend. */
+			const auto first = ::uml::device::request_guest_writeback(
+				std::chrono::milliseconds{guest_quiesce_sync_wait_ms}, 0U);
+			auto writeback = first;
+			/* A guest that gave no reply in time is slow, or stuck on its
+			 * I/O: its trim would reclaim little and could spend the whole
+			 * of its reply wait, which the few seconds an application has
+			 * cannot afford. */
+			const bool slow =
+				first == ::uml::device::GuestWriteback::unanswered ||
+				first == ::uml::device::GuestWriteback::busy;
+			/* The request is the host's promise (uml_emulator_quiesce
+			 * trims the guest first). Only a pressure trim that reached
+			 * the guest meanwhile, and used the allowance, stands for it:
+			 * elapsed time alone does not show that anyone asked. */
+			if (!slow) {
+				const unsigned int wait = trim_wait_left(called, locked);
+				const bool asked = pressure_trims_sent_.load() !=
+					pressure_trims_at_call;
+				if (wait != 0U)
+					(void)::uml::device::trim_guest_page_cache(wait);
+				else if (!asked)
+					(void)::uml::device::trim_guest_page_cache(
+						guest_trim_send_wait_ms);
+			}
+			auto suspend_sync = ::uml::device::GuestSuspendSync::unstated;
+			guest_suspension_ = ::uml::device::suspend_guest(&suspend_sync);
+			/* A suspension that was uncertain stays so for the wake at the
+			 * resume, whatever this suspend says. */
+			if (guest_suspension_ == ::uml::device::GuestSuspension::none &&
+			    earlier == ::uml::device::GuestSuspension::unconfirmed)
+				guest_suspension_ = earlier;
+			if (guest_suspension_ == ::uml::device::GuestSuspension::system) {
+				/* The suspend's reply says the guest reached the sleep
+				 * boundary. It confirms the storage only when it also
+				 * states that the suspend's own sync returned (a kernel
+				 * without the statement, or one whose sync_on_suspend is
+				 * off, does not): that sync followed the writeback above,
+				 * so it stands whatever the writeback reported. Otherwise
+				 * the storage is what the writeback reported. */
+				const bool synced = suspend_sync ==
+					::uml::device::GuestSuspendSync::synced;
+				outcome = {synced ? ::uml::runtime::GuestStorage::confirmed :
+					storage_after(first, running),
+					::uml::runtime::SettleSuspension::suspended};
+			} else {
+				/* The guest runs, or may: what it holds dirty now is what
+				 * a last writeback finds. */
+				if (!slow && first !=
+					::uml::device::GuestWriteback::unreachable)
+					writeback = ::uml::device::request_guest_writeback(
+						std::chrono::milliseconds{guest_final_sync_wait_ms},
+						guest_writeback_settle_ms);
+				outcome = {storage_after(writeback, running),
+					::uml::runtime::SettleSuspension::not_suspended};
+				if (outcome.storage == ::uml::runtime::GuestStorage::no_guest)
+					outcome.suspension =
+						::uml::runtime::SettleSuspension::not_asked;
+			}
+			quiesce_outcome_ = outcome;
+		} else {
+			outcome = quiesce_outcome_;
 		}
+		::uml::runtime::note_guest_settle(resident ?
+			::uml::runtime::SettleKind::quiesce_resident :
+			::uml::runtime::SettleKind::quiesce, outcome.storage,
+			outcome.suspension);
 		const auto result = ::uml::runtime::sync_guest_files();
 		/* Last, with the guest asleep and its files on disk. */
 		if (guest_suspension_ == ::uml::device::GuestSuspension::system)
 			settle_suspended_guest(resident);
+		else if (guest_suspension_ == ::uml::device::GuestSuspension::none) {
+			/* The guest was left running (it could not suspend): what the
+			 * memory pressure response asked of the trimmer while this call
+			 * held the mutex was answered busy, and no resume follows to
+			 * settle it. */
+			(void)apply_trimming(false);
+		}
 		/* The files the host could not flush, as the API reports them. A
 		 * lock it could not release is no file left unflushed, and is
 		 * logged where it happens. */
@@ -683,7 +1093,7 @@ public:
 		/* A hibernation still writing leaves what it has not reached in the
 		 * process. */
 		request_hibernation_abort();
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		/* The disks, the RAM and the threads are back before the guest is
 		 * woken. A restore that fails ends the process and does not
 		 * return; where the end is replaced, nothing is woken either. */
@@ -691,34 +1101,157 @@ public:
 			return;
 		const auto suspension = std::exchange(guest_suspension_,
 			::uml::device::GuestSuspension::none);
+		::uml::runtime::note_host_wake();
+		/* The host may have changed its thermal state or power mode while
+		 * the process was suspended, and the system's notice with it: the
+		 * stall watch reads them once. */
+		::uml::runtime::request_host_state_reading();
 		::uml::device::resume_guest(suspension);
-		if (const auto enabled = std::exchange(pending_page_cache_trim_,
-			    std::nullopt))
-			(void)::uml::device::set_guest_page_cache_trim(*enabled);
+		/* What was wanted while the guest slept, and a change that did not
+		 * go through before: one that fails stays owed. */
+		(void)apply_trimming(true);
 	}
 
+	/* The guest's periodic trimmer runs while the application wants it or
+	 * the memory pressure response does: ending one request leaves the
+	 * other's in place. */
 	[[nodiscard]] int set_page_cache_trimming(bool enabled) noexcept
 	{
-		std::lock_guard lock{guest_lifecycle_mutex_};
-		/* Any console request ends a suspend, so a quiesced guest
-		 * receives the change when it is resumed. */
+		const LifecycleLock lock{*this};
+		const bool before = std::exchange(trim_wanted_by_app_, enabled);
+		/* Any console request ends a suspend, so a quiesced guest receives the
+		 * change when it is resumed. */
 		if (guest_suspension_ != ::uml::device::GuestSuspension::none) {
-			pending_page_cache_trim_ = enabled;
+			trim_requested_by_app_ = true;
 			return UML_EMULATOR_OK;
 		}
-		pending_page_cache_trim_.reset();
-		return guest_request_result(
-			::uml::device::set_guest_page_cache_trim(enabled));
+		const int result = guest_request_result(apply_trimming(true, true));
+		/* A request that was not sent, or that the guest refused, did not
+		 * happen: the wish is the one before it. One that was sent and not
+		 * answered is kept, as the guest may have taken it. */
+		if (result == -UML_EMULATOR_UNSUPPORTED)
+			trim_wanted_by_app_ = before;
+		return result;
+	}
+
+	/* Brings the guest's periodic trimmer to what is wanted of it, when the
+	 * guest does not run as wanted. `trim_applied_` is what the guest last took
+	 * (the wishes come first, so that a request that does not go through
+	 * leaves the difference for the next call, and for the resume, to settle).
+	 * `wait` is the application's synchronous request, which `force` sends
+	 * whether or not the guest runs as wanted; the memory pressure response
+	 * does not wait for the guest. Under the lifecycle mutex, with the guest
+	 * not quiesced. */
+	[[nodiscard]] ::uml::device::GuestRequest apply_trimming(bool wait,
+		bool force = false) noexcept
+	{
+		using ::uml::device::GuestRequest;
+		const bool wanted = trim_wanted_by_app_ || trim_wanted_by_pressure_.load();
+		if (wanted == trim_applied_ && !force && !trim_requested_by_app_)
+			return GuestRequest::done;
+		::uml::runtime::note_host_wake();
+		const GuestRequest request = wait ?
+			::uml::device::set_guest_page_cache_trim(wanted) :
+			::uml::device::set_guest_page_cache_trim_nowait(wanted);
+		if (request == GuestRequest::done || request == GuestRequest::sent ||
+		    request == GuestRequest::unanswered) {
+			trim_applied_ = wanted;
+			trim_requested_by_app_ = false;
+		}
+		return request;
 	}
 
 	[[nodiscard]] int trim_page_cache() noexcept
 	{
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		/* Quiescing already trimmed it, and a request would wake it. */
 		if (guest_suspension_ != ::uml::device::GuestSuspension::none)
 			return UML_EMULATOR_OK;
+		::uml::runtime::note_host_wake();
 		return guest_request_result(
 			::uml::device::trim_guest_page_cache(guest_trim_wait_ms));
+	}
+
+	/* The guest's page-cache requests for the memory pressure response,
+	 * which runs when the system says it is short of memory. A lifecycle
+	 * call in progress, or waiting for the mutex, is not waited for and goes
+	 * first (the response asks again shortly: it would otherwise be waited
+	 * for, or wait for this one), and a guest the host holds suspended is not
+	 * woken for a trim: quiescing trimmed it. The suspension is read under
+	 * the mutex on every try. The gradual trimmer's requests are sent and not
+	 * waited for, so that holding the mutex is brief; a trim of all the cache
+	 * is waited for, bounded. */
+	[[nodiscard]] ::uml::runtime::TrimOutcome trim_for_memory_pressure(
+		::uml::runtime::TrimKind kind) noexcept
+	{
+		using ::uml::runtime::TrimKind;
+		using ::uml::runtime::TrimOutcome;
+		/* What the response last wanted of the trimmer is recorded before the
+		 * lock is tried, so that a request that finds the guest held by a
+		 * lifecycle call for longer than its retries last still reaches the
+		 * guest: the resume and any later call settle the difference. */
+		if (kind != TrimKind::once)
+			trim_wanted_by_pressure_.store(kind == TrimKind::gradual_on);
+		std::unique_lock lock{guest_lifecycle_mutex_, std::try_to_lock};
+		if (!lock.owns_lock())
+			return TrimOutcome::busy;
+		/* The mutex has no queue: a lifecycle call that announced itself
+		 * and waits for it goes first, whatever the order the system wakes
+		 * the threads in. The response asks again shortly. */
+		if (lifecycle_calls_.load() != 0U)
+			return TrimOutcome::busy;
+		if (kind != TrimKind::once)
+			return set_trimming_for_pressure();
+		if (guest_suspension_ != ::uml::device::GuestSuspension::none)
+			return TrimOutcome::quiesced;
+		::uml::runtime::note_host_wake();
+		const TrimOutcome outcome = trim_outcome_of(
+			::uml::device::trim_guest_page_cache(guest_trim_wait_ms));
+		/* Recorded under the mutex, after the request: a quiesce that waited
+		 * meanwhile sees that its trim was sent. */
+		if (outcome != TrimOutcome::unreachable)
+			pressure_trims_sent_.fetch_add(1);
+		return outcome;
+	}
+
+	/* The guest's periodic trimmer for the response: it stays on while the
+	 * application wants it. The request is sent and not waited for, as the
+	 * lifecycle mutex is held. Under the lifecycle mutex. */
+	[[nodiscard]] ::uml::runtime::TrimOutcome set_trimming_for_pressure() noexcept
+	{
+		using ::uml::runtime::TrimOutcome;
+		/* The wish was recorded by the caller, before it took the lock. */
+		if (guest_suspension_ != ::uml::device::GuestSuspension::none)
+			return TrimOutcome::quiesced;
+		return trim_outcome_of(apply_trimming(false));
+	}
+
+	[[nodiscard]] static ::uml::runtime::TrimOutcome trim_outcome_of(
+		::uml::device::GuestRequest request) noexcept
+	{
+		using ::uml::runtime::TrimOutcome;
+		switch (request) {
+		case ::uml::device::GuestRequest::done:
+			return TrimOutcome::done;
+		case ::uml::device::GuestRequest::sent:
+			return TrimOutcome::sent;
+		case ::uml::device::GuestRequest::unanswered:
+			return TrimOutcome::unanswered;
+		case ::uml::device::GuestRequest::refused:
+			return TrimOutcome::refused;
+		case ::uml::device::GuestRequest::busy:
+			return TrimOutcome::busy;
+		case ::uml::device::GuestRequest::unreachable:
+			break;
+		}
+		return TrimOutcome::unreachable;
+	}
+
+	static ::uml::runtime::TrimOutcome trim_for_memory_pressure_of(
+		void *emulator, ::uml::runtime::TrimKind kind) noexcept
+	{
+		return static_cast<Emulator *>(emulator)->trim_for_memory_pressure(
+			kind);
 	}
 
 	/* The figures of this handle's running guest: its route is the one
@@ -782,10 +1315,23 @@ public:
 
 	void wake() noexcept
 	{
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		/* A quiesced guest stays put until the host resumes it. */
-		if (guest_suspension_ == ::uml::device::GuestSuspension::none)
+		if (guest_suspension_ == ::uml::device::GuestSuspension::none) {
+			/* The stall watch sleeps while every carrier is idle: it is
+			 * told first that one is about to be woken, so that a carrier
+			 * the system then does not schedule is seen. */
+			::uml::runtime::note_host_wake();
 			(void)::uml::device::wake_guest();
+		}
+	}
+
+	/* Whether a guest runs on this handle: the process-wide active run is
+	 * its own, committed once the run is admitted and withdrawn before it
+	 * returns. */
+	[[nodiscard]] bool guest_running() const noexcept
+	{
+		return ::uml::runtime::current_context() == &runtime_;
 	}
 
 	[[nodiscard]] ::uml::runtime::ExecutionEngine
@@ -800,7 +1346,26 @@ public:
 		return run_end_;
 	}
 
+	/* Whether this handle's last run was refused for want of memory before
+	 * its kernel started (start_refusal.hpp). */
+	[[nodiscard]] bool start_refused_for_memory() const noexcept
+	{
+		return start_refused_for_memory_.load(std::memory_order_acquire);
+	}
+
 #if UML_EMULATOR_TESTING
+	/* The lifecycle calls that have announced themselves and not ended. */
+	[[nodiscard]] unsigned int lifecycle_calls() const noexcept
+	{
+		return lifecycle_calls_.load();
+	}
+
+	/* What a hand-back does to the handle's state. */
+	void reset_guest_state_for_testing() noexcept
+	{
+		reset_guest_state();
+	}
+
 	/* Whether the handle runs the linked kernel section and holds no copy. */
 	[[nodiscard]] bool kernel_image_borrowed() const noexcept
 	{
@@ -811,7 +1376,7 @@ public:
 		std::unique_ptr<::uml::runtime::HibernationSteps> steps,
 		::uml::runtime::GuestHibernation::FailureHandler on_failure)
 	{
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		publish_hibernation(nullptr);
 		hibernation_ = std::make_unique<::uml::runtime::GuestHibernation>(
 			std::move(steps), on_failure);
@@ -898,7 +1463,7 @@ private:
 	void reset_guest_state() noexcept
 	{
 		request_hibernation_abort();
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		/* A stop or a resume on another thread may be inside the abort
 		 * request: withdrawing the pointer waits for it to return, and
 		 * none starts after, so the object is destroyed unobserved. */
@@ -910,7 +1475,12 @@ private:
 		guest_hold_failure_logged_ = false;
 		guest_suspension_ = ::uml::device::GuestSuspension::none;
 		guest_file_locks_released_ = false;
-		pending_page_cache_trim_.reset();
+		/* The next kernel starts with its trimmer off, and nothing wants it
+		 * on. */
+		trim_wanted_by_app_ = false;
+		trim_wanted_by_pressure_.store(false);
+		trim_applied_ = false;
+		trim_requested_by_app_ = false;
 	}
 
 	/* A run that begins on the handle starts from no end. */
@@ -921,6 +1491,8 @@ private:
 			.struct_size = sizeof(run_end_),
 			.kind = UML_EMULATOR_RUN_END_NONE,
 			.restart_command = {},
+			.boot_completed = 0,
+			.init_observed = 0,
 		};
 	}
 
@@ -933,6 +1505,10 @@ private:
 			.struct_size = sizeof(end),
 			.kind = UML_EMULATOR_RUN_END_FAILED,
 			.restart_command = {},
+			.boot_completed =
+				::uml::runtime::console_boot_completed() ? 1U : 0U,
+			.init_observed =
+				::uml::runtime::console_init_observed() ? 1U : 0U,
 		};
 		const auto shutdown = runtime_.guest_shutdown();
 		if (runtime_.stop_requested()) {
@@ -959,6 +1535,9 @@ private:
 				SessionEnd::restarted :
 			end.kind == UML_EMULATOR_RUN_END_POWER_OFF ?
 				SessionEnd::powered_off : SessionEnd::failed, 0);
+#if DARWIN_UML_X86_64_GUEST
+		::uml::runtime::report_x86_run_counters();
+#endif
 		std::lock_guard lock{run_end_mutex_};
 		run_end_ = end;
 	}
@@ -974,7 +1553,7 @@ private:
 		~RunEndRecorder()
 		{
 			{
-				std::lock_guard lock{emulator_.guest_lifecycle_mutex_};
+				const LifecycleLock lock{emulator_};
 				(void)::uml::runtime::release_guest_file_locks(true);
 				emulator_.guest_file_locks_released_ = false;
 			}
@@ -991,7 +1570,7 @@ private:
 	 * the images a process that ended in a hibernation left behind. */
 	void prepare_guest_hibernation(::uml::runtime::HibernationMode mode)
 	{
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		hibernation_mode_ = mode;
 		if (mode != ::uml::runtime::HibernationMode::off)
 			(void)::uml::runtime::remove_stale_hibernation_images(
@@ -1025,6 +1604,16 @@ private:
 				"is suspended");
 		if (guest_hold_ == GuestHold::hibernation)
 			hibernation_->write();
+	}
+
+	/* Whether the host holds the guest, suspended by the guest's own word and
+	 * with every thread that can run it held: the only state in which a saved
+	 * outcome still describes it. A guest whose suspension is unconfirmed, or
+	 * whose threads could not be held, can run and write on its own. */
+	[[nodiscard]] bool guest_held() const noexcept
+	{
+		return guest_suspension_ == ::uml::device::GuestSuspension::system &&
+			guest_hold_ != GuestHold::none;
 	}
 
 	/* Holds every thread that can touch the guest's RAM or disks until
@@ -1111,7 +1700,7 @@ private:
 	void bring_back_guest_ram() noexcept
 	{
 		request_hibernation_abort();
-		std::lock_guard lock{guest_lifecycle_mutex_};
+		const LifecycleLock lock{*this};
 		(void)bring_back_guest_locked();
 	}
 
@@ -1149,7 +1738,71 @@ private:
 	::uml::runtime::Context runtime_;
 	uml::network::Provider network_;
 	uml::network::ProviderContext network_context_;
-	std::mutex guest_lifecycle_mutex_;
+	std::timed_mutex guest_lifecycle_mutex_;
+	/* The lifecycle calls that have announced themselves and not ended: they
+	 * wait for the mutex or hold it. A pressure trim, which only tries the
+	 * mutex, gives way while one is counted. */
+	std::atomic<unsigned int> lifecycle_calls_{0};
+	/* The pressure trims that reached the guest, sent or sent and answered;
+	 * changed with the mutex held. */
+	std::atomic<std::uint64_t> pressure_trims_sent_{0};
+
+	/* The blocking take of the lifecycle mutex: the call is counted before
+	 * it waits, and stays counted until it lets go, on every way out. */
+	class LifecycleLock final {
+	public:
+		explicit LifecycleLock(Emulator &emulator) noexcept
+			: emulator_{emulator}
+		{
+			emulator_.lifecycle_calls_.fetch_add(1);
+			emulator_.guest_lifecycle_mutex_.lock();
+		}
+
+		~LifecycleLock()
+		{
+			emulator_.lifecycle_calls_.fetch_sub(1);
+			emulator_.guest_lifecycle_mutex_.unlock();
+		}
+
+		LifecycleLock(const LifecycleLock &) = delete;
+		LifecycleLock &operator=(const LifecycleLock &) = delete;
+
+	private:
+		Emulator &emulator_;
+	};
+
+	/* The take of the lifecycle mutex that gives up after `wait`: counted
+	 * while it waits and while it holds the mutex, like LifecycleLock, and
+	 * not at all once it has given up. */
+	class BoundedLifecycleLock final {
+	public:
+		BoundedLifecycleLock(Emulator &emulator,
+			std::chrono::milliseconds wait) noexcept
+			: emulator_{emulator}
+		{
+			emulator_.lifecycle_calls_.fetch_add(1);
+			held_ = emulator_.guest_lifecycle_mutex_.try_lock_for(wait);
+			if (!held_)
+				emulator_.lifecycle_calls_.fetch_sub(1);
+		}
+
+		~BoundedLifecycleLock()
+		{
+			if (!held_)
+				return;
+			emulator_.lifecycle_calls_.fetch_sub(1);
+			emulator_.guest_lifecycle_mutex_.unlock();
+		}
+
+		BoundedLifecycleLock(const BoundedLifecycleLock &) = delete;
+		BoundedLifecycleLock &operator=(const BoundedLifecycleLock &) = delete;
+
+		[[nodiscard]] bool held() const noexcept { return held_; }
+
+	private:
+		Emulator &emulator_;
+		bool held_{};
+	};
 	bool guest_file_locks_released_{};
 	/* What holds the quiesced guest's threads: its hibernation, or a fence
 	 * of the handle's own where the RAM is not hibernated. Guarded by the
@@ -1161,8 +1814,25 @@ private:
 	bool guest_hold_failure_logged_{};
 	::uml::device::GuestSuspension guest_suspension_ {
 		::uml::device::GuestSuspension::none};
-	/* A trimming change requested while the guest was quiesced. */
-	std::optional<bool> pending_page_cache_trim_;
+	/* What the quiesce that suspended, or tried to suspend, the guest
+	 * reported; a call that finds the guest held (guest_held()) reports it
+	 * again. Guarded by the lifecycle mutex. */
+	SettleOutcome quiesce_outcome_ {::uml::runtime::GuestStorage::unconfirmed,
+		::uml::runtime::SettleSuspension::not_suspended};
+	/* Who wants the guest's periodic trimmer on: the application, through
+	 * uml_emulator_set_page_cache_trimming, and the memory pressure response;
+	 * and whether the guest last took a request to run it. They differ while a
+	 * request is deferred (the guest is quiesced) or did not go through.
+	 * Guarded by the lifecycle mutex. */
+	bool trim_wanted_by_app_{};
+	/* Atomic: the response records its wish before it tries the mutex. */
+	std::atomic<bool> trim_wanted_by_pressure_{false};
+	bool trim_applied_{};
+	/* The application asked for a change while the guest was quiesced, and the
+	 * guest has not been told since: the resume sends it even when it equals
+	 * what the guest last took (the application's request is a statement, not
+	 * only a difference). */
+	bool trim_requested_by_app_{};
 	::uml::runtime::HibernationMode hibernation_mode_ {
 		::uml::runtime::HibernationMode::automatic};
 	/* Made by the first quiesce that hibernates. Guarded by the lifecycle
@@ -1181,12 +1851,27 @@ private:
 	 * Clearing this on success prevents an old handle from releasing a later
 	 * guest belonging to another handle. */
 	bool power_off_pending_{};
+	/* Set where a run is refused for want of memory before its kernel starts,
+	 * and cleared when the next run of the handle begins. */
+	std::atomic_bool start_refused_for_memory_{false};
+
+	/* The result of a run refused for want of memory before its kernel
+	 * started, with the mark that says so: the same number also comes from a
+	 * failed allocation of the library's own. */
+	[[nodiscard]] int refused_for_memory() noexcept
+	{
+		start_refused_for_memory_.store(true, std::memory_order_release);
+		return -UML_EMULATOR_OUT_OF_MEMORY;
+	}
+
 	/* How the handle's most recent run ended, for uml_emulator_get_run_end. */
 	mutable std::mutex run_end_mutex_;
 	uml_emulator_run_end run_end_ {
 		.struct_size = sizeof(uml_emulator_run_end),
 		.kind = UML_EMULATOR_RUN_END_NONE,
 		.restart_command = {},
+		.boot_completed = 0,
+		.init_observed = 0,
 	};
 };
 
@@ -1197,6 +1882,16 @@ struct uml_emulator {
 
 	uml::emulator::Emulator implementation;
 };
+
+namespace uml::emulator {
+
+bool start_refused_for_memory(const uml_emulator *emulator) noexcept
+{
+	return emulator != nullptr &&
+		emulator->implementation.start_refused_for_memory();
+}
+
+} // namespace uml::emulator
 
 #if UML_EMULATOR_TESTING
 namespace uml::emulator::testing {
@@ -1211,6 +1906,36 @@ void use_hibernation(uml_emulator *emulator,
 bool kernel_image_borrowed(const uml_emulator *emulator) noexcept
 {
 	return emulator->implementation.kernel_image_borrowed();
+}
+
+::uml::runtime::TrimOutcome trim_for_memory_pressure(
+	uml_emulator *emulator) noexcept
+{
+	return emulator->implementation.trim_for_memory_pressure(
+		::uml::runtime::TrimKind::once);
+}
+
+::uml::runtime::TrimOutcome trim_for_memory_pressure(
+	uml_emulator *emulator, ::uml::runtime::TrimKind kind) noexcept
+{
+	return emulator->implementation.trim_for_memory_pressure(kind);
+}
+
+unsigned int lifecycle_calls(const uml_emulator *emulator) noexcept
+{
+	return emulator->implementation.lifecycle_calls();
+}
+
+void reset_guest_state(uml_emulator *emulator) noexcept
+{
+	emulator->implementation.reset_guest_state_for_testing();
+}
+
+void set_lifecycle_clock(std::chrono::steady_clock::time_point (*now)()
+	noexcept) noexcept
+{
+	::uml::emulator::lifecycle_clock.store(
+		now != nullptr ? now : &::uml::emulator::steady_now);
 }
 
 } // namespace uml::emulator::testing
@@ -1309,32 +2034,64 @@ extern "C" void uml_emulator_request_stop(uml_emulator *emulator)
 		emulator->implementation.request_stop();
 }
 
-extern "C" int uml_emulator_sync(uml_emulator *emulator)
+namespace {
+
+/* A report is optional; one that is given must be one this build can fill. */
+[[nodiscard]] bool settle_report_usable(const uml_emulator_settle *report)
+	noexcept
 {
-	if (emulator == nullptr)
+	return report == nullptr || report->struct_size >= sizeof(*report);
+}
+
+void fill_settle_report(uml_emulator_settle *report,
+	const ::uml::emulator::SettleOutcome &outcome) noexcept
+{
+	if (report == nullptr)
+		return;
+	report->reserved = 0U;
+	report->guest_storage =
+		static_cast<uml_emulator_guest_storage>(outcome.storage);
+	report->guest_suspension =
+		static_cast<uml_emulator_guest_suspension>(outcome.suspension);
+}
+
+} // namespace
+
+extern "C" int uml_emulator_sync(uml_emulator *emulator,
+	uml_emulator_settle *settle)
+{
+	if (emulator == nullptr || !settle_report_usable(settle))
 		return -UML_EMULATOR_INVALID_ARGUMENT;
 	/* Ask the guest first. Only it can write back its own page cache, and
 	 * flushing the host before it would push down a prefix of what the guest
 	 * still holds. A guest without a management console simply does not
 	 * answer, which leaves the host flush doing what it did before. */
-	(void)::uml::device::request_guest_writeback(
-		::uml::emulator::guest_writeback_settle_ms);
-	const auto result = ::uml::runtime::sync_guest_files();
-	return static_cast<int>(result.failed);
+	::uml::emulator::SettleOutcome outcome {};
+	const int failed = emulator->implementation.sync(outcome);
+	fill_settle_report(settle, outcome);
+	return failed;
 }
 
-extern "C" int uml_emulator_quiesce(uml_emulator *emulator)
+extern "C" int uml_emulator_quiesce(uml_emulator *emulator,
+	uml_emulator_settle *settle)
 {
-	if (emulator == nullptr)
+	if (emulator == nullptr || !settle_report_usable(settle))
 		return -UML_EMULATOR_INVALID_ARGUMENT;
-	return emulator->implementation.quiesce();
+	::uml::emulator::SettleOutcome outcome {};
+	const int failed = emulator->implementation.quiesce(outcome);
+	fill_settle_report(settle, outcome);
+	return failed;
 }
 
-extern "C" int uml_emulator_quiesce_resident(uml_emulator *emulator)
+extern "C" int uml_emulator_quiesce_resident(uml_emulator *emulator,
+	uml_emulator_settle *settle)
 {
-	if (emulator == nullptr)
+	if (emulator == nullptr || !settle_report_usable(settle))
 		return -UML_EMULATOR_INVALID_ARGUMENT;
-	return emulator->implementation.quiesce(true);
+	::uml::emulator::SettleOutcome outcome {};
+	const int failed = emulator->implementation.quiesce(outcome, true);
+	fill_settle_report(settle, outcome);
+	return failed;
 }
 
 extern "C" void uml_emulator_resume(uml_emulator *emulator)

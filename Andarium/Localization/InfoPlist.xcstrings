@@ -1,0 +1,258 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        }
+      }
+    },
+    "CFBundleName" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        }
+      }
+    },
+    "NSCameraUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu uses the camera when you turn on Camera, so that apps in the virtual machine can use it, and when an app in Android asks you to take a photo or a video."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emuは、“カメラ”をオンにしたときに仮想マシン内のアプリが使えるようにカメラを使用します。また、Android内のアプリから写真やビデオの撮影を求められたときにも使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启“相机”时，iDroid Emu会使用相机，以供虚拟机中的应用使用；Android中的应用请你拍照或录像时也会使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟「相機」時，iDroid Emu會使用相機，以供虛擬機器中的應用程式使用；Android中的應用程式請你拍照或錄影時也會使用。"
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When an app in Android asks you to confirm it’s you, such as to unlock a password manager, iDroid Emu uses Face ID."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android内のアプリから本人確認を求められたとき（パスワードマネージャのロック解除など）、iDroid EmuはFace IDを使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当Android中的应用要求确认是你本人时（例如解锁密码管理器），iDroid Emu会使用面容ID。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當Android中的應用程式要求確認是你本人時（例如解鎖密碼管理工具），iDroid Emu會使用Face ID。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps running in iDroid Emu use this to connect to devices on your local network, such as printers, media servers and computers, and ADB over network uses it to let a computer on your network connect to iDroid Emu. Internet access doesn't need it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu内で動作するアプリが、プリンタ、メディアサーバ、コンピュータなど、ローカルネットワーク上のデバイスに接続するために使用します。また、“ネットワーク経由のADB”でネットワーク上のコンピュータをiDroid Emuに接続させるためにも使用します。インターネットへのアクセスには必要ありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在iDroid Emu中运行的应用会使用此权限连接本地网络上的设备（例如打印机、媒体服务器和电脑），“通过网络使用ADB”也会使用此权限，让你网络上的电脑连接到iDroid Emu。访问互联网不需要此权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在iDroid Emu中執行的應用程式會使用此權限連線到區域網路上的裝置（例如印表機、媒體伺服器和電腦），「透過網路使用ADB」也會使用此權限，讓你網路上的電腦連線到iDroid Emu。連線到網際網路不需要此權限。"
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu shares this device's location with the virtual machine when you turn on Location, and with the apps in Android that you let use it, while iDroid Emu is open."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emuは、“位置情報”をオンにしたとき、iDroid Emuを開いている間、このデバイスの位置情報を仮想マシンと、使用を許可したAndroid内のアプリに共有します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启“位置”后，iDroid Emu会在打开期间将此设备的位置共享给虚拟机，以及你允许使用位置的Android应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟「位置」後，iDroid Emu會在開啟期間將此裝置的位置分享給虛擬機器，以及你允許使用位置的Android應用程式。"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu records from the microphone only when you turn on Microphone, so that apps in the virtual machine can use it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emuは、“マイク”をオンにしたときだけマイクから録音し、仮想マシン内のアプリが使えるようにします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有在你开启“麦克风”时，iDroid Emu才会使用麦克风录音，以供虚拟机中的应用使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有在你開啟「麥克風」時，iDroid Emu才會使用麥克風錄音，以供虛擬機器中的應用程式使用。"
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photos and videos saved in Android, such as screenshots, go to your photo library."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidで保存した写真やビデオ（スクリーンショットなど）は、写真ライブラリに保存されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在Android中存储的照片和视频（例如截屏）会存入你的照片图库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在Android中儲存的照片和影片（例如截圖）會存入你的照片圖庫。"
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps in the virtual machine can pick your photos and videos in Android’s photo picker."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシン内のアプリは、Androidの写真ピッカーで写真やビデオを選択できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机中的应用可以在Android的照片选择器中选取你的照片和视频。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬機器中的應用程式可以在Android的照片挑選器中選取你的照片和影片。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

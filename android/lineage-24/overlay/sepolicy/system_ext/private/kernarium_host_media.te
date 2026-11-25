@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # vold mounts the host's shared storage (darwinfs) over /data/media/0 with a
-# default label for the host's own files (route p0029). A default label
+# default label for the host's own files (route p0036). A default label
 # relabels from the filesystem's.
 allow vold labeledfs:filesystem relabelfrom;

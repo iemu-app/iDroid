@@ -4,13 +4,14 @@ import AndariumCore
 import UIKit
 
 /// The release notes and the stored record of the preview's What's New
-/// screens. The notes of build 9 are the bundled ones; those of builds 5 and
-/// 4 are made up, to stand in for releases a person skipped (the application
-/// bundles notes from build 9 on). A device keeps the record in its defaults.
+/// screens. The notes of builds 16, 12, 11 and 9 are the bundled ones; those
+/// of builds 5 and 4 are made up, to stand in for releases a person skipped
+/// (the application bundles notes from build 9 on). A device keeps the record
+/// in its defaults.
 enum WhatsNewPreview {
-    /// The build the preview's What's New screens run, the first with notes.
-    static let currentBuild = 9
-    static let appVersion = "1.0 (9)"
+    /// The build the preview's What's New screens run.
+    static let currentBuild = 16
+    static let appVersion = "1.1 (16)"
 
     static let releases: [WhatsNewRelease] = WhatsNewCatalog.load() + [
         WhatsNewRelease(build: 5, version: "1.0 (5)", date: "2026-11-09", entries: [
@@ -41,34 +42,44 @@ enum WhatsNewPreview {
 
     /// The screens of the design, and what each one stands for.
     static let screens: Set<String> = [
-        "whatsnew",                // first launch after the update to build 9
+        "whatsnew",                // first launch after the update to build 16
         "whatsnew-open",           // its notes, opened from the ribbon
-        "whatsnew-skipped",        // first launch after skipping builds 4 and 5
-        "whatsnew-skipped-open",   // the notes of all three
+        "whatsnew-skipped",        // first launch after skipping builds 4 to 15
+        "whatsnew-skipped-open",   // the notes of all six
         "whatsnew-update",         // the update also carries a new Android release
         "whatsnew-limited",        // a device that offers no more than 4 GiB
         "whatsnew-dismissed",      // the ribbon put away: Home as always
         "whatsnew-fresh",          // a new install: no guest, nothing announced
         "whatsnew-info",           // Info, with What's New
         "whatsnew-history",        // Info's What's New page
+        "whatsnew-unsupported",    // a 60 Hz screen on iOS 26: no Add to Home Screen entry
+        "whatsnew-unsupported-open", // its notes, opened from the ribbon
     ]
 
+    /// The screens of a device on iOS 26 with a 60 Hz screen, which has no Add to
+    /// Home Screen (its 120 Hz entry stays). Every other What's New screen is a
+    /// ProMotion screen on iOS 27.
+    private static let unsupportedScreens: Set<String> = ["whatsnew-unsupported", "whatsnew-unsupported-open"]
+
     /// The record a screen's launch finds, and whether the install has a
-    /// guest: a record of build 5 is the update to 9, of build 3 an update
-    /// that skipped two releases.
+    /// guest: a record of build 12 is the update to 16, of build 5 the update
+    /// from the first public release, of build 3 an update that skipped
+    /// five releases.
     private static func stored(for screen: String) -> WhatsNewRecord? {
         switch screen {
         case "whatsnew-skipped", "whatsnew-skipped-open": WhatsNewRecord(seenBuild: 3)
-        case "whatsnew-dismissed", "whatsnew-info", "whatsnew-history": WhatsNewRecord(seenBuild: currentBuild)
+        case "whatsnew-limited": WhatsNewRecord(seenBuild: 5)
+        case "whatsnew-dismissed", "whatsnew-info", "whatsnew-history":
+            WhatsNewRecord(seenBuild: currentBuild)
         case "whatsnew-fresh": nil
-        default: WhatsNewRecord(seenBuild: 5)
+        default: WhatsNewRecord(seenBuild: 12)
         }
     }
 
     /// A device that offers a guest more than 4 GiB, so the memory entry is
     /// announced: an iPad of 16 GB or an iPhone of 12 GB, with made-up
-    /// bounds. "whatsnew-limited" keeps the idiom's usual mock, which stops
-    /// at 4 GiB.
+    /// bounds, and the idiom's haptics: an iPhone has them, an iPad does not.
+    /// "whatsnew-limited" keeps the idiom's usual mock, which stops at 4 GiB.
     static func host(for screen: String) -> HostDevice? {
         guard screens.contains(screen), screen != "whatsnew-limited" else { return nil }
         let pad = UIDevice.current.userInterfaceIdiom == .pad
@@ -79,10 +90,28 @@ enum WhatsNewPreview {
             memory: MemoryPolicy(
                 maximumsMiB: Array(repeating: pad ? 7_168 : 4_608, count: count),
                 defaultsMiB: Array(repeating: pad ? 4_096 : 3_072, count: count),
-                graphicsMiB: { memory, _ in max(limitMiB - 900 - memory, 384) }
+                graphicsMiB: { memory, _ in max(limitMiB - 900 - memory, 352) }
             ),
-            freeStorageBytes: UInt64((pad ? 118.3 : 41.6) * Double(Limits.bytesPerGiB))
+            freeStorageBytes: UInt64((pad ? 118.3 : 41.6) * Double(Limits.bytesPerGiB)),
+            idiom: pad ? .pad : .phone, hasHaptics: !pad, hasCompass: true, hasCamera: true
         )
+    }
+
+    /// The releases a screen plays. A launch with `-whatsNewFrom N` leaves out
+    /// the first N entries of the newest release, so that a capture of the
+    /// sheet can show the entries its first view cuts off, whole.
+    private static func shownReleases() -> [WhatsNewRelease] {
+        guard let skipped = UserDefaults.standard.string(forKey: "whatsNewFrom").flatMap({ Int($0) }),
+              skipped > 0
+        else { return releases }
+        return releases.map { release in
+            guard release.build == currentBuild else { return release }
+            var seen = 0
+            return release.keeping { _ in
+                seen += 1
+                return seen > skipped
+            }
+        }
     }
 
     /// Decides the screen's ribbon from its record, as a launch does.
@@ -93,11 +122,18 @@ enum WhatsNewPreview {
         if screen == "whatsnew-update" {
             model.plan = .update(from: PreviewData.previousSystemRelease, to: PreviewData.systemRelease)
         }
+        // What the system offers decides the entry about Add to Home Screen;
+        // the screen's rate shows on Home's 120 Hz switch.
+        let shown = !unsupportedScreens.contains(screen)
+        model.statedMaximumFramesPerSecond = shown ? 120 : 60
+        model.screenDidChange(nativeScale: model.screenNativeScale, maximumFramesPerSecond: shown ? 120 : 60)
+        model.playedPadAppHost = IPadAppHost(
+            isiOSAppOnMac: false, isiOSAppOnVision: false, hasAppTilesInShortcuts: shown)
         let host = model.host
         let vCPUs = model.guest?.cores ?? host.processorCount
         model.whatsNew.launch(
-            releases: releases, record: stored(for: screen), currentBuild: currentBuild,
-            hasGuest: model.guest != nil,
+            releases: shownReleases(), record: stored(for: screen),
+            currentBuild: currentBuild, hasGuest: model.guest != nil,
             offers: { $0.requirement?.isMet(by: host, vCPUs: vCPUs) ?? true }
         )
     }

@@ -134,7 +134,7 @@ struct Ruler: View {
         }
         .frame(height: 52)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .sensoryFeedback(.selection, trigger: index)
+        .interfaceFeedback(.selection, trigger: index)
         .accessibilityElement()
         .accessibilityLabel(accessibilityName)
         .accessibilityValue((valueText ?? label)(index))
@@ -217,21 +217,31 @@ nonisolated struct HatchPattern: Shape {
 /// with the bound said beneath it. The third is the estimate of the guest's
 /// graphics memory (VRAM) for the chosen memory and vCPUs, which the host
 /// reads from the runtime (`MemoryPolicy.graphicsMemoryMiB`); it is left out
-/// where the host gives none.
+/// where the host gives none. While Camera is on (`cameraLive`) it is the pool
+/// the GPU is given, less what the camera's host-side memory takes out of it.
 struct SystemControls: View {
     @Binding var guest: Guest
     let host: HostDevice
+    var cameraLive = false
 
     var body: some View {
         VStack(spacing: 0) {
             processor
-            Divider().padding(.leading, 58)
-            memory
-            if let vram = host.memory.graphicsMemoryMiB(forMemory: guest.memoryMiB, vCPUs: guest.cores) {
+            // Where the process has no room for any virtual machine's window,
+            // no memory is offered: the row and the estimate that follows it
+            // are left out (`MemoryPolicy.hasRoom`).
+            if host.memory.hasRoom(vCPUs: guest.cores) {
                 Divider().padding(.leading, 58)
-                GraphicsMemoryRow(
-                    estimateMiB: vram, warns: host.memory.risk(guest.memoryMiB, vCPUs: guest.cores) != .none
-                )
+                memory
+                if let vram = host.memory.graphicsMemoryMiB(
+                    forMemory: guest.memoryMiB, vCPUs: guest.cores, cameraLive: cameraLive)
+                {
+                    Divider().padding(.leading, 58)
+                    GraphicsMemoryRow(
+                        estimateMiB: vram,
+                        warns: host.memory.risk(guest.memoryMiB, vCPUs: guest.cores, cameraLive: cameraLive) != .none
+                    )
+                }
             }
         }
         .glassEffect(.regular, in: .rect(cornerRadius: 30))
@@ -239,14 +249,14 @@ struct SystemControls: View {
 
     private var processor: some View {
         ControlRow(
-            title: "Processor", symbol: "cpu",
-            value: Formats.vcpus(guest.cores)
+            title: String(localized: "Processor"), symbol: "cpu",
+            value: CountWords.vcpus(guest.cores)
         ) {
             Ruler(
                 index: Binding(get: { guest.cores - 1 }, set: { guest.setCores($0 + 1, on: host) }),
                 count: host.processorCount,
                 label: { "\($0 + 1)" },
-                accessibilityName: "Processor"
+                accessibilityName: String(localized: "Processor")
             )
         } note: {
             EmptyView()
@@ -262,16 +272,18 @@ struct SystemControls: View {
         let bottom = stops.first ?? Limits.minimumMemoryMiB
         let steps = (1024 - bottom % 1024) % 1024 / Limits.memoryStepMiB
         // Sizes past the graphics line (what a new guest gets, or more where
-        // the graphics memory does not fall below a gibibyte above it) turn
+        // the graphics memory does not fall below 992 MiB above it) turn
         // orange, and past the size where iOS is likely to close Andarium red
         // where that is a higher one; the line beneath says why while the
         // chosen size is one of them, the worse risk alone. Both sizes follow
         // the vCPU count as the top does.
-        let graphicsLineMiB = host.memory.graphicsLineMiB(vCPUs: guest.cores)
+        // While Camera is on (`cameraLive`) the line follows the pool the
+        // VRAM row shows, not the budget.
+        let graphicsLineMiB = host.memory.graphicsLineMiB(vCPUs: guest.cores, cameraLive: cameraLive)
         let safeMiB = host.memory.safeMemoryMiB(vCPUs: guest.cores)
         let distinct = safeMiB > graphicsLineMiB
-        let risk = host.memory.risk(guest.memoryMiB, vCPUs: guest.cores)
-        return ControlRow(title: "Memory", symbol: "memorychip", value: Formats.size(mib: guest.memoryMiB)) {
+        let risk = host.memory.risk(guest.memoryMiB, vCPUs: guest.cores, cameraLive: cameraLive)
+        return ControlRow(title: String(localized: "Memory"), symbol: "memorychip", value: Formats.size(mib: guest.memoryMiB)) {
             Ruler(
                 index: Binding(
                     get: { stops.lastIndex(where: { $0 <= guest.memoryMiB }) ?? 0 },
@@ -286,7 +298,7 @@ struct SystemControls: View {
                 valueText: { Formats.size(mib: stops[$0]) },
                 warnFrom: stops.firstIndex { $0 > graphicsLineMiB },
                 severeFrom: distinct ? stops.firstIndex { $0 > safeMiB } : nil,
-                accessibilityName: "Memory"
+                accessibilityName: String(localized: "Memory")
             )
         } note: {
             switch risk {
@@ -314,7 +326,10 @@ struct GraphicsMemoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ControlHeader(
-                title: GraphicsMemoryWarning.title, symbol: "cube", value: "\u{2248} " + Formats.size(mib: estimateMiB),
+                title: GraphicsMemoryWarning.title, symbol: "cube",
+                value: String(
+                    localized: "\u{2248} \(Formats.size(mib: estimateMiB))",
+                    comment: "An estimated size of graphics memory, as in ≈ 1.68 GiB: the sign for about, then the size."),
                 valueColor: warns ? .orange : .primary
             )
             Text(GraphicsMemoryWarning.separateNote)
@@ -337,7 +352,7 @@ struct StoragePanel: View {
     let stops: [Int]
 
     var body: some View {
-        ControlRow(title: "Storage", symbol: "internaldrive", value: Formats.size(gib: guest.capacityGiB)) {
+        ControlRow(title: String(localized: "Storage"), symbol: "internaldrive", value: Formats.size(gib: guest.capacityGiB)) {
             Ruler(
                 index: Binding(
                     get: { stops.firstIndex { $0 >= guest.capacityGiB } ?? stops.count - 1 },
@@ -348,7 +363,7 @@ struct StoragePanel: View {
                 majorOffset: 3,
                 label: { "\(stops[$0])" },
                 valueText: { Formats.size(gib: stops[$0]) },
-                accessibilityName: "Storage"
+                accessibilityName: String(localized: "Storage")
             )
         } note: {
             Text("\(Formats.size(bytes: host.freeStorageBytes)) free on this \(host.name)")
@@ -358,7 +373,7 @@ struct StoragePanel: View {
     }
 }
 
-/// An existing guest's storage, the second row of Home's Guest system
+/// An existing guest's storage, the second row of Home's Virtual machine
 /// section: what the guest holds of its capacity, as words and on a bar, a
 /// pending growth or the largest size as a note under the bar, and Resize.
 struct StorageRow: View {
@@ -374,12 +389,14 @@ struct StorageRow: View {
 
     var body: some View {
         SystemRow(
-            symbol: "internaldrive", title: "Storage",
+            symbol: "internaldrive", title: String(localized: "Storage"),
             subtitle: guest.dataInFolder
-                ? "\(Formats.size(bytes: guest.usedBytes)) used"
-                : "\(Formats.size(bytes: guest.usedBytes)) of \(Formats.size(gib: guest.capacityGiB))",
+                ? String(
+                    localized: "\(Formats.size(bytes: guest.usedBytes)) used",
+                    comment: "The storage row of Home when Android's data is a folder on the device, with no capacity of its own: the space the data takes, as in 5.4 GiB used.")
+                : MeterWords.storage(Formats.size(bytes: guest.usedBytes), of: Formats.size(gib: guest.capacityGiB)),
             button: SystemRowButton(
-                title: "Resize", identifier: "home-storage-resize",
+                title: SystemRowButton.resize, identifier: "home-storage-resize",
                 isEnabled: !guest.dataInFolder && !atMaximum, action: resize
             )
         ) {
@@ -528,7 +545,7 @@ struct ResizeSheet: View {
                     majorOffset: 3,
                     label: { "\(stops[$0])" },
                     valueText: { Formats.size(gib: stops[$0]) },
-                    accessibilityName: "Storage"
+                    accessibilityName: String(localized: "Storage")
                 )
                 .padding(.horizontal, 6)
                 UsageBar(used: guest.usedGiB, capacity: Double(capacity))
@@ -563,15 +580,15 @@ struct ResizeSheet: View {
     private func status(_ guest: Guest) -> some View {
         if capacity > guest.capacityGiB {
             line("arrow.up.circle.fill", .accentColor,
-                 "Grows to \(Formats.size(gib: capacity)) at the next start", nil)
+                 String(localized: "Grows to \(Formats.size(gib: capacity)) at the next start"), nil)
         } else if let pending = guest.pendingCapacityGiB {
             line("arrow.uturn.backward.circle.fill", .secondary,
-                 "Stays at \(Formats.size(gib: guest.capacityGiB))",
-                 "The growth to \(Formats.size(gib: pending)) is cancelled.")
+                 String(localized: "Stays at \(Formats.size(gib: guest.capacityGiB))"),
+                 String(localized: "The growth to \(Formats.size(gib: pending)) is cancelled."))
         } else {
             line("internaldrive", .secondary,
-                 "\(Formats.size(bytes: guest.usedBytes)) used of \(Formats.size(gib: guest.capacityGiB))",
-                 "Storage can only grow. A larger size applies at the next start.")
+                 String(localized: "\(Formats.size(bytes: guest.usedBytes)) used of \(Formats.size(gib: guest.capacityGiB))"),
+                 String(localized: "Storage can only grow. A larger size applies at the next start."))
         }
     }
 

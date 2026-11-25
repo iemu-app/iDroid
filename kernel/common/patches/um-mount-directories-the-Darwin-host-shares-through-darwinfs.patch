@@ -22,7 +22,7 @@ goes through the page cache: write() writes through to the host and
 mapped pages are written back.  An inode keeps one host handle from its
 first open until it is evicted, so it outlives renames and an unlink.
 
-The bridge gains the darwin_uml_hfs_* entries (ABI 29).
+The bridge gains the darwin_uml_hfs_* entries (ABI 31).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -1777,16 +1777,16 @@ index 0000000000000000000000000000000000000000..33188ff488250f5fc28415759ac44ac4
 +
 +#endif
 diff --git a/arch/um/os-Darwin/uml_darwin_abi_identity.h b/arch/um/os-Darwin/uml_darwin_abi_identity.h
-index a9018ec20c83db33c744215bb80ae658fb5f7885..f8fe71ec44dd50af164c8933846be01840f8381c 100644
+index 114820a4a7addf33b1584ccf792617d822921b0a..ffa63b680e1f949e13b6331ab2cafc125e972397 100644
 --- a/arch/um/os-Darwin/uml_darwin_abi_identity.h
 +++ b/arch/um/os-Darwin/uml_darwin_abi_identity.h
 @@ -3,7 +3,7 @@
  #ifndef UML_DARWIN_ABI_IDENTITY_H
  #define UML_DARWIN_ABI_IDENTITY_H
  
--#define DARWIN_UML_ABI_VERSION 28U
+-#define DARWIN_UML_ABI_VERSION 30U
 -#define DARWIN_UML_ABI_FINGERPRINT 0xd2efa004831454adULL
-+#define DARWIN_UML_ABI_VERSION 30U
++#define DARWIN_UML_ABI_VERSION 31U
 +#define DARWIN_UML_ABI_FINGERPRINT 0xe3ef282722ad09dcULL
  
  #endif

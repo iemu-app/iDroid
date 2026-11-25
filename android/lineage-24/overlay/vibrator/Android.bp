@@ -3,31 +3,31 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-// The vibrator: the platform's example vibrator, whose vibrations the host
-// also plays on the device's haptics (vsock 5559).
+// The vibrator HAL of a device with haptics. The ODM manifest of the "haptics"
+// SKU (manifest_haptics.xml, named by ODM_MANIFEST_HAPTICS_FILES in
+// BoardConfig.mk) declares it, so the module carries no vintf_fragments.
 cc_binary {
     name: "android.hardware.vibrator-service.andarium",
-    vendor: true,
     relative_install_path: "hw",
-    compile_multilib: "64",
+    init_rc: ["android.hardware.vibrator-service.andarium.rc"],
+    vendor: true,
     cpp_std: "c++20",
     srcs: [
-        "HostVibrator.cpp",
-        "example/Vibrator.cpp",
+        "HostLink.cpp",
+        "Vibrator.cpp",
+        "main.cpp",
     ],
-    local_include_dirs: ["example/include"],
     shared_libs: [
         "libbase",
         "libbinder_ndk",
+        "libcutils",
+        "libfmq",
+        "liblog",
+        "libutils",
         "android.hardware.vibrator-V4-ndk",
+        "android.hardware.common-V2-ndk",
+        "android.hardware.common.fmq-V1-ndk",
+        "android.media.audio.common.types-V5-ndk",
     ],
-    init_rc: ["android.hardware.vibrator-service.andarium.rc"],
-    vintf_fragments: ["android.hardware.vibrator-service.andarium.xml"],
-    cflags: [
-        "-Wall",
-        "-Werror",
-        // The example vibrator's own code, which its library builds without these.
-        "-Wno-deprecated-anon-enum-enum-conversion",
-        "-Wno-inconsistent-missing-override",
-    ],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
 }

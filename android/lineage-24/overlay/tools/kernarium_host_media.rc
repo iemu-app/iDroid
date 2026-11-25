@@ -2,7 +2,7 @@
 # The host's shared storage. When the host shares a directory tagged "media"
 # (darwinfs) and says so with androidboot.kernarium.host_media=1, vold mounts
 # that directory over the primary user's emulated storage (/data/media/0) as
-# soon as it prepares it (route p0029). The host's volume does not fold case,
+# soon as it prepares it (route p0036). The host's volume does not fold case,
 # so emulated storage does without casefolding, which vold reads when it
 # prepares the user's storage.
 on post-fs-data && property:ro.boot.kernarium.host_media=1

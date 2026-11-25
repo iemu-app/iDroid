@@ -11,7 +11,7 @@ import Foundation
 /// Andarium leaves the foreground while the guest's media session plays, and
 /// its controls are the session's (`GuestNowPlaying`). While it shows, the
 /// guest keeps running out of the foreground with its GPU held: its composer
-/// sends the video layers on vsock instead of drawing (runtime API 36), and
+/// sends the video layers on vsock instead of drawing (runtime API 47), and
 /// the guest's applications stop drawing (`pip`).
 @MainActor
 final class GuestPictureInPicture: NSObject, AVPictureInPictureControllerDelegate,

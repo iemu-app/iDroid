@@ -2,7 +2,8 @@
 
 Kernarium is the iOS application that runs one Linux or Android guest on the
 Darwin runtime. It targets the iOS device, whose slice also runs on an Apple
-silicon Mac in Designed for iPad mode, and the iOS Simulator, where the guest
+silicon Mac in Designed for iPad mode (macOS 27.0 and later:
+`LSMinimumSystemVersion`), and the iOS Simulator, where the guest
 renders on the CPU for UI tests
 ([`graphics.md`](../docs/graphics.md#ios-simulator-software-renderer)). Build,
 launch, and test commands are in
@@ -64,16 +65,35 @@ formulas; [graphics](../docs/graphics.md#device-memory-budget) what the budget
 bounds). The application states the parameters in the boot request, asks the
 runtime for the plan (`plan_gpu_budget`) before the run and shows a dismissible
 notice when the limit leaves the GPU less than its floor; nothing refuses a
-launch for lack of memory. The settings ask the loader
+launch for lack of memory. Only a guest RAM the runtime does not admit
+(`kernarium_runtime_loader_guest_memory_admitted`, the runtime's own rule) ends
+a start, before the run and with a notice that says why; the settings never
+offer such a size, and where the loader's bound is zero (the process has no
+room for even the smallest window) they offer no RAM stepper and the notice
+gives the reason alone, and saving the settings keeps the stored size (a zero
+an earlier version stored counts as none: the default applies). The
+settings ask the loader
 (`kernarium_runtime_loader_maximum_guest_memory_mib`) for the RAM bound and a
 new configuration's guest RAM
 (`kernarium_runtime_loader_default_guest_memory_mib` at the loaded vCPU count,
-which stops at 4 GiB and also keeps the GPU 1 GiB on a device that offers 4
+which stops at 4 GiB and also keeps the GPU 992 MiB on a device that offers 4
 GiB), because the runtime framework is loaded once per process. The parameters
 default to the conservative launch set the default is measured with; the RAM
 bound counts none of them. The `KERNARIUM_GPU_BUDGET_*_MIB` and `KERNARIUM_GUEST_MEMORY_MIB`
 environment variables state values for one measurement launch and are never
 stored.
+
+The runtime answers the system's memory pressure itself
+([architecture](../docs/architecture.md#memory-and-executable-code)). It also
+reports every level the system delivers to the application, with whether the
+host responds (a critical level) or is already responding, through
+`set_memory_pressure_callback`
+(runtime API 41): once for each notification, before that notification's work,
+and with no figures. The system merges the levels raised during a response into
+the next notification, so a level raised during a response is reported after it.
+The loader queues each report to the main queue as its own block and setting or
+clearing its handler does not cancel the ones queued. Neither application sets
+a callback; the runtime API keeps it for an application that wants the reports.
 
 ## Guest storage
 
@@ -123,10 +143,9 @@ unified `rootfs.erofs` carries none of it and boots to its own defaults.
 ## Automation runs
 
 The release runtime accepts no host payload and carries no test campaign.
-Test and benchmark drivers package one of two automation variants instead, and
-Andarium's App Store configuration a third runtime; the packaging script
-(`scripts/package-ios-frameworks.sh`) checks that a release runtime carries
-none of the settings below.
+Test and benchmark drivers package one of two automation variants instead; the
+packaging script (`scripts/package-ios-frameworks.sh`) checks that a release
+runtime carries none of the settings below.
 
 - **Linux automation**: the `kernarium-ios-device-automation` preset
   (`UML_KERNARIUM_AUTOMATION_HARNESS`), packaged with `--automation`. Only it
@@ -145,35 +164,15 @@ none of the settings below.
   starts the guest with `androidboot.kernarium.adb_auth=1`, so a fresh bundle's
   first ADB connection waits for the "Allow USB debugging" prompt. Only the
   automation runtime reads `KERNARIUM_ANDROID_ADB_AUTH`: `0` starts one launch
-  with authorization off, as the macOS launcher does. Every runtime but the App
-  Store one reads `KERNARIUM_ANDROID_ADB_TCP=PORT`, which has adbd listen on
-  that TCP port too and keeps the guest's listeners on this device's loopback,
-  since authorization off gives whatever reaches adbd an unauthenticated shell
-  (and `adb root` on a userdebug image); without it adbd listens on vsock
-  alone.
+  with authorization off, as the macOS launcher does. Every runtime reads
+  `KERNARIUM_ANDROID_ADB_TCP=PORT`, which has adbd listen on that TCP port too
+  and keeps the guest's listeners on this device's loopback, since
+  authorization off gives whatever reaches adbd an unauthenticated shell (and
+  `adb root` on a userdebug image); without it adbd listens on vsock alone.
 - Both automation runtimes also read `KERNARIUM_BACKGROUND_JOB_AT_START` and
   `KERNARIUM_BACKGROUND_HOLD_DELAY_MS`, which start a background job with the
   guest and move the GPU hold for a measurement; the packaging script refuses a
   release runtime that contains their names.
-- **App Store runtime**: the `kernarium-ios-device-android-app-store` preset
-  (`UML_APP_STORE_RUNTIME`), packaged with `--app-store --runtimes android` for
-  Andarium's App Store configuration; it conflicts with the automation harness.
-  Every environment variable that tunes, observes or drives a run is read as
-  unset (the `KERNARIUM_` knobs and the `UML_` and `DARWIN_UML_` diagnostics;
-  `TMPDIR` stays). It also carries none of the debugging support, so a shipped
-  application cannot capture its screen, inject input, profile itself or log
-  its memory: the frame mirror, console input (the console output relay stays),
-  the guest sampler, the footprint log, the virtual Jetsam, the activity logs,
-  the frame statistics reports and the JIT (no engine, no executable-memory
-  owner; `prepare_jit` answers unsupported and `use_jit` is ignored). Configuring it with
-  `UML_GADGET_CACHE_CENSUS` or `UML_GADGET_EXECUTION_HISTOGRAM` fails. The
-  runtime API table keeps its layout and version, so `set_frame_sink` and
-  `send_console_input` answer `-ENOTSUP`; touch and key input, adb over vsock,
-  the statistics and motion channels and the lifecycle, trim and budget calls
-  are product features and stay. `Andarium/scripts/check-app-store-bundle.py
-  --runtime`, which packaging runs, refuses the symbols and log text of what is
-  left out. Switches that third-party libraries read from the environment stay
-  in the shipped libraries; nothing reaches them on an installed application.
 
 The launcher alone tells an Android guest how adbd is reached, on its kernel
 command line; a release's command-line file cannot set these arguments. The
@@ -181,15 +180,39 @@ boot request carries the adb host key to authorize for that boot
 (`android_adb_public_key`, runtime API 19) and the host's time zone
 (`android_time_zone`, API 23: Kernarium sends none,
 [Andarium](../Andarium/README.md#runtime) the system's zone), and a launch with
-no `KERNARIUM_ANDROID_ADB_TCP` has adbd listen on vsock alone. Since runtime API 31 the request
-also chooses whether the guest's TCP and UDP use the host's own sockets
-(`host_sockets`); an Android guest always does, mirrors the host's network
-([host network](../darwin/README.md#host-network)) and joins no user network,
-so the Android runtime links no SLiRP. The request also chooses whether an
-Android guest's shared storage is a host
-directory (`android_host_media_path`, through darwinfs), and since API 32
-whether its /data is (`android_host_data_path`). The runtime
-validates the values (`KernariumAdbChannel.hpp`, `KernariumGuestTimeZone.hpp`).
+no `KERNARIUM_ANDROID_ADB_TCP` has adbd listen on vsock alone. The request also
+states what the host has that the guest is to find (`android_host_features`,
+API 31): the runtime turns each bit it knows into one kernel argument, from the
+table in `KernariumHostFeatures.hpp` (the haptics bit becomes the hardware SKU
+`haptics`, which declares the guest's vibrator; the orientation bit, API 37,
+becomes `androidboot.kernarium.orientation=1`, which lists the guest's
+device-orientation sensor; the compass bit, API 38, becomes
+`androidboot.kernarium.compass=1`, which lists its magnetometer; the
+high-refresh bit, API 44, becomes `androidboot.kernarium.high_refresh=1` and
+also makes the display's one mode 120 Hz on an iOS device whose screen can show
+it, see [Display refresh rate](#display-refresh-rate)), and ignores the others;
+Kernarium sends none. The
+runtime validates the values (`KernariumAdbChannel.hpp`,
+`KernariumGuestTimeZone.hpp`). An Android guest has its own serial number and
+eth0 address, which the runtime keeps in `identity.json` beside the data disk
+([the identity](../darwin/device/block/README.md#installation-identity)); a
+request states values only for a run that needs fixed ones
+(`android_serial_number` and `android_ethernet_mac`, API 42). The launcher
+states the release an Android guest boots to the emulator, which the
+ahead-of-time component needs; a request keeps it out with
+`android_aot_disabled` (API 45), as Andarium's Home switch does, and Kernarium
+sends none. It also asks whether the guest boots the release's root ramdisk
+(`android_root`, API 46; zero, which Kernarium sends, boots the release's own):
+the ramdisk is the release's Magisk-patched file and no request names a path
+([the boot selection](../darwin/device/block/README.md#boot-selection)).
+Since runtime API 47 the request also chooses whether the guest's TCP and UDP
+use the host's own sockets (`host_sockets`); an Android guest always does,
+mirrors the host's network ([host network](../darwin/README.md#host-network))
+and joins no user network, so the Android runtime links no SLiRP and the
+identity's eth0 address has no device to go to. The request also chooses
+whether an Android guest's shared storage is a host directory
+(`android_host_media_path`, through darwinfs) and whether its /data is
+(`android_host_data_path`).
 
 ## Devices and display
 
@@ -200,11 +223,67 @@ Kernarium attaches:
 - Virtio-Sound playback and capture, which records silence unless the user
   turns on Microphone;
 - an Android-only Virtio battery reflecting the Apple host's battery;
-- SLiRP networking from the verified iOS prefix;
-- a Virtio vsock device ([the device](../darwin/device/vsock/README.md)), the
-  last Virtio device, through which the application opens streams to guest
-  ports (`connect_vsock`, runtime API 19; the guest cannot connect to the
-  application);
+- for a Linux guest, SLiRP networking from the verified iOS prefix, whose
+  counts of DNS, DHCP and TCP set-up go into the session record; an Android
+  guest mirrors the host's network instead. The record also carries the denial
+  of the network that the application states (`set_network_notice`, runtime
+  API 36);
+- a Virtio vsock device ([the device](../darwin/device/vsock/README.md)),
+  through which the application opens streams to guest ports (`connect_vsock`,
+  runtime API 19; the guest cannot connect to the application);
+- an Android-only Virtio GNSS receiver ([the device](../darwin/device/gnss/README.md)),
+  which gives the guest the position the application reports
+  (`report_location`) and tells it when the guest powers the receiver
+  (`set_location_receiver_callback`; runtime API 32). The Linux runtime keeps
+  both entries and answers `-ENODEV`;
+- an Android-only Virtio camera ([the device](../darwin/device/camera/README.md)),
+  made after the GNSS receiver when the host has a front camera. The runtime
+  discovers the host's cameras, which needs no permission, and names the layout
+  that describes them as `androidboot.product.vendor.sku`, a kernel argument a
+  release's command-line file cannot set; it composes it again at each boot,
+  from the colour data the run has learned since. The boot request states the
+  mode (`android_camera_mode`, runtime API 37): live opens a capture session
+  only while a guest app has a camera open, and blocked lists the same cameras
+  with black frames, never opens a session and reports Android's camera lens
+  cover on the side keys. The application asks the system for access and states
+  live only when it has it, and nothing changes the mode before the guest powers
+  off. The camera tier follows the launch's GPU budget within the cap (the small
+  tier for every host), live cameras take their host-side memory out of the
+  GPU's pool (the use the composed layout lets a session hold, which the
+  application asks for before the boot with `plan_camera_reserve`, runtime API
+  40: the runtime discovers the cameras without a permission or a session,
+  keeps them and the answers composed from them until asked to discover again,
+  and answers the figure the next boot would take while the source, the
+  cameras and the calibration data are unchanged, or the tier's ceiling, saying
+  so, where it cannot discover them; a host with no camera and a Linux guest
+  answer 0), the colour data a Bayer
+  still teaches is kept in
+  `android_camera_calibration_path`, the state of the capture (idle, streaming,
+  interrupted, interrupted by iPad multitasking, by system pressure, and, for a
+  blocked guest, blocked in use while an app has a camera open, which opens no
+  session; runtime API 39) comes back through `set_camera_state_callback` and
+  `set_camera_rotation` states how the device body is turned from portrait where
+  the host owns the guest's rotation: each boot derives every camera's sensor
+  orientation from it, and a change after the boot turns the picture by the
+  difference ([orientation](../darwin/device/camera/README.md#orientation)). A
+  runtime serves the synthetic camera when
+  `KERNARIUM_CAMERA_SOURCE` names it, serves the host's cameras with only the
+  back ones openable for `host:back` (the front camera is listed, so the
+  layout is an image's, every request to open it is refused before the host,
+  and the runtime says at start that the filter is installed), gives the guest
+  no cameras for any other value, a typo of that name included (never the
+  host's), and prints the ROTATE_AND_CROP settings that reach the cameras and
+  the process's footprint when a capture session opens, closes and after each
+  still. The Linux runtime keeps both entries and never calls back;
+- an Android-only hardware keyboard, mouse and pointer
+  ([the devices](../darwin/device/input/README.md)), the last Virtio devices,
+  unplugged until the application plugs them (`set_input_connected`) and then
+  fed with `send_keyboard_usage`, `send_pointer` and `send_mouse`; the guest's
+  lock lights and pointer capture come back through
+  `set_input_status_callback` (runtime API 33), and so does whether the guest
+  has registered the keyboard and the pointer (runtime API 35), off again at a
+  guest restart and at the run's end. The Linux runtime keeps the entries and
+  answers `-ENODEV`. Kernarium itself uses none of them;
 - a Virtio-GPU Metal framebuffer; and
 - the guest's `ttyS0` stream mirrored to a terminal view.
 
@@ -235,14 +314,87 @@ the scene's geometry (windows, tiling, Slide Over, Full Screen Apps and
 rotation). Kernarium runs one guest per process and so has one window: its
 scene manifest does not support multiple scenes.
 
+### Display refresh rate
+
+The guest's display has one mode, 60 Hz. When the boot request carries
+`KERNARIUM_RUNTIME_ANDROID_HOST_HIGH_REFRESH` (runtime API 44), the runtime
+decides once, at boot, whether this run has 120 Hz (`grantedRefreshRate` of
+`NativeDisplay`): the boot view's own screen must show at least 100 frames
+a second (a screen between 61 and 99 is refused), and the boot size's 120 Hz
+detailed timing must fit the EDID (`darwin/device/gpu/edid_timing.hpp`; the
+12.9" and 13" iPad Pro at native size do not). Granted, an Android guest gets
+one 120 Hz mode (the 60 Hz bytes do not change) and
+`androidboot.kernarium.high_refresh=1`. Refused, the run is a 60 Hz run in
+every respect (no bit, no property, no pacer), with a line on stderr, and macOS
+and visionOS always refuse. `display_refresh_hz` of the runtime's statistics
+(120 or 60; 0 with no display) is what the run was granted, which the
+application follows. After a resize, the mode's rate follows the mode the
+runtime makes: 120 only where granted and the new size fits the EDID.
+At 60 Hz, and on a Mac, a present follows each guest flush. At 120 Hz a display
+link on the view's own window scene (it follows the view to another scene,
+never makes one on a scene that is disconnecting, and a missing link or scene
+leaves a retry) paces the presents (`darwin/device/gpu/present_pacer.hpp`): it
+runs only while frames wait and asks iOS for the rate the guest renders at in
+two steps, 60 and 120 frames a second. A guest above 62.5 frames a second,
+judged over a second, has the 120 step, and one at 60 or less the 60 step,
+which shows every frame the setting off does. The 120 step is left only after
+a fall measure over two seconds is below 61 and the one over a second no
+longer supports it, and a step changes no sooner than two seconds after the
+last change since the link woke (a wake forgets it, and a ceiling that forbids
+the step lowers it at once), so a guest that alternates across the threshold,
+or whose frames arrive early and late, changes the step at most once in each
+half of its cycle (halves of two seconds or less) and a steady speed-up
+changes it once. Once the link has settled, a steady guest of 60 or less, or 63
+or more, makes no change. One between them never changes the step twice within
+the two seconds: with frames early or late by up to 4 ms it changes it once at
+most, and with 4 ms of jitter in the interval between its frames it can change
+it up to five times in 12 s, at rates from about 60.05 to 62.05 frames a
+second. The rate is judged on the frames the display could show: a tick counts
+no more of the frames that arrived since the tick before than its time holds at
+120 Hz, and two at least, at the 60 step's ticks as at the 120 step's. A burst
+within one on-time tick counts two at most (one that straddles two ticks, or
+arrives at a late tick, counts more). A guest at 60 with 20 frames at once at
+one point of each second, or at 63 with 3 to 12 of them bunched at one point of
+each second, counts 62 or fewer: it does not take the 120 step from the 60 step
+and keeps the 120 step it has (after a wake) while its count is 61 or more. A
+guest whose bursts of two or more frames, each within one tick, come 31 or more
+times a second takes the 120 step and keeps it. The time from a change of the
+guest's rate to the link following it is the later of the dwell since the last
+change (2 s) and the window after the change (1 s for a rise, 2 s for a fall)
+for any guest whose counted frames pass a threshold in every window of a second,
+however they bunch; just over the rise threshold the rise can come later (at 63
+counted a second by up to half a second, at 64 by about a tenth). One whose
+counted frames stay a frame under a threshold holds the old step as long as they
+are. Every time here is the time plus one tick of the link. The ceiling
+is the rate the EDID's timing states for the mode (the
+largest clock the field holds, for a size beyond it), the screen's maximum and
+Low Power Mode; from 100 it is the 120 step, and any lower rate, a mode of 47
+Hz included, is the 60 step. A frame whose draw found no drawable is drawn
+again, 30 times at most and until its draws have waited 0.9 s in all for a
+drawable. A draw asks the layer for a drawable once, and only while the frame
+it claims has budget left (a layer waits a second for one that the display
+holds), so the thread that draws is held under 1.9 s for a frame, the 0.9 s
+and one wait of the layer, not half a minute; a drawable that arrives late is
+drawn into. The budget is the claimed frame's, so a frame that arrives while a
+tick decides is not given a second one; the debt outlives a link made again,
+and only a draw of another frame renews it. The link pauses after 100 ms
+without a frame. When the
+ceiling is below the mode's rate the guest is held, as under
+Low Power Mode. `CADisableMinimumFrameDurationOnPhone` in the application's
+`Info.plist` lets an iPhone exceed 60. What the guest does with the property
+is in [`android/lineage-24/README.md`](../android/lineage-24/README.md).
+
 ### Microphone
 
 The Microphone switch in Emulator settings is off by default; while it is off,
 or iOS has not granted access, a guest that records gets silence and nothing
 opens the microphone. Turning it on is the one place iOS is asked for access
 (`MicrophoneSetting`); the application then tells the runtime
-(`set_microphone`), which never asks. A guest kept running in the background
-may keep recording under the `audio` background mode.
+(`set_microphone`), which never asks. While the switch is on, the input also
+opens when a camera opens in video mode, ahead of the recording, and closes
+when video mode ends, unless a recording is running, which keeps it open. A
+guest kept running in the background may keep recording under the `audio`
+background mode.
 [`../darwin/device/audio/README.md`](../darwin/device/audio/README.md#microphone)
 owns the device side.
 
@@ -250,19 +402,46 @@ owns the device side.
 
 Kernarium asks the guest to write back when the application loses focus,
 quiesces it before the application is backgrounded or terminated, and resumes
-it on foregrounding. A key press also wakes a guest that suspended itself, as a
+it on foregrounding. A key press, and a game controller's button through
+`wake_for_input` (runtime API 34), also wake a guest that suspended itself, as a
 phone wakes to its keyboard; a touch does not. The runtime side of sync,
 quiesce, resume, and wake is in
-[`../docs/architecture.md`](../docs/architecture.md#guest-lifecycle).
+[`../docs/architecture.md`](../docs/architecture.md#guest-lifecycle). The
+calls report what the guest confirmed (`kernarium_runtime_settle`), and the
+application logs the guest's storage as settled only when the guest confirmed
+its writeback or none ran (`GuestSettle`).
+
+Every host-side end of the running guest asks it to write back first: the
+screen closing and Shut down below both come to `EmulatorLauncher.stop()`,
+which states the intent at once and, off the main actor, has the guest write
+its storage back (the runtime's `sync`, once, for four seconds at most) before
+the host stops it, again until the run has ended (`RunStop`, `StopSettle` and
+`GuestStopDelivery`: [GuestHost](../GuestHost/README.md)). A delivery that
+finds no guest goes on to the host's stop and the next asks again. Termination
+quiesces the guest as above, and nothing else ends a run from the host. A
+write-back worker that passed the run's check and is delayed past the run's
+end can ask the next run for one write-back, and the four seconds do not
+bound the host-file flush.
 
 iOS revokes the host GPU within seconds of `didEnterBackground`, and a guest
 request that reached Metal afterwards would make the guest's Vulkan device
 lost for good. The application therefore holds the guest's GPU requests
 (`GuestGPUHold`) inside `didEnterBackground`, before it quiesces, and releases
 them when it returns to the foreground. The hold and the quiesce share the
-handler's four-second budget; the quiesce carries on under the `guest-sync`
-background task. Guest page-cache trimming stays off in the foreground, and
-quiescing trims once by itself.
+handler's four-second budget (the hold's own wait for a running request, and
+for an Android guest a camera video that runs, which the hold ends and waits for
+the guest to stop, two seconds at most, are taken out of it); the quiesce carries
+on under the `guest-sync` background task. The hold is given the edge's deadline,
+and its camera wait takes what that leaves after the drain's second, two seconds
+at most (the drain always has its second): the main path of a kept-running job,
+which waits up to 1.5 s for the screen to go off first, waits for the camera for
+1.5 s at most, so the gate is drained at the deadline at the latest, less the
+wake-up of its timers. A kept-running job's bound (`gpuHoldBound`, 1.5 s) takes the hold
+without the camera's wait, so on that path the gate is closed 1.5 s after the edge
+and drained 2.5 s after it at the latest, and a bound that fires while the main
+path waits for the camera holds at once and ends that wait. A guest that restarts
+while a hold is pending boots after the requests are given back. Guest page-cache
+trimming stays off in the foreground, and quiescing trims once by itself.
 
 On a device the quiesce ends by hibernating the guest's RAM, so that a paused
 Kernarium no longer carries the guest's wired memory
@@ -284,11 +463,14 @@ decides what the lifecycle edges do and acts only through
   Picture in Picture window. The runtime mirrors the display to a sink the
   application sets (`kernarium_runtime_loader_set_frame_sink`,
   [`graphics.md`](../docs/graphics.md)), which feeds an
-  `AVSampleBufferDisplayLayer`. It needs the `audio` background mode in
+  `AVSampleBufferDisplayLayer`: through the receiver of a render synchronizer
+  on the host clock from iOS 27, and by enqueueing on the layer's renderer,
+  each frame marked to show at once, before it. It needs the `audio` background mode in
   `Info.plist` and a playback audio session that mixes with other audio.
 - `keepRunning` keeps a guest working without a window for a time its owner
   chose, through one `BGContinuedProcessingTask` (`BackgroundJob`) that the
-  user starts with a button tap. iOS grants that task no GPU, so the guest's GPU
+  user starts with a button tap (submitted through `submitTaskRequest` from
+  iOS 27 and `submit(_:)` before). iOS grants that task no GPU, so the guest's GPU
   requests stay held for the whole stay.
 - A guest kept running has its vCPU threads at background priority
   (`set_background_throttle`) and trims its page cache periodically
@@ -302,8 +484,12 @@ decides what the lifecycle edges do and acts only through
 
 A guest's disk grows as the guest writes (the Linux overlay in the temporary
 directory, an Android bundle's `data.img`), and a write the device cannot take
-stops the guest. The thresholds and the pause itself are
-[GuestHostCore](../GuestHost/README.md), which Andarium shares.
+is held, with the guest's other disk I/O, until the device has room
+([kernel contract](../kernel/common/README.md#block-devices-and-filesystems));
+the pause is the guard. The thresholds and the pause itself are
+[GuestHostCore](../GuestHost/README.md), which Andarium shares, as is the
+figure: the space a write can use (`HostStorage`), which leaves out the
+purgeable space iOS Settings counts.
 
 - A start needs room for the guest's first writes (`StartSpace`: 1.5 GiB, and
   3 GiB for a bundle that has no data disk yet). On a device short of it a
@@ -317,10 +503,11 @@ stops the guest. The thresholds and the pause itself are
   down. A guest that does not hold still is called so, with Shut down and
   Check again.
 - Resume reads the space again and wakes the guest at 1.5 GiB or more. Shut
-  down is the run's stop, the same as leaving the guest: the suspension
-  already wrote the guest's storage back, nothing is asked of the guest, and
-  the run ends with the notice that the guest shut down. Kernarium has no
-  clean power-off request.
+  down is the run's stop, the same as leaving the guest, with the guest's
+  write-back first: a guest the suspension holds answers what the suspension
+  confirmed, one that ran on is asked, the screen says Shutting down, and the
+  run ends with the notice that the guest shut down. Kernarium has no clean
+  power-off request.
 - No lifecycle edge wakes a paused guest. While `BackgroundController
   .spaceHeld`, an edge holds the guest's GPU and does nothing else, in every
   background mode, so the guest stays suspended and resident in the

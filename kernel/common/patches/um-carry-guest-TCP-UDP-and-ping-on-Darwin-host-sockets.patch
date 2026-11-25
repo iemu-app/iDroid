@@ -35,7 +35,7 @@ readiness event on the host and sleeps on the socket's wait queue; the
 host reports events through one descriptor, whose interrupt wakes the
 sockets named.
 
-The bridge gains the darwin_uml_hsock_* entries (ABI 28).
+The bridge gains the darwin_uml_hsock_* entries (ABI 30).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -1375,16 +1375,16 @@ index 0000000000000000000000000000000000000000..d1641e8c0f1c2d5b55527e1a48a176a0
 +
 +#endif
 diff --git a/arch/um/os-Darwin/uml_darwin_abi_identity.h b/arch/um/os-Darwin/uml_darwin_abi_identity.h
-index f9e50b7ee00cb39e57bae199a6980c02b45c8ad6..a9018ec20c83db33c744215bb80ae658fb5f7885 100644
+index 1101f7902ea4f8b0fa476b2fa4ecd36b71d87cbf..114820a4a7addf33b1584ccf792617d822921b0a 100644
 --- a/arch/um/os-Darwin/uml_darwin_abi_identity.h
 +++ b/arch/um/os-Darwin/uml_darwin_abi_identity.h
 @@ -3,7 +3,7 @@
  #ifndef UML_DARWIN_ABI_IDENTITY_H
  #define UML_DARWIN_ABI_IDENTITY_H
  
--#define DARWIN_UML_ABI_VERSION 26U
--#define DARWIN_UML_ABI_FINGERPRINT 0x1d7ce579d497fc37ULL
-+#define DARWIN_UML_ABI_VERSION 28U
+-#define DARWIN_UML_ABI_VERSION 29U
+-#define DARWIN_UML_ABI_FINGERPRINT 0x3d09b8eeee7ea3c2ULL
++#define DARWIN_UML_ABI_VERSION 30U
 +#define DARWIN_UML_ABI_FINGERPRINT 0xd2efa004831454adULL
  
  #endif

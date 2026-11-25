@@ -8,10 +8,10 @@ import Foundation
 /// nothing.
 public struct WhatsNewRelease: Identifiable, Hashable, Decodable, Sendable {
     /// The build (`CFBundleVersion`) that first carried these notes. The
-    /// TestFlight builds share one marketing version, so the build orders
-    /// releases; every archive's is above the one before.
+    /// marketing version can change between releases ("1.0", then "1.1"), so
+    /// the build orders them; every archive's is above the one before.
     public let build: Int
-    /// The version as Info shows it: "1.0 (9)".
+    /// The version as Info shows it: "1.1 (16)".
     public let version: String
     /// The day the release came out, "2026-11-12"; left out where the day is
     /// not known when the notes are written.
@@ -159,7 +159,7 @@ public enum WhatsNewPlace: String, Hashable, Decodable, Sendable {
 
     public var words: String {
         switch self {
-        case .sessionSettings: "In Settings while the guest runs"
+        case .sessionSettings: String(localized: "Found in Settings while the virtual machine runs", bundle: .module)
         }
     }
 
@@ -171,34 +171,115 @@ public enum WhatsNewPlace: String, Hashable, Decodable, Sendable {
     }
 }
 
-/// What a device must offer for an entry to be announced on it. A field the
-/// code does not know, or no field at all, is a mistake in the notes and
-/// refuses them.
+/// What a device must offer for an entry to be announced. A
+/// field the code does not know, a `device` or `feature` it does not know, a
+/// field set to `null`, or no field at all is a mistake in the notes and
+/// refuses them: the notes and the code that reads them ship in one build, so
+/// such a value is caught where they are bundled and never shown without
+/// what it meant. A requirement with more than one field needs all of them.
 public struct WhatsNewRequirement: Hashable, Decodable, Sendable {
     /// The device offers a guest more RAM than this, in MiB, at its vCPU
     /// count.
     public var memoryAboveMiB: Int?
+    /// The kind of device the feature is for.
+    public var device: WhatsNewDevice?
+    /// The feature the entry is about, for one that the application shows
+    /// only where its own rule says so. The rule is the feature's, never the
+    /// notes': it is asked each time the notes are drawn (`isShown`), not at
+    /// launch (`isMet`).
+    public var feature: WhatsNewFeature?
+    /// `true` is an entry for a device that can give the guest a compass (an
+    /// iPhone, an iPad), which a Mac and the Simulator cannot. `false` is no
+    /// requirement and is refused.
+    public var compass: Bool?
+    /// `true` is an entry for a device that has a camera to give the guest (an
+    /// iPhone, an iPad), which the iPad app on a Mac or on an Apple Vision Pro
+    /// does not. `false` is no requirement and is refused.
+    public var camera: Bool?
 
-    public init(memoryAboveMiB: Int? = nil) {
+    public init(
+        memoryAboveMiB: Int? = nil, device: WhatsNewDevice? = nil, feature: WhatsNewFeature? = nil,
+        compass: Bool? = nil, camera: Bool? = nil
+    ) {
         self.memoryAboveMiB = memoryAboveMiB
+        self.device = device
+        self.feature = feature
+        self.compass = compass
+        self.camera = camera
     }
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case memoryAboveMiB }
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case memoryAboveMiB, device, feature, compass, camera
+    }
 
     public init(from decoder: any Decoder) throws {
         try decoder.requireOnly(CodingKeys.self)
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        memoryAboveMiB = try values.decodeIfPresent(Int.self, forKey: .memoryAboveMiB)
-        guard memoryAboveMiB != nil else {
+        // A key that is there must hold a value: `decodeIfPresent` would take
+        // `null` for no key at all, and drop the requirement without a word.
+        memoryAboveMiB = try values.contains(.memoryAboveMiB)
+            ? values.decode(Int.self, forKey: .memoryAboveMiB) : nil
+        device = try values.contains(.device) ? values.decode(WhatsNewDevice.self, forKey: .device) : nil
+        feature = try values.contains(.feature) ? values.decode(WhatsNewFeature.self, forKey: .feature) : nil
+        compass = try values.contains(.compass) ? values.decode(Bool.self, forKey: .compass) : nil
+        camera = try values.contains(.camera) ? values.decode(Bool.self, forKey: .camera) : nil
+        guard compass != false else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "\"compass\" is true or absent"))
+        }
+        guard camera != false else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "\"camera\" is true or absent"))
+        }
+        guard memoryAboveMiB != nil || device != nil || feature != nil || compass != nil || camera != nil else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "a requirement states nothing"))
         }
     }
 
+    /// Whether the device offers all it asks for that a launch can know: its
+    /// memory, kind, compass and camera. The feature is not asked here
+    /// (`isShown`).
     public func isMet(by host: HostDevice, vCPUs: Int) -> Bool {
         if let memoryAboveMiB, host.memory.maximumMiB(vCPUs: vCPUs) <= memoryAboveMiB { return false }
+        if let device, !device.isMet(by: host) { return false }
+        if compass == true, !host.hasCompass { return false }
+        if camera == true, !host.hasCamera { return false }
         return true
     }
+
+    /// Whether the feature the entry is about is shown now, by the
+    /// application's own rule for it (`shows`); true when it names none.
+    public func isShown(by shows: (WhatsNewFeature) -> Bool) -> Bool {
+        feature.map(shows) ?? true
+    }
+}
+
+/// The kind of device an entry is for, written in the notes as `"pad"` or
+/// `"haptics"`.
+public enum WhatsNewDevice: String, Hashable, Decodable, Sendable {
+    /// An iPad: the idiom the host reports, so a Mac running the application
+    /// as an iPad app is not one.
+    case pad
+    /// A device whose Taptic Engine can play the guest's haptics, which the
+    /// host reports (`HostDevice.hasHaptics`): an iPhone, not an iPad or a Mac.
+    case haptics
+
+    public func isMet(by host: HostDevice) -> Bool {
+        switch self {
+        case .pad: host.idiom == .pad
+        case .haptics: host.hasHaptics
+        }
+    }
+}
+
+/// A feature that the application shows only where its own rule says so,
+/// written in the notes as `"addToHomeScreen"`. An entry about one is left out
+/// of the ribbon and its notes on a device that does not show the feature, and
+/// stays in Info's history as written.
+public enum WhatsNewFeature: String, Hashable, Decodable, Sendable, CaseIterable {
+    /// Add to Home Screen, in Settings.
+    case addToHomeScreen
 }
 
 private struct AnyKey: CodingKey {
@@ -222,7 +303,7 @@ extension Decoder {
     }
 }
 
-/// The bundled notes: a JSON array of releases.
+/// The bundled notes: a JSON array of releases, one file for every build.
 public enum WhatsNewCatalog {
     public enum Problem: Error, Equatable, Sendable {
         case releaseBeforeNotes(build: Int)
@@ -314,7 +395,7 @@ public enum WhatsNewRules {
     /// last one seen, up to this build, newest first, with only the entries
     /// this device can use; it offers nothing when none is left, and nothing
     /// after `ribbonLaunchLimit` launches. A build older than the last one
-    /// seen (TestFlight installs any) offers nothing and keeps the record.
+    /// seen offers nothing and keeps the record.
     public static func launch(
         releases: [WhatsNewRelease], record: WhatsNewRecord?, currentBuild: Int, hasGuest: Bool,
         offers: (WhatsNewEntry) -> Bool

@@ -110,6 +110,12 @@ copy_fixture "$CASE"
 archive "$CASE/lib/libglib-2.0.a" iphoneos arm64-apple-ios18.0
 expect_cmake_diagnostic "lib/libglib-2.0.a" verify "$CASE" ios
 
+# A prefix built at the macOS floor is a stale iOS prefix.
+CASE="$TEST_ROOT/macos-floor-deployment-target"
+copy_fixture "$CASE"
+archive "$CASE/lib/libglib-2.0.a" iphoneos arm64-apple-ios27.0
+expect_cmake_diagnostic "lib/libglib-2.0.a: minos 27.0" verify "$CASE" ios
+
 # The whole minimum OS version counts, so iOS 26.0.1 is not iOS 26.0.
 CASE="$TEST_ROOT/patch-deployment-target"
 copy_fixture "$CASE"

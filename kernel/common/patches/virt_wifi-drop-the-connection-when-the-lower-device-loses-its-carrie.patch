@@ -21,31 +21,31 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 24 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/net/wireless/virtual/virt_wifi.c b/drivers/net/wireless/virtual/virt_wifi.c
-index ff578d507527ef778a63d476593cdb1d16a1994f..65f88af232dcd7d6335e904e343fec2218224e83 100644
+index 3e4673f3b590ed72b0dc642f736728f6b662945b..200a6adbb02c31f558c3b15289d9372019349daf 100644
 --- a/drivers/net/wireless/virtual/virt_wifi.c
 +++ b/drivers/net/wireless/virtual/virt_wifi.c
-@@ -341,7 +341,9 @@ static void virt_wifi_connect_complete(struct work_struct *work)
+@@ -349,7 +349,9 @@ static void virt_wifi_connect_complete(struct work_struct *work)
  	if (is_zero_ether_addr(requested_bss))
  		requested_bss = NULL;
  
--	if (!priv->is_up || (requested_bss && !right_addr) || !right_ssid)
+-	if (!priv->is_up || (requested_bss && !right_addr) || !right_ssid) {
 +	/* The network is out of reach while the lower device has no carrier. */
 +	if (!priv->is_up || (requested_bss && !right_addr) || !right_ssid ||
-+	    !netif_carrier_ok(priv->lowerdev))
++	    !netif_carrier_ok(priv->lowerdev)) {
  		status = WLAN_STATUS_UNSPECIFIED_FAILURE;
- 	else
- 		priv->is_connected = true;
-@@ -351,7 +353,8 @@ static void virt_wifi_connect_complete(struct work_struct *work)
- 				priv->is_connected ? fake_router_bssid : NULL,
- 				NULL, 0, NULL, 0,
- 				status, GFP_KERNEL);
+ 	} else {
+ 		struct wiphy *wiphy = priv->upperdev->ieee80211_ptr->wiphy;
+@@ -374,7 +376,8 @@ static void virt_wifi_connect_complete(struct work_struct *work)
+ 			     priv->is_connected ? fake_router_bssid : NULL,
+ 			     bss, NULL, 0, NULL, 0, status, GFP_KERNEL,
+ 			     NL80211_TIMEOUT_UNSPECIFIED);
 -	netif_carrier_on(priv->upperdev);
 +	if (priv->is_connected)
 +		netif_carrier_on(priv->upperdev);
  }
  
  /* May acquire and release the rdev event lock. */
-@@ -1014,6 +1017,25 @@ static int virt_wifi_event(struct notifier_block *this, unsigned long event,
+@@ -1099,6 +1102,25 @@ static int virt_wifi_event(struct notifier_block *this, unsigned long event,
  		upper_dev->rtnl_link_ops->dellink(upper_dev, &list_kill);
  		unregister_netdevice_many(&list_kill);
  		break;

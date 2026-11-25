@@ -132,6 +132,13 @@ slice_binary "$CASE/$DEVICE_GPTFDISK/GPTFDisk" ios-arm64 \
 	"$TEST_ROOT/gptfdisk.c" arm64-apple-ios18.0
 expect_cmake_diagnostic "$DEVICE_GPTFDISK/GPTFDisk" verify_storage "$CASE"
 
+# A slice built at the macOS floor is a stale iOS slice.
+CASE="$TEST_ROOT/macos-floor-deployment-target"
+copy_fixture "$STORAGE" "$CASE"
+slice_binary "$CASE/$DEVICE_GPTFDISK/GPTFDisk" ios-arm64 \
+	"$TEST_ROOT/gptfdisk.c" arm64-apple-ios27.0
+expect_cmake_diagnostic "$DEVICE_GPTFDISK/GPTFDisk" verify_storage "$CASE"
+
 CASE="$TEST_ROOT/intel-slice"
 copy_fixture "$STORAGE" "$CASE"
 slice_binary "$CASE/$SIMULATOR_GPTFDISK/GPTFDisk" ios-arm64-simulator \

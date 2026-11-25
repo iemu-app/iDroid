@@ -26,6 +26,10 @@
  * brings hostlink0 up; the framework's DHCP client then leases the host's
  * address on wlan0.
  *
+ * The kernel gives hostlink0 a random MAC at every boot and turns its IPv6
+ * off, so no address built from a MAC is on it. The guest's IPv6 is wlan0's,
+ * which the framework enables once Wi-Fi is up.
+ *
  * Without hostlink0 (a launch that runs no mirrored network) the tool creates
  * nothing.
  */

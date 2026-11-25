@@ -5,6 +5,7 @@
 #include "device_memory_pool.hpp"
 #include "freed_memory_watch.hpp"
 #include "host_gl_provider.hpp"
+#include "gpu_cache_reclaim.hpp"
 #include "gpu_memory_figures.hpp"
 #include "host_gpu_memory.hpp"
 #include "protocol.hpp"
@@ -57,11 +58,7 @@ constexpr auto defaultIdleTrim = std::chrono::milliseconds(1000);
 
 [[nodiscard]] std::optional<std::chrono::milliseconds> idleTrimInterval()
 {
-#ifdef UML_APP_STORE_RUNTIME
-    const char* const text = nullptr;
-#else
     const char* const text = std::getenv("UML_GPU_IDLE_TRIM_MS");
-#endif
     if (text == nullptr || *text == '\0')
         return defaultIdleTrim;
     char* end = nullptr;
@@ -160,8 +157,7 @@ void deviceMemoryAccounted(
 }
 #endif
 
-/* The capability report is a diagnostic an App Store runtime does not carry. */
-#ifndef UML_APP_STORE_RUNTIME
+/* The capability report is a diagnostic, off unless the variable is 1. */
 [[nodiscard]] bool capabilityReportEnabled() noexcept
 {
     const char* value = std::getenv("UML_GPU_CAPABILITY_REPORT");
@@ -257,7 +253,6 @@ void reportCapset(
         "UML_GPU_CAPSET_END|id=" + std::to_string(identifier) +
         "|chunks=" + std::to_string(chunks) + "\n");
 }
-#endif
 
 void unavailableGlEntryPoint()
 {
@@ -403,6 +398,10 @@ VirglRenderer::VirglRenderer()
                 },
                 deviceMemoryReserveBytes);
             uml::platform::publishGpuMemoryBudget(limit);
+            /* The runtime frees the same caches when the system says it is
+             * short of memory. */
+            uml::platform::publishGpuCacheReclaimer(
+                &VirglRenderer::reclaimCachedMemory);
             /* A Venus guest is shown, and budgets, what the pool admits. */
             const virgl_renderer_device_memory_pool pool {
                 .limit = deviceMemoryPool->ceiling(),
@@ -464,7 +463,6 @@ VirglRenderer::VirglRenderer()
                     return released;
                 });
         }
-#ifndef UML_APP_STORE_RUNTIME
         if (capabilityReportEnabled()) {
             // vrend asks for 4.6 first, the core context this provider serves.
             reportContextProbe(provider_->probeContext(4, 6));
@@ -474,14 +472,15 @@ VirglRenderer::VirglRenderer()
             reportCapset(venusCapsetId, capset(venusCapsetId));
 #endif
         }
-#endif
     } catch (...) {
         {
             std::lock_guard lock(deviceMemoryReadMutex);
             deviceMemoryReadable = false;
         }
-        if (deviceMemoryPool)
+        if (deviceMemoryPool) {
             deviceMemoryPool->setReclaim({});
+            uml::platform::publishGpuCacheReclaimer(nullptr);
+        }
         if (initialized)
             virgl_renderer_cleanup(this);
         rendererInstanceActive.store(false, std::memory_order_release);
@@ -562,8 +561,10 @@ VirglRenderer::~VirglRenderer()
     /* The pool is the renderer's: nothing the cleanup left can reach it, and
      * the guest that comes after this one starts with nothing reserved. */
     virgl_renderer_set_device_memory_pool(nullptr);
-    if (deviceMemoryPool)
+    if (deviceMemoryPool) {
+        uml::platform::publishGpuCacheReclaimer(nullptr);
         uml::platform::publishGpuMemoryBudget(0);
+    }
     deviceMemoryPool.reset();
     rendererInstanceActive.store(false, std::memory_order_release);
 }

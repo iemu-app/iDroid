@@ -9,9 +9,15 @@ import PackageDescription
 // applications decide the same way.
 let package = Package(
     name: "AndariumCore",
-    platforms: [.macOS("26.0"), .iOS("26.0")],
+    defaultLocalization: "en",
+    platforms: [.macOS("27.0"), .iOS("26.0")],
     products: [
         .library(name: "AndariumCore", targets: ["AndariumCore"]),
+        // For the application's hosted tests only: neither application links it.
+        // Dynamic like the application's own product: a static copy would
+        // give the test bundle a second AndariumCore, whose types the
+        // application's code does not recognise (`error as? AdbError`).
+        .library(name: "AndariumCoreTestSupport", type: .dynamic, targets: ["AndariumCoreTestSupport"]),
     ],
     dependencies: [
         .package(path: "../../GuestHost/Core"),
@@ -19,11 +25,33 @@ let package = Package(
     targets: [
         .target(
             name: "AndariumCore",
-            dependencies: [.product(name: "GuestHostCore", package: "Core")]
+            dependencies: [.product(name: "GuestHostCore", package: "Core")],
+            resources: [.process("Resources/Localizable.xcstrings")]
+        ),
+        // Simulated controllers and the guest end of the gamepad wire, for tests
+        // and the probe tool. The application never links it; the hosted
+        // tests do.
+        .target(
+            name: "AndariumCoreTestSupport",
+            dependencies: ["AndariumCore"]
+        ),
+        // Follow developer on X's logic, for the package's tests only. Its sources
+        // are the application's own, which the application compiles only where the
+        // row is compiled in (a symlink to Andarium/Shared/FollowX/Logic), so no
+        // product of the package carries any of it; here the condition is always
+        // set. Neither application links it.
+        .target(
+            name: "AndariumFollowXLogic",
+            swiftSettings: [.define("FOLLOW_X")]
+        ),
+        // A test-only tool that plays a gamepad script to the guest's relay.
+        .executableTarget(
+            name: "andarium-gamepad-probe",
+            dependencies: ["AndariumCore", "AndariumCoreTestSupport"]
         ),
         .testTarget(
             name: "AndariumCoreTests",
-            dependencies: ["AndariumCore"]
+            dependencies: ["AndariumCore", "AndariumCoreTestSupport", "AndariumFollowXLogic"]
         ),
     ]
 )

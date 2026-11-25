@@ -6,7 +6,7 @@ project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_root=${UML_XCFRAMEWORK_BUILD_DIR:-"$project_root/.build/xcframework"}
 output=${UML_XCFRAMEWORK_OUTPUT:-"$build_root/UMLEmulator.xcframework"}
 toolchain="$project_root/cmake/toolchains/Apple.cmake"
-dependency_prefix=${UML_DEPENDENCY_PREFIX:-"$project_root/.build/dependencies/macos-arm64-26"}
+dependency_prefix=${UML_DEPENDENCY_PREFIX:-"$project_root/.build/dependencies/macos-arm64-27"}
 xcframework_stager="$project_root/scripts/create-apple-xcframework.py"
 
 fail()
@@ -104,6 +104,10 @@ verify_archive()
 		python3 -B "$project_root/scripts/check-no-fexcore.py" "$archive" ||
 			fail "$platform archive carries FEXCore"
 	fi
+
+	# The AOT runtime's diagnostics build is for tests only.
+	python3 -B "$project_root/scripts/check-no-aot-diagnostics.py" "$archive" ||
+		fail "$platform archive carries the AOT diagnostics build"
 }
 
 # Configure and build the external consumers against the package the

@@ -252,4 +252,15 @@ xcrun --sdk iphoneos clang -arch arm64 -target arm64-apple-ios26.0 \
 expect_failure "device-platform MesaGallium in the Simulator prefix" \
 	verify "$CASE_PREFIX"
 
+# A Simulator binary built at the macOS floor is a stale iOS binary.
+CASE_PREFIX="$TEST_ROOT/macos-floor-binary"
+copy_fixture "$CASE_PREFIX"
+xcrun --sdk iphonesimulator clang -arch arm64 \
+	-target arm64-apple-ios27.0-simulator \
+	-dynamiclib "$TEST_ROOT/gallium.c" \
+	-Wl,-install_name,@rpath/MesaGallium.framework/MesaGallium \
+	-o "$CASE_PREFIX/Frameworks/MesaGallium.framework/MesaGallium"
+expect_failure "Simulator MesaGallium built for iOS 27.0" \
+	verify "$CASE_PREFIX"
+
 printf '%s\n' "Apple GPU software prefix tests passed"

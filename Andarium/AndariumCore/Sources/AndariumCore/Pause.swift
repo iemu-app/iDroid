@@ -61,11 +61,14 @@ public struct PauseMarker: Sendable {
 public protocol PauseEffects: SpacePauseEffects {
     /// Holds every guest GPU request: iOS revokes the host GPU a few seconds
     /// after the application leaves the foreground, and a request that
-    /// reaches it then makes the guest's Vulkan device lost for good.
+    /// reaches it then makes the guest's Vulkan device lost for good. A camera
+    /// video the guest runs ends first, and the call waits (bounded) until the
+    /// guest has stopped it, so what it takes counts against the edge's
+    /// budget.
     func holdGuestGPU()
     func releaseGuestGPU()
     /// Has the guest's composer leave the GPU alone and send its video layers
-    /// to the application instead (runtime API 36), and the guest's
+    /// to the application instead (runtime API 47), and the guest's
     /// applications stop drawing, for picture in picture; and the reverse.
     func holdGuestDisplay()
     func releaseGuestDisplay()
@@ -80,7 +83,9 @@ public protocol PauseEffects: SpacePauseEffects {
 /// the foreground, and out of it only while picture in picture shows its
 /// video. The edge holds the GPU first and releases it only once the guest is
 /// running again, which keeps the GPU safe; a guest that runs on out of the
-/// foreground has its composer leave the GPU alone.
+/// foreground has its composer leave the GPU alone. The edge's budget starts
+/// with the edge: the hold is part of it, and the write-back gets what the
+/// hold leaves.
 ///
 /// A guest can also be paused in the foreground, for want of space on the
 /// device (`RunSpace`). It stays paused until the person resumes it: a
@@ -99,17 +104,21 @@ public final class PauseController {
 
     /// What an edge's own work may take: the watchdog answers to the edge
     /// handler as a whole.
-    public static let edgeBudget = DispatchTimeInterval.seconds(4)
+    public nonisolated static let edgeBudget = DispatchTimeInterval.seconds(4)
     /// How long picture in picture's display hold leads the GPU's: a request
     /// the composer or the decoder makes before they see the hold would wait
     /// for the GPU's release, so the GPU is held a few frames after.
-    public static let displayHoldLead = Duration.milliseconds(300)
+    public nonisolated static let displayHoldLead = Duration.milliseconds(300)
 
     public private(set) var phase = Phase.foreground
     /// Picture in picture shows the guest's video, or is about to as the
     /// application leaves the foreground.
     public private(set) var keepsRunningInBackground = false
     public var isPausedForSpace: Bool { space.isPaused }
+    /// The guest can be asked something: the application is in the
+    /// foreground and no resume is still under way. Opening a connection to a
+    /// guest that is being resumed races a frozen kernel.
+    public var guestIsAwake: Bool { phase == .foreground && resumesInFlight == 0 && !guestPaused }
     private let effects: any PauseEffects
     private let marker: PauseMarker
     /// Stops while the guest is paused, so timers on the guest's running time
@@ -184,13 +193,14 @@ public final class PauseController {
             }
             return
         }
+        let deadline = DispatchTime.now() + Self.edgeBudget
         effects.holdGuestGPU()
         gpuHeld = true
         // A guest already paused for space has written everything back and
         // is suspended, and stays resident, because the image a hibernation
         // would write is what the device is short of: only the application's
         // own state needs saying.
-        if !space.isPaused { suspendForBackground(until: DispatchTime.now() + Self.edgeBudget) }
+        if !space.isPaused { suspendForBackground(until: deadline) }
         phase = .paused
     }
 

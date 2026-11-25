@@ -4,27 +4,78 @@
 #include "deferred_fences.hpp"
 #include "fence_deadline.hpp"
 #include "gpu_test_support.hpp"
+#include "platform/frame_figures.hpp"
 #include "virtio_gpu_device.hpp"
 #include "virtio_gpu_device_testing.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
 #include <new>
 #include <optional>
 #include <source_location>
 #include <stdexcept>
 #include <string_view>
 #include <sys/event.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <unistd.h>
 #include <utility>
 
 namespace uml::gpu::testing {
 namespace {
+
+/* An unnamed shared-memory file of `bytes` bytes, as the renderer exports for
+ * a blob, or -1. */
+[[nodiscard]] int sizedFile(std::uint64_t bytes) noexcept
+{
+    static std::atomic<unsigned> counter {};
+    char name[32];
+    std::snprintf(name, sizeof(name), "/umlgpu-%d.%u",
+        static_cast<int>(::getpid()), counter.fetch_add(1));
+    const int descriptor = ::shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (descriptor < 0)
+        return -1;
+    (void)::shm_unlink(name);
+    if (::ftruncate(descriptor, static_cast<off_t>(bytes)) != 0) {
+        const int saved = errno;
+        ::close(descriptor);
+        errno = saved;
+        return -1;
+    }
+    return descriptor;
+}
+
+/* An unlinked regular file of exactly `bytes` bytes, as the renderer exports
+ * for a blob where shared memory is denied (iOS), or -1. Shared memory is
+ * rounded up to the host page and a file is not. */
+[[nodiscard]] int exactFile(std::uint64_t bytes) noexcept
+{
+    const char* directory = std::getenv("TMPDIR");
+    char path[1024];
+    std::snprintf(path, sizeof(path), "%s/umlgpu-XXXXXX",
+        directory != nullptr && *directory != '\0' ? directory : "/tmp");
+    const int descriptor = ::mkstemp(path);
+    if (descriptor < 0)
+        return -1;
+    (void)::unlink(path);
+    if (::ftruncate(descriptor, static_cast<off_t>(bytes)) != 0) {
+        const int saved = errno;
+        ::close(descriptor);
+        errno = saved;
+        return -1;
+    }
+    return descriptor;
+}
 
 using ::uml::testing::cancel_pending_allocation_failure;
 using ::uml::testing::fail;
@@ -60,6 +111,14 @@ public:
     [[nodiscard]] std::uint32_t height() const noexcept override
     {
         return displayHeight;
+    }
+    [[nodiscard]] std::uint32_t refreshRate() const noexcept override
+    {
+        return displayRefreshRate;
+    }
+    void noteModeRefreshRate(std::uint32_t rate) noexcept override
+    {
+        modeRefreshRates.push_back(rate);
     }
 
     [[nodiscard]] bool guestScanoutChanged(
@@ -221,6 +280,7 @@ public:
         if (reject(Operation::create_resource_refused))
             return -ENOMEM;
         try {
+            blobBytes[resource.resourceId] = resource.size;
             resources.insert(resource.resourceId);
         } catch (...) {
             return ENOMEM;
@@ -237,9 +297,20 @@ public:
     {
         if (!resources.contains(resourceId))
             return ENOENT;
+        /* The renderer exports a file that covers the blob, in whole pages of
+         * the aperture, unless a test says otherwise. */
+        constexpr auto page = protocol::hostVisibleSharedMemoryAlignment;
+        std::uint64_t bytes = page;
+        if (const auto blob = blobBytes.find(resourceId); blob != blobBytes.end())
+            bytes = (blob->second + page - 1U) / page * page;
+        if (exportedFileBytes)
+            bytes = *exportedFileBytes;
         descriptorType = VirglRenderer::sharedMemoryBlobDescriptor;
-        descriptor = ::dup(STDERR_FILENO);
-        return descriptor < 0 ? errno : 0;
+        descriptor = exportedFileExact ? exactFile(bytes) : sizedFile(bytes);
+        if (descriptor < 0)
+            return errno;
+        lastExportedDescriptor = descriptor;
+        return 0;
     }
 
     [[nodiscard]] int resourceMapInfo(
@@ -577,6 +648,14 @@ public:
         blobPixels {};
     std::unordered_set<std::uint32_t> contexts;
     std::unordered_set<std::uint32_t> resources;
+    // The size of the blob each resource was created with.
+    std::unordered_map<std::uint32_t, std::uint64_t> blobBytes;
+    // When set, the size of the file every export hands out.
+    std::optional<std::uint64_t> exportedFileBytes;
+    // When set, the exported file is a regular file of exactly that size and
+    // not shared memory, which is a whole number of host pages.
+    bool exportedFileExact {};
+    int lastExportedDescriptor {-1};
     void* attachedBackingAddress {};
     std::uint32_t attachedBackingResource {};
     unsigned clearCount {};
@@ -618,6 +697,9 @@ public:
     bool fullCpuFallback {};
     std::uint32_t displayWidth {64};
     std::uint32_t displayHeight {64};
+    std::uint32_t displayRefreshRate {60};
+    /* The rate of each mode the device stated to the display. */
+    std::vector<std::uint32_t> modeRefreshRates;
     std::uint32_t lastDisplaySourceWidth {};
     std::uint32_t lastDisplaySourceHeight {};
     std::size_t lastDisplaySourceRowBytes {};
@@ -1513,6 +1595,119 @@ void refusedBlobIsAnsweredAsOutOfMemory()
         "a blob that was created was counted as a refusal");
 }
 
+/* The guest is given the file the renderer exports, and the host maps the
+ * same range of it, so a mapping longer than the file is one the host cannot
+ * touch. The renderer bounds a blob where it is created; the device answers
+ * the guest an error, queues no action, and keeps nothing of the export when
+ * the file is shorter than what the blob charges the aperture, and the
+ * resource maps once the file covers it. */
+void blobMapRefusesAFileShorterThanItsCharge()
+{
+    FakeGpuDependencies dependencies;
+    VirtioGpuDevice device {dependencies, noGuestReads, noGuestMappings};
+    const auto context = createContext(0x921, protocol::venusCapsetId);
+    requireOk(device, requestBytes(context));
+
+    constexpr auto page = protocol::hostVisibleSharedMemoryAlignment;
+    auto create = newRequest<protocol::GpuResourceCreateBlob>(
+        GpuCommand::resourceCreateBlob);
+    create.header.contextId = context.header.contextId;
+    create.resourceId = 0x922;
+    create.memory = protocol::blobMemoryHost3d;
+    create.flags = protocol::blobFlagMappable;
+    create.size = 4U * page;
+    requireOk(device, requestBytes(create));
+
+    auto map = newRequest<protocol::GpuResourceMapBlob>(
+        GpuCommand::resourceMapBlob);
+    map.resourceId = create.resourceId;
+    map.offset = 0;
+
+    // A file of one page where the blob charges four.
+    dependencies.exportedFileBytes = page;
+    requireResponse(device, requestBytes(map),
+        protocol::GpuResponse::errorInvalidParameter);
+    require(!device.takeSharedMemoryAction().has_value(),
+        "a mapping the file cannot back was queued");
+    require(dependencies.lastExportedDescriptor >= 0 &&
+            ::fcntl(dependencies.lastExportedDescriptor, F_GETFD) == -1 &&
+            errno == EBADF,
+        "the refused export's descriptor was kept");
+
+    // The file ends a page short of the charge.
+    dependencies.exportedFileBytes = 3U * page;
+    requireResponse(device, requestBytes(map),
+        protocol::GpuResponse::errorInvalidParameter);
+    require(!device.takeSharedMemoryAction().has_value(),
+        "a mapping one page past the file was queued");
+
+    // Nothing of the refusals is left in the aperture or on the resource: a
+    // file that covers the charge maps at the same offset.
+    dependencies.exportedFileBytes = 4U * page;
+    requireResponse(device, requestBytes(map),
+        protocol::GpuResponse::okMapInfo);
+    const auto action = completeAction(device);
+    require(action.length == 4U * page && action.regionOffset == 0);
+    struct stat status {};
+    require(::fstat(action.descriptor.get(), &status) == 0 &&
+            static_cast<std::uint64_t>(status.st_size) >= action.length,
+        "the queued descriptor is shorter than the queued length");
+}
+
+/* The aperture is charged the blob's size rounded up to the host page, and
+ * the guest is given and the host maps the whole charge. A file that covers
+ * the bytes the guest asked for and ends before the charge (a file made to
+ * the size asked, where shared memory is denied) cannot back the mapping, so
+ * it is refused by the charge and not by the request. */
+void blobMapRefusesAFileThatCoversOnlyTheRequestedBytes()
+{
+    FakeGpuDependencies dependencies;
+    dependencies.exportedFileExact = true;
+    VirtioGpuDevice device {dependencies, noGuestReads, noGuestMappings};
+    const auto context = createContext(0x931, protocol::venusCapsetId);
+    requireOk(device, requestBytes(context));
+
+    constexpr auto page = protocol::hostVisibleSharedMemoryAlignment;
+    auto create = newRequest<protocol::GpuResourceCreateBlob>(
+        GpuCommand::resourceCreateBlob);
+    create.header.contextId = context.header.contextId;
+    create.resourceId = 0x932;
+    create.memory = protocol::blobMemoryHost3d;
+    create.flags = protocol::blobFlagMappable;
+    create.size = page + 3616U;
+    requireOk(device, requestBytes(create));
+
+    auto map = newRequest<protocol::GpuResourceMapBlob>(
+        GpuCommand::resourceMapBlob);
+    map.resourceId = create.resourceId;
+    map.offset = 0;
+
+    // A file of the bytes asked for, which is not the whole charge.
+    dependencies.exportedFileBytes = create.size;
+    requireResponse(device, requestBytes(map),
+        protocol::GpuResponse::errorInvalidParameter);
+    require(!device.takeSharedMemoryAction().has_value(),
+        "a mapping longer than the file was queued");
+    require(dependencies.lastExportedDescriptor >= 0 &&
+            ::fcntl(dependencies.lastExportedDescriptor, F_GETFD) == -1 &&
+            errno == EBADF,
+        "the refused export's descriptor was kept");
+
+    // A file one byte short of the charge.
+    dependencies.exportedFileBytes = 2U * page - 1U;
+    requireResponse(device, requestBytes(map),
+        protocol::GpuResponse::errorInvalidParameter);
+    require(!device.takeSharedMemoryAction().has_value(),
+        "a mapping one byte past the file was queued");
+
+    // The charge itself.
+    dependencies.exportedFileBytes = 2U * page;
+    requireResponse(device, requestBytes(map),
+        protocol::GpuResponse::okMapInfo);
+    const auto action = completeAction(device);
+    require(action.length == 2U * page && action.regionOffset == 0);
+}
+
 void edidReportsDisplayPixelsAndEffectiveDensity()
 {
     FakeGpuDependencies dependencies;
@@ -1564,6 +1759,153 @@ void edidReportsDisplayPixelsAndEffectiveDensity()
         GpuCommand::getEdid);
     requireResponse(device, requestBytes(truncated),
         protocol::GpuResponse::errorInvalidParameter);
+}
+
+/* The refresh rate of the one mode an EDID states, in tenths of a hertz as
+ * the detailed timing's pixel clock and totals give it. */
+double edidRefreshRate(const protocol::GpuEdid& response)
+{
+    const auto& edid = response.edid;
+    const unsigned clock = edid[54] | (edid[55] << 8U);
+    const unsigned horizontalPixels = edid[56] | ((edid[58] & 0xf0U) << 4U);
+    const unsigned horizontalBlank = edid[57] | ((edid[58] & 0x0fU) << 8U);
+    const unsigned verticalPixels = edid[59] | ((edid[61] & 0xf0U) << 4U);
+    const unsigned verticalBlank = edid[60] | ((edid[61] & 0x0fU) << 8U);
+    return clock * 10000.0 /
+        ((horizontalPixels + horizontalBlank) *
+         (verticalPixels + verticalBlank));
+}
+
+protocol::GpuEdid edidOf(
+    std::uint32_t width,
+    std::uint32_t height,
+    std::uint32_t dotsPerInch,
+    std::uint32_t refreshRate,
+    std::vector<std::uint32_t>* modeRates = nullptr)
+{
+    FakeGpuDependencies dependencies;
+    dependencies.displayWidth = width;
+    dependencies.displayHeight = height;
+    dependencies.displayRefreshRate = refreshRate;
+    VirtioGpuDevice device {
+        dependencies, noGuestReads, noGuestMappings, dotsPerInch};
+    auto request = newRequest<protocol::GpuGetEdid>(GpuCommand::getEdid);
+    request.scanoutId = protocol::primaryScanoutId;
+    const auto bytes = device.process(requestBytes(request), false);
+    require(bytes.size() == sizeof(protocol::GpuEdid));
+    protocol::GpuEdid response {};
+    std::memcpy(&response, bytes.data(), sizeof(response));
+    require(responseType(bytes) == protocol::GpuResponse::okEdid);
+    unsigned checksum = 0;
+    for (std::size_t index = 0; index < response.size; ++index)
+        checksum += response.edid[index];
+    require((checksum & 0xffU) == 0);
+    if (modeRates != nullptr)
+        *modeRates = dependencies.modeRefreshRates;
+    return response;
+}
+
+/* The display that states no rate gets the 60 Hz mode this device always
+ * advertised: the bytes of the detailed timing are the ones a 60 Hz mode of
+ * the same size has always had. */
+void edidAtTheDefaultRateIsTheSixtyHertzMode()
+{
+    const auto implicit = edidOf(860, 1678, 320, 60);
+    require(std::abs(edidRefreshRate(implicit) - 60.0) < 0.05);
+    /* A phone's guest display: 860 x 1678 with blanking of 172 x 83 pixels
+     * at 60 Hz is a 1032 x 1761 total, a clock of 10904 tens of kilohertz
+     * (109.04 MHz). */
+    require(implicit.edid[54] == (10904U & 0xffU) &&
+            implicit.edid[55] == (10904U >> 8U));
+    require(implicit.edid[56] == (860U & 0xffU));
+    require(implicit.edid[59] == (1678U & 0xffU));
+    /* A rate that is neither of the two modes is the 60 Hz mode. */
+    for (const std::uint32_t refreshRate : {0U, 30U, 59U, 90U, 144U}) {
+        const auto other = edidOf(860, 1678, 320, refreshRate);
+        require(std::equal(
+            implicit.edid.begin(), implicit.edid.end(), other.edid.begin()));
+    }
+}
+
+/* At 120 Hz only the pixel clock moves: the size, the blanking, the physical
+ * size, the descriptors and the rest of the base block are the 60 Hz mode's,
+ * and the checksum covers the new clock. */
+void edidAtOneHundredTwentyHertzChangesOnlyTheClock()
+{
+    const auto sixty = edidOf(860, 1678, 320, 60);
+    const auto high = edidOf(860, 1678, 320, 120);
+    require(std::abs(edidRefreshRate(high) - 120.0) < 0.1);
+    require(high.edid[54] == (21808U & 0xffU) &&
+            high.edid[55] == (21808U >> 8U));
+    for (std::size_t index = 0; index < high.size; ++index) {
+        if (index == 54 || index == 55 || index == 127)
+            continue;
+        require(high.edid[index] == sixty.edid[index]);
+    }
+    require(high.edid[127] != sixty.edid[127]);
+    /* The other sizes the product asks for: a tablet, a rotated phone and a
+     * small window. */
+    for (const auto [width, height] : {
+             std::pair {1290U, 2796U}, std::pair {2796U, 1290U},
+             std::pair {1366U, 1024U}, std::pair {320U, 240U}}) {
+        const auto sixtyHertz = edidOf(width, height, 288, 60);
+        const auto highRate = edidOf(width, height, 288, 120);
+        require(std::abs(edidRefreshRate(sixtyHertz) - 60.0) < 0.1);
+        require(std::abs(edidRefreshRate(highRate) - 120.0) < 0.2);
+    }
+}
+
+/* A size whose 120 Hz clock does not fit the base block's 655.35 MHz is
+ * advertised at 60 Hz, as it is without the rate, and not as a clamped clock
+ * that no longer states the rate. */
+void edidFallsBackToSixtyHertzWhenTheClockDoesNotFit()
+{
+    const auto fits = edidOf(2048, 2732, 264, 60);
+    const auto tooBig = edidOf(2048, 2732, 264, 120);
+    require(std::abs(edidRefreshRate(fits) - 60.0) < 0.2);
+    require(std::equal(
+        fits.edid.begin(), fits.edid.end(), tooBig.edid.begin()));
+}
+
+/* The rate of the mode that is made is told to the display, which paces its
+ * presents by it: a size that cannot state 120 Hz is a 60 Hz mode for a
+ * display that was granted 120, in the EDID and for the display alike, and
+ * the next size that can is a 120 Hz mode again. */
+void edidTellsTheDisplayTheRateOfTheModeItStates()
+{
+    std::vector<std::uint32_t> notes;
+    (void)edidOf(860, 1678, 320, 120, &notes);
+    require(notes == std::vector<std::uint32_t> {120}, "a size that fits");
+    const auto big = edidOf(2752, 2064, 264, 120, &notes);
+    require(notes == std::vector<std::uint32_t> {60},
+        "a size that cannot state 120 Hz is a 60 Hz mode");
+    require(std::abs(edidRefreshRate(big) - 60.0) < 0.2);
+    (void)edidOf(860, 1678, 320, 60, &notes);
+    require(notes == std::vector<std::uint32_t> {60}, "a display not granted it");
+    /* The one display that is granted 120 and is resized across the limit:
+     * each EDID it is asked for is the mode of its size. */
+    FakeGpuDependencies dependencies;
+    dependencies.displayRefreshRate = 120;
+    VirtioGpuDevice device {dependencies, noGuestReads, noGuestMappings, 264};
+    auto request = newRequest<protocol::GpuGetEdid>(GpuCommand::getEdid);
+    request.scanoutId = protocol::primaryScanoutId;
+    for (const auto [width, height] : {
+             std::pair {860U, 1678U}, std::pair {2752U, 2064U},
+             std::pair {1668U, 2388U}, std::pair {3840U, 2880U}}) {
+        dependencies.displayWidth = width;
+        dependencies.displayHeight = height;
+        (void)device.process(requestBytes(request), false);
+    }
+    require(dependencies.modeRefreshRates ==
+                std::vector<std::uint32_t> {120, 60, 120, 47},
+        "the mode's rate follows the size across a resize, and the rate the "
+        "timing states where even 60 Hz does not fit");
+    /* That size's EDID is the one a display not granted 120 has always had. */
+    const auto grantedHuge = edidOf(3840, 2880, 264, 120);
+    const auto ungrantedHuge = edidOf(3840, 2880, 264, 60);
+    require(std::equal(grantedHuge.edid.begin(), grantedHuge.edid.end(),
+                ungrantedHuge.edid.begin()),
+        "an EDID that cannot state 60 Hz is the one a 60 Hz display has");
 }
 
 void displayChangeEventsPreserveAResizeThatRacesGuestClear()
@@ -1772,12 +2114,19 @@ void rendererExecutionFailuresPreserveDeviceState()
     require(dependencies.readResourceCount == 3);
     require(dependencies.displayUpdateCount == 1);
 
+    // The session record's frame count (platform/frame_figures.hpp): a flush
+    // of the scanout is counted once, whichever way it is shown.
+    const auto framesBefore =
+        uml::platform::takeFrameFigures(uml::platform::frameClockTicks()).flushes;
+
     // Once the first readback has sized the packed staging area, a fallback
     // flush allocates only its response. Any second allocation is a regression
     // to per-frame staging or cloning.
     const auto warmedFlush =
         processAllocatingOnlyTheReply(device, requestBytes(flush));
     require(responseType(warmedFlush) == protocol::GpuResponse::okNoData);
+    require(uml::platform::takeFrameFigures(uml::platform::frameClockTicks())
+                .flushes == framesBefore + 1);
     require(dependencies.readResourceCount == 4);
     require(dependencies.displayUpdateCount == 2);
 
@@ -3728,6 +4077,10 @@ int main()
     using namespace uml::gpu::testing;
 
     edidReportsDisplayPixelsAndEffectiveDensity();
+    edidAtTheDefaultRateIsTheSixtyHertzMode();
+    edidAtOneHundredTwentyHertzChangesOnlyTheClock();
+    edidTellsTheDisplayTheRateOfTheModeItStates();
+    edidFallsBackToSixtyHertzWhenTheClockDoesNotFit();
     displayChangeEventsPreserveAResizeThatRacesGuestClear();
     contextInitUsesVirgl2ForTheDeviceSelectedDefault();
     aRendererWithoutVulkanOffersAndRunsNoVenus();
@@ -3736,6 +4089,8 @@ int main()
     contextCreateIsRetryableAfterEachAllocationFailure();
     blobCommandsAllocateBeforeCommitAndRetry();
     refusedBlobIsAnsweredAsOutOfMemory();
+    blobMapRefusesAFileShorterThanItsCharge();
+    blobMapRefusesAFileThatCoversOnlyTheRequestedBytes();
     rendererExecutionFailuresPreserveDeviceState();
     softwareScanoutProgressesWhileRendererFenceIsPending();
     deferredFencesUseHostTimelineAndMergedRetirement();
