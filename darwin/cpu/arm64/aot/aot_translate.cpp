@@ -230,16 +230,6 @@ int main(int argc, char **argv) {
             Translated out;
             out.guest.assign(rest.begin(),
                              rest.begin() + static_cast<std::ptrdiff_t>(compiled.guest_instructions));
-            /* A load or store exclusive stays the gadget engine's, whose
-             * monitor is the host's: the JIT's software reservation, which
-             * its helper keeps, is one the gadget engine's stores never
-             * end. */
-            if (std::ranges::any_of(out.guest, [](std::uint32_t word) {
-                    return (word & 0x3f80'0000U) == 0x0800'0000U;
-                })) {
-                ++refused["holds an exclusive"];
-                continue;
-            }
             if (!seen.emplace(aot::placement(low, tbi), out.guest).second) {
                 ++refused["the same as another"];
                 continue;

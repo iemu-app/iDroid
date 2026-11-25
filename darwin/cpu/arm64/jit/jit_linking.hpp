@@ -34,9 +34,6 @@ constexpr std::array<std::uint8_t, 6> jit_link_selector_capabilities{
 constexpr std::size_t jit_link_selector_count =
     jit_link_selector_capabilities.size();
 constexpr std::uint8_t invalid_link_selector = 0xffU;
-/* A chain's selector that no record allows: every link falls back. */
-constexpr std::uint8_t unlinked_link_selector = 31U;
-static_assert(unlinked_link_selector >= jit_link_selector_count);
 
 [[nodiscard]] constexpr bool
 valid_link_capabilities(std::uint8_t capabilities) noexcept {

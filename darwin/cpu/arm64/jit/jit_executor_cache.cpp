@@ -262,22 +262,13 @@ CompiledBlock *JitExecutor::Implementation::install_pack_block(
   const bool native_fp = (entry.flags & aot::entry_native_fp) != 0U;
   if (!valid_link_state_metadata(accesses_fp_state, native_fp))
     return nullptr;
-  /* A full link table recycles the cache, as it does for a compiled block,
-   * so that the block links. */
+  /* A full link table leaves the block unlinked, as a refused target. */
   auto *link = links_.find_or_create(key, generation);
-  if (link == nullptr && links_.size() != 0) {
-    clear_cache();
-    arena_.reset();
-    link = links_.find_or_create(key, generation);
-  }
-  /* The pack's own words validate the block: nothing is copied. */
   auto &block = store_native(
       generation, changes, key,
       sign_jit_function<JitFunction>(const_cast<void *>(pack->enter())),
       found->code, link, {}, 0, guest_words.first(entry.guest_word_count),
-      std::shared_ptr<const std::uint32_t[]>{
-          std::shared_ptr<const void>{}, pack->guest_words(entry).data()},
-      entry.guest_word_count, entry.guest_word_count,
+      {}, entry.guest_word_count, entry.guest_word_count,
       entry.memory_write_mask, entry.direct_memory_write_mask,
       accesses_fp_state, (entry.flags & aot::entry_link_target_safe) != 0U,
       native_fp, false);
