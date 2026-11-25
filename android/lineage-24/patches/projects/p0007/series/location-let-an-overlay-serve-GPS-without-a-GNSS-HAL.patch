@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Fri, 20 Nov 2026 23:16:55 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:48:07 +0800
 Subject: [PATCH] location: let an overlay serve GPS without a GNSS HAL
 
 A machine with no satellite receiver of its own can still have a host

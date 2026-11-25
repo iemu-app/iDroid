@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Fri, 20 Nov 2026 18:50:38 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:48:07 +0800
 Subject: [PATCH] clipboard: read the text a source defers when an app first
  reads it
 

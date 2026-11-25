@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Sat, 21 Nov 2026 01:43:42 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:47:22 +0800
 Subject: [PATCH] a2dp: build the stack without an AAC codec library
 
 The product carries no software AAC: its media codecs use the host's.

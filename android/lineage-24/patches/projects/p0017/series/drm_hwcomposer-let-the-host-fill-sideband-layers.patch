@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Sat, 21 Nov 2026 02:09:23 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:47:14 +0800
 Subject: [PATCH] drm_hwcomposer: let the host fill sideband layers
 
 A sideband stream whose handle holds the "KHOL" magic and an id names a

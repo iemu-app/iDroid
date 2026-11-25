@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Fri, 20 Nov 2026 07:23:24 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:47:20 +0800
 Subject: [PATCH] vold: mount the host's shared storage over user 0's media
 
 Kernarium can keep the primary user's shared storage (/sdcard) in a

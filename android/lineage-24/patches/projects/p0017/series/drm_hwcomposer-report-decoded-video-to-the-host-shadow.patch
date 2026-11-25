@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Sat, 21 Nov 2026 14:31:57 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:47:14 +0800
 Subject: [PATCH] drm_hwcomposer: report decoded video to the host (shadow)
 
 Picture in picture, phase 1: the host is to show an app's video with the

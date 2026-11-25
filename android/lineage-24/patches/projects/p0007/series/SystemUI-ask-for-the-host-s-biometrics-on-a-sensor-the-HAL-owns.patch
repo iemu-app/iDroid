@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Tue, 24 Nov 2026 18:37:24 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:48:09 +0800
 Subject: [PATCH] SystemUI: ask for the host's biometrics on a sensor the HAL
  owns
 

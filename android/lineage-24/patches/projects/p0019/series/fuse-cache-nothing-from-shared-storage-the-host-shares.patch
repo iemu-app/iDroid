@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Fri, 20 Nov 2026 06:18:18 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:47:17 +0800
 Subject: [PATCH] fuse: cache nothing from shared storage the host shares
 
 Kernarium can keep the primary user's shared storage in a directory of

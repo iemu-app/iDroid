@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: HuJK <gh@hujk.org>
-Date: Fri, 13 Nov 2026 22:50:55 +0800
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 14:45:14 +0800
 Subject: [PATCH] um: carry guest TCP, UDP and ping on Darwin host sockets
 
 With darwin_hostsock_kern.enable=1, a userspace AF_INET or AF_INET6
