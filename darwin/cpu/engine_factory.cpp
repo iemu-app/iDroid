@@ -40,13 +40,13 @@ namespace {
  * so it translates no block the pack holds, and its links to one stay
  * unlinked: they return here, and the pack runs the block.
  *
- * Each has its own guest memory, and one of the two is in the guest at a
- * time: each executor's execution context is a reader of the address
- * space's gate, and a second reader on the thread would wait for a
- * shootdown that waits for the first. Ending one and beginning the other
- * also leaves the CPU's state the next one expects. A PC the pack declined
- * goes straight to the gadget engine next time; the note only steers,
- * since either executor runs what it is given correctly or declines it. */
+ * One of the two is in the guest at a time: each executor's execution
+ * context is a reader of the address space's gate, and a second reader on
+ * the thread would wait for a shootdown that waits for the first. Ending
+ * one and beginning the other also leaves the CPU's state the next one
+ * expects. A PC the pack declined goes straight to the gadget engine next
+ * time; the note only steers, since either executor runs what it is given
+ * correctly or declines it. */
 class PackedExecutor final {
 public:
 	explicit PackedExecutor(EngineConfiguration configuration)
@@ -82,7 +82,7 @@ public:
 		if (!declined_before && pack_.budget_admitted() &&
 		    enter(Active::pack, generation, cpu.pc)) {
 			const auto event =
-				pack_.run_block(cpu, pack_memory_, generation, executed);
+				pack_.run_block(cpu, memory, generation, executed);
 			if (!pack_.declined()) {
 				last_ = Active::pack;
 				return event;
@@ -184,11 +184,6 @@ private:
 
 	arm64::gadgets::GadgetExecutor gadgets_;
 	arm64::JitExecutor pack_;
-	/* The pack's guest memory, apart from the gadget engine's: each
-	 * executor prepares the memory it is given only when its own record of
-	 * the address space changed, so one shared with the other would keep
-	 * the other's generation and translate in the wrong address space. */
-	::uml::memory::StaticGuestMemory pack_memory_;
 	Active active_{Active::none};
 	Active last_{Active::gadgets};
 	std::array<Declined, 4096> declined_{};
