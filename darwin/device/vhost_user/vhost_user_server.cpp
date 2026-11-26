@@ -1727,6 +1727,11 @@ void VhostUserServer::processQueue(std::uint32_t index)
                 break;
         }
 
+        /* Answers that were ready before this request began go out before
+         * it runs, however long it takes. */
+        if (device_->retireDueWork())
+            drainQueueCompletions();
+
         const auto requestId = allocateRequestId();
         PendingRequest accepted {
             .requestId = requestId,
