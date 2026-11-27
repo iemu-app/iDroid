@@ -19,17 +19,22 @@ address ioctls and the disable_ipv6 sysctl succeed on it and change
 nothing, through hooks in devinet and addrconf that ask
 darwin_hostnet_mirror().
 
+A host interface whose name begins "ipsec" is not mirrored: Android's
+netd owns the prefix for its XFRM interfaces and deletes each one when
+it starts, which a mirror refuses, so an iPhone's carrier IPsec tunnels
+ended netd, and with it every boot of the guest.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- arch/um/drivers/darwin_hostnet_kern.c | 241 ++++++++++++++++++++++++++
- include/net/darwin_hostnet.h          |  29 ++++
+ arch/um/drivers/darwin_hostnet_kern.c | 244 ++++++++++++++++++++++++++
+ include/net/darwin_hostnet.h          |  29 +++
  net/ipv4/devinet.c                    |  71 ++++++++
  net/ipv6/addrconf.c                   |  74 +++++++-
- 4 files changed, 414 insertions(+), 1 deletion(-)
+ 4 files changed, 417 insertions(+), 1 deletion(-)
  create mode 100644 include/net/darwin_hostnet.h
 
 diff --git a/arch/um/drivers/darwin_hostnet_kern.c b/arch/um/drivers/darwin_hostnet_kern.c
-index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b974994bd3e054 100644
+index d1ebb97762d7f744e8a540e3a5345457dc14ca07..f47b70a3ef42573911c519f815569488a0f38e48 100644
 --- a/arch/um/drivers/darwin_hostnet_kern.c
 +++ b/arch/um/drivers/darwin_hostnet_kern.c
 @@ -17,6 +17,13 @@
@@ -85,7 +90,7 @@ index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b97499
  };
  
  struct hostnet_bootp {
-@@ -192,6 +224,203 @@ static void hostnet_compute_lease(const struct darwin_uml_hnet_state *state,
+@@ -192,6 +224,206 @@ static void hostnet_compute_lease(const struct darwin_uml_hnet_state *state,
  				DARWIN_UML_HNET_PATH_CONSTRAINED));
  }
  
@@ -129,7 +134,10 @@ index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b97499
 +
 +/* Whether the host's interface is mirrored: up, not loopback, not the
 + * primary (whose address the station leases), with an address beyond
-+ * link-local, which the host's own service tunnels have not. */
++ * link-local, which the host's own service tunnels have not. A name that
++ * begins "ipsec" is never mirrored: Android's netd owns the prefix for its
++ * XFRM interfaces and deletes each one at its start, which a mirror refuses,
++ * and an iPhone's carrier IPsec tunnels carry such names. */
 +static bool hostnet_mirrored(const struct darwin_uml_hnet_state *state,
 +			     const struct darwin_uml_hnet_interface *i,
 +			     const struct darwin_uml_hnet_address *addresses,
@@ -141,7 +149,7 @@ index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b97499
 +	    i->kind == DARWIN_UML_HNET_KIND_LOOPBACK || i->index == 0 ||
 +	    i->index == state->primary ||
 +	    strnlen(i->name, sizeof(i->name)) == sizeof(i->name) ||
-+	    !dev_valid_name(i->name))
++	    !dev_valid_name(i->name) || !strncmp(i->name, "ipsec", 5))
 +		return false;
 +	for (index = 0; index < count; index++)
 +		if (addresses[index].interface == i->index &&
@@ -289,7 +297,7 @@ index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b97499
  static void hostnet_carrier_on(struct work_struct *work)
  {
  	struct hostnet *hn = container_of(work, struct hostnet, carrier.work);
-@@ -221,6 +450,13 @@ static void hostnet_refresh(struct work_struct *work)
+@@ -221,6 +453,13 @@ static void hostnet_refresh(struct work_struct *work)
  			    result);
  		goto out;
  	}
@@ -303,7 +311,7 @@ index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b97499
  	/* While the host has no network the station keeps its lease, so a
  	 * path that drops and comes back as it was costs no reconnect. */
  	if (hn->leased && !(state.path & DARWIN_UML_HNET_PATH_SATISFIED))
-@@ -580,6 +816,7 @@ static int __init darwin_hostnet_init(void)
+@@ -580,6 +819,7 @@ static int __init darwin_hostnet_init(void)
  	*(struct hostnet **)netdev_priv(device) = hn;
  	hn->device = device;
  	spin_lock_init(&hn->lock);
@@ -311,7 +319,7 @@ index d1ebb97762d7f744e8a540e3a5345457dc14ca07..81d496520c74f245aee3859772b97499
  	INIT_WORK(&hn->refresh, hostnet_refresh);
  	INIT_DELAYED_WORK(&hn->carrier, hostnet_carrier_on);
  	eth_random_addr(hn->server_mac);
-@@ -616,6 +853,10 @@ static int __init darwin_hostnet_init(void)
+@@ -616,6 +856,10 @@ static int __init darwin_hostnet_init(void)
  	netif_carrier_on(device);
  	netdev_info(device, "mirrors the host's network; lease %pI4/%pI4\n",
  		    &hn->lease.address, &hn->lease.netmask);
