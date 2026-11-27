@@ -5444,6 +5444,8 @@ VSOCK_TYPES_WITHOUT_LISTEN = frozenset({
     "aisealhostservice", "hal_graphics_composer_default", "libcuttlefish_rild", "storageproxyd_system",
     "tombstone_transmit",
 })
+# The fork's composer also listens, for a host that holds the display (5564).
+VSOCK_TYPES_WITHOUT_LISTEN -= {"hal_graphics_composer_default"}
 # The one grant on the service's sockets that is not the service's: the platform's own rule
 # (allow dumpstate domain (vsock_socket (getattr))), the vsock instance of its getattr rule for every socket
 # class. Over the attribute domain it reaches the service as it reaches every domain. getattr is the permission
