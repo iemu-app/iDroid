@@ -56,10 +56,8 @@ library /apex/com.android.art/lib64/liblz4.so
 library /system/lib64/liblz4.so
 library /apex/com.android.media.swcodec/lib64/libvpx.so
 # On the boot's critical path: apexd verifies every APEX's signature before
-# the zygote starts, the automatic screen lock's scrypt runs in Gatekeeper
-# before the user unlocks, and ICU serves every process's text and regexes.
+# the zygote starts, and ICU serves every process's text and regexes.
 library /system/bin/apexd
-library /apex/com.android.hardware.gatekeeper/bin/hw/android.hardware.gatekeeper-service.nonsecure
 library /apex/com.android.i18n/lib64/libicuuc.so
 library /apex/com.android.i18n/lib64/libicui18n.so
 library /apex/com.android.i18n/lib64/libicu_jni.so
