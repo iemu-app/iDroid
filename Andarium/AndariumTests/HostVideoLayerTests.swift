@@ -24,7 +24,7 @@ struct HostVideoLayerTests {
         let deadline = ContinuousClock.now + .seconds(15 * 60)
         while ContinuousClock.now < deadline {
             if let identity = try? store.existingIdentity() {
-                let operations = AdbGuestOperations(identity: identity, clock: GuestRunClock(), device: "device")
+                let operations = AdbGuestOperations(identity: identity, clock: GuestRunClock(), device: "device", run: GuestRunMark.random())
                 if let booted = try? await operations.shell("getprop sys.boot_completed"),
                    booted.text.hasPrefix("1") {
                     return operations
