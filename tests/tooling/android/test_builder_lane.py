@@ -1999,6 +1999,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           network_time_variant: str | None = None,
                           flip_variant: str | None = None,
                           lock_variant: str | None = None,
+                          wallpaper_wait_variant: str | None = None,
                           fingerprint_sensor_variant: str | None = None,
                           reclaim_variant: str | None = None,
                           boot_tuning_variant: str | None = None,
@@ -3623,6 +3624,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         + [("config_disableLockscreenByDefault", lock_variant != "lock-screen-enabled")]
                         # Every user's screen lock is automatic.
                         + [("config_automaticScreenLock", lock_variant != "manual-screen-lock")]
+                        # The boot does not wait for the wallpaper.
+                        + ([("config_checkWallpaperAtBoot", wallpaper_wait_variant == "waits")]
+                           if wallpaper_wait_variant != "missing" else [])
                         # The fingerprint HAL owns its enrollments.
                         + [("config_fingerprintHalOwnsEnrollments",
                             fingerprint_sensor_variant != "framework-owned")]
@@ -4788,6 +4792,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("screen-lock-offered", {"lock_variant": "screen-lock-offered"}),
             ("settings-overlay-missing", {"lock_variant": "settings-overlay-missing"}),
             ("manual-screen-lock", {"lock_variant": "manual-screen-lock"}),
+            ("boot-waits-for-wallpaper", {"wallpaper_wait_variant": "waits"}),
+            ("boot-wallpaper-wait-missing", {"wallpaper_wait_variant": "missing"}),
             ("fingerprint-shared-secret-undeclared",
              {"fingerprint_sensor_variant": "no-shared-secret"}),
             ("fingerprint-enrollments-framework-owned",
@@ -5869,6 +5875,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "Settings__lineage_andarium__auto_generated_rro_product.apk is missing"),
             ("manual-screen-lock-cause", {"lock_variant": "manual-screen-lock"},
              "framework-res.* does not set config_automaticScreenLock true in every definition"),
+            ("boot-waits-for-wallpaper-cause", {"wallpaper_wait_variant": "waits"},
+             "framework-res.* does not set config_checkWallpaperAtBoot false in every definition"),
+            ("boot-wallpaper-wait-missing-cause", {"wallpaper_wait_variant": "missing"},
+             "framework-res.* does not set config_checkWallpaperAtBoot false in every definition"),
             ("fingerprint-shared-secret-undeclared-cause",
              {"fingerprint_sensor_variant": "no-shared-secret"},
              "does not declare android\\.hardware\\.security\\.sharedsecret ISharedSecret/fingerprint"),

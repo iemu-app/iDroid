@@ -16,15 +16,19 @@
      limitations under the License.
 -->
 <!--
-     Boot receivers that start an application process at every boot for
-     nothing this machine has: remote key provisioning (the KeyMint here has
-     no provisioned keys), the privacy sandbox's upgrade-from-S cleanup,
-     federated compute, on-device personalization, and the reminder to resume
-     an interrupted managed provisioning. Each receiver listens for
-     BOOT_COMPLETED alone. These are manifest defaults:
-     the package manager applies them at every scan, and `pm enable` still
-     turns a receiver back on. The target-files verifier requires exactly
-     this list.
+     Boot receivers that run at every boot, most in a process of their own,
+     for nothing this machine needs then: remote key provisioning (the
+     KeyMint here has no provisioned keys), the privacy sandbox's
+     upgrade-from-S cleanup, federated compute, on-device personalization,
+     the reminder to resume an interrupted managed provisioning, Health
+     Connect's safety source, Settings' boot work for what the machine lacks
+     (16 KiB pages, battery usage, screen saver, SIM, identity check,
+     satellite), and the boot work of Messaging, the calendar provider,
+     domain verification, LineageParts, Shell and the package installer. A
+     receiver that also listens for another broadcast misses that one too.
+     These are manifest defaults: the package manager applies them at every
+     scan, and `pm enable` still turns a receiver back on. The target-files
+     verifier requires exactly this list.
 -->
 <config>
     <component-override package="com.android.rkpdapp">
@@ -41,5 +45,34 @@
     </component-override>
     <component-override package="com.android.managedprovisioning">
         <component class=".BootReminder" enabled="false" />
+    </component-override>
+    <component-override package="com.android.healthconnect.controller">
+        <component class="com.android.healthconnect.controller.safetycenter.SafetySourceBroadcastReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.settings">
+        <component class="com.android.settings.development.Enable16KBootReceiver" enabled="false" />
+        <component class="com.android.settings.fuelgauge.batteryusage.BootBroadcastReceiver" enabled="false" />
+        <component class="com.android.settings.dream.BootBroadcastReceiver" enabled="false" />
+        <component class="com.android.settings.sim.receivers.SimCompleteBootReceiver" enabled="false" />
+        <component class="com.android.settings.safetycenter.IdentityCheckSafetySource" enabled="false" />
+        <component class="com.android.settings.network.telephony.satellite.quicksettings.SatelliteTileStateReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.messaging">
+        <component class="com.android.messaging.receiver.BootAndPackageReplacedReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.providers.calendar">
+        <component class="CalendarReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.statementservice">
+        <component class="com.android.statementservice.domain.BootCompletedReceiver" enabled="false" />
+    </component-override>
+    <component-override package="org.lineageos.lineageparts">
+        <component class="org.lineageos.lineageparts.BootReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.shell">
+        <component class="com.android.shell.HeapDumpReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.packageinstaller">
+        <component class="com.android.packageinstaller.common.TemporaryFileManager" enabled="false" />
     </component-override>
 </config>

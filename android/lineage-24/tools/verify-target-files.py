@@ -511,17 +511,25 @@ FORBIDDEN_APEX_FILENAMES = {
     "com.google.cf.ir.apex",
 }
 FORBIDDEN_EXECUTABLE_FILENAMES = {
+    "credstore",
     "fastbootd",
     "gsi_tool",
     "gsid",
+    "incident",
+    "incident_helper",
+    "incidentd",
+    "misctrl",
     "pmgd",
     "snapshotctl",
     "snapuserd",
     "socket_vsock_proxy",
     "tombstone_transmit",
+    "traced",
+    "traced_probes",
     "update_engine",
     "update_engine_client",
     "update_verifier",
+    "usbd",
 }
 FORBIDDEN_APP_DIRECTORIES = {
     # The camera application stays; its Google Lens launcher does not (route p0031).
@@ -561,6 +569,7 @@ FORBIDDEN_APP_DIRECTORIES = {
     "QuickAccessWallet",
     "QuickSearchBox",
     "Recorder",
+    "SimpleSettingsConfig",
     "TeleService",
     "Telecom",
     "Updater",
@@ -2379,6 +2388,21 @@ def check_lock_screen(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
         fail(
             f"{SETTINGS_OVERLAY} does not set {SCREEN_LOCK_ENTRY} false in every definition: "
             "Settings would offer a screen lock, which the host app replaces"
+        )
+
+
+# The boot turns the screen on once the home activity has drawn: WindowManager would otherwise
+# hold the end of the boot, and with it the user's unlock, until the wallpaper service has drawn.
+BOOT_WALLPAPER_WAIT = "config_checkWallpaperAtBoot"
+
+
+def check_boot_wallpaper_wait(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The boot does not wait for the wallpaper to draw."""
+    framework = overlay_booleans(archive, infos, FRAMEWORK_OVERLAY)
+    if not framework.get(BOOT_WALLPAPER_WAIT) or any(framework[BOOT_WALLPAPER_WAIT]):
+        fail(
+            f"{FRAMEWORK_OVERLAY} does not set {BOOT_WALLPAPER_WAIT} false in every definition: "
+            "the boot would wait for the wallpaper to draw before it ends"
         )
 
 
@@ -6177,9 +6201,9 @@ CIL_GENFS_RULE = re.compile(
 )
 
 
-# Boot receivers the product disables by default (config/kernarium_boot_components.xml): each
-# starts an application at every boot for nothing this machine has, and listens for
-# BOOT_COMPLETED alone. Each entry is a package and the receiver's class as the file writes it.
+# Boot receivers the product disables by default (config/kernarium_boot_components.xml): each runs
+# at every boot, most in a process of its own, for nothing this machine needs then. Each entry is a
+# package and the receiver's class as the file writes it.
 BOOT_COMPONENTS_FILE = "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml"
 BOOT_COMPONENTS = (
     ("com.android.rkpdapp", ".BootReceiver"),
@@ -6187,6 +6211,21 @@ BOOT_COMPONENTS = (
     ("com.android.federatedcompute.services", ".FederatedComputeBroadcastReceiver"),
     ("com.android.ondevicepersonalization.services", ".OnDevicePersonalizationBroadcastReceiver"),
     ("com.android.managedprovisioning", ".BootReminder"),
+    ("com.android.healthconnect.controller",
+     "com.android.healthconnect.controller.safetycenter.SafetySourceBroadcastReceiver"),
+    ("com.android.settings", "com.android.settings.development.Enable16KBootReceiver"),
+    ("com.android.settings", "com.android.settings.fuelgauge.batteryusage.BootBroadcastReceiver"),
+    ("com.android.settings", "com.android.settings.dream.BootBroadcastReceiver"),
+    ("com.android.settings", "com.android.settings.sim.receivers.SimCompleteBootReceiver"),
+    ("com.android.settings", "com.android.settings.safetycenter.IdentityCheckSafetySource"),
+    ("com.android.settings",
+     "com.android.settings.network.telephony.satellite.quicksettings.SatelliteTileStateReceiver"),
+    ("com.android.messaging", "com.android.messaging.receiver.BootAndPackageReplacedReceiver"),
+    ("com.android.providers.calendar", "CalendarReceiver"),
+    ("com.android.statementservice", "com.android.statementservice.domain.BootCompletedReceiver"),
+    ("org.lineageos.lineageparts", "org.lineageos.lineageparts.BootReceiver"),
+    ("com.android.shell", "com.android.shell.HeapDumpReceiver"),
+    ("com.android.packageinstaller", "com.android.packageinstaller.common.TemporaryFileManager"),
 )
 # The 4 GiB phone heap values, which replace the inherited 2 GiB ones.
 # ART's JIT is off: the vendor value replaces the system one, and no partition
@@ -7117,6 +7156,7 @@ def main() -> None:
         check_network_time(archive, infos)
         check_flip_to_screen_off(archive, infos)
         check_lock_screen(archive, infos)
+        check_boot_wallpaper_wait(archive, infos)
         check_wifi_overlay(archive, infos)
         check_input_device_configuration(archive, infos)
         check_pinner_overlay(archive, infos)

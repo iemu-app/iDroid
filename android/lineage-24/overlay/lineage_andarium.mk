@@ -295,6 +295,12 @@ PRODUCT_COPY_FILES += \
 # is the one that asks at boot (the shell package holds the permission too, for
 # what a person types over adb), so the product without it never enters the
 # mode by itself. A virtual device has no trade-in. The verifier asserts both.
+#
+# Daemons that start at every boot for what this machine does not offer go as
+# well: incident reports, Perfetto's trace service and probes, the USB HAL's
+# setup, the identity credential store (its HAL is not here) and misctrl.
+# LineageOS's SimpleSettingsConfig, which applies an empty settings list at
+# every boot, goes too.
 KERNARIUM_REMOVED_PACKAGES := \
     BasicDreams \
     BluetoothMidiService \
@@ -330,6 +336,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     QuickSearchBox \
     SatelliteClient \
     SimAppDialog \
+    SimpleSettingsConfig \
     Stk \
     TeleService \
     Telecom \
@@ -371,9 +378,14 @@ KERNARIUM_REMOVED_PACKAGES := \
     com.google.cf.identity \
     com.google.cf.ir \
     com.google.cf.wifi \
+    credstore \
     cuttlefish_telephony_satellite_configs \
     gsi_tool \
     gsid \
+    incident \
+    incident_helper \
+    incidentd \
+    misctrl \
     android.hardware.health-service.cuttlefish_recovery \
     pmg_daemon \
     sample_camera_extensions.xml \
@@ -382,9 +394,12 @@ KERNARIUM_REMOVED_PACKAGES := \
     snapuserd_ramdisk \
     socket_vsock_proxy \
     tombstone_transmit \
+    traced \
+    traced_probes \
     update_engine \
     update_engine_client \
     update_verifier \
+    usbd \
     wificond \
     wificond_compat_symlink_module
 PRODUCT_PACKAGES_EXCLUDE += $(KERNARIUM_REMOVED_PACKAGES)

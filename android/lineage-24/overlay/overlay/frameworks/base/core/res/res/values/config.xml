@@ -29,6 +29,11 @@
          to be true, and it registers no sensor listener while any is false. -->
     <bool name="config_flipToScreenOffEnabled">false</bool>
 
+    <!-- The boot turns the screen on once the home activity has drawn, without waiting for the
+         wallpaper service to draw: WindowManager would otherwise hold the end of the boot, and
+         with it the user's unlock, until SystemUI's wallpaper engine is up. -->
+    <bool name="config_checkWallpaperAtBoot">false</bool>
+
     <!-- The camera has a hardware switch: a guest that starts with Camera off (or with the host's
          camera access refused) reports SW_CAMERA_LENS_COVER as 1 for the whole boot, on the side-key
          device (1af4:0002), the one input device that is always registered. The input manager

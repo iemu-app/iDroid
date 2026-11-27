@@ -533,6 +533,7 @@ for package in \
 	EyesFreeVidService \
 	Gallery2 \
 	QuickSearchBox \
+	SimpleSettingsConfig \
 	TeleService \
 	Telecom \
 	com.android.compos \
@@ -560,6 +561,7 @@ for package in \
 	com.google.cf.identity \
 	com.google.cf.ir \
 	com.google.cf.wifi \
+	credstore \
 	com.google.emulated.camera.provider.hal \
 	com.google.emulated.camera.provider.hal.v4l2 \
 	emu_camera_back.json \
@@ -569,15 +571,22 @@ for package in \
 	CuttlefishWifiOverlay \
 	gsi_tool \
 	gsid \
+	incident \
+	incident_helper \
+	incidentd \
+	misctrl \
 	pmg_daemon \
 	snapshotctl \
 	snapuserd \
 	snapuserd_ramdisk \
 	socket_vsock_proxy \
 	tombstone_transmit \
+	traced \
+	traced_probes \
 	update_engine \
 	update_engine_client \
 	update_verifier \
+	usbd \
 	wificond \
 	wificond_compat_symlink_module; do
 	[[ "$PRODUCT_PACKAGES_EXCLUDE" == *" $package "* ]] ||

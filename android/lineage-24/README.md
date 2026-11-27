@@ -1150,7 +1150,8 @@ Payload reduction is done through product configuration and regenerated AOSP
 patches, never by deleting files from a completed image.
 `KERNARIUM_REMOVED_PACKAGES` in `overlay/lineage_andarium.mk` lists what the
 product omits: HAL APEXes with no Darwin UML hardware, AVF guest payloads, OTA
-and DSU executables, and Cuttlefish host-monitoring services. The build and the
+and DSU executables, Cuttlefish host-monitoring services, and the daemons for
+incident reports, Perfetto tracing, USB setup and identity credentials. The build and the
 verifier reject any excluded module that reappears. The CAS HAL APEX (CTS needs
 it) stays, as do DeviceLock, Virtualization and the modular
 framework containers, which the platform SDK classes link. EasterEgg stays
