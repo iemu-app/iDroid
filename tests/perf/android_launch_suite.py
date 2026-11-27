@@ -13,7 +13,12 @@ splash screen). Records, one JSON object per launch, are appended to
 --output; `--summary FILE...` prints each label's per-application medians.
 --hold SECONDS also records, that long after the emulator started, its CPU
 seconds, cycles and instructions (a "boot" record), the cost of a boot and of
-what the guest does after it; with --launches 0 that is the whole run.
+what the guest does after it; with --launches 0 that is the whole run. The
+boot record carries Android's boot milestones from its event log, in seconds
+of the guest's monotonic clock (from its kernel's start): the zygote, the
+preload, system_server, the screen turning on, the user's unlock, the home
+activity's first frame after it (`home`), and every process started before
+that frame, so a change to the boot's critical path shows where it moved.
 
 A --scenario file, one per application and repeatable, continues that
 application's launch into a phase the application reports itself: after the
@@ -64,6 +69,29 @@ DEFAULT_ADB_PORT = 5601
 MANIFEST = pathlib.Path(__file__).resolve().parent / "android_launch_apps.tsv"
 # `logcat -v epoch`: seconds.fraction, then the rest of the line.
 EPOCH_LINE = re.compile(r"^\s*(\d+\.\d+)\s+(.*)$")
+# `logcat -b events -v monotonic`: seconds since the guest's kernel started,
+# the PID, the TID, the priority, then the event's tag and value.
+MONOTONIC_EVENT = re.compile(r"^\s*(\d+\.\d+)\s+\d+\s+\d+\s+\S\s+(\S+)\s*:\s?(.*)$")
+# The boot's milestones by the first event of each tag: the zygote starts and
+# preloads, system_server runs, the package and activity managers are ready,
+# the screen turns on and the boot ends (the boot animation's end, which
+# WindowManager reports once the windows it waits for have drawn), the user
+# starts locked, its credential is verified and storage unlocked, and the
+# user is unlocked.
+BOOT_MILESTONES = (
+    ("zygote", "boot_progress_start"),
+    ("preload_start", "boot_progress_preload_start"),
+    ("preload_end", "boot_progress_preload_end"),
+    ("system_server", "boot_progress_system_run"),
+    ("packages_ready", "boot_progress_pms_ready"),
+    ("activities_ready", "boot_progress_ams_ready"),
+    ("screen_on", "boot_progress_enable_screen"),
+    ("boot_animation_done", "wm_boot_animation_done"),
+    ("user_locked", "uc_finish_user_boot"),
+    ("user_unlocking", "uc_unlock_user"),
+    ("user_unlocked", "ssm_user_unlocked"),
+)
+BOOT_COMPLETED_BROADCAST = "android.intent.action.BOOT_COMPLETED]"
 TOTAL_TIME = re.compile(r"^TotalTime:\s*(\d+)", re.MULTILINE)
 # `ps -M`: a thread's scheduling priority precedes its two CPU time columns.
 THREAD_PRIORITY = re.compile(r"\s(\d+)[A-Z]*\s+[\d:.]+\s+[\d:.]+\s*")
@@ -131,6 +159,37 @@ def launch_seconds(logcat: str, app: App) -> float | None:
     return None if finished is None else round(finished - started, 3)
 
 
+def boot_timeline(events: str) -> dict:
+    """The boot's milestones, the home activity's first display after the
+    user's unlock, and the processes started before it, from the event log."""
+    milestones: dict[str, float] = {}
+    tags = dict((tag, name) for name, tag in BOOT_MILESTONES)
+    home = None
+    started = []
+    for line in events.splitlines():
+        match = MONOTONIC_EVENT.match(line)
+        if match is None:
+            continue
+        seconds, tag, value = float(match.group(1)), match.group(2), match.group(3).strip()
+        name = tags.get(tag)
+        if name is not None:
+            milestones.setdefault(name, seconds)
+        elif (tag == "uc_send_user_broadcast" and value.endswith(BOOT_COMPLETED_BROADCAST)):
+            milestones.setdefault("boot_completed", seconds)
+        elif home is not None:
+            continue
+        elif tag == "wm_activity_launch_time" and "user_unlocked" in milestones:
+            fields = value.strip("[]").split(",")
+            if len(fields) >= 3:
+                home = {"seconds": seconds, "component": fields[2]}
+        elif tag == "am_proc_start":
+            fields = value.strip("[]").split(",", 5)
+            if len(fields) >= 5:
+                started.append([seconds, fields[3], fields[4]])
+    return {"milestones": milestones, "home": home,
+            "started_before_home": started if home is not None else None}
+
+
 def cycles_and_instructions(pid: int) -> tuple[int, int] | None:
     """A process's CPU cycles and retired instructions (proc_pid_rusage,
     RUSAGE_INFO_V4), which the host's load and core types skew less than its
@@ -196,6 +255,15 @@ def summarize(records: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
             values = [run[key] for run in runs if run.get(key) is not None]
             if values:
                 row[f"median_{key}"] = statistics.median(values)
+        names = [name for name, _ in BOOT_MILESTONES] + ["boot_completed"]
+        for name in names:
+            values = [run["milestones"][name] for run in runs
+                      if name in run.get("milestones", {})]
+            if values:
+                row[f"median_{name}"] = statistics.median(values)
+        homes = [run["home"]["seconds"] for run in runs if run.get("home")]
+        if homes:
+            row["median_home"] = statistics.median(homes)
         summary.setdefault(label, {})["boot"] = row
     return summary
 
@@ -515,6 +583,8 @@ def run(arguments: argparse.Namespace) -> int:
                           capture_output=True, text=True).stdout),
                       "hold_cycles": counters[0] if counters else None,
                       "hold_instructions": counters[1] if counters else None}
+            record.update(boot_timeline(guest.shell(
+                "logcat -b events -v monotonic -d", timeout=60)))
             with arguments.output.open("a") as handle:
                 handle.write(json.dumps(record) + "\n")
             print(json.dumps(record), flush=True)

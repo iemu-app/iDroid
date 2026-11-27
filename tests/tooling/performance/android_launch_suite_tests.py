@@ -11,7 +11,10 @@ must convert from every `ps` spelling, thread priorities must be read from
 the medians while still being counted. Checked-in scenarios must parse, and a
 scenario's values come only from its completion line after its steps ended.
 Powering off must kill a launcher that ignores SIGTERM and its emulator too.
-The guest defaults to 4 vCPUs.
+The guest defaults to 4 vCPUs. A boot's milestones come from the first event
+of each tag, its home is the first activity displayed after the user's unlock
+(not the fallback home before it), and only processes started before that
+frame are listed; a boot without one lists none.
 """
 
 from __future__ import annotations
@@ -139,6 +142,50 @@ def test_summary(suite) -> None:
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
         check(result.returncode == 0, result.stderr)
         check(json.loads(result.stdout) == summary, "--summary disagrees")
+
+
+EVENTS = """\
+--------- beginning of events
+     1.831   400   400 I boot_progress_start: 1831
+     2.442   400   400 I boot_progress_preload_start: 2442
+     3.257   400   400 I boot_progress_preload_end: 3257
+     5.688   663   695 I am_proc_start: [0,922,10093,com.android.systemui,bound-service,{com.android.systemui/.Wallpaper}]
+     6.437   663   688 I boot_progress_enable_screen: 6437
+     6.469   663   685 I wm_activity_launch_time: [0,18997993,com.android.settings/.FallbackHome,524]
+     7.836   663   688 I wm_boot_animation_done: 7836
+     8.019   663   688 I uc_finish_user_boot: 0
+     8.698   663  1263 I uc_unlock_user: 0
+     9.055   663   688 I ssm_user_unlocked: 0
+     9.108   663   688 I uc_send_user_broadcast: [0,android.intent.action.LOCKED_BOOT_COMPLETED]
+     9.110   663   688 I uc_send_user_broadcast: [0,android.intent.action.BOOT_COMPLETED]
+     9.221   663   695 I am_proc_start: [0,1404,1000,org.lineageos.lineageparts,broadcast,{org.lineageos.lineageparts/.BootReceiver}]
+    10.079   663   685 I wm_activity_launch_time: [0,19588987,com.android.launcher3/.uioverrides.QuickstepLauncher,834]
+    10.500   663   695 I am_proc_start: [0,1500,10050,com.android.externalstorage,broadcast,{x/.MountReceiver}]
+    11.000   663   685 I wm_activity_launch_time: [0,1,com.example/.Later,100]
+"""
+
+
+def test_boot_timeline(suite) -> None:
+    timeline = suite.boot_timeline(EVENTS)
+    milestones = timeline["milestones"]
+    check(milestones == {"zygote": 1.831, "preload_start": 2.442, "preload_end": 3.257,
+                         "screen_on": 6.437, "boot_animation_done": 7.836, "user_locked": 8.019,
+                         "user_unlocking": 8.698, "user_unlocked": 9.055, "boot_completed": 9.11},
+          f"unexpected milestones {milestones}")
+    check(timeline["home"] == {"seconds": 10.079,
+                               "component": "com.android.launcher3/.uioverrides.QuickstepLauncher"},
+          f"the home is the first activity after the unlock: {timeline['home']}")
+    check(timeline["started_before_home"] == [[5.688, "com.android.systemui", "bound-service"],
+                                              [9.221, "org.lineageos.lineageparts", "broadcast"]],
+          f"unexpected processes {timeline['started_before_home']}")
+    locked = suite.boot_timeline(EVENTS.split("     9.055")[0])
+    check(locked["home"] is None and locked["started_before_home"] is None,
+          "a boot that never unlocked has no home")
+    summary = suite.summarize([{"label": "A", "kind": "boot", **timeline},
+                               {"label": "A", "kind": "boot", **suite.boot_timeline(
+                                   EVENTS.replace("10.079", "10.479"))}])
+    check(summary["A"]["boot"]["median_home"] == 10.279 and summary["A"]["boot"]["median_zygote"] == 1.831,
+          f"unexpected boot medians {summary['A']['boot']}")
 
 
 def test_scenarios(suite) -> None:
@@ -294,6 +341,7 @@ def main() -> int:
     test_cpu_seconds(suite)
     test_thread_priorities(suite)
     test_summary(suite)
+    test_boot_timeline(suite)
     test_scenarios(suite)
     test_default_cpus(suite)
     test_guest_is_provisioned_unless_the_wizard_is_kept(suite)

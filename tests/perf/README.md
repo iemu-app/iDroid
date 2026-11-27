@@ -43,7 +43,7 @@ its script own its options and its output.
 | `run_ios_device_android.py` | An adb workload in Andarium on an iOS device ([Andarium](../../Andarium/README.md#automation)) |
 | `run_ios_device_discard_bench.py` | UBD discard control on a device |
 | `run_steam_boot_bench.py` | Steam appliance boot time, counterbalanced across images |
-| `android_launch_suite.py`, `android_launch_apps.tsv`, `android_scenarios/` | Cold application launches in one Android guest boot, from a copy-on-write clone of a prepared source instance |
+| `android_launch_suite.py`, `android_launch_apps.tsv`, `android_scenarios/` | Cold application launches in one Android guest boot, from a copy-on-write clone of a prepared source instance; with `--hold`, the boot's cost and its milestones up to the home screen's first frame |
 | `run_guest_command_bench.py`, `run_guest_exec_bench.py`, `run_guest_link_bench.py` | A matched command, cold exec throughput, and cached gadget-block link throughput in a standalone guest |
 | `guest_loader_corpus.sh` | Real rootfs programs whose work resembles an application's load phase; compare arms round by round |
 | `symbolize_guest_samples.py`, `locate_guest_coverage.py`, `analyze_gadget_cache_census.py` | Post-processing for the profilers below |
