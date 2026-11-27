@@ -68,6 +68,7 @@ final class HostServices {
     /// The guest's playing media session on the device's Now Playing.
     let nowPlaying = GuestNowPlaying()
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
+    private lazy var geocoder = GeocodeBridge(send: { [weak self] message in self?.stream?.send(message) })
     private var networkPath: NetworkPathWatcher?
     private var sentMetered: Bool?
     private lazy var preview = PreviewBridge(
@@ -165,6 +166,7 @@ final class HostServices {
             photos.stop()
             preview.reset()
             location.stop()
+            geocoder.stop()
             notifications.disconnect()
             nowPlaying.disconnect()
             networkPath?.stop()
@@ -205,6 +207,8 @@ final class HostServices {
             nowPlaying.update(playing)
         case let .message(.locationRequest(gps, network)):
             location.request(gps: gps, network: network)
+        case let .message(.geocode(request, geocode)):
+            geocoder.request(request, geocode)
         case let .message(.previewData(id, offset, data)):
             preview.receive(id: id, offset: offset, data: data)
         case let .message(.preview(request, item)):

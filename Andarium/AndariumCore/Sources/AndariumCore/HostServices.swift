@@ -82,6 +82,10 @@ public enum HostServicesMessage: Equatable, Sendable {
     case locationRequest(gps: Int, network: Int)
     /// A fix of the device's location.
     case locationFix(LocationFix)
+    /// A request of Android's geocoder; answered with `geocodeReply`.
+    case geocode(request: Int, GeocodeRequest)
+    /// The device's answer to one.
+    case geocodeReply(request: Int, GeocodeReply)
     /// The device's network: metered on a cellular, expensive or constrained
     /// path.
     case networkState(metered: Bool)
@@ -277,6 +281,102 @@ public enum HostServicesMessage: Equatable, Sendable {
             self.course = course
             self.courseAccuracy = courseAccuracy
         }
+    }
+
+    /// A coordinate to name, or a name to place: at most `maximum` addresses,
+    /// in the language of `locale` (BCP 47).
+    public struct GeocodeRequest: Equatable, Sendable {
+        public enum Query: Equatable, Sendable {
+            case reverse(latitude: Double, longitude: Double)
+            /// `bounds` is south, west, north and east, in degrees.
+            case forward(name: String, bounds: [Double]?)
+        }
+
+        public var query: Query
+        public var maximum: Int
+        public var locale: String
+
+        public init(query: Query, maximum: Int, locale: String) {
+            self.query = query
+            self.maximum = maximum
+            self.locale = locale
+        }
+    }
+
+    /// One address, as Android's `Address` holds it; a field the device does
+    /// not know is nil. `countryCode` is ISO 3166-1.
+    public struct GeocodedAddress: Equatable, Sendable {
+        public var latitude: Double?
+        public var longitude: Double?
+        public var name: String?
+        public var thoroughfare: String?
+        public var subThoroughfare: String?
+        public var locality: String?
+        public var subLocality: String?
+        public var adminArea: String?
+        public var subAdminArea: String?
+        public var postalCode: String?
+        public var countryCode: String?
+        public var countryName: String?
+        public var lines: [String]
+
+        public init(latitude: Double? = nil, longitude: Double? = nil, name: String? = nil,
+                    thoroughfare: String? = nil, subThoroughfare: String? = nil, locality: String? = nil,
+                    subLocality: String? = nil, adminArea: String? = nil, subAdminArea: String? = nil,
+                    postalCode: String? = nil, countryCode: String? = nil, countryName: String? = nil,
+                    lines: [String] = []) {
+            self.latitude = latitude
+            self.longitude = longitude
+            self.name = name
+            self.thoroughfare = thoroughfare
+            self.subThoroughfare = subThoroughfare
+            self.locality = locality
+            self.subLocality = subLocality
+            self.adminArea = adminArea
+            self.subAdminArea = subAdminArea
+            self.postalCode = postalCode
+            self.countryCode = countryCode
+            self.countryName = countryName
+            self.lines = lines
+        }
+
+        fileprivate var texts: [(String, String?)] {
+            [("name", name), ("thoroughfare", thoroughfare), ("subThoroughfare", subThoroughfare),
+             ("locality", locality), ("subLocality", subLocality), ("adminArea", adminArea),
+             ("subAdminArea", subAdminArea), ("postalCode", postalCode), ("countryCode", countryCode),
+             ("countryName", countryName)]
+        }
+
+        fileprivate var fields: [String: Any] {
+            var fields: [String: Any] = [:]
+            if let latitude, let longitude {
+                fields["lat"] = latitude
+                fields["lon"] = longitude
+            }
+            for case let (key, value?) in texts { fields[key] = value }
+            if !lines.isEmpty { fields["lines"] = lines }
+            return fields
+        }
+
+        fileprivate init(fields: [String: Any]) {
+            func text(_ key: String) -> String? { fields[key] as? String }
+            let latitude = (fields["lat"] as? NSNumber)?.doubleValue
+            let longitude = (fields["lon"] as? NSNumber)?.doubleValue
+            let located = latitude != nil && longitude != nil
+            self.init(latitude: located ? latitude : nil, longitude: located ? longitude : nil, name: text("name"),
+                      thoroughfare: text("thoroughfare"), subThoroughfare: text("subThoroughfare"),
+                      locality: text("locality"), subLocality: text("subLocality"), adminArea: text("adminArea"),
+                      subAdminArea: text("subAdminArea"), postalCode: text("postalCode"),
+                      countryCode: text("countryCode"), countryName: text("countryName"),
+                      lines: fields["lines"] as? [String] ?? [])
+        }
+    }
+
+    /// The addresses found, none when nothing matched, or why the device could
+    /// not look.
+    public enum GeocodeReply: Equatable, Sendable {
+        case addresses([GeocodedAddress])
+        case failed(String)
     }
 
     /// What `preview` opens: a file in shared storage, by its path relative to
@@ -481,6 +581,22 @@ public enum HostServicesMessage: Equatable, Sendable {
                 ("sacc", fix.speedAccuracy), ("course", fix.course), ("cacc", fix.courseAccuracy),
             ]
             for case let (key, value?) in optional { header[key] = value }
+        case let .geocode(request, geocode):
+            header = ["t": "geocode", "req": request, "max": geocode.maximum, "locale": geocode.locale]
+            switch geocode.query {
+            case let .reverse(latitude, longitude):
+                header["lat"] = latitude
+                header["lon"] = longitude
+            case let .forward(name, bounds):
+                header["name"] = name
+                if let bounds { header["bounds"] = bounds }
+            }
+        case let .geocodeReply(request, reply):
+            header = ["t": "geocode.reply", "req": request]
+            switch reply {
+            case let .addresses(addresses): header["results"] = addresses.map(\.fields)
+            case let .failed(error): header["error"] = error
+            }
         case let .networkState(metered):
             header = ["t": "network.state", "metered": metered]
         case let .notificationPost(notification):
@@ -680,6 +796,26 @@ public enum HostServicesMessage: Equatable, Sendable {
                 time: fields["time"] as? Int ?? 0, altitude: number("alt"), verticalAccuracy: number("vacc"),
                 speed: number("speed"), speedAccuracy: number("sacc"), course: number("course"),
                 courseAccuracy: number("cacc")))
+        case "geocode":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            let query: GeocodeRequest.Query
+            if let latitude = (fields["lat"] as? NSNumber)?.doubleValue,
+               let longitude = (fields["lon"] as? NSNumber)?.doubleValue {
+                query = .reverse(latitude: latitude, longitude: longitude)
+            } else if let name = fields["name"] as? String {
+                let bounds = (fields["bounds"] as? [NSNumber])?.map(\.doubleValue)
+                guard bounds == nil || bounds?.count == 4 else { throw Failure.malformed }
+                query = .forward(name: name, bounds: bounds)
+            } else {
+                throw Failure.malformed
+            }
+            return .geocode(request: request, GeocodeRequest(
+                query: query, maximum: max(1, fields["max"] as? Int ?? 1), locale: fields["locale"] as? String ?? ""))
+        case "geocode.reply":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            if let error = fields["error"] as? String { return .geocodeReply(request: request, .failed(error)) }
+            let results = fields["results"] as? [[String: Any]] ?? []
+            return .geocodeReply(request: request, .addresses(results.map(GeocodedAddress.init(fields:))))
         case "network.state":
             return .networkState(metered: fields["metered"] as? Bool ?? false)
         case "notification.post":
@@ -1003,7 +1139,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5562
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
-        "location", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
+        "location", "geocode", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

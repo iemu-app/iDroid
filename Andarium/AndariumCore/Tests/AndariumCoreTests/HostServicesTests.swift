@@ -60,6 +60,18 @@ struct HostServicesTests {
                                altitude: 12.5, verticalAccuracy: 3, speed: 1.25, speedAccuracy: 0.5,
                                course: 90.5, courseAccuracy: 10)),
             .locationFix(.init(latitude: -33.8688, longitude: 151.2093, accuracy: 65, time: 1)),
+            .geocode(request: 8, .init(query: .reverse(latitude: 25.0339808, longitude: 121.5645394), maximum: 5,
+                                       locale: "zh-Hant-TW")),
+            .geocode(request: 9, .init(query: .forward(name: "台北 101", bounds: [25, 121.5, 25.1, 121.6]),
+                                       maximum: 1, locale: "en-US")),
+            .geocode(request: 10, .init(query: .forward(name: "Taipei", bounds: nil), maximum: 3, locale: "")),
+            .geocodeReply(request: 8, .addresses([
+                .init(latitude: 25.0339808, longitude: 121.5645394, name: "台北101", locality: "台北市",
+                      countryCode: "TW", countryName: "台灣", lines: ["110台灣台北市信義區信義路五段7號"]),
+                .init(name: "Somewhere"),
+            ])),
+            .geocodeReply(request: 9, .addresses([])),
+            .geocodeReply(request: 10, .failed("The network is offline")),
             .networkState(metered: true),
             .notificationPost(.init(key: "0|com.example|1|null|10123", package: "com.example", app: "Example",
                                     title: "新訊息", text: "你好", when: 1_795_161_953_000, icon: Data([0x89, 0x50]))),
@@ -237,6 +249,31 @@ struct HostServicesTests {
         #expect(try decoded(#"{"t":"nowplaying","state":"error"}"#) == [.nowPlaying(nil)])
         #expect(try decoded(#"{"t":"nowplaying.command","action":"rewind"}"#)
             == [.unknown(type: "nowplaying.command")])
+    }
+
+    /// As the guest's geocoder writes a request: a reverse one and a forward
+    /// one with bounds; bounds that are not four numbers are refused.
+    @Test func theGuestsGeocodeRequestsAreReadAsItWritesThem() throws {
+        func decoded(_ json: String) throws -> [HostServicesMessage] {
+            var frame = Data()
+            let header = Data(json.utf8)
+            withUnsafeBytes(of: UInt32(header.count).littleEndian) { frame.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(0).littleEndian) { frame.append(contentsOf: $0) }
+            frame.append(header)
+            var decoder = HostServicesDecoder()
+            return try decoder.feed(frame)
+        }
+        #expect(try decoded(#"{"t":"geocode","lat":25.03,"lon":121,"max":5,"locale":"zh-TW","req":3}"#)
+            == [.geocode(request: 3, .init(query: .reverse(latitude: 25.03, longitude: 121), maximum: 5,
+                                           locale: "zh-TW"))])
+        #expect(try decoded(#"{"t":"geocode","name":"Taipei","bounds":[25,121.5,25.1,121.6],"max":1,"#
+                                + #""locale":"en-US","req":4}"#)
+            == [.geocode(request: 4, .init(query: .forward(name: "Taipei", bounds: [25, 121.5, 25.1, 121.6]),
+                                           maximum: 1, locale: "en-US"))])
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decoded(#"{"t":"geocode","name":"Taipei","bounds":[25,121.5],"max":1,"req":5}"#)
+        }
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decoded(#"{"t":"geocode","max":1,"req":6}"#) }
     }
 
     @Test func aMessageOfAnotherKindIsKeptAsUnknown() throws {
