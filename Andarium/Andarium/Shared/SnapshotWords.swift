@@ -269,6 +269,7 @@ enum SnapshotWords {
             String(localized: "Not while the system image update is unfinished. Update and start tries it again, or use Restore on Home.")
         case .mismatch: String(localized: "Not while the virtual machine\u{2019}s files do not match this app version.")
         case .volumeCannotClone: String(localized: "The virtual machine\u{2019}s data cannot be snapshotted (it needs an APFS volume).")
+        case .dataInFolder: String(localized: "Snapshots aren\u{2019}t available yet for a virtual machine that keeps Android\u{2019}s data in a folder.")
         case .restoreUnfinished: unfinishedReason(restore)
         default: nil
         }
@@ -320,7 +321,7 @@ enum SnapshotWords {
             return String(localized: "The virtual machine is starting or running. Snapshots can be taken, restored and deleted only while it is stopped.")
         case .busy:
             return String(localized: "Another snapshot operation is under way. Try again in a moment.")
-        case .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch, .volumeCannotClone:
+        case .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch, .volumeCannotClone, .dataInFolder:
             return takeReason(refusal, restore: restore) ?? ""
         case .notEnoughSpace:
             return String(localized: "There is not enough free space on this \(device). Free up space in Settings \u{203A} General \u{203A} \(device) Storage and try again.")

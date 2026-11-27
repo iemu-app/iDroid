@@ -90,8 +90,14 @@ extension SnapshotDriver {
 extension AppModel {
     func snapshotListing(measured: Bool = true) async -> SnapshotListing {
         guard let snapshotDriver else { return SnapshotListing(createRefusal: .noData, whileNotStopped: .noData) }
-        return await snapshotDriver.snapshotListing(measured: measured)
+        var listing = await snapshotDriver.snapshotListing(measured: measured)
+        if let snapshotsUnavailable { listing.createRefusal = snapshotsUnavailable }
+        return listing
     }
+
+    /// A guest that keeps Android's /data in a folder takes and restores no
+    /// snapshot (`SnapshotRefusal.dataInFolder`).
+    var snapshotsUnavailable: SnapshotRefusal? { guest?.dataInFolder == true ? .dataInFolder : nil }
 
     /// Why Create, Restore and Delete cannot run now (`SnapshotDriver.snapshotGate`),
     /// from the phase and the driver's activity, both of which a view observes.
@@ -103,6 +109,7 @@ extension AppModel {
 
     func takeSnapshot(named name: String) async -> SnapshotResult<SnapshotSummary> {
         guard let snapshotDriver else { return .refused(.noData) }
+        if let snapshotsUnavailable { return .refused(snapshotsUnavailable) }
         return await snapshotDriver.createSnapshot(named: name)
     }
 
@@ -111,6 +118,7 @@ extension AppModel {
     /// updates at the next start). No start begins meanwhile (`start`).
     func restoreSnapshot(_ id: SnapshotID) async -> SnapshotResult<Void> {
         guard let snapshotDriver, let guest else { return .refused(.noData) }
+        if let snapshotsUnavailable { return .refused(snapshotsUnavailable) }
         // The choices on disk are the ones the restore settles; a change
         // made a moment ago is not lost.
         persistNow()

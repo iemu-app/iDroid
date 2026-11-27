@@ -148,6 +148,11 @@ public enum SnapshotRefusal: Error, Equatable, Sendable {
     case mismatch
     /// The volume cannot clone files (a Mac home that is not APFS).
     case volumeCannotClone
+    /// Android's /data is a folder of the guest's directory
+    /// (`Guest.dataInFolder`), and a snapshot keeps the data disk, which then
+    /// holds only /metadata: restoring one would put /metadata back without
+    /// the data it belongs to.
+    case dataInFolder
     /// The volume has no room for the small files a snapshot adds.
     case notEnoughSpace
     /// The snapshot's Android is newer than the one this app carries; a newer

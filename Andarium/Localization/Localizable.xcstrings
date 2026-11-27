@@ -3130,6 +3130,28 @@
         }
       }
     },
+    "Snapshots aren’t available yet for a virtual machine that keeps Android’s data in a folder." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidのデータをフォルダに保存している仮想マシンでは、スナップショットはまだ使用できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将Android数据保存在文件夹中的虚拟机暂不支持快照。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將Android資料存放在資料夾中的虛擬機器暫不支援快照。"
+          }
+        }
+      }
+    },
     "at least %@" : {
       "comment" : "A size that is only a lower bound, inside a line.",
       "localizations" : {
