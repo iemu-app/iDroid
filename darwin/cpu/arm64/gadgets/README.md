@@ -19,7 +19,6 @@ the contracts that are not obvious from the code; the design credit is
 | `a32/` | The same for AArch32 ([`a32_builder.hpp`](a32/a32_builder.hpp)). |
 | `executor.cpp`, `program_execution.cpp` | The translation cache and the run loop. |
 | `sme_helpers.cpp`, `software_*_helpers.cpp` | Helpers the gadgets call; a call leaves streaming mode. |
-| [`units/`](units/README.md) | Lifted units of the system image's code, which `run_block` runs natively in place of streams. |
 
 The target is `uml_arm64_gadgets`. A retired entry stays in the bank
 unselected, because removing it would move every later entry of the pinned

@@ -56,8 +56,6 @@ option(UML_BUILD_CLI "Build the arm64 macOS command-line app"
     ${UML_TARGET_MACOS})
 option(UML_BUILD_ANDROID17_CLI
     "Build the separate Android 17 arm64 macOS executable" OFF)
-set(UML_ARM64_UNIT_PACK "" CACHE FILEPATH
-    "C++ source of a lifted unit pack to link into the Android launcher")
 option(UML_BUILD_KERNEL_RUNNER
     "Build the embedded ELF kernel runner for the macOS CLI or Kernarium"
     ${UML_TARGET_MACOS})

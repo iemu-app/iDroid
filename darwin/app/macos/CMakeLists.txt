@@ -281,9 +281,6 @@ if(UML_BUILD_ANDROID17_CLI)
         uml-darwin-android17 android17_main.cpp
         "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}")
     target_link_libraries(uml-darwin-android17 PRIVATE UML::AndroidBoot)
-    if(TARGET uml_arm64_unit_pack)
-        target_link_libraries(uml-darwin-android17 PRIVATE uml_arm64_unit_pack)
-    endif()
     # The Android launcher with the edge pipe of android-camera-video-leave:
     # the test plays the application's leaving the foreground through it. The
     # product launcher above has neither the pipe nor the code that reads it,

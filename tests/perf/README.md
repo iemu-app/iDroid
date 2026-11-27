@@ -47,7 +47,6 @@ its script own its options and its output.
 | `run_guest_command_bench.py`, `run_guest_exec_bench.py`, `run_guest_link_bench.py` | A matched command, cold exec throughput, and cached gadget-block link throughput in a standalone guest |
 | `guest_loader_corpus.sh` | Real rootfs programs whose work resembles an application's load phase; compare arms round by round |
 | `symbolize_guest_samples.py`, `locate_guest_coverage.py`, `analyze_gadget_cache_census.py` | Post-processing for the profilers below |
-| `unit_pack_expansion.py` | Host code per byte of lifted guest code in a linked unit pack |
 | `uml-host-issue-ratio` | Host 128-bit load and vector ALU issue rates per cycle; run once on the performance cores and once under `taskpolicy -c background` for the efficiency cores |
 
 ```sh

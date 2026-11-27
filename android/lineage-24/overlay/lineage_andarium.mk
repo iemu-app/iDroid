@@ -816,7 +816,7 @@ PRODUCT_VENDOR_PROPERTIES += \
 
 # ART runs without its JIT: the code a JIT makes at run time could only run on
 # the gadget engine, while the image's compiled code and ART's interpreter run
-# as lifted units. This replaces the inherited system value.
+# as the release's AOT artifact. This replaces the inherited system value.
 PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.usejit=false
 

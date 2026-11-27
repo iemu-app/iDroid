@@ -375,18 +375,15 @@ set(_uml_arm64_gadget_a32_sources
 set(UML_GADGET_BLOCK_INSTRUCTIONS "64" CACHE STRING
     "Guest instructions fetched per translation attempt")
 # The guest sampler suspends the vCPU carriers and reads their registers
-# (guest_sampler.hpp), the coverage recorder writes the blocks a run
-# translated (guest_coverage.hpp), and the unit checker compares lifted units
-# with the gadgets (units/unit_check.hpp); an App Store runtime has the
-# disabled stand-ins.
+# (guest_sampler.hpp), and the coverage recorder writes the blocks a run
+# translated (guest_coverage.hpp); an App Store runtime has the disabled
+# stand-ins.
 if(UML_APP_STORE_RUNTIME)
     set(_uml_arm64_guest_sampler arm64/gadgets/guest_sampler_disabled.cpp
-        arm64/gadgets/guest_coverage_disabled.cpp
-        arm64/gadgets/units/unit_check_disabled.cpp)
+        arm64/gadgets/guest_coverage_disabled.cpp)
 else()
     set(_uml_arm64_guest_sampler arm64/gadgets/guest_sampler.cpp
-        arm64/gadgets/guest_coverage.cpp
-        arm64/gadgets/units/unit_check.cpp)
+        arm64/gadgets/guest_coverage.cpp)
 endif()
 _uml_add_cpu_objects(uml_arm64_gadgets gadget
     arm64/gadgets/afp_twin.cpp
@@ -405,55 +402,12 @@ _uml_add_cpu_objects(uml_arm64_gadgets gadget
     arm64/gadgets/software_floating_helpers.cpp
     arm64/gadgets/software_crypto_helpers.cpp
     arm64/gadgets/complex_memory_helpers.cpp
-    arm64/gadgets/units/unit_runtime.cpp
-    arm64/gadgets/units/unit_stubs.S
     arm64/gadgets/engine.S
     ${_uml_arm64_gadget_sme_sources}
     ${_uml_arm64_gadget_a32_sources})
 target_link_libraries(uml_arm64_gadgets PUBLIC uml_arm64_execution_helpers
     uml_arm64_aarch32_decoder uml_arm64_aarch32_semantics
     UML::GadgetHistogramConfiguration)
-
-# A unit pack (arm64/gadgets/units), lifted from the guest's code by
-# lift_a64.py: an image links its objects, so its constructor registers it.
-# UML_ARM64_UNIT_PACK names one source or a directory of them
-# (pack_from_coverage.py).
-if(UML_ARM64_UNIT_PACK)
-    if(IS_DIRECTORY "${UML_ARM64_UNIT_PACK}")
-        file(GLOB _uml_unit_pack_sources CONFIGURE_DEPENDS
-            "${UML_ARM64_UNIT_PACK}/*.cpp")
-    else()
-        set(_uml_unit_pack_sources "${UML_ARM64_UNIT_PACK}")
-    endif()
-    add_library(uml_arm64_unit_pack OBJECT ${_uml_unit_pack_sources})
-    uml_declare_architecture_target(uml_arm64_unit_pack cpu gadget)
-    set_source_files_properties(${_uml_unit_pack_sources} PROPERTIES
-        LANGUAGE CXX)
-    target_include_directories(uml_arm64_unit_pack PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/arm64/gadgets/units")
-    target_compile_options(uml_arm64_unit_pack PRIVATE -O3
-        -Wno-unused-variable -Wno-unused-but-set-variable
-        -Wno-unused-parameter -Wno-unused-label -Wno-parentheses-equality)
-    # A pack file takes clang -O3 about a gigabyte of memory, and a pack has
-    # thousands of them: more at once than the host's memory holds stalls
-    # the whole host. Ninja runs one per 4 GiB of physical memory.
-    cmake_host_system_information(RESULT _uml_host_memory_mib
-        QUERY TOTAL_PHYSICAL_MEMORY)
-    cmake_host_system_information(RESULT _uml_host_cores
-        QUERY NUMBER_OF_LOGICAL_CORES)
-    math(EXPR _uml_unit_pack_default_jobs "${_uml_host_memory_mib} / 4096")
-    if(_uml_unit_pack_default_jobs LESS 1)
-        set(_uml_unit_pack_default_jobs 1)
-    elseif(_uml_unit_pack_default_jobs GREATER _uml_host_cores)
-        set(_uml_unit_pack_default_jobs ${_uml_host_cores})
-    endif()
-    set(UML_ARM64_UNIT_PACK_JOBS "${_uml_unit_pack_default_jobs}" CACHE STRING
-        "Unit pack files Ninja compiles at once")
-    set_property(GLOBAL APPEND PROPERTY JOB_POOLS
-        uml_unit_pack=${UML_ARM64_UNIT_PACK_JOBS})
-    set_property(TARGET uml_arm64_unit_pack PROPERTY JOB_POOL_COMPILE
-        uml_unit_pack)
-endif()
 
 # Every image that carries uml_arm64_gadgets or uml_x86_64_gadgets links this,
 # including those that compose their objects directly. It merges each engine's

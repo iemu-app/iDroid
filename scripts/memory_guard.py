@@ -11,9 +11,9 @@ in a row fall below --min-free, it ends the whole group, SIGTERM and then
 SIGKILL, and exits 125. Otherwise it exits with the command's status. On a host
 without that figure it only runs the command.
 
-It is for builds of thousands of large translation units, such as a unit pack:
-a step that needs far more memory than expected stops there, instead of
-stalling the host until its watchdog restarts it.
+It is for builds of thousands of large translation units: a step that needs
+far more memory than expected stops there, instead of stalling the host until
+its watchdog restarts it.
 """
 
 import argparse

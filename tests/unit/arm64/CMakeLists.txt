@@ -67,42 +67,6 @@ endfunction()
 
 include("${CMAKE_CURRENT_LIST_DIR}/engine.cmake")
 
-# The units differential test (cpu/arm64/gadgets/units): the guest build of
-# units_guest_functions.cpp, lifted into a pack, against the native build of
-# the same source. The guest build keeps internal calls direct and leaves
-# loops scalar, which is what the lifter covers so far.
-set(_uml_units_guest_elf "${CMAKE_CURRENT_BINARY_DIR}/units_guest_functions.so")
-set(_uml_units_pack "${CMAKE_CURRENT_BINARY_DIR}/units_differential_pack.cpp")
-set(_uml_units_lifter
-    "${PROJECT_SOURCE_DIR}/darwin/cpu/arm64/gadgets/units/lift_a64.py")
-add_custom_command(
-    OUTPUT "${_uml_units_guest_elf}"
-    COMMAND "${CMAKE_CXX_COMPILER}" --target=aarch64-unknown-linux-gnu
-        -x c++ -std=c++20 -O2 -march=armv8-a -mno-outline-atomics -fPIC
-        -fvisibility=hidden -fno-vectorize
-        -fno-slp-vectorize -fno-math-errno -ffreestanding -fno-builtin -fno-stack-protector
-        -fno-exceptions -fno-rtti -nostdlib -shared -fuse-ld=lld
-        "${CMAKE_CURRENT_SOURCE_DIR}/units_guest_functions.cpp"
-        -o "${_uml_units_guest_elf}"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/units_guest_functions.cpp"
-    COMMENT "Building the units differential test's guest functions"
-    VERBATIM)
-add_custom_command(
-    OUTPUT "${_uml_units_pack}"
-    COMMAND "${Python3_EXECUTABLE}" -I -B "${_uml_units_lifter}"
-        "${_uml_units_pack}" "guest=${_uml_units_guest_elf}@sym:f_"
-    DEPENDS "${_uml_units_guest_elf}" "${_uml_units_lifter}"
-    COMMENT "Lifting the units differential test's guest functions"
-    VERBATIM)
-set_source_files_properties("${_uml_units_pack}" PROPERTIES COMPILE_OPTIONS
-    "-O3;-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-unused-parameter;-Wno-unused-label;-Wno-parentheses-equality")
-uml_add_arm64_unit_test(units_differential WITHOUT_HARNESS NO_OBJECTS
-    SOURCES units_guest_functions.cpp "${_uml_units_pack}"
-        "${PROJECT_SOURCE_DIR}/darwin/cpu/arm64/gadgets/units/unit_stubs.S"
-    ARGS "${_uml_units_guest_elf}")
-target_include_directories(uml_arm64_units_differential_tests PRIVATE
-    "${PROJECT_SOURCE_DIR}/darwin/cpu/arm64/gadgets/units")
-
 # The guest-SME policy, the host prober, the SME state every SME lane
 # shares and the identification registers, through the guest selector's
 # entry points.

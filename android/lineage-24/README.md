@@ -832,7 +832,8 @@ outcomes are known and not defects of the image:
   packaged tree.
 - ART runs without its JIT (`dalvik.vm.usejit=false` among the vendor
   properties): code it made at run time could only run on the gadget engine,
-  while the image's compiled code and ART's interpreter run as lifted units.
+  while the image's compiled code and ART's interpreter run as the release's AOT
+  artifact.
   Everything is therefore compiled `speed`: the boot images, system server jars
   and preopted packages at build time (`build-aosp.sh` verifies the dex2oat
   flags in Soong's dexpreopt configuration), and every reason ART Service
@@ -1274,9 +1275,8 @@ transport.
 
 `tools/extract-release-files.py` reads guest files out of an installed
 release as the guest mounts them, from the partitions' EROFS and the APEX
-payloads (`tools/erofs.py`); the lifted units of the gadget engine are built
-from them
-([`darwin/cpu/arm64/gadgets/units`](../../darwin/cpu/arm64/gadgets/units/README.md)).
+payloads (`tools/erofs.py`), for the profilers that place guest samples and
+coverage in the guest's files ([`tests/perf`](../../tests/perf/README.md)).
 
 The release manifest keeps the kernel build that qualified its target files as
 historical provenance only. Apple runtime selection uses an independent
