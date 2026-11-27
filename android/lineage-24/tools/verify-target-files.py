@@ -6221,7 +6221,7 @@ BOOT_COMPONENTS = (
     ("com.android.settings",
      "com.android.settings.network.telephony.satellite.quicksettings.SatelliteTileStateReceiver"),
     ("com.android.messaging", "com.android.messaging.receiver.BootAndPackageReplacedReceiver"),
-    ("com.android.providers.calendar", "CalendarReceiver"),
+    ("com.android.providers.calendar", ".CalendarReceiver"),
     ("com.android.statementservice", "com.android.statementservice.domain.BootCompletedReceiver"),
     ("org.lineageos.lineageparts", "org.lineageos.lineageparts.BootReceiver"),
     ("com.android.shell", "com.android.shell.HeapDumpReceiver"),

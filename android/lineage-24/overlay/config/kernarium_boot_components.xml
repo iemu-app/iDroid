@@ -61,7 +61,7 @@
         <component class="com.android.messaging.receiver.BootAndPackageReplacedReceiver" enabled="false" />
     </component-override>
     <component-override package="com.android.providers.calendar">
-        <component class="CalendarReceiver" enabled="false" />
+        <component class=".CalendarReceiver" enabled="false" />
     </component-override>
     <component-override package="com.android.statementservice">
         <component class="com.android.statementservice.domain.BootCompletedReceiver" enabled="false" />
