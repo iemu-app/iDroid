@@ -424,7 +424,7 @@
       },
     }, {
       "name": "AndariumShare",
-      "id": "A10000000000000000000009",
+      "id": "A1000000000000000000000A",
       "product": "Products/AndariumShare.appex",
       "product-type": "app-extension",
       "build-phases": [
