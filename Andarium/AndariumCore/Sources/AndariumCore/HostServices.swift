@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 /// What the host and the guest's host services application
-/// (`org.idroid.host`) say on vsock 5557. Each frame is a little-endian
+/// (`org.idroid.host`) say on vsock 5562. Each frame is a little-endian
 /// header length (1 through 64 KiB) and body length (at most 64 MiB), a UTF-8
 /// JSON header whose `t` names the message, and the body. A side ignores a
 /// message or a field it does not know.
@@ -1000,7 +1000,7 @@ public struct HostServicesDecoder: Sendable {
 /// guest has answered. Events arrive on the stream's own queue, and a stop discards a
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
-    public static let port: UInt32 = 5557
+    public static let port: UInt32 = 5562
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
         "location", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",

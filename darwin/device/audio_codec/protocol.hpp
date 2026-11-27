@@ -9,14 +9,14 @@
 
 /* The wire format between the guest's Codec2 AAC components
  * (android/lineage-24/overlay/codec2/audio_codec_protocol.hpp, the guest's
- * copy) and the host. The guest listens on vsock 5558 and the host connects.
+ * copy) and the host. The guest listens on vsock 5563 and the host connects.
  * Every message is a 16-byte little-endian header and a payload: the payload's
  * size, the operation, its flags, the guest's session and, in a reply, a
  * status (0, or a negated errno). The guest sends a request and waits for its
  * reply; the host answers each request, in order. */
 namespace uml::audio_codec::protocol {
 
-constexpr std::uint32_t port = 5558;
+constexpr std::uint32_t port = 5563;
 constexpr std::size_t headerSize = 16;
 constexpr std::uint32_t largestPayload = 1u << 20;
 

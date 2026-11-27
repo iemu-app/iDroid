@@ -9,7 +9,7 @@ window, and iOS refuses its GPU there, so it holds the guest's GPU
 requests. A composer that kept composing would wait on the held GPU and
 SurfaceFlinger with it, and the video would stop.
 
-The host connects to vsock port 5560 as it holds the display, and while
+The host connects to vsock port 5564 as it holds the display, and while
 it stays connected the composer leaves the GPU alone: the video it
 shows is planned as before, every other layer is device occluded and
 dropped, nothing is committed and the present fence is none, so
@@ -25,7 +25,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 169 insertions(+), 3 deletions(-)
 
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..f4b9021cec96bebf59c537c17be83e19280ee211 100644
+index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f5194d2b3936 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
 @@ -20,6 +20,8 @@
@@ -77,7 +77,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..f4b9021cec96bebf59c537c17be83e19
  
 +// A host that holds the display, as an iOS application out of the
 +// foreground whose picture in picture shows the video alone, connects to
-+// vsock port 5560, and while it stays connected nothing shows the display:
++// vsock port 5564, and while it stays connected nothing shows the display:
 +// the composer leaves the GPU alone. Every layer is dropped but the video the
 +// host shows, nothing is committed, and each frame's records go to the host on
 +// the connection, framed by a little-endian length. The host sends nothing
@@ -85,7 +85,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..f4b9021cec96bebf59c537c17be83e19
 +// video decoder, which then leaves its uploads to the GPU out.
 +class HeldDisplayLink {
 + public:
-+  static constexpr unsigned kPort = 5560;
++  static constexpr unsigned kPort = 5564;
 +
 +  static HeldDisplayLink &Get() {
 +    static auto *link = new HeldDisplayLink();

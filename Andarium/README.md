@@ -951,7 +951,7 @@ address space holds, so this is a fallback.
   active and after an evaluation that locked out or found no biometrics. A
   device without biometrics, or a person who denies Face ID, leaves the sensor
   with no template.
-- **AAC.** The runtime serves the image's AAC components on vsock port 5558
+- **AAC.** The runtime serves the image's AAC components on vsock port 5563
   with the device's AudioToolbox
   ([host audio codecs](../darwin/device/audio_codec/README.md)); the
   application takes no part.
@@ -966,7 +966,7 @@ address space holds, so this is a fallback.
   ([host sockets](../darwin/README.md#host-sockets)). An automation launch with
   ADB over TCP keeps the listeners on loopback.
 - **Host services.** While a normal boot runs past sys.boot_completed,
-  `HostServices` keeps a connection to vsock port 5557, where the iDroid
+  `HostServices` keeps a connection to vsock port 5562, where the iDroid
   system image's `org.idroid.host` listens (`HostServicesStream`; the frames
   are `HostServicesMessage`). Text copied in Android reaches the device's
   clipboard. When the application becomes active and the device's clipboard

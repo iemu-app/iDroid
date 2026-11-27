@@ -3,7 +3,7 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-// The vendor Codec2 store of the host's AAC codecs (vsock 5558).
+// The vendor Codec2 store of the host's AAC codecs (vsock 5563).
 cc_binary {
     name: "android.hardware.media.c2-service-andarium",
     defaults: ["libcodec2-aidl-defaults"],

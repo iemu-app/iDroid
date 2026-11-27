@@ -7,12 +7,12 @@
 #include <vector>
 
 // The guest's copy of the host codec protocol (darwin/device/audio_codec/
-// protocol.hpp owns the description). The service listens on vsock 5558 for
+// protocol.hpp owns the description). The service listens on vsock 5563 for
 // the host; each message is a 16-byte little-endian header (payload size,
 // operation and flags, session, status) and its payload.
 namespace andarium::audio_codec {
 
-constexpr uint32_t port = 5558;
+constexpr uint32_t port = 5563;
 constexpr size_t header_size = 16;
 constexpr uint32_t largest_payload = 1u << 20;
 

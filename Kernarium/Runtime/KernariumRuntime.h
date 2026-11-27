@@ -1270,7 +1270,7 @@ typedef void (*kernarium_runtime_set_video_layers_callback_function)(
     void* context);
 /* Whether the runtime reads the video layers of a guest whose display the
  * application holds (runtime API 47). While on, it keeps a stream open to the
- * guest's composer (vsock port 5560), which then leaves the GPU alone and
+ * guest's composer (vsock port 5564), which then leaves the GPU alone and
  * sends its display-layers lists there, and hands each list's video layers to
  * the video layers callback on the main thread, with the decoder's pictures,
  * as a shown frame does; regions are left out. The application turns it on as

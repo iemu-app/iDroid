@@ -697,7 +697,7 @@ PRODUCT_PACKAGES += android.hardware.biometrics.fingerprint-service.andarium
 
 # AAC decoding and encoding on the host. The vendor store in codec2/ serves
 # c2.andarium.aac.decoder and c2.andarium.aac.encoder, which hand the stream to
-# the host's AudioToolbox over vsock 5558; the media module carries no software
+# the host's AudioToolbox over vsock 5563; the media module carries no software
 # AAC, H.264 or HEVC (route p0028), and Bluetooth no AAC (route p0037). The
 # store's seccomp policy adds the socket calls that listening for the host takes.
 PRODUCT_PACKAGES += android.hardware.media.c2-service-andarium

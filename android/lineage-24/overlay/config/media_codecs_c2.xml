@@ -68,7 +68,7 @@
   3840x2160 (32,400 16x16 blocks) must be inside the limits.
 
   The AAC decoder and encoder are the host's AudioToolbox, which the vendor store
-  of codec2/ reaches over vsock 5558; the swcodec APEX carries no AAC of its own.
+  of codec2/ reaches over vsock 5563; the swcodec APEX carries no AAC of its own.
   They keep the names of the platform's software AAC components as aliases. The
   decoder takes what AudioToolbox decodes, up to 8 channels and 96 kHz; the
   encoder offers the platform encoder's rates and up to 6 channels.

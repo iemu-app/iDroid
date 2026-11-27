@@ -15,7 +15,7 @@ private nonisolated struct HostServicesConnector: GuestStreamOpener {
     }
 }
 
-/// The guest's host services (`org.idroid.host`, vsock 5557): text copied on
+/// The guest's host services (`org.idroid.host`, vsock 5562): text copied on
 /// either side reaches the other's clipboard, Android takes the device's
 /// appearance, languages and text size, "Share via iOS" in Android's share
 /// sheet opens this one, http(s) links Android opens show in Safari or sign

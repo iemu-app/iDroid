@@ -1093,7 +1093,7 @@ for a layer SurfaceFlinger must draw itself, the guest composes the video and
 the host only observes it.
 
 A host that holds the display, while only its picture in picture shows the
-video, connects to the composer on vsock port 5560. Until it closes the
+video, connects to the composer on vsock port 5564. Until it closes the
 connection, nothing waits for the GPU: the composer drops every layer but the
 video the host shows, commits nothing and sends its records there, and sets
 `vendor.idroid.display_held`, which has the V4L2 decoders (route `p0018`)
@@ -1133,7 +1133,7 @@ AAC is decoded and encoded by the host's AudioToolbox. The vendor Codec2 store
 `IComponentStore/default1`) serves `c2.andarium.aac.decoder` and
 `c2.andarium.aac.encoder`, with the parameters of the platform's software AAC
 components and their names as aliases. It runs as `mediacodec`, listens on
-vsock port 5558 for host CID 2, and sends each access unit or piece of samples
+vsock port 5563 for host CID 2, and sends each access unit or piece of samples
 to the [host's codecs](../../darwin/device/audio_codec/README.md); raw and ADTS
 input are both accepted. Without a connected host the components fail to start.
 

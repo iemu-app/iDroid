@@ -8,7 +8,7 @@
 # the decoder cannot read its input.
 allow mediacodec appdomain:memfd_file { getattr map read write };
 
-# The Codec2 store of the host's AAC codecs listens on vsock 5558 for the host,
+# The Codec2 store of the host's AAC codecs listens on vsock 5563 for the host,
 # like the sensors HAL, and accepts only the host (CID 2).
 typeattribute mediacodec unconstrained_vsock_violators;
 allow mediacodec self:vsock_socket { create bind listen accept read write shutdown getattr getopt setopt };

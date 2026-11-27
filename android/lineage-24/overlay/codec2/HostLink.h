@@ -13,7 +13,7 @@
 namespace andarium::audio_codec {
 
 // The service's one connection to the host's codecs. A thread listens on
-// vsock 5558 and accepts only the host (CID 2); a connection the host opens
+// vsock 5563 and accepts only the host (CID 2); a connection the host opens
 // again replaces the one before, and the requests waiting on the old one fail.
 // Each session has at most one request in flight.
 class HostLink {

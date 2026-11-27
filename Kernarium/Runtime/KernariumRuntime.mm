@@ -3595,7 +3595,7 @@ int runtimeConnectVsock(uint32_t port, uint32_t timeoutMilliseconds)
 }
 
 /* The composer's port for a held display's layer lists. */
-constexpr std::uint32_t heldVideoLayersPort = 5560;
+constexpr std::uint32_t heldVideoLayersPort = 5564;
 
 /* Hands a held display's video layers to the application's receiver on the
  * main thread, which owns the receiver. The layers hold their images until

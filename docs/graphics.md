@@ -300,7 +300,7 @@ version 1 submit ("KDL1") is still accepted unchanged.
   `UML_GPU_DISPLAY_ACTIVITY_LOG` when it is set.
 - While the application holds the guest's display for picture in picture
   (`set_held_video_layers`, runtime API 47), the guest's requests wait behind
-  the GPU hold, and its composer sends the same lists on vsock port 5560
+  the GPU hold, and its composer sends the same lists on vsock port 5564
   instead, framed by a little-endian length. The runtime resolves their video
   layers against the picture index by the backing the device noted for each
   resource (`held_layer_reader.hpp`) and hands them to the video layers

@@ -6,7 +6,7 @@ components (`c2.andarium.aac.decoder` and `.encoder`, the vendor Codec2 store in
 The codecs themselves are the platform's AudioToolbox, behind
 `uml::platform::AacDecoder` and `AacEncoder` (`darwin/platform/aac_codec.hpp`).
 
-The guest's store listens on vsock port 5558 and the host connects, since the
+The guest's store listens on vsock port 5563 and the host connects, since the
 [vsock device](../vsock/README.md) refuses connections the guest opens. The
 service dials through a connect function the composition gives it: the macOS
 launcher with `--audio-codec` (which adds the vsock device) and the iOS runtime

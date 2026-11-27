@@ -100,7 +100,7 @@ VIDEO_CRASH_HANDLER_SECCOMP_CALLS = ("getppid", "recvfrom", "setsockopt", "uname
 VIDEO_ENCODER_SECCOMP_DEFAULT = "android.hardware.media.c2-default-seccomp_policy"
 VIDEO_ENCODER_SECCOMP_EXTENDED = "android.hardware.media.c2-extended-seccomp_policy"
 # The host's audio codecs: the vendor Codec2 store of codec2/, whose AAC decoder and encoder code
-# through the host's AudioToolbox, reached on vsock 5558. Its seccomp policy adds the socket calls
+# through the host's AudioToolbox, reached on vsock 5563. Its seccomp policy adds the socket calls
 # that listening for the host takes.
 AUDIO_CODEC_SERVICE = "android.hardware.media.c2-service-andarium"
 AUDIO_DECODER_CODECS = {"c2.andarium.aac.decoder": "audio/mp4a-latm"}
