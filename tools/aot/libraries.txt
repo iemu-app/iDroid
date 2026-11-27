@@ -44,7 +44,6 @@ library /system/lib64/libft2.so
 # it serves every identical copy another APEX ships too.
 library /apex/com.android.media.swcodec/lib64/libcodec2_soft_av1dec_gav1.so
 library /apex/com.android.conscrypt/lib64/libcrypto.so
-library /apex/com.android.media.swcodec/lib64/libFraunhoferAAC.so
 library /apex/com.android.art/bin/dex2oat64
 library /vendor/lib64/hw/vulkan.virtio.so
 library /apex/com.android.media.swcodec/lib64/libcodec2_soft_av1dec_dav1d.so
@@ -56,6 +55,5 @@ library /apex/com.android.conscrypt/lib64/libjavacrypto.so
 library /apex/com.android.art/lib64/liblz4.so
 library /system/lib64/liblz4.so
 library /apex/com.android.media.swcodec/lib64/libvpx.so
-library /apex/com.android.media.swcodec/lib64/libcodec2_soft_avcdec.so
 
 boot /system/framework/arm64/boot*.oat
