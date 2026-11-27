@@ -324,7 +324,7 @@ struct LifecycleTests {
         let refused = RunEnd(result: -101, memoryRefusedMiB: 2048)
         // The run never began, so it did not run for any time.
         #expect(refused.report(appVersion: "1.0 (1)", system: system, guest: guest, uptimeSeconds: nil) == """
-            Andarium 1.0 (1) · 20261031-los24-r4
+            \(AppName.display) 1.0 (1) · 20261031-los24-r4
             Linux 6.18.54 · 2 vCPUs · 2 GiB
             Virtual machine ended: it could not start (this device could not give it 2 GiB of memory)
             """)

@@ -53,15 +53,15 @@ void aRequestThatEndsBeforeTheWordNeverStatesIt()
     require(rootMode(boot) == RootMode::on);
 }
 
-void theWordIsTheLastMemberAndTheApiIsTheOneThatAddedIt()
+void theWordComesBeforeTheLaterApisFields()
 {
-    /* A later field is a later API: nothing may follow the word unnoticed,
-     * because every request that ends before it would then state it too. */
-    require(bootSizeBeforeRoot + sizeof(std::uint32_t) <=
-            sizeof(kernarium_runtime_boot));
-    require(sizeof(kernarium_runtime_boot) - bootSizeBeforeRoot <=
-            sizeof(void*));
-    require(KERNARIUM_RUNTIME_API_VERSION >= 46U);
+    /* A later field is a later API: what follows the word is runtime API
+     * 47's, beginning with host_sockets, so every request that reaches a
+     * later field states the word too, and one that ends before the word
+     * states neither. */
+    require(bootSizeBeforeRoot + sizeof(std::uint32_t) ==
+            offsetof(kernarium_runtime_boot, host_sockets));
+    require(KERNARIUM_RUNTIME_API_VERSION >= 47U);
 }
 
 } // namespace
@@ -75,8 +75,8 @@ int main()
          anyNonzeroWordAsksForTheRootBoot},
         {"a-request-that-ends-before-the-word-never-states-it",
          aRequestThatEndsBeforeTheWordNeverStatesIt},
-        {"the-word-is-the-last-member-and-the-api-is-the-one-that-added-it",
-         theWordIsTheLastMemberAndTheApiIsTheOneThatAddedIt},
+        {"the-word-comes-before-the-later-apis-fields",
+         theWordComesBeforeTheLaterApisFields},
     };
     return uml::testing::runNamedTests(tests);
 }

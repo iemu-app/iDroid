@@ -33,11 +33,24 @@ struct SideloadSourceTests {
             let app = try #require(targets.first { $0["name"] as? String == "Andarium" })
             let settings = try #require(app["build-settings"] as? [String: Any])
             let project = try #require(root["build-settings"] as? [String: Any])
-            let identifier = try #require(settings["PRODUCT_BUNDLE_IDENTIFIER"] as? String)
+            let identifier = try resolved(try #require(settings["PRODUCT_BUNDLE_IDENTIFIER"] as? String))
             let version = try #require(settings["MARKETING_VERSION"] as? String)
             let build = try #require(settings["CURRENT_PROJECT_VERSION"] as? String)
             let target = try #require(project["IPHONEOS_DEPLOYMENT_TARGET"] as? String)
             return Project(identifier: identifier, version: version, build: build, deploymentTarget: target)
+        }
+
+        /// A setting written as `$(NAME)` takes NAME's value in the tracked
+        /// `Signing.xcconfig`, as a build without a local signing file does.
+        private static func resolved(_ value: String) throws -> String {
+            guard value.hasPrefix("$("), value.hasSuffix(")") else { return value }
+            let name = value.dropFirst(2).dropLast()
+            let text = try String(contentsOf: SideloadSourceTests.repositoryFile("GuestHost/Config/Signing.xcconfig"), encoding: .utf8)
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.count == 2, parts[0] == name { return parts[1] }
+            }
+            throw CocoaError(.coderValueNotFound)
         }
     }
 
