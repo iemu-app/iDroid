@@ -5436,6 +5436,9 @@ VSOCK_SOCKET_TYPES = frozenset({
     "virtualizationmanager_vendor", "virtualizationservice", "virtualizationservice_virtualizationmanager",
     "vmlauncher_app",
 })
+# The fork's own, each listening for the host alone: the fingerprint sensor (5561), iDroid's host services
+# application (5562) and the AAC codec store (5563).
+VSOCK_SOCKET_TYPES |= {"hal_fingerprint_default", "idroid_host_app", "mediacodec"}
 # Of those, the ones whose rules have no listen: they connect.
 VSOCK_TYPES_WITHOUT_LISTEN = frozenset({
     "aisealhostservice", "hal_graphics_composer_default", "libcuttlefish_rild", "storageproxyd_system",
