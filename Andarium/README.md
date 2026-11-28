@@ -987,7 +987,11 @@ address space holds, so this is a fallback.
   PhotoKit as it asks, and a file only when the person picks it, written to a
   temporary file, iCloud's included, which Android reads a piece at a time.
   Access is asked for only while Andarium is active, and sync generations
-  follow PhotoKit's persistent changes (`PhotoSyncLog`). The image has no camera:
+  follow PhotoKit's persistent changes (`PhotoSyncLog`). An Android
+  application that asks for photos or videos gets the device's own picker
+  instead (`PhotoPickerBridge`, `PHPickerViewController`), which needs no
+  access to the library: what the person picks is lent to Android in its
+  most compatible form (JPEG, H.264) through the same handles. The image has no camera:
   a photo or video an Android application asks for is taken with the
   device's camera (`CameraBridge`, `UIImagePickerController`), a photo
   returned as JPEG and a video lent to Android through the photo bridge's

@@ -61,6 +61,12 @@ final class HostServices {
             guard let self else { throw CancellationError() }
             return try self.photos.lend(url, handle: handle)
         })
+    private lazy var photoPicker = PhotoPickerBridge(
+        send: { [weak self] message in self?.stream?.send(message) },
+        lend: { [weak self] url, handle in
+            guard let self else { throw CancellationError() }
+            return try self.photos.lend(url, handle: handle)
+        })
     private let shares = ShareReceiver()
     private var delivering = false
     /// Not lazy: the device hands it the notifications the person opens from launch on.
@@ -163,6 +169,7 @@ final class HostServices {
             watcher = nil
             export?.stop()
             export = nil
+            photoPicker.dismiss()
             photos.stop()
             preview.reset()
             location.stop()
@@ -193,8 +200,16 @@ final class HostServices {
             share(text: text, subject: subject, files: files)
         case let .message(.shareSheet(sheet)):
             shareSheet(sheet)
+        case let .message(.photos(request, .pick(maximum, filter))):
+            if active {
+                photoPicker.pick(request, maximum: maximum, filter: filter)
+            } else {
+                stream?.send(.photosReply(request: request, .error("not active")))
+            }
         case let .message(.photos(request, photo)):
             photos.handle(request, photo)
+        case let .message(.photosDismiss(request)):
+            photoPicker.dismiss(request)
         case let .message(.cameraDismiss(request)):
             camera.dismiss(request)
         case let .message(.shareTargets(targets)):

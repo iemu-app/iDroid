@@ -68,6 +68,8 @@ public enum HostServicesMessage: Equatable, Sendable {
     case cameraCapture(request: Int, video: Bool, seconds: Int)
     /// The application left before the device answered: close the camera.
     case cameraDismiss(request: Int)
+    /// The application left before the person picked: close the picker.
+    case photosDismiss(request: Int)
     /// A file an Android application views, for the device's Quick Look.
     case preview(request: Int, Preview)
     /// A piece of a file outside shared storage, sent before its `preview`.
@@ -544,6 +546,8 @@ public enum HostServicesMessage: Equatable, Sendable {
                 body = jpeg
             case .previewIsVideo:
                 header["video"] = true
+            case let .picked(files):
+                header["picked"] = files.map { ["handle": $0.handle, "size": $0.size, "mime": $0.mime, "name": $0.name] }
             case let .opened(handle, size, mime):
                 header["handle"] = handle
                 header["size"] = size
@@ -657,6 +661,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             if let subject = share.subject { header["subject"] = subject }
         case let .cameraDismiss(request):
             header = ["t": "camera.dismiss", "req": request]
+        case let .photosDismiss(request):
+            header = ["t": "photos.dismiss", "req": request]
         case let .webView(message):
             (header, body) = message.encoded()
         case let .unknown(type):
@@ -760,7 +766,7 @@ public enum HostServicesMessage: Equatable, Sendable {
                 session: session, title: fields["title"] as? String, text: fields["text"] as? String,
                 subject: fields["subject"] as? String, files: files, targets: targets))
         case "photos.info", "photos.media", "photos.deleted", "photos.preview", "photos.open", "photos.read",
-             "photos.close":
+             "photos.close", "photos.pick":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .photos(request: request, try photoRequest(type, fields))
         case "photos.reply":
@@ -889,6 +895,9 @@ public enum HostServicesMessage: Equatable, Sendable {
         case "camera.dismiss":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .cameraDismiss(request: request)
+        case "photos.dismiss":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .photosDismiss(request: request)
         case "share.pick", "share.cancel", "share.dismiss":
             guard let session = fields["session"] as? Int else { throw Failure.malformed }
             switch type {
@@ -919,6 +928,7 @@ public enum HostServicesMessage: Equatable, Sendable {
         case let .read(handle, offset, length):
             ["t": "photos.read", "handle": handle, "offset": offset, "length": length]
         case let .close(handle): ["t": "photos.close", "handle": handle]
+        case let .pick(maximum, filter): ["t": "photos.pick", "max": maximum, "filter": filter.rawValue]
         }
     }
 
@@ -942,12 +952,23 @@ public enum HostServicesMessage: Equatable, Sendable {
                             thumbnail: fields["thumb"] as? Bool ?? false)
         case "photos.open": return .open(id: try string("id"))
         case "photos.read": return .read(handle: try int("handle"), offset: try int("offset"), length: try int("length"))
+        case "photos.pick":
+            return .pick(maximum: max(0, fields["max"] as? Int ?? 1),
+                         filter: PhotoPickFilter(rawValue: fields["filter"] as? String ?? "") ?? .any)
         default: return .close(handle: try int("handle"))
         }
     }
 
     private static func photoReply(_ fields: [String: Any], _ body: Data) throws -> PhotoReply {
         if let error = fields["error"] as? String { return .error(error) }
+        if let picked = fields["picked"] as? [[String: Any]] {
+            return .picked(try picked.map { file in
+                guard let handle = file["handle"] as? Int else { throw Failure.malformed }
+                return PickedPhoto(handle: handle, size: file["size"] as? Int ?? 0,
+                                   mime: file["mime"] as? String ?? "application/octet-stream",
+                                   name: file["name"] as? String ?? "file")
+            })
+        }
         if fields["video"] as? Bool == true { return .previewIsVideo }
         if let handle = fields["handle"] as? Int {
             return .opened(handle: handle, size: fields["size"] as? Int ?? 0, mime: fields["mime"] as? String ?? "")
@@ -1138,7 +1159,7 @@ public struct HostServicesDecoder: Sendable {
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5562
     public static let capabilities = [
-        "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "camera", "preview",
+        "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
     ]
     public static let maximumPending = 80 * 1024 * 1024

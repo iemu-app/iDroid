@@ -140,6 +140,9 @@ final class PhotoLibraryBridge: NSObject, PHPhotoLibraryChangeObserver {
             }
         case .close:
             return .error("unexpected close")
+        case .pick:
+            // The device's picker answers it (PhotoPickerBridge).
+            return .error("unexpected pick")
         }
     }
 

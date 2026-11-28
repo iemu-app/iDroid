@@ -13,6 +13,30 @@ public enum PhotoRequest: Equatable, Sendable {
     case open(id: String)
     case read(handle: Int, offset: Int, length: Int)
     case close(handle: Int)
+    /// The person picks photos or videos in the device's own picker, at most
+    /// `maximum` (0: any number); answered with `picked`.
+    case pick(maximum: Int, filter: PhotoPickFilter)
+}
+
+/// What the device's picker offers.
+public enum PhotoPickFilter: String, Equatable, Sendable {
+    case images, videos, any
+}
+
+/// A file the person picked, lent to the guest under `handle` like an opened
+/// item.
+public struct PickedPhoto: Equatable, Sendable {
+    public var handle: Int
+    public var size: Int
+    public var mime: String
+    public var name: String
+
+    public init(handle: Int, size: Int, mime: String, name: String) {
+        self.handle = handle
+        self.size = size
+        self.mime = mime
+        self.name = name
+    }
 }
 
 /// One photo or video as the guest's picker lists it.
@@ -52,6 +76,8 @@ public enum PhotoReply: Equatable, Sendable {
     /// The preview of a video, without a thumbnail asked for, is the video.
     case previewIsVideo
     case opened(handle: Int, size: Int, mime: String)
+    /// What the person picked, in order; none when they cancelled.
+    case picked([PickedPhoto])
     case data(Data)
     case error(String)
 }

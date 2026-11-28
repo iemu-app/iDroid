@@ -39,6 +39,7 @@ struct PhotoLibraryTests {
             .cameraCapture(request: 10, video: true, seconds: 30),
             .cameraCapture(request: 11, video: false, seconds: 0),
             .cameraDismiss(request: 11),
+            .photosDismiss(request: 12),
         ]
         for message in messages { #expect(try roundTrip(message) == message) }
     }
