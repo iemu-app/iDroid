@@ -865,7 +865,9 @@ outcomes are known and not defects of the image:
   (`darwin/device/block/android_boot.hpp`). The release's command line does not
   set it, and the vendor init script falls back to 5 when a launch passes none.
   The launchers refuse any value of it in a release's command line except the
-  `=5` that earlier releases carry, which they drop.
+  `=5` that earlier releases carry, which they drop. They also preset
+  `lpj`, so the kernel does not spend 0.2 s calibrating its delay loop; the
+  value is above any host's calibration.
 - The release's command line carries `androidboot.serialno=umlandroid17`, the
   fallback for a launch that states no serial number, so that the guest always
   has exactly one. A launcher that states the installation's own

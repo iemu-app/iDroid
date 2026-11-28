@@ -277,6 +277,13 @@ inline constexpr std::string_view hwTimeoutMultiplierPrefix{
 /* `androidboot.hw_timeout_multiplier=` followed by hwTimeoutMultiplier(vcpus). */
 std::string hwTimeoutMultiplierArgument(unsigned vcpus);
 
+/* The kernel argument that presets loops_per_jiffy, so the kernel skips the
+ * calibration of its delay loop (about 0.2 s at the start of a boot, before
+ * init runs). The value is about twice an M4 core's calibration, above any
+ * host's, so a delay waits at least as long as it asks. Every launcher passes
+ * it. */
+inline constexpr std::string_view presetLoopsPerJiffyArgument{"lpj=67108864"};
+
 /* The argument every release published before the launchers set the
  * multiplier carries. readKernelCommandLine() drops it for a launcher that
  * sets the multiplier, so older releases keep booting. */

@@ -1348,6 +1348,8 @@ void appendKernelCommandLine(
      * count. */
     arguments.emplace_back(
         uml::android::hwTimeoutMultiplierArgument(guestProcessorCount));
+    /* The kernel skips the calibration of its delay loop. */
+    arguments.emplace_back(uml::android::presetLoopsPerJiffyArgument);
     /* androidboot properties become immutable ro.boot properties. iOS always
      * keeps the stock authorization prompt for a previously unseen ADB host.
      * Only the automation runtime lets a launch turn it off, as the macOS

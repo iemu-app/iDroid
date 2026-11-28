@@ -1237,6 +1237,8 @@ void testHwTimeoutMultiplier(const fs::path &directory)
 	for (const unsigned vcpus : {6U, 7U, 8U, 10U, 64U})
 		require(android::hwTimeoutMultiplier(vcpus) == 3U);
 
+	/* A preset loops_per_jiffy, so the kernel skips its delay calibration. */
+	require(android::presetLoopsPerJiffyArgument == "lpj=67108864");
 	require(android::hwTimeoutMultiplierArgument(8) ==
 		"androidboot.hw_timeout_multiplier=3");
 	require(android::hwTimeoutMultiplierArgument(4) ==

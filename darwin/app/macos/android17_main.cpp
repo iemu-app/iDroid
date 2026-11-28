@@ -392,6 +392,8 @@ std::vector<std::string> boot_command_line(
 	 * host states none. */
 	forwarded.emplace_back(uml::android::hwTimeoutMultiplierArgument(
 		uml::emulator::launch_guest_cpu_count(host_arguments)));
+	/* The kernel skips the calibration of its delay loop. */
+	forwarded.emplace_back(uml::android::presetLoopsPerJiffyArgument);
 	forwarded.emplace_back(std::string{adb_authorization_prefix} + "0");
 	/* Android init imports this as ro.boot.serialno and ro.serialno. */
 	if (serial)
