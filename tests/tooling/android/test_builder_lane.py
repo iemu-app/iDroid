@@ -1231,6 +1231,21 @@ def synthetic_resource_table(
     return struct.pack("<HHII", 2, 12, 12 + len(global_pool) + len(package), 1) + global_pool + package
 
 
+# The system server's service switches, which the product sets in the system_ext partition.
+SYSTEM_EXT_SERVICE_SWITCHES = (
+    b"ro.system_settings.service.odp_enabled=false\n"
+    b"ro.system_settings.service.health_connect_enabled=false\n"
+)
+# The API-only APEXes and the jars each keeps (routes p0038 to p0040).
+SLIM_APEX_JARS = {
+    "com.android.adservices": ("framework-adservices", "framework-sdksandbox",
+                               "service-adservices", "service-sdksandbox"),
+    "com.android.healthfitness": ("framework-healthfitness", "service-healthfitness"),
+    "com.android.ondevicepersonalization": ("framework-ondevicepersonalization",
+                                            "service-ondevicepersonalization"),
+}
+
+
 def synthetic_apex(filesystem: str = "erofs", content: bytes = b"", **superblock) -> bytes:
     """An APEX container whose payload has the superblock of `filesystem` and then `content`."""
     if filesystem == "ext4":
@@ -2005,6 +2020,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           fingerprint_sensor_variant: str | None = None,
                           reclaim_variant: str | None = None,
                           odsign_variant: str | None = None,
+                          slim_apex_variant: str | None = None,
                           boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
                           keyboard_default_variant: str | None = None,
@@ -2261,10 +2277,27 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "SYSTEM/apex/com.android.fixture.apex",
                     synthetic_apex("ext4" if wrong_apex_filesystem else "erofs"),
                 )
-                # The presigned CTS shim keeps its checked-in ext4 payload.
-                archive.writestr(
-                    "SYSTEM/apex/com.android.apex.cts.shim.apex", synthetic_apex("ext4")
-                )
+                # The API-only modules hold their jars and nothing else, and the system
+                # server's switches leave their services out.
+                for apex, jars in SLIM_APEX_JARS.items():
+                    files = [f"javalib/{jar}.jar" for jar in jars]
+                    if slim_apex_variant == "missing-jar" and apex == "com.android.healthfitness":
+                        files.remove("javalib/service-healthfitness.jar")
+                    if slim_apex_variant == "app" and apex == "com.android.adservices":
+                        files.append("priv-app/AdServicesApk/AdServicesApk.apk")
+                    if slim_apex_variant == "jni" and apex == "com.android.ondevicepersonalization":
+                        files.append("lib64/libfcp_hpke_jni.so")
+                    if slim_apex_variant == "missing-apex" and apex == "com.android.adservices":
+                        continue
+                    archive.writestr(f"SYSTEM/apex/{apex}.apex", synthetic_apex(files=tuple(files)))
+                switches = SYSTEM_EXT_SERVICE_SWITCHES
+                if slim_apex_variant == "odp-on":
+                    switches = switches.replace(b"odp_enabled=false", b"odp_enabled=true")
+                if slim_apex_variant == "health-connect-unset":
+                    switches = switches.replace(
+                        b"ro.system_settings.service.health_connect_enabled=false\n", b"")
+                if slim_apex_variant != "missing-switches":
+                    archive.writestr("SYSTEM_EXT/etc/build.prop", switches)
                 required_sdk_apexes = (
                     "com.android.bt",
                     "com.android.devicelock",
@@ -5946,6 +5979,27 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "required entries are missing: .*SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"),
             ("no-odsign-key-cause", {"odsign_variant": "no-key-done"},
              "does not run 'setprop odsign.key.done 1' on post-fs"),
+            ("cts-shim-apex-cause",
+             {"entries": {"SYSTEM/apex/com.android.apex.cts.shim.apex": synthetic_apex()}},
+             "unneeded APEX payload is forbidden: SYSTEM/apex/com.android.apex.cts.shim.apex"),
+            ("private-space-app-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/PrivateSpace/PrivateSpace.apk": b"apk"}},
+             "unneeded built-in application payload is forbidden: "
+             "SYSTEM_EXT/priv-app/PrivateSpace/PrivateSpace.apk"),
+            ("slim-apex-missing-cause", {"slim_apex_variant": "missing-apex"},
+             "com.android.adservices.apex is missing: the product needs the module's SDK classes"),
+            ("slim-apex-missing-jar-cause", {"slim_apex_variant": "missing-jar"},
+             "com.android.healthfitness.apex does not hold the jar javalib/service-healthfitness.jar"),
+            ("slim-apex-app-cause", {"slim_apex_variant": "app"},
+             "com.android.adservices.apex holds priv-app/: the module ships its APIs only"),
+            ("slim-apex-jni-cause", {"slim_apex_variant": "jni"},
+             "com.android.ondevicepersonalization.apex holds lib64/: the module ships its APIs only"),
+            ("odp-service-on-cause", {"slim_apex_variant": "odp-on"},
+             "SYSTEM_EXT/etc/build.prop lacks ro.system_settings.service.odp_enabled=false: 'true'"),
+            ("health-connect-switch-unset-cause", {"slim_apex_variant": "health-connect-unset"},
+             "lacks ro.system_settings.service.health_connect_enabled=false: None"),
+            ("missing-service-switches-cause", {"slim_apex_variant": "missing-switches"},
+             "SYSTEM_EXT/etc/build.prop is missing: it holds the system server's service switches"),
             ("reclaim-missing-service-cause", {"reclaim_variant": "missing-service"},
              "does not declare the kernarium_reclaim_boot_apps service"),
             ("reclaim-not-oneshot-cause", {"reclaim_variant": "not-oneshot"},
@@ -7400,7 +7454,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "cannot read VENDOR/lib64/hw/android.hardware.sensors@2.1-impl.andarium.so from the archive"),
             # Only the launch states whether the host feeds the sensor.
             ("image-sets-the-orientation-property", {"entries": {
-                "SYSTEM_EXT/etc/build.prop": b"ro.boot.kernarium.orientation=1\n"}},
+                "SYSTEM_EXT/etc/build.prop":
+                    SYSTEM_EXT_SERVICE_SWITCHES + b"ro.boot.kernarium.orientation=1\n"}},
              "the launch alone states whether the host feeds the device-orientation sensor"),
             # The magnetometer and the compass feature are the host's to state: the launch passes
             # androidboot.kernarium.compass=1, and an image of the older kind lists neither.
@@ -7413,7 +7468,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     synthetic_aarch64_elf() + good_motion_orientation_text + b", ro.boot.kernarium.compass=%d\0"}},
              "lacks the magnetometer"),
             ("image-sets-the-compass-property", {"entries": {
-                "SYSTEM_EXT/etc/build.prop": b"ro.boot.kernarium.compass=1\n"}},
+                "SYSTEM_EXT/etc/build.prop":
+                    SYSTEM_EXT_SERVICE_SWITCHES + b"ro.boot.kernarium.compass=1\n"}},
              "the launch alone states whether the host has a magnetometer"),
             ("image-sets-the-compass-property-false", {"entries": {
                 "ODM/etc/build.prop": b"ro.boot.kernarium.compass=0\n"}},
@@ -8628,7 +8684,7 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         "  #22: prcp + 1 IMPB -------TI 1632:com.stevesoltys.seedvault/u0a85",
         # not listed
         "  #23: cch  + 5 CEM  --------- 1999:com.example.unlisted/u0a200",
-        "  #24: cch  + 5 CEM  --------- 1744:com.android.ondevicepersonalization.services.extra/u0a113",
+        "  #24: cch  + 5 CEM  --------- 1744:org.calyxos.backup.contacts.extra/u0a113",
         # Messaging, cached since its boot receiver ran
         "  #31: cch  + 7 CEM  --------- 1870:com.android.messaging/u0a95",
         # the SMS provider's process is not named after its package
@@ -8646,7 +8702,7 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
             "com.android.rkpdapp left alone, not cached: com.android.rkpdapp:svc",
             "com.stevesoltys.seedvault has no cached process (kept: com.stevesoltys.seedvault:prcp)",
             "android.ext.services asked to end cached .adservices (kept: android.ext.services:vis)",
-            "com.android.federatedcompute.services has no cached process (kept: none)",
+            "org.calyxos.backup.contacts has no cached process (kept: none)",
             "com.android.messaging asked to end cached com.android.messaging (kept: none)",
             "com.android.providers.telephony asked to end cached com.android.phone (kept: none)",
             "com.kernarium.icons asked to end cached com.kernarium.icons (kept: none)"]),

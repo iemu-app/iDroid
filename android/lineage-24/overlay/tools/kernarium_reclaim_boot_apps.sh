@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Gives back the memory of the apps the system starts around boot and nobody
-# uses. Privacy sandbox services, the backup apps, key provisioning, domain
-# verification and Health Connect each start from a boot receiver or a bind by
-# the system and then sit cached, holding memory until the low memory killer
+# uses. The ExtServices privacy sandbox, the backup apps, key provisioning and
+# domain verification each start from a boot receiver or a bind by the system
+# and then sit cached, holding memory until the low memory killer
 # wants it. So do Messaging, whose boot receiver queries the SMS provider and so
 # starts the provider's process (named com.android.phone, not after its
 # package), and the icon renderer's provider, which the first listing of the
@@ -23,14 +23,11 @@
 
 reclaim_list='
 android.ext.services .adservices android.ext.services
-com.android.federatedcompute.services com.android.federatedcompute.services
-com.android.ondevicepersonalization.services com.android.ondevicepersonalization.services
 com.stevesoltys.seedvault com.stevesoltys.seedvault
 org.calyxos.backup.contacts org.calyxos.backup.contacts
 com.android.localtransport com.android.localtransport
 com.android.rkpdapp com.android.rkpdapp
 com.android.statementservice com.android.statementservice
-com.android.healthconnect.controller com.android.healthconnect.controller
 com.android.messaging com.android.messaging
 com.android.providers.telephony com.android.phone
 com.kernarium.icons com.kernarium.icons

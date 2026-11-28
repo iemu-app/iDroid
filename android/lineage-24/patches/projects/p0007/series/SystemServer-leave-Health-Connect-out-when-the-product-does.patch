@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 07:08:13 +0800
+Subject: [PATCH] SystemServer: leave Health Connect out when the product does
+
+ro.system_settings.service.health_connect_enabled, false, keeps the
+system server from starting HealthConnectManagerService, as
+ro.system_settings.service.odp_enabled does for OnDevicePersonalization.
+The Health Connect service is then not registered:
+getSystemService(HealthConnectManager) returns null, which the AndroidX
+client reports as Health Connect unavailable, and no Health Connect
+database, job or migration runs at boot. Unset, the service starts as
+before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ services/java/com/android/server/SystemServer.java | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index 4d6f1c05ed07a43fe854fbe6b0c7e63aa2ad34e4..f390e057a4a197da44d6f102a1bbbfee4d6e9272 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -3360,9 +3360,14 @@ public final class SystemServer implements Dumpable {
+         mSystemServiceManager.startService(AppCompatOverridesService.Lifecycle.class);
+         t.traceEnd();
+ 
+-        t.traceBegin("HealthConnectManagerService");
+-        mSystemServiceManager.startService(HEALTHCONNECT_MANAGER_SERVICE_CLASS);
+-        t.traceEnd();
++        // HealthConnectManagerService, unless the product leaves Health Connect out: apps then
++        // find no HealthConnectManager, which reads as Health Connect being unavailable.
++        if (SystemProperties.getBoolean("ro.system_settings.service.health_connect_enabled",
++                true)) {
++            t.traceBegin("HealthConnectManagerService");
++            mSystemServiceManager.startService(HEALTHCONNECT_MANAGER_SERVICE_CLASS);
++            t.traceEnd();
++        }
+ 
+         if (mPackageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_LOCK)) {
+             t.traceBegin("DeviceLockService");

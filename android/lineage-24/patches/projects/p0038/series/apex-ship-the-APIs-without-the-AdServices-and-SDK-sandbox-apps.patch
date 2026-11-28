@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 07:07:45 +0800
+Subject: [PATCH] apex: ship the APIs without the AdServices and SDK sandbox
+ apps
+
+The APEX keeps the framework and system server jars, so the SDK's
+classes stay and the system server's services answer, and leaves out
+the AdServices application, the SDK sandbox application and their JNI
+libraries. A client then finds no AdServices service and gets the
+error the API documents for a device without one, and the SDK sandbox
+manager reports the sandbox disabled, as it does whenever the AdServices
+application is missing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index c9a70111eab082bfdb6378caeea41bbe2771c217..298376376fe814b891c4c0f1ac0b0deee0cc4adb 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -30,10 +30,6 @@ android_app_certificate {
+ apex {
+     name: "com.android.adservices",
+     manifest: "manifest.json",
+-    apps: [
+-        "AdServicesApk",
+-        "SdkSandbox",
+-    ],
+     file_contexts: ":com.android.adservices-file_contexts",
+     key: "com.android.adservices.key",
+     bootclasspath_fragments: ["com.android.adservices-bootclasspath-fragment"],
+@@ -43,10 +39,6 @@ apex {
+     ],
+     certificate: ":com.android.adservices.certificate",
+     defaults: ["t-launched-apex-module"],
+-    jni_libs: [
+-        "libtflite_support_classifiers_native",
+-        "libhpke_jni",
+-    ],
+     licenses: [
+         "Android-Apache-2.0",
+         "opensourcerequest",

@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 07:07:46 +0800
+Subject: [PATCH] apex: ship the APIs without the personalization and federated
+ compute apps
+
+The APEX keeps the framework and system server jars, so the SDK's
+classes stay, and leaves out the OnDevicePersonalization and
+FederatedCompute applications and their JNI libraries. A client then
+finds no service and gets the IllegalStateException the API documents
+for a service that is not available; the product does not start the
+OnDevicePersonalization system service either
+(ro.system_settings.service.odp_enabled).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index 1abaaba8cf93341e0d47ecfd633920af0ad85cf1..7240f3a21979bf5e0c1ff8565b4de7450322ed97 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -89,20 +89,12 @@ apex {
+     name: "com.android.ondevicepersonalization",
+     androidManifest: ":com.android.ondevicepersonalization-androidManifest",
+     manifest: "manifest.json",
+-    apps: [
+-        "OnDevicePersonalization",
+-        "FederatedCompute",
+-    ],
+     file_contexts: ":com.android.ondevicepersonalization-file_contexts",
+     key: "com.android.ondevicepersonalization.key",
+     bootclasspath_fragments: ["com.android.ondevicepersonalization-bootclasspath-fragment"],
+     systemserverclasspath_fragments: ["com.android.ondevicepersonalization-systemserverclasspath-fragment"],
+     defaults: ["t-launched-apex-module"],
+     prebuilts: ["current_sdkinfo"],
+-    jni_libs: [
+-        "libfcp_cpp_dep_jni",
+-        "libfcp_hpke_jni",
+-    ],
+     visibility: [
+         "//packages/modules/common/build",
+     ],

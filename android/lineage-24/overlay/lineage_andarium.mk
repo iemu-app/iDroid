@@ -309,6 +309,10 @@ PRODUCT_COPY_FILES += \
 # NFC tags, MTP, partner bookmarks, live wallpapers, module metadata, the eye
 # dropper, end-to-end contact keys, AppSearch's AI configuration, and the
 # display cutout emulation, font, black theme and notes role overlays.
+#
+# The CTS shim APEX and the two CTS shim applications it carries serve only the
+# compatibility test suite's update tests. Private space needs a second profile,
+# which the one-user product never creates.
 KERNARIUM_REMOVED_PACKAGES := \
     BasicDreams \
     BluetoothMidiService \
@@ -435,6 +439,10 @@ KERNARIUM_REMOVED_PACKAGES := \
     SharedStorageBackup \
     odsign \
     Tag \
+    com.android.apex.cts.shim.v1_prebuilt \
+    CtsShimPrebuilt \
+    CtsShimPrivPrebuilt \
+    PrivateSpace \
     ThemePicker \
     ThemesStub \
     WallpaperBackup
@@ -857,6 +865,18 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 # zygote_preload_after_system_server overrides it from the next boot.
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.zygote.preload_after_system_server=true
+
+# The privacy sandbox, on-device personalization and Health Connect ship their
+# APIs only: each APEX keeps its framework and system server jars and leaves out
+# its applications and JNI libraries (routes p0038, p0040 and p0039). Apps see
+# what Android reports where a module is unavailable: the AdServices and
+# personalization clients find no service, the SDK sandbox reports itself
+# disabled, and getSystemService(HealthConnectManager) returns null. The system
+# server starts neither the personalization system service nor Health Connect
+# (route p0007).
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    ro.system_settings.service.odp_enabled=false \
+    ro.system_settings.service.health_connect_enabled=false
 
 # The primary audio HAL opens its ALSA streams with four periods of one HAL
 # buffer each (alsa_utils divides the multiplied buffer by the count): a

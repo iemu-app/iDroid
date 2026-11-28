@@ -19,9 +19,8 @@
      Boot receivers that run at every boot, most in a process of their own,
      for nothing this machine needs then: remote key provisioning (the
      KeyMint here has no provisioned keys), the privacy sandbox's
-     upgrade-from-S cleanup, federated compute, on-device personalization,
-     the reminder to resume an interrupted managed provisioning, Health
-     Connect's safety source, every receiver Settings runs at each boot, and
+     upgrade-from-S cleanup, the reminder to resume an interrupted managed
+     provisioning, every receiver Settings runs at each boot, and
      the boot work of Messaging, the calendar provider,
      domain verification, LineageParts, Shell and the package installer. A
      receiver that also listens for another broadcast misses that one too.
@@ -36,17 +35,8 @@
     <component-override package="android.ext.services">
         <component class="com.android.adservices.service.common.AdExtBootCompletedReceiver" enabled="false" />
     </component-override>
-    <component-override package="com.android.federatedcompute.services">
-        <component class=".FederatedComputeBroadcastReceiver" enabled="false" />
-    </component-override>
-    <component-override package="com.android.ondevicepersonalization.services">
-        <component class=".OnDevicePersonalizationBroadcastReceiver" enabled="false" />
-    </component-override>
     <component-override package="com.android.managedprovisioning">
         <component class=".BootReminder" enabled="false" />
-    </component-override>
-    <component-override package="com.android.healthconnect.controller">
-        <component class="com.android.healthconnect.controller.safetycenter.SafetySourceBroadcastReceiver" enabled="false" />
     </component-override>
     <component-override package="com.android.settings">
         <component class="com.android.settings.development.Enable16KBootReceiver" enabled="false" />

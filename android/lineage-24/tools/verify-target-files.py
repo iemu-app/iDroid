@@ -41,9 +41,6 @@ MAX_PROGRAM_HEADERS_SIZE = 1 << 20
 APEX_PAYLOAD_MAGIC_SIZE = android_image.EROFS_SUPERBLOCK_OFFSET + android_image.EROFS_SUPERBLOCK_SIZE
 EXT4_MAGIC_OFFSET = 1024 + 0x38
 EXT4_MAGIC = b"\x53\xef"
-# The one APEX whose payload stays ext4: Soong installs the checked-in presigned CTS shim
-# (system/apex/shim/prebuilts), which no product setting recompresses.
-APEX_EXT4_PAYLOADS = frozenset({"SYSTEM/apex/com.android.apex.cts.shim.apex"})
 # The Mesa Virgl GLES stack: the EGL and GLES libraries the platform loader
 # finds through ro.hardware.egl, and the gallium driver they link. The boot
 # command line's androidboot.hardware.egl must name the same suffix.
@@ -493,6 +490,8 @@ FORBIDDEN_STATIC_ENTRIES = {
     "SYSTEM/vendor/recovery-from-boot.p",
 }
 FORBIDDEN_APEX_FILENAMES = {
+    # The CTS shim serves only the compatibility suite's update tests.
+    "com.android.apex.cts.shim.apex",
     "com.android.hardware.authsecret.apex",
     "com.android.hardware.biometrics.face.virtual.apex",
     "com.android.hardware.biometrics.fingerprint.virtual.apex",
@@ -602,6 +601,10 @@ FORBIDDEN_APP_DIRECTORIES = {
     "SharedStorageBackup",
     "Tag",
     "ThemePicker",
+    # The CTS shim applications, and private space, which needs a second profile.
+    "CtsShimPrebuilt",
+    "CtsShimPrivPrebuilt",
+    "PrivateSpace",
     "ThemesStub",
     "WallpaperBackup",
 }
@@ -916,15 +919,11 @@ NO_ODSIGN_COMMANDS = (
 RECLAIM_SETTLE = "settle=120"
 RECLAIM_APPS = (
     ("android.ext.services", (".adservices", "android.ext.services")),
-    ("com.android.federatedcompute.services", ("com.android.federatedcompute.services",)),
-    ("com.android.ondevicepersonalization.services",
-     ("com.android.ondevicepersonalization.services",)),
     ("com.stevesoltys.seedvault", ("com.stevesoltys.seedvault",)),
     ("org.calyxos.backup.contacts", ("org.calyxos.backup.contacts",)),
     ("com.android.localtransport", ("com.android.localtransport",)),
     ("com.android.rkpdapp", ("com.android.rkpdapp",)),
     ("com.android.statementservice", ("com.android.statementservice",)),
-    ("com.android.healthconnect.controller", ("com.android.healthconnect.controller",)),
     ("com.android.messaging", ("com.android.messaging",)),
     # The SMS provider's process is named com.android.phone.
     ("com.android.providers.telephony", ("com.android.phone",)),
@@ -1185,7 +1184,7 @@ def read_small(
 def check_apex_payload_filesystem(
     archive: zipfile.ZipFile, info: zipfile.ZipInfo
 ) -> None:
-    """An APEX payload is EROFS compressed as the partitions are, or the prebuilt shim's ext4."""
+    """An APEX payload is EROFS compressed as the partitions are."""
     try:
         with zipfile.ZipFile(io.BytesIO(archive.read(info))) as apex:
             payload = apex.getinfo("apex_payload.img")
@@ -1194,8 +1193,6 @@ def check_apex_payload_filesystem(
     except (KeyError, OSError, zipfile.BadZipFile) as error:
         fail(f"cannot inspect APEX payload {info.filename}: {error}")
     if prefix[EXT4_MAGIC_OFFSET : EXT4_MAGIC_OFFSET + len(EXT4_MAGIC)] == EXT4_MAGIC:
-        if info.filename in APEX_EXT4_PAYLOADS:
-            return
         fail(f"APEX payload must use compressed erofs, not ext4: {info.filename}")
     if prefix[android_image.EROFS_SUPERBLOCK_OFFSET :][:4] != android_image.EROFS_MAGIC:
         fail(f"APEX payload must use compressed erofs: {info.filename}")
@@ -3046,6 +3043,51 @@ def check_example_hal(
 def check_wifi_hals(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     check_example_hal(archive, infos, WIFI_HAL)
     check_example_hal(archive, infos, WIFI_SUPPLICANT)
+
+
+# The privacy sandbox, on-device personalization and Health Connect ship their APIs only (routes
+# p0038 to p0040): each APEX keeps its framework and system server jars, so the SDK's classes and
+# the system server's services stay, and holds no application or JNI library. The system server
+# starts neither the personalization system service nor Health Connect (route p0007), whose
+# switches are system_ext properties.
+SLIM_APEXES = (
+    ("SYSTEM/apex/com.android.adservices.apex",
+     ("framework-adservices", "framework-sdksandbox", "service-adservices", "service-sdksandbox")),
+    ("SYSTEM/apex/com.android.healthfitness.apex",
+     ("framework-healthfitness", "service-healthfitness")),
+    ("SYSTEM/apex/com.android.ondevicepersonalization.apex",
+     ("framework-ondevicepersonalization", "service-ondevicepersonalization")),
+)
+SLIM_APEX_ABSENT = ("app", "priv-app", "lib", "lib64")
+SERVICE_SWITCHES_FILE = "SYSTEM_EXT/etc/build.prop"
+SERVICE_SWITCHES = (
+    ("ro.system_settings.service.odp_enabled", "false"),
+    ("ro.system_settings.service.health_connect_enabled", "false"),
+)
+
+
+def check_slim_apexes(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The API-only APEXes keep their jars and hold no application or native library, and the
+    system server's switches leave their services out."""
+    for apex_name, jars in SLIM_APEXES:
+        payload = read_apex_payload(archive, infos, apex_name, "the module's SDK classes",
+                                    limit=APEX_PAYLOAD_READ_LIMIT)
+        for jar in jars:
+            check_payload_regular_file(payload, f"javalib/{jar}.jar", apex_name, "the jar")
+        for directory in SLIM_APEX_ABSENT:
+            try:
+                file_type = android_image.erofs_file_type(payload, directory, apex_name, error)
+            except (struct.error, ValueError) as parse_error:
+                fail(f"cannot read the directories of {apex_name}: {parse_error}")
+            if file_type is not None:
+                fail(f"{apex_name} holds {directory}/: the module ships its APIs only")
+    info = infos.get(SERVICE_SWITCHES_FILE)
+    if info is None or info.is_dir():
+        fail(f"{SERVICE_SWITCHES_FILE} is missing: it holds the system server's service switches")
+    properties = parse_properties(read_small(archive, info).decode("utf-8", errors="strict"))
+    for key, value in SERVICE_SWITCHES:
+        if properties.get(key) != value:
+            fail(f"{SERVICE_SWITCHES_FILE} lacks {key}={value}: {properties.get(key)!r}")
 
 
 def check_cas_hal(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -6273,11 +6315,7 @@ BOOT_COMPONENTS_FILE = "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml"
 BOOT_COMPONENTS = (
     ("com.android.rkpdapp", ".BootReceiver"),
     ("android.ext.services", "com.android.adservices.service.common.AdExtBootCompletedReceiver"),
-    ("com.android.federatedcompute.services", ".FederatedComputeBroadcastReceiver"),
-    ("com.android.ondevicepersonalization.services", ".OnDevicePersonalizationBroadcastReceiver"),
     ("com.android.managedprovisioning", ".BootReminder"),
-    ("com.android.healthconnect.controller",
-     "com.android.healthconnect.controller.safetycenter.SafetySourceBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.development.Enable16KBootReceiver"),
     ("com.android.settings", "com.android.settings.fuelgauge.batteryusage.BootBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.dream.BootBroadcastReceiver"),
@@ -7235,6 +7273,7 @@ def main() -> None:
         check_first_boot_provisioning(infos)
         check_navigation_mode(archive, infos)
         check_easter_egg(infos)
+        check_slim_apexes(archive, infos)
         check_accessibility(infos)
         check_launcher_workspace(archive, infos)
         check_network_time(archive, infos)

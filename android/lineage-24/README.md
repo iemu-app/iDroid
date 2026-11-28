@@ -1177,6 +1177,16 @@ framework containers, which the platform SDK classes link. EasterEgg stays
 too: Settings' Android version row opens the platform logo screen, which starts
 the egg, and the verifier requires its package.
 
+The privacy sandbox (AdServices and the SDK sandbox), on-device personalization
+and Health Connect ship their APIs only. Routes `p0038`, `p0040` and `p0039`
+keep each APEX's framework and system server jars and leave its applications
+and JNI libraries out, and the system server starts neither the
+personalization system service nor Health Connect
+(`ro.system_settings.service.odp_enabled` and, through route `p0007`,
+`ro.system_settings.service.health_connect_enabled`). Apps get what Android
+reports where these modules are unavailable. The verifier requires the jars and
+the two switches and refuses an application or native library in those APEXes.
+
 Android suspends itself when the screen is off and nothing holds a wakelock, and
 this machine's adb host arrives over the network, which only briefly wakes a
 suspend ([kernel](../../kernel/common/README.md#suspend-wake-and-the-management-console)).
@@ -1215,8 +1225,8 @@ does not grow userdata, and neither guest rewrites a live partition table. There
 is no `super`, dynamic partition, Virtual A/B, AVB, OTA slot, or DLKM partition.
 
 The five read-only partitions are compressed EROFS (Zstandard level 15, 16 KiB
-physical clusters on 4 KiB blocks), and so is every APEX payload except the
-presigned CTS shim APEX. The parameters are written once as
+physical clusters on 4 KiB blocks), and so is every APEX payload. The
+parameters are written once as
 `UML_ANDROID_EROFS_COMPRESSOR` and `UML_ANDROID_EROFS_PCLUSTER_SIZE` in
 `overlay/lineage_andarium.mk`, and routes `p0023` and `p0013` give AOSP's EROFS
 tools Zstandard support. `userdata` is an ordinary unencrypted ext4 filesystem:

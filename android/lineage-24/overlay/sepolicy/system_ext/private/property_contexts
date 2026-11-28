@@ -6,6 +6,10 @@ sys.kernarium.adb.host_connected    u:object_r:kernarium_adb_host_prop:s0 exact 
 # zygote reads it as it reads its other configuration.
 ro.zygote.preload_after_system_server    u:object_r:zygote_config_prop:s0 exact bool
 
+# Whether the system server starts Health Connect (route p0007), beside the
+# platform's other ro.system_settings.service switches.
+ro.system_settings.service.health_connect_enabled    u:object_r:system_service_enable_prop:s0 exact bool
+
 # The adb public key the host authorizes for the boot, which no application may
 # read: the other ro.boot.* properties are readable by every application.
 ro.boot.kernarium.adb_key    u:object_r:kernarium_adb_key_prop:s0 exact string

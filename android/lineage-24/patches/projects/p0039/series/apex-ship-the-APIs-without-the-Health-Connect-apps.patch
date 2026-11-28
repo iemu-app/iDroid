@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 07:07:45 +0800
+Subject: [PATCH] apex: ship the APIs without the Health Connect apps
+
+The APEX keeps the framework and system server jars, so the SDK's
+classes stay, and leaves out the Health Connect controller and its
+backup application. The product does not start the Health Connect
+service, so getSystemService(HealthConnectManager) returns null, which
+the AndroidX client reports as Health Connect unavailable; without the
+controller the health permissions are not defined, which the framework
+treats as the health permission infrastructure being inactive.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index 9f8a94ac66190dd61babebb05d068d1f929504eb..b87672e7ce116686b43e678ddd199d327649b119 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -31,10 +31,6 @@ apex {
+     name: "com.android.healthfitness",
+     manifest: "manifest.json",
+     file_contexts: ":com.android.healthfitness-file_contexts",
+-    apps: [
+-        "HealthConnectBackupRestore",
+-        "HealthConnectController",
+-    ],
+     prebuilts: ["current_sdkinfo"],
+     key: "com.android.healthfitness.key",
+     min_sdk_version: "34",
