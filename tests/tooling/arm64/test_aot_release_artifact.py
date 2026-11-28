@@ -316,6 +316,30 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(len(libraries), len(set(libraries)))
         self.assertEqual(boot, ["/system/framework/arm64/boot*.oat"])
         self.assertEqual(R.blob_version(R.repository_root()), 3)
+        partial = R.library_lists(R.repository_root())["partial"]
+        self.assertIn("/system/framework/oat/arm64/services.odex", partial)
+        for path in partial:
+            self.assertIn(f"tools/aot/coverage/{path.rsplit('/', 1)[-1]}.txt",
+                          R.generator_paths(R.repository_root()))
+
+    def test_a_partial_library_is_listed_and_its_list_is_an_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = make_tree(pathlib.Path(temporary))
+            listing = tree / "tools/aot/libraries.txt"
+            listing.write_text(listing.read_text() +
+                               "partial /system/framework/oat/arm64/services.odex\n")
+            with self.assertRaisesRegex(R.ArtifactError, "has no method list"):
+                R.library_lists(tree)
+            (tree / "tools/aot/coverage").mkdir()
+            (tree / "tools/aot/coverage/services.odex.txt").write_text(
+                "0123456789abcdef\n")
+            self.assertEqual(R.library_lists(tree)["partial"],
+                             ["/system/framework/oat/arm64/services.odex"])
+            self.assertEqual(R.library_list(tree)[0],
+                             ["/system/lib64/libz.so",
+                              "/apex/com.android.art/lib64/libart.so"])
+            self.assertEqual(R.generator_paths(tree)[-1],
+                             "tools/aot/coverage/services.odex.txt")
 
 
 if __name__ == "__main__":

@@ -70,11 +70,15 @@ ${_uml_aot_plist_minimum}</dict>
 </plist>
 ")
 
+file(GLOB _uml_aot_coverage_lists CONFIGURE_DEPENDS
+    ${_uml_aot_tools}/coverage/*.txt)
 set(_uml_aot_tool_sources
     ${_uml_aot_tools}/a64decode.py
     ${_uml_aot_tools}/asm.py
+    ${_uml_aot_tools}/coverage.py
     ${_uml_aot_tools}/elf64.py
-    ${_uml_aot_tools}/rewrite.py)
+    ${_uml_aot_tools}/rewrite.py
+    ${_uml_aot_coverage_lists})
 
 if(UML_AOT_SOURCE STREQUAL "image")
     if(NOT IS_DIRECTORY "${UML_AOT_IMAGE}" OR
@@ -134,6 +138,9 @@ if(UML_AOT_SOURCE STREQUAL "image")
     foreach(_library IN LISTS UML_AOT_LIBRARIES UML_AOT_BOOT_CODE)
         list(APPEND _uml_aot_library_args --library "${_library}")
     endforeach()
+    foreach(_library IN LISTS UML_AOT_PARTIAL)
+        list(APPEND _uml_aot_library_args --partial "${_library}")
+    endforeach()
 
     # Unpack the release's system partition (a Zstandard EROFS image) once.
     set(_uml_aot_extract ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/extract_image.py
@@ -154,7 +161,7 @@ if(UML_AOT_SOURCE STREQUAL "image")
     # path under /vendor, /product, /system_ext or /odm) or from an APEX (a path
     # under /apex/<name>); each is unpacked once.
     set(_uml_aot_seen)
-    foreach(_library IN LISTS UML_AOT_LIBRARIES)
+    foreach(_library IN LISTS UML_AOT_LIBRARIES UML_AOT_PARTIAL)
         if(_library MATCHES "^/apex/([^/]+)/")
             set(_name "${CMAKE_MATCH_1}")
             set(_key "apex-${_name}")

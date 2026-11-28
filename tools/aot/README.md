@@ -36,6 +36,16 @@ blob and the framework are generated and never committed.
   hash. Every instruction it does not inline is left to the engine, so it
   never refuses for correctness.
 
+- `coverage.py` lists the methods of a `partial` entry of `libraries.txt`
+  (the system server's, the system UI's and the framework boot image's OAT
+  files, each too large to rewrite whole): the methods a boot ran in the
+  gadget engine, from a `DARWIN_UML_GUEST_COVERAGE` recording that
+  `tests/perf/locate_guest_coverage.py --ranges` placed in the files
+  `android/lineage-24/tools/extract-release-files.py --all-code` extracted.
+  The lists, `coverage/<file name>.txt`, hold a digest of each method's
+  symbol name, so a release that recompiles a file keeps its list; the
+  rewriter emits only those methods, and a branch to any other leaves for
+  the engine. Make them again when the code a boot runs changes.
 - `extract_image.py` unpacks the partitions and APEX payloads the libraries
   come from (an APEX by the name it is mounted under, from the system
   partition or else the vendor partition); `licences.py` records, per library, the notice the image itself

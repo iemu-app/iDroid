@@ -60,6 +60,7 @@ BLOB_HEADER_BYTES = BLOB_SYSTEM_SHA256_OFFSET + 32
 GENERATOR_INPUTS = (
     "tools/aot/a64decode.py",
     "tools/aot/asm.py",
+    "tools/aot/coverage.py",
     "tools/aot/elf64.py",
     "tools/aot/extract_image.py",
     "tools/aot/libraries.txt",
@@ -126,19 +127,39 @@ def load_json(path: Path) -> dict:
     return value
 
 
-def library_list(repo: Path) -> tuple[list[str], list[str]]:
-    """The libraries and the boot-code patterns of tools/aot/libraries.txt."""
-    libraries: list[str] = []
-    boot: list[str] = []
+def library_lists(repo: Path) -> dict[str, list[str]]:
+    """The entries of tools/aot/libraries.txt by kind: the libraries, the
+    boot-code patterns and the partial libraries (rewritten for the methods
+    their list under tools/aot/coverage names)."""
+    lists: dict[str, list[str]] = {"library": [], "boot": [], "partial": []}
     for line in (repo / "tools/aot/libraries.txt").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         kind, _, path = line.partition(" ")
-        if kind not in ("library", "boot") or not path.startswith("/") or \
-                " " in path:
+        if kind not in lists or not path.startswith("/") or " " in path:
             fail(f"tools/aot/libraries.txt: unrecognised line: {line}")
-        (libraries if kind == "library" else boot).append(path)
-    return libraries, boot
+        lists[kind].append(path)
+    for path in lists["partial"]:
+        name = path.rsplit("/", 1)[-1]
+        if not (repo / "tools/aot/coverage" / f"{name}.txt").is_file():
+            fail(f"tools/aot/libraries.txt: {path} has no method list "
+                 f"(tools/aot/coverage/{name}.txt)")
+    return lists
+
+
+def library_list(repo: Path) -> tuple[list[str], list[str]]:
+    """The libraries and the boot-code patterns of tools/aot/libraries.txt."""
+    lists = library_lists(repo)
+    return lists["library"], lists["boot"]
+
+
+def generator_paths(repo: Path) -> list[str]:
+    """The files the rewrite is a function of: the tools, and the method
+    lists of the partial libraries."""
+    lists = sorted(f"tools/aot/coverage/{path.name}" for path in
+                   (repo / "tools/aot/coverage").glob("*.txt")
+                   if not path.name.startswith("."))
+    return [*GENERATOR_INPUTS, *lists]
 
 
 def blob_version(repo: Path) -> int:
@@ -152,7 +173,7 @@ def blob_version(repo: Path) -> int:
 
 def generator_digests(repo: Path) -> dict[str, str]:
     try:
-        return {path: sha256_file(repo / path) for path in GENERATOR_INPUTS}
+        return {path: sha256_file(repo / path) for path in generator_paths(repo)}
     except OSError as error:
         fail(f"cannot read a generator input: {error}")
 
@@ -163,7 +184,7 @@ def generator_changes(description: dict, repo: Path) -> list[str]:
     tree lacks counts."""
     recorded = description["generator"]
     changed = []
-    for path in GENERATOR_INPUTS:
+    for path in generator_paths(repo):
         try:
             current = sha256_file(repo / path)
         except OSError:
@@ -276,7 +297,8 @@ def verify(artifact: Path, *, repo: Path | None = None,
         fail("artifact.json files are malformed")
     libraries = description["libraries"]
     if not isinstance(libraries, dict) or set(libraries) != {"library",
-                                                              "boot"} or \
+                                                              "boot",
+                                                              "partial"} or \
             not all(isinstance(value, list) and all(
                 isinstance(item, str) for item in value)
                     for value in libraries.values()):
@@ -316,8 +338,7 @@ def verify(artifact: Path, *, repo: Path | None = None,
                  f"this tree's: {', '.join(changed)}")
         if blob["version"] != blob_version(repo):
             fail("the blob's layout version is not the tree's BLOB_VERSION")
-        listed_libraries, listed_boot = library_list(repo)
-        if libraries != {"library": listed_libraries, "boot": listed_boot}:
+        if libraries != library_lists(repo):
             fail("the artifact's library list is not tools/aot/libraries.txt")
 
     if release is not None:
@@ -405,7 +426,8 @@ def _run(arguments: list[str]) -> None:
 
 
 def write_description(staging: Path, identity: dict, libraries: list[str],
-                      boot: list[str], repo: Path) -> dict:
+                      boot: list[str], repo: Path,
+                      partial: list[str] | None = None) -> dict:
     """Write artifact.json for the blob, manifest and notices in `staging`."""
     magic, version, _ = read_blob_header(staging / "blob.bin")
     description = {
@@ -417,7 +439,8 @@ def write_description(staging: Path, identity: dict, libraries: list[str],
                  "version": version},
         "files": {name: sha256_file(staging / name)
                   for name in ("licences.json", "manifest.json")},
-        "libraries": {"library": libraries, "boot": boot},
+        "libraries": {"library": libraries, "boot": boot,
+                      "partial": list(partial or [])},
         "generator": generator_digests(repo),
     }
     (staging / "artifact.json").write_text(
@@ -433,7 +456,8 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
     if out.exists() or out.is_symlink():
         fail(f"{out} exists")
     identity = release_identity(release)
-    libraries, boot = library_list(repo)
+    lists = library_lists(repo)
+    libraries, boot, partial = lists["library"], lists["boot"], lists["partial"]
     tools = repo / "tools/aot"
     python = sys.executable
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -444,7 +468,7 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
         image = work / "image"
         _run([*extract, "--out", str(image)])
         mounts: list[str] = []
-        for kind, name in trees_for(libraries):
+        for kind, name in trees_for([*libraries, *partial]):
             directory = work / f"{kind}-{name}"
             if kind == "apex":
                 _run([*extract, "--apex", name, "--system-root",
@@ -465,6 +489,8 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
                    "--out", str(rewritten)]
         for path in (*libraries, *boot):
             command += ["--library", path]
+        for path in partial:
+            command += ["--partial", path]
         if jobs:
             command += ["--jobs", str(jobs)]
         _run(command)
@@ -473,7 +499,7 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
         for name in ("blob.bin", "licences.json", "manifest.json"):
             shutil.copyfile(rewritten / name, staging / name)
         description = write_description(staging, identity, libraries, boot,
-                                        repo)
+                                        repo, partial)
         verify(staging, repo=repo, release=release)
         os.replace(staging, out)
     finally:

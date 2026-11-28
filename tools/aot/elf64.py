@@ -243,6 +243,27 @@ class Elf:
             position += 4 + length
         return found
 
+    def debug_function_names(self) -> dict[int, str]:
+        """The name of each sized function symbol of the file's
+        .gnu_debugdata (dex2oat names each compiled method there), by its
+        start address; empty for a file without one."""
+        if ".gnu_debugdata" not in self.sections:
+            return {}
+        debug = self._debug_elf()
+        if ".symtab" not in debug.sections or ".strtab" not in debug.sections:
+            return {}
+        _, table, table_size = debug.sections[".symtab"]
+        _, strings, _ = debug.sections[".strtab"]
+        names: dict[int, str] = {}
+        for at in range(table, table + table_size - 23, 24):
+            name, info, _other, _shndx, value, length = struct.unpack_from(
+                "<IBBHQQ", debug.data, at)
+            if info & 0x0f == STT_FUNC and length > 0:
+                end = debug.data.index(b"\0", strings + name)
+                names[value] = debug.data[strings + name:end].decode(
+                    "utf-8", "replace")
+        return names
+
     def _debug_functions(self) -> list[tuple[int, int]]:
         """The function symbols of the file's .gnu_debugdata, the XZ-
         compressed ELF that carries a stripped file's symbols (dex2oat names

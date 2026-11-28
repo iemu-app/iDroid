@@ -31,9 +31,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 file(STRINGS "${_uml_aot_list}" _uml_aot_list_lines)
 set(_uml_aot_default_libraries)
 set(_uml_aot_default_boot)
+set(UML_AOT_PARTIAL)
 foreach(_line IN LISTS _uml_aot_list_lines)
     if(_line MATCHES "^library (/[^ ]+)$")
         list(APPEND _uml_aot_default_libraries "${CMAKE_MATCH_1}")
+    elseif(_line MATCHES "^partial (/[^ ]+)$")
+        # Rewritten for the methods its list (tools/aot/coverage) names only.
+        list(APPEND UML_AOT_PARTIAL "${CMAKE_MATCH_1}")
     elseif(_line MATCHES "^boot (/[^ ]+)$")
         list(APPEND _uml_aot_default_boot "${CMAKE_MATCH_1}")
     elseif(NOT _line MATCHES "^(#.*)?$")

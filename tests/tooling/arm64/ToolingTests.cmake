@@ -25,6 +25,15 @@ uml_add_tooling_test(
     LABELS cpu
     TIMEOUT 60)
 
+# The method lists of the partially rewritten OAT files: a method a covered
+# range overlaps is listed by its name's digest and read back exactly.
+uml_add_tooling_test(
+    NAME arm64-aot-coverage
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/arm64/test_aot_coverage.py
+    LABELS cpu
+    TIMEOUT 60)
+
 # The AOT extractor finds an APEX by its manifest's name, in the system
 # partition or else in the vendor partition.
 uml_add_tooling_test(

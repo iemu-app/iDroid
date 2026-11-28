@@ -25,6 +25,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools" /
 
 import a64decode  # noqa: E402
 import asm as A  # noqa: E402
+import coverage  # noqa: E402
 import elf64  # noqa: E402
 import fixture  # noqa: E402
 import rewrite  # noqa: E402
@@ -534,6 +535,40 @@ class OatFileTests(unittest.TestCase):
         self.assertTrue(self.elf.has_executable_segment())
         self.assertFalse(elf64.Elf(fixture.build_oat(code=False)
                                    ).has_executable_segment())
+
+    def test_method_names_come_from_the_debug_symbols(self) -> None:
+        names = self.elf.debug_function_names()
+        self.assertEqual(
+            [names[at] for at, _ in fixture.oat_functions()],
+            [f"method{index}" for index in range(len(fixture.oat_functions()))])
+        self.assertNotIn(fixture.OAT_TEXT + 0x300, names)  # no size
+        self.assertNotIn(fixture.OAT_TEXT + 0x400, names)  # not a function
+
+    def test_a_partial_library_keeps_only_the_listed_methods(self) -> None:
+        keep = {coverage.name_digest("method0"),
+                coverage.name_digest("method7")}
+        library = rewrite.Library(
+            0, "/aot-test/boot-fixture.oat", self.elf,
+            a64decode.Decoder(a64decode.DEFAULT_TABLE),
+            rewrite.read_layout(rewrite.LAYOUT_HEADER), keep=keep)
+        methods = fixture.oat_functions()
+        self.assertEqual([(f.start, f.end) for f in library.functions],
+                         [(at, at + size) for at, size in
+                          (methods[0], methods[7])])
+        digests = [1] * ((library.table_end - library.table_base) // 4096)
+        library.build(digests)
+        # Only the kept methods' words have native code to enter.
+        kept = set(range(methods[0][0], methods[0][0] + methods[0][1], 4)) | \
+            set(range(methods[7][0], methods[7][0] + methods[7][1], 4))
+        self.assertTrue(library.entry_labels)
+        self.assertLessEqual(set(library.entry_labels), kept)
+
+    def test_a_partial_library_needs_method_symbols(self) -> None:
+        with self.assertRaises(ValueError):
+            rewrite.Library(
+                0, "/aot-test/fixture.so", elf64.Elf(fixture.build()),
+                a64decode.Decoder(a64decode.DEFAULT_TABLE),
+                rewrite.read_layout(rewrite.LAYOUT_HEADER), keep=set())
 
     def test_every_direct_branch_below_the_library_leaves_by_the_absolute_exit(
             self) -> None:
@@ -1184,13 +1219,19 @@ class EntryTableTests(unittest.TestCase):
             library.fill_entry16(unit, 0, {0x1000: 4, 0x1004: reach + 4})
         library.fill_entry16(unit, 0, {0x1000: 4, 0x1004: reach})
 
-    def test_a_table_too_large_for_one_add_is_refused(self) -> None:
-        # 16 MiB of 16-bit entries: 8M source words, 32 MiB of text.
+    def test_a_table_larger_than_one_add_is_passed_in_steps(self) -> None:
+        # 16 MiB of 16-bit entries: 8M source words, 32 MiB of text, 4096
+        # pages, one more than an add reaches: 4095 pages, then 1.
         words = 1 << 23
         library = library_of([NOP, RET], [(0, 8)])
         library.table_words = words
-        with self.assertRaises(rewrite.EntryTableRefused):
-            rewrite._entry16_jump(A.Assembler(), library, 1, 2, 3)
+        asm = A.Assembler()
+        rewrite._entry16_jump(asm, library, 1, 2, 3)
+        first = A.add_imm(2, 2, 4095, shift12=True)
+        second = A.add_imm(2, 2, 1, shift12=True)
+        emitted = list(asm._w)
+        self.assertIn(first, emitted)
+        self.assertEqual(emitted[emitted.index(first) + 1], second)
 
     def test_a_refused_library_leaves_the_blob_with_a_count(self) -> None:
         with mock.patch.object(rewrite, "ENTRY16_REACH", 8):

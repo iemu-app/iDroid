@@ -87,4 +87,13 @@ library /apex/com.android.hardware.keymint/bin/hw/android.hardware.security.keym
 library /apex/com.android.hardware.graphics.composer/bin/hw/android.hardware.composer.hwc3-service.drm
 library /apex/com.google.cf.gralloc/bin/hw/android.hardware.graphics.allocator-service.minigbm
 
+# The compiled Java of the system server, the system UI and the framework's
+# boot image, rewritten for the methods a boot ran in the engine only
+# (coverage/<file name>.txt, made by coverage.py): rewritten whole, each
+# would be larger than a branch reaches. A partial entry takes its file from
+# the boot pattern below.
+partial /system/framework/oat/arm64/services.odex
+partial /system_ext/priv-app/SystemUI/oat/arm64/SystemUI.odex
+partial /system/framework/arm64/boot-framework.oat
+
 boot /system/framework/arm64/boot*.oat

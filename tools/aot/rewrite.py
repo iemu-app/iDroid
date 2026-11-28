@@ -33,6 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import a64decode  # noqa: E402
 import asm as A  # noqa: E402
+import coverage  # noqa: E402
 import elf64  # noqa: E402
 import licences  # noqa: E402
 
@@ -466,7 +467,8 @@ class Library:
 
     def __init__(self, index: int, name: str, elf: elf64.Elf,
                  decoder: a64decode.Decoder, layout: dict[str, int],
-                 count_retired: bool = False) -> None:
+                 count_retired: bool = False,
+                 keep: set[str] | None = None) -> None:
         self.count_retired = count_retired
         self.index = index
         self.name = name
@@ -486,6 +488,18 @@ class Library:
                           if segment.vaddr <= f.start and
                           f.end <= segment.vaddr + segment.filesz and
                           f.start % 4 == 0 and f.end % 4 == 0]
+        if keep is not None:
+            # A partial library (coverage.py): only the methods its list
+            # names. A branch to any other leaves for the engine, as a branch
+            # out of the library does.
+            names = elf.debug_function_names()
+            if not names:
+                raise ValueError(f"{name}: a partial library needs method "
+                                 "symbols")
+            self.functions = [
+                f for f in self.functions
+                if f.start in names and
+                coverage.name_digest(names[f.start]) in keep]
         self.covered: set[int] = set()
         for function in self.functions:
             self.covered.update(range(function.start, function.end, 4))
@@ -1780,16 +1794,20 @@ def _entry16_jump(asm: A.Assembler, library: "Library", off: int, table: int,
     there (with the registers clobbered); without, it is a word the caller
     knows has one."""
     len16 = library.table_len16()
-    if len16 >> 12 >= 4096:
-        raise EntryTableRefused(f"{library.name}: the entry table of "
-                                f"{len16} bytes is too large for one add")
     asm.adrp_add(table, "TAB")
     asm.word(A.lsr_imm(page, off, 12))
     asm.word(A.lsr_imm(off, off, 2))
     asm.word(A.ldrh_reg(off, table, off))
     if none is not None:
         asm.cbz(off, none, sf=0, nz=False)
-    asm.word(A.add_imm(table, table, len16 >> 12, shift12=True))
+    # The page bases follow the 16-bit entries. One add reaches 4095 pages
+    # (16 MiB of entries, 32 MiB of text); a larger library's table, such as
+    # the boot image's framework OAT, is passed in steps of that size.
+    pages = len16 >> 12
+    while pages:
+        step = min(pages, 4095)
+        asm.word(A.add_imm(table, table, step, shift12=True))
+        pages -= step
     asm.word(A.ldrsw_reg(page, table, page))
     asm.word(A.add_reg(page, page, off, shift=0, amount=2))
     asm.word(A.add_reg(page, page, table))
@@ -2408,11 +2426,12 @@ def expand_libraries(root: pathlib.Path, mounts: dict[str, pathlib.Path],
 def build_unit(job: tuple) -> dict:
     """One library to its self-contained unit (runs in a worker process)."""
     index, name, file_path, count_retired = job[:4]
+    keep = job[4] if len(job) > 4 else None
     decoder = a64decode.Decoder(a64decode.DEFAULT_TABLE)
     layout = read_layout(LAYOUT_HEADER)
     data = pathlib.Path(file_path).read_bytes()
     elf = elf64.Elf(data)
-    library = Library(index, name, elf, decoder, layout, count_retired)
+    library = Library(index, name, elf, decoder, layout, count_retired, keep)
     segment = library.segment
     digests = []
     pages = []
@@ -2613,6 +2632,10 @@ def main(argv: list[str] | None = None) -> int:
                         "component, e.g. /system/framework/arm64/boot*.oat "
                         "(a match with no executable code is skipped); "
                         "repeatable")
+    parser.add_argument("--partial", action="append", default=[],
+                        help="a library's guest path, rewritten for the "
+                        "methods its list (tools/aot/coverage/<file name>.txt)"
+                        " names only; repeatable")
     parser.add_argument("--generated", action="append", default=[],
                         metavar="GUESTPATH=FILE",
                         help="a library generated for the tests (tools/aot/"
@@ -2640,8 +2663,26 @@ def main(argv: list[str] | None = None) -> int:
     count = arguments.count_retired
     arguments.library, skipped = expand_libraries(
         arguments.root, mounts, arguments.library)
+    keep: dict[str, set[str]] = {}
+    for entry in arguments.partial:
+        if "*" in entry:
+            raise SystemExit(f"rewrite.py: {entry}: a partial library is one "
+                             "file")
+        listed = coverage.coverage_file(entry)
+        if not listed.is_file():
+            raise SystemExit(f"rewrite.py: {entry} has no method list "
+                             f"({listed.name})")
+        (guest,), _ = expand_libraries(arguments.root, mounts, [entry])
+        if guest in keep:
+            raise SystemExit(f"rewrite.py: {guest} is listed twice")
+        # A partial entry takes a file a pattern also matched (the boot
+        # image's framework OAT among boot*.oat).
+        if guest in arguments.library:
+            arguments.library.remove(guest)
+        keep[guest] = coverage.read_coverage(listed)
+        arguments.library.append(guest)
     jobs = [(index, path, str(resolve_library(arguments.root, mounts, path)),
-             count)
+             count, keep.get(path))
             for index, path in enumerate(arguments.library)]
     for item in arguments.generated:
         guest, _, host = item.partition("=")
