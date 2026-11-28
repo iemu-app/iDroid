@@ -11,7 +11,8 @@ archive whose apex_payload.img is an EROFS image. One in the system partition
 is unpacked from an already unpacked system partition; one that is not, such as
 a HAL's, comes from the vendor partition, which is unpacked for it. An APEX is
 found by the name its manifest gives, which is the name it is mounted under in
-/apex and need not be its file's. Reads the release only; writes only under
+/apex and need not be its file's; its notice is kept beside the unpacked root
+with its files under that name. Reads the release only; writes only under
 --out.
 """
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -47,6 +49,17 @@ def current(stamp: pathlib.Path, identity: dict, root: pathlib.Path) -> bool:
 
 # The partition an APEX not in the system partition comes from.
 APEX_PARTITION = "vendor"
+# An APEX's notice, and the copy kept beside its unpacked root.
+NOTICE_MEMBER = "assets/NOTICE.html.gz"
+NOTICE_NAME = "NOTICE.html.gz"
+
+
+def mounted_notice(notice: str, module: str, name: str) -> str:
+    """An APEX's notice with its files under the name the APEX is mounted
+    as: the notice lists them under the module's name, its file's stem."""
+    if module == name:
+        return notice
+    return notice.replace(f"<strong>{module}/", f"<strong>{name}/")
 
 
 def _varint(data: bytes, offset: int) -> tuple[int, int]:
@@ -175,6 +188,11 @@ def extract_apex(arguments: argparse.Namespace) -> int:
         with archive.open("apex_payload.img") as payload, \
                 open(image, "wb") as sink:
             shutil.copyfileobj(payload, sink)
+        if NOTICE_MEMBER in archive.namelist():
+            notice = gzip.decompress(archive.read(NOTICE_MEMBER)).decode()
+            (arguments.out / NOTICE_NAME).write_bytes(gzip.compress(
+                mounted_notice(notice, source.stem, arguments.apex).encode(),
+                mtime=0))
     unpack(arguments.fsck_erofs, image, root)
     image.unlink()
     shutil.rmtree(vendor_root, ignore_errors=True)

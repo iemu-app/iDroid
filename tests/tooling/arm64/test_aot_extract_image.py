@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The AOT extractor's APEX lookup: an APEX is found by its manifest's name,
-in the system partition or else in the vendor partition.
+in the system partition or else in the vendor partition, and its notice is
+kept with its files under that name for the licence record.
 
 Scripted images stand in for the real ones: a stand-in fsck.erofs unpacks an
 "image" that is a zip archive, and the system disk is the partitions' bytes
@@ -11,6 +12,7 @@ one after another, as the release's partition layout describes them.
 __import__("sys").dont_write_bytecode = True
 
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -25,6 +27,7 @@ HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[3] / "tools" / "aot"))
 
 import extract_image as X  # noqa: E402
+import licences as L  # noqa: E402
 
 FAKE_FSCK = textwrap.dedent("""\
     #!/usr/bin/env python3
@@ -48,9 +51,22 @@ def archive(files: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
-def apex(name: str, files: dict[str, bytes]) -> bytes:
+def notice(module: str, files: list[str]) -> bytes:
+    """An APEX's assets/NOTICE.html.gz listing `files` under `module`."""
+    items = "".join(f'<li id="id{i}"><strong>{module}/{path}</strong>'
+                    f'<ul><li><a href="#lic0">{path}</a></li></ul></li>'
+                    for i, path in enumerate(files))
+    page = (f"<ul>{items}</ul>"
+            '<a id="lic0"/><pre class="license-text">Apache 2.0</pre>')
+    return gzip.compress(page.encode())
+
+
+def apex(name: str, files: dict[str, bytes], module: str | None = None
+         ) -> bytes:
     return archive({"apex_manifest.pb": manifest(name),
-                    "apex_payload.img": archive(files)})
+                    "apex_payload.img": archive(files),
+                    "assets/NOTICE.html.gz": notice(module or name,
+                                                    list(files))})
 
 
 class ExtractApex(unittest.TestCase):
@@ -71,7 +87,8 @@ class ExtractApex(unittest.TestCase):
             "apex/com.android.hardware.gatekeeper.nonsecure.apex": apex(
                 "com.android.hardware.gatekeeper",
                 {"bin/hw/android.hardware.gatekeeper-service.nonsecure":
-                 b"gatekeeper"}),
+                 b"gatekeeper"},
+                module="com.android.hardware.gatekeeper.nonsecure"),
             "apex/com.android.hardware.power.apex": apex(
                 "com.android.hardware.power", {"bin/hw/power": b"power"}),
         })
@@ -121,7 +138,7 @@ class ExtractApex(unittest.TestCase):
              "android.hardware.gatekeeper-service.nonsecure").read_bytes(),
             b"gatekeeper")
         self.assertEqual(sorted(p.name for p in out.iterdir()),
-                         ["identity.json", "root"])
+                         ["NOTICE.html.gz", "identity.json", "root"])
         identity = json.loads((out / "identity.json").read_text())
         self.assertEqual(identity["partition"], "vendor")
         self.assertEqual(identity["partition_sha256"],
@@ -131,6 +148,18 @@ class ExtractApex(unittest.TestCase):
         self.assertEqual(self.extract("com.android.hardware.gatekeeper", out),
                          (0, ""))
         self.assertTrue((out / "root" / "marker").exists())
+
+    def test_vendor_apex_notice_names_its_files_where_they_are_mounted(
+            self) -> None:
+        out = self.top / "gatekeeper"
+        self.assertEqual(self.extract("com.android.hardware.gatekeeper", out),
+                         (0, ""))
+        library = ("/apex/com.android.hardware.gatekeeper/bin/hw/"
+                   "android.hardware.gatekeeper-service.nonsecure")
+        (record,) = L.record(self.system_root, {
+            "/apex/com.android.hardware.gatekeeper": out / "root"}, [library])
+        self.assertEqual(record["path"], library)
+        self.assertEqual(record["notices"][0]["text"], "Apache 2.0")
 
     def test_missing_apex_is_refused(self) -> None:
         status, errors = self.extract("com.android.missing", self.top / "m")

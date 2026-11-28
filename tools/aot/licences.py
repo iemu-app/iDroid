@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The licence notice of each library, as the image's own NOTICE states it.
 
-A partition carries etc/NOTICE.xml.gz and an APEX carries assets/NOTICE.html.gz.
-Both list, per file, the notice texts that apply to it. The rewriter records
+A partition carries etc/NOTICE.xml.gz and an APEX carries assets/NOTICE.html.gz,
+which extract_image.py keeps beside the APEX's unpacked root with the files
+under the name the APEX is mounted as. Both list, per file, the notice texts
+that apply to it. The rewriter records
 what the notice says for every library it rewrites in a generated file beside
 the framework; nothing from the image is tracked. A library the notice does
 not list is refused, because the build could not say under which terms the
@@ -71,8 +73,9 @@ def notices(root: pathlib.Path, mounts: dict[str, pathlib.Path]
     candidates = [("", root / "system" / "etc" / "NOTICE.xml.gz")]
     for guest, tree in mounts.items():
         if guest.startswith("/apex/"):
+            kept = tree.parent / "NOTICE.html.gz"
             apex = root / "system" / "apex" / (guest[len("/apex/"):] + ".apex")
-            candidates.append((guest, apex))
+            candidates.append((guest, kept if kept.exists() else apex))
         else:
             candidates.append((guest, tree / "etc" / "NOTICE.xml.gz"))
     for guest, source in candidates:
@@ -86,6 +89,8 @@ def notices(root: pathlib.Path, mounts: dict[str, pathlib.Path]
                 data = gzip.decompress(archive.read("assets/NOTICE.html.gz")
                                        ).decode()
             result.update(_apex_html(data, source.stem))
+        elif source.name == "NOTICE.html.gz":
+            result.update(_apex_html(gzip.open(source, "rt").read(), guest))
         else:
             result.update(_xml(gzip.open(source, "rt").read()))
     return result
