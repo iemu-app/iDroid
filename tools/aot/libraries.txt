@@ -63,5 +63,28 @@ library /apex/com.android.hardware.gatekeeper/bin/hw/android.hardware.gatekeeper
 library /apex/com.android.i18n/lib64/libicuuc.so
 library /apex/com.android.i18n/lib64/libicui18n.so
 library /apex/com.android.i18n/lib64/libicu_jni.so
+# The native work of the rest of the boot's serial path: init and its
+# ueventd, the daemons it waits for (logd, vold, keystore2, servicemanager,
+# bpfloader, e2fsck on the data disk), the HALs the framework starts against
+# (KeyMint, the composer, the allocator, audio), apexd's signature checks
+# (libfs_mgr_binder), VINTF lookups, and the system server's JNI.
+library /system/bin/init
+library /system/bin/logd
+library /system/bin/vold
+library /system/bin/keystore2
+library /system/bin/servicemanager
+library /system/bin/bpfloader
+library /system/bin/e2fsck
+library /system/bin/audioserver
+library /system/lib64/libfs_mgr_binder.so
+library /system/lib64/libvintf.so
+library /system/lib64/libbase.so
+library /system/lib64/libc++.so
+library /system/lib64/libext2fs.so
+library /system/lib64/libbpf.so
+library /system/lib64/libandroid_servers.so
+library /apex/com.android.hardware.keymint/bin/hw/android.hardware.security.keymint-service.nonsecure
+library /apex/com.android.hardware.graphics.composer/bin/hw/android.hardware.composer.hwc3-service.drm
+library /apex/com.google.cf.gralloc/bin/hw/android.hardware.graphics.allocator-service.minigbm
 
 boot /system/framework/arm64/boot*.oat
