@@ -1563,6 +1563,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     release_apk = synthetic_apk(debuggable=False)
     preopt_apks = sorted(tool.REQUIRED_PREOPT_APKS)
     webview_provider_apks = tool.WEBVIEW_PROVIDER_APKS
+    home_apks = tool.HOME_APKS
     plain_apks = sorted(
         entry for entry in tool.REQUIRED_ENTRIES
         if entry.endswith(".apk") and entry not in tool.REQUIRED_PREOPT_APKS
@@ -1974,6 +1975,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           missing_required_preopt: bool = False,
                           half_preopt_pair: bool = False,
                           webview_providers: tuple[str, ...] | None = None,
+                          homes: tuple[str, ...] | None = None,
                           wrong_audio_defaults: bool = False,
                           wrong_product_model: bool = False,
                           earlier_product_identity: str | None = None,
@@ -3668,6 +3670,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # The WebView providers, LineageOS's unless a case names others: each is
                 # preoptimized for the product's one ISA.
                 providers = (webview_provider_apks[0],) if webview_providers is None else webview_providers
+                # The home screen, Trebuchet unless a case names iDroid's.
+                providers += (home_apks[0],) if homes is None else homes
                 for apk in providers:
                     archive.writestr(apk, application_payload(apk))
                     apk_path = Path(apk)
@@ -4299,6 +4303,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     f"a {variant} build with a debuggable application verified wrongly: "
                     f"{result.returncode} {result.stdout}"
                 )
+
+        # iDroid's home screen stands in for Trebuchet, with the three-button navigation overlay alone.
+        fixture = root / "with-the-idroid-home.zip"
+        write_fixture(fixture, build_variant=tracked_variant, homes=(home_apks[1],),
+                      navigation_variant="no-gestural-overlay")
+        result = run_tool(verifier, "--target-files", fixture, "--build-variant", tracked_variant, *kernel_options)
+        if result.returncode != 0:
+            fail(f"a build with iDroid's home screen in place of Trebuchet failed: {result.stdout}")
 
         # iDroid's WebView provider stands in for LineageOS's.
         fixture = root / "with-the-idroid-webview.zip"

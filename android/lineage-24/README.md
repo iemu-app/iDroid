@@ -76,7 +76,7 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   kernel runs 4 KiB pages, as every arm64 guest does. ABI support does not lower
   the minimum installable target SDK; test an older APK with
   `adb install --bypass-low-target-sdk-block`.
-- **Applications.** Settings, Trebuchet, Files, Package Installer, the LineageOS
+- **Applications.** Settings, a home screen, Files, Package Installer, the LineageOS
   WebView, LatinIME, the camera application ([Camera](#camera)),
   Messaging for the host's [text messages](#text-messages), and TalkBack and
   eSpeak NG ([Accessibility](#accessibility)). There is no browser, app store or
@@ -147,7 +147,10 @@ release starts a fresh guest in the wizard, and there the helper provisions the
 guest over adb the way the wizard's last step does. It changes nothing in the
 image.
 
-The home screen is one empty page with a dock of Files and Settings: no
+The home screen is Trebuchet (Launcher3QuickStep), whose taskbar draws the
+navigation bar, or a home screen that an overlay of the product puts in its
+place (iDroid's), with SystemUI's three-button navigation bar; the verifier
+takes either. Trebuchet's is one empty page with a dock of Files and Settings: no
 widget, no second page and no other item; the app drawer lists the same two. The Launcher3 resource
 overlay owns the layouts and the verifier requires them. The launcher reads its
 layout once, so a guest created earlier keeps its home screen. An item the

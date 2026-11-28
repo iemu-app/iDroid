@@ -413,7 +413,6 @@ for package in \
 	com.android.wifi \
 	e2fsck \
 	LatinIME \
-	Launcher3QuickStep \
 	LineageParts \
 	LineageSettingsProvider \
 	Provision \
@@ -421,6 +420,8 @@ for package in \
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
 		fail "required UML product package is absent: $package"
 done
+[[ "$PRODUCT_PACKAGES" == *" Launcher3QuickStep "* || "$PRODUCT_PACKAGES" == *" IDroidLauncher "* ]] ||
+	fail "no home screen: neither Launcher3QuickStep nor IDroidLauncher is a product package"
 # The curated LineageOS application set leaves out the updater, the apps
 # for hardware this machine lacks, and the apps the host stands in for
 # (setup wizard, gallery, PDF and media viewers, calendar, calculator, backup).

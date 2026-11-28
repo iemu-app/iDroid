@@ -289,7 +289,6 @@ REQUIRED_ENTRIES = {
     "RECOVERY/RAMDISK/system/bin/recovery",
     "SYSTEM/bin/e2fsck",
     "SYSTEM/bin/resize2fs",
-    "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk",
     "SYSTEM_EXT/priv-app/Provision/Provision.apk",
@@ -387,13 +386,20 @@ REQUIRED_PREOPT_APKS = {
     "SYSTEM/priv-app/SoundPicker/SoundPicker.apk",
     "SYSTEM/priv-app/UserDictionaryProvider/UserDictionaryProvider.apk",
     "SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk",
-    "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/Provision/Provision.apk",
     "SYSTEM_EXT/priv-app/Settings/Settings.apk",
     "SYSTEM_EXT/priv-app/StorageManager/StorageManager.apk",
     "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk",
 }
+# The home screens an image may carry, preoptimized: LineageOS's Trebuchet (Launcher3QuickStep),
+# whose taskbar draws the navigation bar, and iDroid's, with the navigation bar SystemUI's. An image
+# carries at least one; the launcher checks below concern Trebuchet and apply when it is there.
+LAUNCHER3_APK = "SYSTEM_EXT/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk"
+HOME_APKS = (
+    LAUNCHER3_APK,
+    "SYSTEM_EXT/priv-app/IDroidLauncher/IDroidLauncher.apk",
+)
 # The WebView providers an image may carry: LineageOS's Chromium WebView, and
 # iDroid's, which shows each WebView with the host's web view. An image carries
 # at least one; each runs its in-process library under either zygote, so it
@@ -1879,10 +1885,16 @@ def check_accessibility(infos: dict[str, zipfile.ZipInfo]) -> None:
 
 
 def check_navigation_mode(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """Both navigation modes stay available, and no overlay configuration picks one."""
-    for directory in NAVIGATION_OVERLAY_DIRECTORIES:
+    """Both navigation modes stay available with Trebuchet, three buttons alone with iDroid's home
+    screen (which has no gestures), and no overlay configuration picks one."""
+    directories = NAVIGATION_OVERLAY_DIRECTORIES if LAUNCHER3_APK in infos else NAVIGATION_OVERLAY_DIRECTORIES[:1]
+    for directory in directories:
         if not any(name.startswith(directory) and name.endswith(".apk") for name in infos):
             fail(f"the navigation mode overlay under {directory} is missing: Settings could not switch modes")
+    if LAUNCHER3_APK not in infos and any(
+            name.startswith(NAVIGATION_OVERLAY_DIRECTORIES[1]) for name in infos):
+        fail(f"{NAVIGATION_OVERLAY_DIRECTORIES[1]} is in an image without Trebuchet: no home screen "
+             "would answer its gestures")
     for name in sorted(infos):
         if OVERLAY_CONFIGURATION.fullmatch(name) is None:
             continue
@@ -2006,6 +2018,8 @@ def check_launcher_layout(grid: str, source: str, text: str) -> None:
 
 def check_launcher_workspace(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The overlay carries the dock layouts, and every application of the image is installed."""
+    if LAUNCHER3_APK not in infos:
+        return
     for apk in LAUNCHER_APPS.values():
         if apk not in infos:
             fail(f"{apk} is missing: the launcher's default workspace names its application")
@@ -4073,6 +4087,13 @@ def check_app_dexpreopt(seen: set[str]) -> None:
                 fail(f"required application dexpreopt artifact is missing: {artifact}")
     if not any(apk in seen for apk in WEBVIEW_PROVIDER_APKS):
         fail(f"no WebView provider: none of {', '.join(WEBVIEW_PROVIDER_APKS)}")
+    homes = [apk for apk in HOME_APKS if apk in seen]
+    if not homes:
+        fail(f"no home screen: none of {', '.join(HOME_APKS)}")
+    for apk in homes:
+        for artifact in app_preopt_paths(apk):
+            if artifact not in seen:
+                fail(f"home screen dexpreopt artifact is missing: {artifact}")
 
     for canonical in sorted(seen):
         path = PurePosixPath(canonical)
