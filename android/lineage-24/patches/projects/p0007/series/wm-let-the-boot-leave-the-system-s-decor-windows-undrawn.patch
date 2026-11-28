@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 02:37:13 +0800
+Subject: [PATCH] wm: let the boot leave the system's decor windows undrawn
+
+Turning the display on at boot waited until every visible window had
+drawn, the system UI's status bar, navigation bar and notification
+shade and the wallpaper among them, and the end of the boot, the
+user's unlock and the real home screen all wait for the display. On a
+slow device the system UI is the last to draw. With the new
+config_bootWaitsForSystemDecorWindows off, the boot waits only for the
+applications' windows and the system UI draws its own as the boot goes
+on.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/res/res/values/config.xml                |  6 +++++
+ core/res/res/values/symbols.xml               |  1 +
+ .../com/android/server/wm/DisplayContent.java | 25 +++++++++++++++++++
+ 3 files changed, 32 insertions(+)
+
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index f5ed2cf7750eeffa7c495985b860e6921b662367..c96dc1882cd12473d7409f9ab6ad45c65b03573e 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -2051,6 +2051,12 @@
+     <!-- True if the device should block turning display on at boot until wallpaper is ready -->
+     <bool name="config_checkWallpaperAtBoot">true</bool>
+ 
++    <!-- Whether turning the display on at boot, and so the end of the boot, waits until the
++         system's decor windows (the status bar, the navigation bar, the notification shade) and
++         the wallpaper have drawn. When false, the boot waits only for the windows of the
++         applications that show, and the system UI draws its windows as the boot goes on. -->
++    <bool name="config_bootWaitsForSystemDecorWindows">true</bool>
++
+     <!-- Class name of WallpaperManagerService. -->
+     <string name="config_wallpaperManagerServiceName" translatable="false">com.android.server.wallpaper.WallpaperManagerService</string>
+ 
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index cb3a91ac20ff4f074c7d2e78813708989dc6187f..c912a3206234d048e00c06fcf41fe09f3e3ed22f 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -365,6 +365,7 @@
+   <java-symbol type="bool" name="config_useVolumeKeySounds" />
+   <java-symbol type="bool" name="config_enableWallpaperService" />
+   <java-symbol type="bool" name="config_checkWallpaperAtBoot" />
++  <java-symbol type="bool" name="config_bootWaitsForSystemDecorWindows" />
+   <java-symbol type="string" name="config_wallpaperManagerServiceName" />
+   <java-symbol type="string" name="config_inputEventCompatProcessorOverrideClassName" />
+   <java-symbol type="string" name="config_defaultHealthConnectApp" />
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+index c55085d3e41615f1d8c182078ba0319e3d391306..8a3e05a4a6830259a3710a00da74b325fcae6dba 100644
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -108,8 +108,12 @@ import static android.view.WindowManager.LayoutParams.TYPE_BOOT_PROGRESS;
+ import static android.view.WindowManager.LayoutParams.TYPE_INPUT_METHOD;
+ import static android.view.WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG;
+ import static android.view.WindowManager.LayoutParams.TYPE_NAVIGATION_BAR;
++import static android.view.WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL;
+ import static android.view.WindowManager.LayoutParams.TYPE_NOTIFICATION_SHADE;
+ import static android.view.WindowManager.LayoutParams.TYPE_POINTER;
++import static android.view.WindowManager.LayoutParams.TYPE_STATUS_BAR;
++import static android.view.WindowManager.LayoutParams.TYPE_STATUS_BAR_ADDITIONAL;
++import static android.view.WindowManager.LayoutParams.TYPE_STATUS_BAR_SUB_PANEL;
+ import static android.view.WindowManager.LayoutParams.TYPE_SYSTEM_DIALOG;
+ import static android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ERROR;
+ import static android.view.WindowManager.LayoutParams.TYPE_TOAST;
+@@ -5477,6 +5481,22 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+     }
+ 
+     /** @return {@code true} if there is window to wait before enabling the screen. */
++    /** The windows config_bootWaitsForSystemDecorWindows lets the boot leave undrawn. */
++    private static boolean isSystemDecorOrWallpaper(int type) {
++        switch (type) {
++            case TYPE_STATUS_BAR:
++            case TYPE_STATUS_BAR_ADDITIONAL:
++            case TYPE_STATUS_BAR_SUB_PANEL:
++            case TYPE_NAVIGATION_BAR:
++            case TYPE_NAVIGATION_BAR_PANEL:
++            case TYPE_NOTIFICATION_SHADE:
++            case TYPE_WALLPAPER:
++                return true;
++            default:
++                return false;
++        }
++    }
++
+     boolean shouldWaitForSystemDecorWindowsOnBoot() {
+         if (!isDefaultDisplay && !isSystemDecorationsSupported()) {
+             // Nothing to wait because the secondary display doesn't support system decorations,
+@@ -5489,8 +5509,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         // Presuppose keyguard is drawn because if its window isn't attached, we don't know if it
+         // wants to be shown or hidden, then it should not delay enabling the screen.
+         drawnWindowTypes.put(TYPE_NOTIFICATION_SHADE, true);
++        final boolean waitForSystemDecor = mWmService.mContext.getResources().getBoolean(
++                R.bool.config_bootWaitsForSystemDecorWindows);
+ 
+         final WindowState visibleNotDrawnWindow = getWindow(w -> {
++            if (!waitForSystemDecor && isSystemDecorOrWallpaper(w.mAttrs.type)) {
++                return false;
++            }
+             final boolean isVisible = w.isVisible() && !w.mObscured;
+             final boolean isDrawn = w.isDrawn();
+             if (isVisible && !isDrawn) {

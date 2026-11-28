@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 02:37:56 +0800
+Subject: [PATCH] zygote: optionally preload while the system server starts
+
+The primary zygote preloaded its classes and resources before it forked
+the system server, so the preload sat on the boot's serial path ahead
+of every system service. With ro.zygote.preload_after_system_server
+(the runtime_native_boot device config flag
+zygote_preload_after_system_server overrides it from the next boot), it
+forks the system server first and preloads while the system server
+starts, before it accepts its first command; the system server loads
+what it uses itself. Off by default.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../com/android/internal/os/ZygoteInit.java   | 29 ++++++++++++++++++-
+ 1 file changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
+index ccd664d12bc0e872d83bb818285898bf7cd6412b..70f62ae25d989e49d05b0dd7c4dcc15b7423334b 100644
+--- a/core/java/com/android/internal/os/ZygoteInit.java
++++ b/core/java/com/android/internal/os/ZygoteInit.java
+@@ -106,6 +106,18 @@ public class ZygoteInit {
+     // --usap-socket-name parameter.
+     private static final String SOCKET_NAME_ARG = "--socket-name=";
+ 
++    /**
++     * Whether the primary zygote forks the system server before it preloads, and preloads while
++     * the system server starts: the preload leaves the boot's serial path, and the system server
++     * loads the classes and resources it uses itself. The runtime_native_boot device config
++     * flag (device_config put runtime_native_boot zygote_preload_after_system_server ...)
++     * overrides the product's property from the next boot.
++     */
++    private static final String PRELOAD_AFTER_SYSTEM_SERVER =
++            "ro.zygote.preload_after_system_server";
++    private static final String PRELOAD_AFTER_SYSTEM_SERVER_OVERRIDE =
++            "persist.device_config.runtime_native_boot.zygote_preload_after_system_server";
++
+     /**
+      * The path of a file that contains classes to preload.
+      */
+@@ -883,9 +895,13 @@ public class ZygoteInit {
+                 throw new RuntimeException("No ABI list supplied.");
+             }
+ 
++            final boolean preloadAfterSystemServer = startSystemServer && isPrimaryZygote
++                    && SystemProperties.getBoolean(PRELOAD_AFTER_SYSTEM_SERVER_OVERRIDE,
++                            SystemProperties.getBoolean(PRELOAD_AFTER_SYSTEM_SERVER, false));
++
+             // In some configurations, we avoid preloading resources and classes eagerly.
+             // In such cases, we will preload things prior to our first fork.
+-            if (!enableLazyPreload) {
++            if (!enableLazyPreload && !preloadAfterSystemServer) {
+                 bootTimingsTraceLog.traceBegin("ZygotePreload");
+                 EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_START,
+                         SystemClock.uptimeMillis());
+@@ -919,6 +935,17 @@ public class ZygoteInit {
+                 }
+             }
+ 
++            if (preloadAfterSystemServer) {
++                bootTimingsTraceLog.traceBegin("ZygotePreload");
++                EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_START,
++                        SystemClock.uptimeMillis());
++                preload(bootTimingsTraceLog);
++                EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_END,
++                        SystemClock.uptimeMillis());
++                bootTimingsTraceLog.traceEnd(); // ZygotePreload
++                gcAndFinalize();
++            }
++
+             Log.i(TAG, "Accepting command socket connections");
+ 
+             // The select loop returns early in the child process after a fork and

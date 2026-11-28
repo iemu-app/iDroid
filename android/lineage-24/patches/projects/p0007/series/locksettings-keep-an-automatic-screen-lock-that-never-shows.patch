@@ -14,10 +14,11 @@ user starts, from a thread of its own, which unlocks the user's storage
 and keystore and hands the biometric HALs a Gatekeeper token as a
 keyguard unlock does.
 The screen lock cannot be changed or removed. The lock screen never
-shows (LockPatternUtils.isLockScreenDisabled), the power menu offers
-no lockdown, and BiometricPrompt offers no screen lock to fall back
-on, since nobody knows the password: a biometric satisfies the keys
-bound to the user's secure ID.
+shows (LockPatternUtils.isLockScreenDisabled), so the screen and the
+end of the boot do not wait for the keyguard to draw; the power menu
+offers no lockdown, and BiometricPrompt offers no screen lock to fall
+back on, since nobody knows the password: a biometric satisfies the
+keys bound to the user's secure ID.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -28,7 +29,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../server/biometrics/BiometricService.java   |   9 ++
  .../server/biometrics/PreAuthInfo.java        |   5 +-
  .../locksettings/LockSettingsService.java     | 106 ++++++++++++++++++
- 7 files changed, 135 insertions(+), 4 deletions(-)
+ .../server/policy/PhoneWindowManager.java     |  16 ++-
+ 8 files changed, 148 insertions(+), 7 deletions(-)
 
 diff --git a/core/java/com/android/internal/widget/LockPatternUtils.java b/core/java/com/android/internal/widget/LockPatternUtils.java
 index d2003753eec8d1ef518fc302a7a293aab0ec8c78..8a8760f710e25049da0e758a116d557bc174ca92 100644
@@ -317,3 +319,48 @@ index b0d81fbefcd6f5affc0232dbba5837b582ab3d09..a75293e86aae5d1dd454bab98292d83e
              if (!mHasSecureLockScreen && credential.getType() != CREDENTIAL_TYPE_NONE) {
                  throw new UnsupportedOperationException(
                          "This operation requires the lock screen feature.");
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index e17c6ae561d5bc1bf4310de92333acfdafe0b32c..82c9f86855a08da22b1f59e6f7aac563da4cdeda 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -776,6 +776,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+     private int mKeyguardDrawnTimeoutMs = 1000;
+     // Timeout for showing the keyguard after the device is booted, in case no "ready" is received.
+     private int mKeyguardDrawnTimeoutOnBootMs = 5000;
++    // An automatic screen lock never shows (config_automaticScreenLock): the screen and the end
++    // of the boot do not wait for the keyguard to draw.
++    private boolean mAutomaticScreenLock;
+ 
+     // Whether or not the device supports interactive doze.
+     private boolean mInteractiveDozeEnabled;
+@@ -2811,6 +2814,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+         mKeyguardDrawnTimeoutMs = mContext.getResources().getInteger(
+                 com.android.internal.R.integer.config_keyguardDrawnTimeout);
++        mAutomaticScreenLock = mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_automaticScreenLock);
+         if (wearKeyguardDrawnTimeoutOnBootConfig()) {
+             mKeyguardDrawnTimeoutOnBootMs = mContext.getResources().getInteger(
+                     com.android.internal.R.integer.config_keyguardDrawnTimeoutOnBoot);
+@@ -6438,13 +6443,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+             synchronized (mLock) {
+                 if (mKeyguardDelegate.hasKeyguard()) {
+-                    mHandler.removeMessages(MSG_KEYGUARD_DRAWN_TIMEOUT);
+-                    mHandler.sendEmptyMessageDelayed(MSG_KEYGUARD_DRAWN_TIMEOUT,
+-                            getKeyguardDrawnTimeout());
++                    if (!mAutomaticScreenLock) {
++                        mHandler.removeMessages(MSG_KEYGUARD_DRAWN_TIMEOUT);
++                        mHandler.sendEmptyMessageDelayed(MSG_KEYGUARD_DRAWN_TIMEOUT,
++                                getKeyguardDrawnTimeout());
++                    }
+                     final int reason = mDefaultDisplayPolicy.isDisplaySwitching()
+                             ? SCREEN_TURNING_ON_REASON_DISPLAY_SWITCH
+                             : SCREEN_TURNING_ON_REASON_UNKNOWN;
+                     mKeyguardDelegate.onScreenTurningOn(reason);
++                    if (mAutomaticScreenLock) {
++                        mHandler.sendEmptyMessage(MSG_KEYGUARD_DRAWN_COMPLETE);
++                    }
+                 } else {
+                     if (DEBUG_WAKEUP) Slog.d(TAG,
+                             "Device has no keyguard. Setting mKeyguardDrawComplete.");
