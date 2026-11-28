@@ -607,7 +607,6 @@ for package in \
 	LiveWallpapersPicker \
 	LocalTransport \
 	ManagedProvisioning \
-	ModuleMetadata \
 	MtpService \
 	NotesRoleEnabledOverlay \
 	PartnerBookmarksProvider \

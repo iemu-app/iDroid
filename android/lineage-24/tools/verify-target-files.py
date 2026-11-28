@@ -283,6 +283,9 @@ REQUIRED_ENTRIES = {
     "META/misc_info.txt",
     "META/ramdisk_node_list",
     "PRODUCT/app/LatinIME/LatinIME.apk",
+    # The system server reads the mainline modules' metadata from it at
+    # systemReady and stops the boot without it.
+    "PRODUCT/app/ModuleMetadata/ModuleMetadata.apk",
     "PRODUCT/etc/build.prop",
     "SYSTEM/build.prop",
     "RECOVERY/RAMDISK/system/bin/hw/android.hardware.health-service.example_recovery",
@@ -589,7 +592,6 @@ FORBIDDEN_APP_DIRECTORIES = {
     "LiveWallpapersPicker",
     "LocalTransport",
     "ManagedProvisioning",
-    "ModuleMetadata",
     "MtpService",
     "NotesRoleEnabled",
     "PartnerBookmarksProvider",

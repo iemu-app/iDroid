@@ -428,7 +428,6 @@ KERNARIUM_REMOVED_PACKAGES := \
     LiveWallpapersPicker \
     LocalTransport \
     ManagedProvisioning \
-    ModuleMetadata \
     MtpService \
     NotesRoleEnabledOverlay \
     PartnerBookmarksProvider \
