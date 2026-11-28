@@ -433,7 +433,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     PartnerBookmarksProvider \
     PrintRecommendationService \
     SharedStorageBackup \
-    StatementService \
+    odsign \
     Tag \
     ThemePicker \
     ThemesStub \
@@ -468,6 +468,11 @@ PRODUCT_PACKAGES += \
 # The host's shared storage over /data/media, when the host shares one
 # (tools/kernarium_host_media.rc).
 PRODUCT_PACKAGES += init.kernarium_host_media.rc
+
+# No on-device signing: ART runs the system image's boot image and nothing
+# compiles it again on the device, so odsign is left out and init gets the
+# properties it waits for from tools/kernarium_no_odsign.rc instead.
+PRODUCT_PACKAGES += init.kernarium_no_odsign.rc
 
 # First boot compiles nothing. Soong preopts the applications it installs, but
 # never an application inside an APEX. tools/precompile-first-boot-apps.py
@@ -846,6 +851,12 @@ PRODUCT_PRODUCT_PROPERTIES += \
     audio.timecheck.second_chance_duration_ms=200000
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.audio.ihaladaptervendorextension_enabled=true
+
+# The zygote forks the system server first and preloads while it starts (route
+# p0007); the runtime_native_boot device config flag
+# zygote_preload_after_system_server overrides it from the next boot.
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    ro.zygote.preload_after_system_server=true
 
 # The primary audio HAL opens its ALSA streams with four periods of one HAL
 # buffer each (alsa_utils divides the multiplied buffer by the count): a

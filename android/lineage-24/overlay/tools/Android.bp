@@ -85,6 +85,15 @@ prebuilt_etc {
     system_ext_specific: true,
 }
 
+// The properties init waits for from odsign, which the product leaves out
+// (kernarium_no_odsign.rc).
+prebuilt_etc {
+    name: "init.kernarium_no_odsign.rc",
+    src: "kernarium_no_odsign.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
 // Applies the host's time zone once boot completes, while the user's automatic
 // time zone is on. It runs `cmd settings` and `cmd alarm`, so it is installed on
 // system_ext for a core domain of its own (kernarium_time_zone).

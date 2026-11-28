@@ -286,6 +286,8 @@ REQUIRED_ENTRIES = {
     # The system server reads the mainline modules' metadata from it at
     # systemReady and stops the boot without it.
     "PRODUCT/app/ModuleMetadata/ModuleMetadata.apk",
+    # Without odsign, init waits for the properties it would set (NO_ODSIGN_RC).
+    "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc",
     "PRODUCT/etc/build.prop",
     "SYSTEM/build.prop",
     "RECOVERY/RAMDISK/system/bin/hw/android.hardware.health-service.example_recovery",
@@ -512,6 +514,7 @@ FORBIDDEN_APEX_FILENAMES = {
 }
 FORBIDDEN_EXECUTABLE_FILENAMES = {
     "credstore",
+    "odsign",
     "fastbootd",
     "gsi_tool",
     "gsid",
@@ -597,7 +600,6 @@ FORBIDDEN_APP_DIRECTORIES = {
     "PartnerBookmarksProvider",
     "PrintRecommendationService",
     "SharedStorageBackup",
-    "StatementService",
     "Tag",
     "ThemePicker",
     "ThemesStub",
@@ -901,6 +903,16 @@ WIFI_NETWORK_TRANSITION = re.compile(
 # and the names of its processes.
 RECLAIM_SERVICE = ("kernarium_reclaim_boot_apps", "/system_ext/bin/kernarium_reclaim_boot_apps.sh")
 RECLAIM_TRIGGER = "property:sys.boot_completed=1"
+# The product has no odsign: init waits for its key in post-fs-data and for its
+# verification at zygote-start, so the script sets both, and a failed
+# verification, before post-fs-data.
+NO_ODSIGN_RC = "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"
+NO_ODSIGN_TRIGGER = "post-fs"
+NO_ODSIGN_COMMANDS = (
+    "setprop odsign.verification.success 0",
+    "setprop odsign.key.done 1",
+    "setprop odsign.verification.done 1",
+)
 RECLAIM_SETTLE = "settle=120"
 RECLAIM_APPS = (
     ("android.ext.services", (".adservices", "android.ext.services")),
@@ -1629,6 +1641,7 @@ def check_boot_policy(
         ),
         read_small(archive, infos["SYSTEM_EXT/bin/kernarium_wifi_network.sh"]),
     )
+    check_no_odsign(read_small(archive, infos[NO_ODSIGN_RC]).decode("utf-8", errors="strict"))
     check_reclaim_boot_apps(
         read_small(archive, infos["SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc"]).decode(
             "utf-8", errors="strict"
@@ -4531,6 +4544,14 @@ def check_wifi_network_policy(
             )
 
 
+def check_no_odsign(rc_payload: str) -> None:
+    """Init gets the odsign properties it waits for before it waits for them."""
+    commands = init_actions(rc_payload).get(NO_ODSIGN_TRIGGER, [])
+    for command in NO_ODSIGN_COMMANDS:
+        if command not in commands:
+            fail(f"{NO_ODSIGN_RC} does not run '{command}' on {NO_ODSIGN_TRIGGER}")
+
+
 def check_reclaim_boot_apps(rc_payload: str, script: bytes) -> None:
     """The reclaim script runs once after boot, kills only cached processes of the reviewed list."""
     name, executable = RECLAIM_SERVICE
@@ -6274,6 +6295,21 @@ BOOT_COMPONENTS = (
     ("org.lineageos.lineageparts", "org.lineageos.lineageparts.BootReceiver"),
     ("com.android.shell", "com.android.shell.HeapDumpReceiver"),
     ("com.android.packageinstaller", "com.android.packageinstaller.common.TemporaryFileManager"),
+    ("com.android.permissioncontroller",
+     "com.android.permissioncontroller.permission.service.LocationAccessCheck"
+     "$SetupPeriodicBackgroundLocationAccessCheck"),
+    ("com.android.permissioncontroller",
+     "com.android.permissioncontroller.privacysources.SetupPeriodicNotificationListenerCheck"),
+    ("com.android.permissioncontroller",
+     "com.android.permissioncontroller.privacysources.SafetyCenterReceiver"),
+    ("com.android.permissioncontroller",
+     "com.android.permissioncontroller.safetycenter.service.SafetyCenterBackgroundRefreshJobService"
+     "$SetupSafetyCenterBackgroundRefreshReceiver"),
+    ("com.android.permissioncontroller",
+     "com.android.permissioncontroller.permission.service.v34.SafetyLabelChangesJobService$Receiver"),
+    ("com.android.permissioncontroller",
+     "com.android.permissioncontroller.privacysources.AccessibilityOnBootReceiver"),
+    ("com.android.inputmethod.latin", "com.android.inputmethod.latin.SystemBroadcastReceiver"),
 )
 # The 4 GiB phone heap values, which replace the inherited 2 GiB ones.
 # ART's JIT is off: the vendor value replaces the system one, and no partition

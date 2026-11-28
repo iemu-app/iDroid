@@ -34,6 +34,14 @@
          with it the user's unlock, until SystemUI's wallpaper engine is up. -->
     <bool name="config_checkWallpaperAtBoot">false</bool>
 
+    <!-- Nor for the system UI's status bar, navigation bar and notification shade: they draw
+         as the boot goes on (frameworks/base route p0007). -->
+    <bool name="config_bootWaitsForSystemDecorWindows">false</bool>
+
+    <!-- No notification assistant, so android.ext.services does not start at every boot to
+         rank notifications: the device shows them itself. -->
+    <string name="config_defaultAssistantAccessComponent" translatable="false"></string>
+
     <!-- The camera has a hardware switch: a guest that starts with Camera off (or with the host's
          camera access refused) reports SW_CAMERA_LENS_COVER as 1 for the whole boot, on the side-key
          device (1af4:0002), the one input device that is always registered. The input manager

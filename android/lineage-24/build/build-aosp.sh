@@ -612,7 +612,7 @@ for package in \
 	PartnerBookmarksProvider \
 	PrintRecommendationService \
 	SharedStorageBackup \
-	StatementService \
+	odsign \
 	Tag \
 	ThemePicker \
 	ThemesStub \

@@ -703,8 +703,10 @@ is nevertheless automatic (`config_automaticScreenLock`, route `p0007`): once a
 user's storage is first unlocked, LockSettingsService sets a random password
 that it alone knows and keeps in its own storage, and verifies it whenever the
 user starts, so the device is secure for the keys and apps that require a
-screen lock. The password protects nothing at rest. Nothing can change or
-remove it, the power menu offers no lockdown, and BiometricPrompt offers no
+screen lock. The password protects nothing at rest, so the software Gatekeeper
+signs it with an HMAC rather than stretching it with scrypt (route `p0005`); a
+guest that a release before r56 set up cannot unlock and is created again. Nothing can
+change or remove it, the power menu offers no lockdown, and BiometricPrompt offers no
 screen lock to fall back on; the
 [fingerprint sensor](#fingerprint-sensor) satisfies keys bound to the screen
 lock. A request for the screen lock alone has no prompt to answer it. Settings
@@ -845,6 +847,18 @@ outcomes are known and not defects of the image:
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.
+- The end of the boot waits for the applications' windows only: not for the
+  lock screen, which never shows, nor for the system UI's decor windows and the
+  wallpaper (`config_bootWaitsForSystemDecorWindows`, route `p0007`). The
+  zygote forks the system server before it preloads
+  (`ro.zygote.preload_after_system_server`; the `runtime_native_boot` device
+  config flag `zygote_preload_after_system_server` overrides it from the next
+  boot). There is no odsign: ART runs the system image's boot image, and
+  `tools/kernarium_no_odsign.rc` sets the properties init waits for.
+- The guest has one user and no profiles, and no notification assistant. Boot
+  receivers that only schedule reminders and refreshes (PermissionController's
+  privacy checks and Safety Center, the keyboard's setup) are disabled by
+  default with the others in `config/kernarium_boot_components.xml`.
 - The launcher sets `androidboot.hw_timeout_multiplier`, which scales the
   framework's ANR, watchdog and input timeouts, from the guest's vCPU count: 3 at
   six or more, 5 below, where the gadget engines are slower than a phone

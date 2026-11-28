@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The product has no odsign: init waits for its key in post-fs-data and for its
+# verification before it starts the zygote, so both are done before then. The
+# verification is reported failed, so that ART trusts nothing in /data that an
+# odrefresh could have left and runs the system image's boot image.
+on post-fs
+    setprop odsign.verification.success 0
+    setprop odsign.key.done 1
+    setprop odsign.verification.done 1

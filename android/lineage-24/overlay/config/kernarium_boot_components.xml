@@ -78,4 +78,15 @@
     <component-override package="com.android.packageinstaller">
         <component class="com.android.packageinstaller.common.TemporaryFileManager" enabled="false" />
     </component-override>
+    <component-override package="com.android.permissioncontroller">
+        <component class="com.android.permissioncontroller.permission.service.LocationAccessCheck$SetupPeriodicBackgroundLocationAccessCheck" enabled="false" />
+        <component class="com.android.permissioncontroller.privacysources.SetupPeriodicNotificationListenerCheck" enabled="false" />
+        <component class="com.android.permissioncontroller.privacysources.SafetyCenterReceiver" enabled="false" />
+        <component class="com.android.permissioncontroller.safetycenter.service.SafetyCenterBackgroundRefreshJobService$SetupSafetyCenterBackgroundRefreshReceiver" enabled="false" />
+        <component class="com.android.permissioncontroller.permission.service.v34.SafetyLabelChangesJobService$Receiver" enabled="false" />
+        <component class="com.android.permissioncontroller.privacysources.AccessibilityOnBootReceiver" enabled="false" />
+    </component-override>
+    <component-override package="com.android.inputmethod.latin">
+        <component class="com.android.inputmethod.latin.SystemBroadcastReceiver" enabled="false" />
+    </component-override>
 </config>

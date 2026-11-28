@@ -2004,6 +2004,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           wallpaper_wait_variant: str | None = None,
                           fingerprint_sensor_variant: str | None = None,
                           reclaim_variant: str | None = None,
+                          odsign_variant: str | None = None,
                           boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
                           keyboard_default_variant: str | None = None,
@@ -2631,6 +2632,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         reclaim_rc = reclaim_rc.replace(old, new)
                 if reclaim_variant != "missing-rc":
                     archive.writestr("SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc", reclaim_rc)
+                # The properties init waits for from odsign, which the product leaves out.
+                no_odsign_rc = (
+                    verifier.parents[1] / "overlay/tools/kernarium_no_odsign.rc"
+                ).read_text()
+                if odsign_variant == "no-key-done":
+                    if "    setprop odsign.key.done 1\n" not in no_odsign_rc:
+                        fail("the odsign init file lacks the key property for the no-key-done variant")
+                    no_odsign_rc = no_odsign_rc.replace("    setprop odsign.key.done 1\n", "")
+                if odsign_variant != "missing-rc":
+                    archive.writestr("SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc", no_odsign_rc)
                 # The boot receivers the product disables by default: the tracked file, and the ways
                 # it can go wrong.
                 boot_components = (
@@ -5931,6 +5942,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "required entries are missing: .*SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh"),
             ("missing-reclaim-rc-cause", {"reclaim_variant": "missing-rc"},
              "required entries are missing: .*SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc"),
+            ("missing-no-odsign-rc-cause", {"odsign_variant": "missing-rc"},
+             "required entries are missing: .*SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"),
+            ("no-odsign-key-cause", {"odsign_variant": "no-key-done"},
+             "does not run 'setprop odsign.key.done 1' on post-fs"),
             ("reclaim-missing-service-cause", {"reclaim_variant": "missing-service"},
              "does not declare the kernarium_reclaim_boot_apps service"),
             ("reclaim-not-oneshot-cause", {"reclaim_variant": "not-oneshot"},

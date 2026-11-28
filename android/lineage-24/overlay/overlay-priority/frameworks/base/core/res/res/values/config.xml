@@ -5,4 +5,8 @@
          is available only on an SMS-capable device. LineageOS's Wi-Fi-only tablet overlay
          ranks above the ordinary overlay, and this directory above it. -->
     <bool name="config_sms_capable">true</bool>
+    <!-- One user and no profiles: the device's own user is the only one, and LineageOS's
+         limit of 4 would offer more. -->
+    <integer name="config_multiuserMaximumUsers">1</integer>
+    <bool name="config_enableMultiUserUI">false</bool>
 </resources>
