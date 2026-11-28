@@ -8,19 +8,21 @@ the system server, so the preload sat on the boot's serial path ahead
 of every system service. With ro.zygote.preload_after_system_server
 (the runtime_native_boot device config flag
 zygote_preload_after_system_server overrides it from the next boot), it
-loads only what the system server needs to run (the framework's JNI
-libraries and the Android Keystore provider), forks the system server,
-and preloads while the system server starts, before it accepts its
-first command; the system server loads its classes itself. Off by
-default.
+loads only what the system server needs to run as it would after a
+preload (the framework's JNI libraries, the system's resources with
+their immutable overlays, which only the zygote may run idmap2 for, the
+compatibility rules and the Android Keystore provider), forks the
+system server, and preloads while the system server starts, before it
+accepts its first command; the system server loads its classes itself.
+Off by default.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../com/android/internal/os/ZygoteInit.java   | 36 ++++++++++++++++++-
- 1 file changed, 35 insertions(+), 1 deletion(-)
+ .../com/android/internal/os/ZygoteInit.java   | 52 ++++++++++++++++++-
+ 1 file changed, 51 insertions(+), 1 deletion(-)
 
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
-index ccd664d12bc0e872d83bb818285898bf7cd6412b..b4804b76652cffbf1f9f428d09b5c1297f8fcdda 100644
+index ccd664d12bc0e872d83bb818285898bf7cd6412b..49bce1ae5c09488acf8f6c941e31485bde6d3b55 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
 +++ b/core/java/com/android/internal/os/ZygoteInit.java
 @@ -106,6 +106,18 @@ public class ZygoteInit {
@@ -42,7 +44,17 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..b4804b76652cffbf1f9f428d09b5c129
      /**
       * The path of a file that contains classes to preload.
       */
-@@ -883,9 +895,20 @@ public class ZygoteInit {
+@@ -232,6 +244,9 @@ public class ZygoteInit {
+     }
+ 
+     private static void preloadCompatConfig() {
++        if (CompatibilityRules.getRules().size() > 0) {
++            return; // Loaded before the system server was forked.
++        }
+         Log.i(TAG, "Preloading compat config...");
+         CompatibilityRules.loadSystemRules();
+     }
+@@ -883,9 +898,33 @@ public class ZygoteInit {
                  throw new RuntimeException("No ABI list supplied.");
              }
  
@@ -54,17 +66,30 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..b4804b76652cffbf1f9f428d09b5c129
              // In such cases, we will preload things prior to our first fork.
 -            if (!enableLazyPreload) {
 +            if (preloadAfterSystemServer) {
-+                // What the system server needs from the preload to run at all, rather than
-+                // to run faster: the framework's JNI libraries and the Android Keystore
-+                // provider. The preload after the fork repeats both harmlessly.
++                // What the system server needs from the preload to run as it would after it,
++                // rather than to run faster: the framework's JNI libraries, the system's
++                // resources with their immutable overlays (only the zygote may run idmap2 for
++                // them), the compatibility rules its own change checks read, and the Android
++                // Keystore provider. The preload after the fork reuses or repeats each.
 +                preloadSharedLibraries();
++                Resources.getSystem();
++                preloadCompatConfig();
 +                AndroidKeyStoreProvider.install();
++                // The preload's java.lang.UNIXProcess sets SIGCHLD back to its default, and
++                // the zygote's handler, which each fork sets, has to come after it: a system
++                // server that died before the zygote's next fork would never be reaped, and
++                // the zygote would never exit to restart it.
++                try {
++                    Class.forName("java.lang.UNIXProcess", true, null);
++                } catch (ClassNotFoundException e) {
++                    Log.w(TAG, "java.lang.UNIXProcess not found", e);
++                }
 +            }
 +            if (!enableLazyPreload && !preloadAfterSystemServer) {
                  bootTimingsTraceLog.traceBegin("ZygotePreload");
                  EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_START,
                          SystemClock.uptimeMillis());
-@@ -919,6 +942,17 @@ public class ZygoteInit {
+@@ -919,6 +958,17 @@ public class ZygoteInit {
                  }
              }
  
