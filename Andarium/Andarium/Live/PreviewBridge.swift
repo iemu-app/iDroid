@@ -3,6 +3,7 @@
 import AndariumCore
 import Foundation
 import QuickLook
+import Synchronization
 import UIKit
 
 /// The device's Quick Look for the files Android applications view
@@ -11,6 +12,11 @@ import UIKit
 /// arrives in pieces first (`previewData`) and opens from a temporary copy,
 /// read-only. The guest hears back when the person closes the preview, and
 /// closes it itself with `previewDismiss`.
+///
+/// Quick Look calls its data source and delegate on threads of its own, and
+/// saves an edit after the person taps Done, possibly after the preview has
+/// gone: what it asks for is kept apart (`shown`), and the rest runs on the
+/// main actor.
 @MainActor
 final class PreviewBridge: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
     /// The most a file sent in pieces may hold.
@@ -22,6 +28,9 @@ final class PreviewBridge: NSObject, QLPreviewControllerDataSource, QLPreviewCon
     /// Files arriving in pieces, by the guest's id.
     private var arriving: [Int: (url: URL, handle: FileHandle)] = [:]
     private var open: Open?
+    /// The file shown and its path in shared storage, nil when it is a
+    /// temporary copy, for Quick Look's own threads.
+    private nonisolated let shown = Mutex<(url: URL, path: String?)?>(nil)
 
     private struct Open {
         var request: Int
@@ -84,6 +93,7 @@ final class PreviewBridge: NSObject, QLPreviewControllerDataSource, QLPreviewCon
         controller.dataSource = self
         controller.delegate = self
         open = Open(request: request, url: url, path: preview.path, controller: controller)
+        shown.withLock { $0 = (url, preview.path) }
         top.present(controller, animated: true)
     }
 
@@ -103,11 +113,22 @@ final class PreviewBridge: NSObject, QLPreviewControllerDataSource, QLPreviewCon
     private func finish() {
         guard let done = open else { return }
         open = nil
+        shown.withLock { $0 = nil }
         send(.previewReply(request: done.request, error: nil))
         if let path = done.path {
             if done.edited { changed([path]) }
         } else {
             Self.removeCopy(done.url)
+        }
+    }
+
+    /// Quick Look saved the person's edit of the file at `path`: the guest
+    /// hears of it when the preview closes, or now when it already has.
+    private func saved(_ path: String) {
+        if open?.path == path {
+            open?.edited = true
+        } else {
+            changed([path])
         }
     }
 
@@ -131,20 +152,39 @@ final class PreviewBridge: NSObject, QLPreviewControllerDataSource, QLPreviewCon
     nonisolated func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
 
     nonisolated func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-        MainActor.assumeIsolated { (open?.url ?? URL(fileURLWithPath: "/")) as NSURL }
+        (shown.withLock { $0?.url } ?? URL(fileURLWithPath: "/")) as NSURL
     }
 
     nonisolated func previewController(
         _ controller: QLPreviewController, editingModeFor previewItem: QLPreviewItem
     ) -> QLPreviewItemEditingMode {
-        MainActor.assumeIsolated { open?.path == nil ? .disabled : .updateContents }
+        shown.withLock { $0?.path } == nil ? .disabled : .updateContents
     }
 
     nonisolated func previewController(_ controller: QLPreviewController, didUpdateContentsOf previewItem: QLPreviewItem) {
-        MainActor.assumeIsolated { open?.edited = true }
+        guard let path = shown.withLock({ $0?.path }) else { return }
+        Task { @MainActor [weak self] in self?.saved(path) }
+    }
+
+    /// Quick Look could not write the edit over the file (another kind of
+    /// file, or the write failed) and kept it at `modifiedContentsURL`, which
+    /// it removes afterwards: it replaces the file now.
+    nonisolated func previewController(
+        _ controller: QLPreviewController, didSaveEditedCopyOf previewItem: QLPreviewItem,
+        at modifiedContentsURL: URL
+    ) {
+        guard let item = shown.withLock({ $0 }), let path = item.path else { return }
+        do {
+            _ = try FileManager.default.replaceItemAt(item.url, withItemAt: modifiedContentsURL,
+                                                       options: .usingNewMetadataOnly)
+        } catch {
+            print("Andarium: the edited \(path) was not saved: \(error)")
+            return
+        }
+        Task { @MainActor [weak self] in self?.saved(path) }
     }
 
     nonisolated func previewControllerDidDismiss(_ controller: QLPreviewController) {
-        MainActor.assumeIsolated { finish() }
+        Task { @MainActor [weak self] in self?.finish() }
     }
 }
