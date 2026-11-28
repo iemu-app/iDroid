@@ -8,17 +8,19 @@ the system server, so the preload sat on the boot's serial path ahead
 of every system service. With ro.zygote.preload_after_system_server
 (the runtime_native_boot device config flag
 zygote_preload_after_system_server overrides it from the next boot), it
-forks the system server first and preloads while the system server
-starts, before it accepts its first command; the system server loads
-what it uses itself. Off by default.
+loads only what the system server needs to run (the framework's JNI
+libraries and the Android Keystore provider), forks the system server,
+and preloads while the system server starts, before it accepts its
+first command; the system server loads its classes itself. Off by
+default.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../com/android/internal/os/ZygoteInit.java   | 29 ++++++++++++++++++-
- 1 file changed, 28 insertions(+), 1 deletion(-)
+ .../com/android/internal/os/ZygoteInit.java   | 36 ++++++++++++++++++-
+ 1 file changed, 35 insertions(+), 1 deletion(-)
 
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
-index ccd664d12bc0e872d83bb818285898bf7cd6412b..70f62ae25d989e49d05b0dd7c4dcc15b7423334b 100644
+index ccd664d12bc0e872d83bb818285898bf7cd6412b..b4804b76652cffbf1f9f428d09b5c1297f8fcdda 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
 +++ b/core/java/com/android/internal/os/ZygoteInit.java
 @@ -106,6 +106,18 @@ public class ZygoteInit {
@@ -40,7 +42,7 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..70f62ae25d989e49d05b0dd7c4dcc15b
      /**
       * The path of a file that contains classes to preload.
       */
-@@ -883,9 +895,13 @@ public class ZygoteInit {
+@@ -883,9 +895,20 @@ public class ZygoteInit {
                  throw new RuntimeException("No ABI list supplied.");
              }
  
@@ -51,11 +53,18 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..70f62ae25d989e49d05b0dd7c4dcc15b
              // In some configurations, we avoid preloading resources and classes eagerly.
              // In such cases, we will preload things prior to our first fork.
 -            if (!enableLazyPreload) {
++            if (preloadAfterSystemServer) {
++                // What the system server needs from the preload to run at all, rather than
++                // to run faster: the framework's JNI libraries and the Android Keystore
++                // provider. The preload after the fork repeats both harmlessly.
++                preloadSharedLibraries();
++                AndroidKeyStoreProvider.install();
++            }
 +            if (!enableLazyPreload && !preloadAfterSystemServer) {
                  bootTimingsTraceLog.traceBegin("ZygotePreload");
                  EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_START,
                          SystemClock.uptimeMillis());
-@@ -919,6 +935,17 @@ public class ZygoteInit {
+@@ -919,6 +942,17 @@ public class ZygoteInit {
                  }
              }
  
