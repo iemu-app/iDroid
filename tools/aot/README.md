@@ -37,7 +37,8 @@ blob and the framework are generated and never committed.
   never refuses for correctness.
 
 - `extract_image.py` unpacks the partitions and APEX payloads the libraries
-  come from; `licences.py` records, per library, the notice the image itself
+  come from (an APEX by the name it is mounted under, from the system
+  partition or else the vendor partition); `licences.py` records, per library, the notice the image itself
   states (generated beside the framework, not tracked).
 - `fixture.py` writes the small libraries of the differential test (a
   diagnostics build only): page-edge branches, loops that update one cell,

@@ -7,9 +7,12 @@ compressed EROFS images. The partition is copied out at the offset the
 release's partition-layout.json gives, checked against the digest the layout
 records, and unpacked with an EROFS tool that can decode Zstandard (the
 Android build's fsck.erofs; the Homebrew build cannot). An APEX is a zip
-archive in the system partition whose apex_payload.img is an EROFS image; it
-is unpacked from an already unpacked system partition. Reads the release only;
-writes only under --out.
+archive whose apex_payload.img is an EROFS image. One in the system partition
+is unpacked from an already unpacked system partition; one that is not, such as
+a HAL's, comes from the vendor partition, which is unpacked for it. An APEX is
+found by the name its manifest gives, which is the name it is mounted under in
+/apex and need not be its file's. Reads the release only; writes only under
+--out.
 """
 
 from __future__ import annotations
@@ -42,21 +45,131 @@ def current(stamp: pathlib.Path, identity: dict, root: pathlib.Path) -> bool:
     return False
 
 
+# The partition an APEX not in the system partition comes from.
+APEX_PARTITION = "vendor"
+
+
+def _varint(data: bytes, offset: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        if offset >= len(data):
+            raise ValueError("truncated varint")
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, offset
+        shift += 7
+
+
+def manifest_name(manifest: bytes) -> str | None:
+    """The name in an apex_manifest.pb (ApexManifest's field 1)."""
+    offset = 0
+    while offset < len(manifest):
+        key, offset = _varint(manifest, offset)
+        field, wire = key >> 3, key & 7
+        if wire == 0:
+            _, offset = _varint(manifest, offset)
+        elif wire == 1:
+            offset += 8
+        elif wire == 5:
+            offset += 4
+        elif wire == 2:
+            length, offset = _varint(manifest, offset)
+            if field == 1:
+                return manifest[offset:offset + length].decode("utf-8")
+            offset += length
+        else:
+            raise ValueError(f"unsupported wire type {wire}")
+    return None
+
+
+def find_apex(directory: pathlib.Path, name: str) -> list[pathlib.Path]:
+    """The APEX files in `directory` whose manifest names `name`."""
+    found = []
+    for candidate in sorted(directory.glob("*.apex")):
+        with zipfile.ZipFile(candidate) as archive:
+            if "apex_manifest.pb" not in archive.namelist():
+                continue
+            if manifest_name(archive.read("apex_manifest.pb")) == name:
+                found.append(candidate)
+    return found
+
+
+def partition_entry(release: pathlib.Path, name: str) -> dict | None:
+    layout = json.loads((release / "guest" / "partition-layout.json"
+                         ).read_text())
+    matches = [p for p in layout["system_disk"]["partitions"]
+               if p["name"] == name]
+    return matches[0] if len(matches) == 1 else None
+
+
+def copy_partition(release: pathlib.Path, partition: dict,
+                   image: pathlib.Path) -> bool:
+    """Copy a partition's image out of system.img; whether it matches the
+    digest the release records."""
+    digest = hashlib.sha256()
+    with open(release / "guest" / "system.img", "rb") as source, \
+            open(image, "wb") as sink:
+        source.seek(partition["start_bytes"])
+        remaining = partition["image_bytes"]
+        while remaining:
+            chunk = source.read(min(remaining, 8 << 20))
+            if not chunk:
+                print("short read of system.img", file=sys.stderr)
+                return False
+            sink.write(chunk)
+            digest.update(chunk)
+            remaining -= len(chunk)
+    if digest.hexdigest() != partition["sha256"]:
+        print(f"the copied {partition['name']} partition does not match "
+              "the digest the release records", file=sys.stderr)
+        return False
+    return True
+
+
 def extract_apex(arguments: argparse.Namespace) -> int:
-    source = arguments.system_root / "system" / "apex" / (
-        arguments.apex + ".apex")
-    if not source.is_file():
-        print(f"no APEX {source}", file=sys.stderr)
-        return 1
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    identity = {"apex": arguments.apex, "apex_sha256": digest}
     root = arguments.out / "root"
     stamp = arguments.out / "identity.json"
-    if current(stamp, identity, root):
-        return 0
-    if arguments.out.exists():
-        shutil.rmtree(arguments.out)
-    arguments.out.mkdir(parents=True)
+    system = find_apex(arguments.system_root / "system" / "apex",
+                       arguments.apex)
+    if len(system) > 1:
+        print(f"more than one APEX named {arguments.apex}", file=sys.stderr)
+        return 1
+    vendor_root = arguments.out / "partition"
+    if system:
+        source = system[0]
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        identity = {"apex": arguments.apex, "apex_sha256": digest}
+        if current(stamp, identity, root):
+            return 0
+        if arguments.out.exists():
+            shutil.rmtree(arguments.out)
+        arguments.out.mkdir(parents=True)
+    else:
+        partition = partition_entry(arguments.release, APEX_PARTITION)
+        if partition is None:
+            print(f"no APEX {arguments.apex} in the system partition and no "
+                  f"{APEX_PARTITION} partition", file=sys.stderr)
+            return 1
+        identity = {"apex": arguments.apex, "partition": APEX_PARTITION,
+                    "partition_sha256": partition["sha256"]}
+        if current(stamp, identity, root):
+            return 0
+        if arguments.out.exists():
+            shutil.rmtree(arguments.out)
+        arguments.out.mkdir(parents=True)
+        image = arguments.out / "partition.erofs"
+        if not copy_partition(arguments.release, partition, image):
+            return 1
+        unpack(arguments.fsck_erofs, image, vendor_root)
+        image.unlink()
+        found = find_apex(vendor_root / "apex", arguments.apex)
+        if len(found) != 1:
+            print(f"{len(found)} APEXes named {arguments.apex} in the system "
+                  f"and {APEX_PARTITION} partitions", file=sys.stderr)
+            return 1
+        source = found[0]
     with zipfile.ZipFile(source) as archive:
         image = arguments.out / "apex_payload.img"
         with archive.open("apex_payload.img") as payload, \
@@ -64,6 +177,7 @@ def extract_apex(arguments: argparse.Namespace) -> int:
             shutil.copyfileobj(payload, sink)
     unpack(arguments.fsck_erofs, image, root)
     image.unlink()
+    shutil.rmtree(vendor_root, ignore_errors=True)
     stamp.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n")
     return 0
 
@@ -73,8 +187,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--release", type=pathlib.Path, required=True,
                         help="an accepted release directory")
     parser.add_argument("--partition", default="system")
-    parser.add_argument("--apex", help="unpack this APEX of the system "
-                        "partition instead of a partition")
+    parser.add_argument("--apex", help="unpack the APEX of this name "
+                        "instead of a partition")
     parser.add_argument("--system-root", type=pathlib.Path,
                         help="the unpacked system partition (with --apex)")
     parser.add_argument("--fsck-erofs", type=pathlib.Path, required=True,
@@ -83,14 +197,10 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.apex:
         return extract_apex(arguments)
-    guest = arguments.release / "guest"
-    layout = json.loads((guest / "partition-layout.json").read_text())
-    matches = [p for p in layout["system_disk"]["partitions"]
-               if p["name"] == arguments.partition]
-    if len(matches) != 1:
+    partition = partition_entry(arguments.release, arguments.partition)
+    if partition is None:
         print(f"no partition named {arguments.partition}", file=sys.stderr)
         return 1
-    partition = matches[0]
     manifest = json.loads((arguments.release / "release-manifest.json"
                            ).read_text())
     identity = {
@@ -106,21 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(arguments.out)
     arguments.out.mkdir(parents=True)
     image = arguments.out / "partition.erofs"
-    digest = hashlib.sha256()
-    with open(guest / "system.img", "rb") as source, open(image, "wb") as sink:
-        source.seek(partition["start_bytes"])
-        remaining = partition["image_bytes"]
-        while remaining:
-            chunk = source.read(min(remaining, 8 << 20))
-            if not chunk:
-                print("short read of system.img", file=sys.stderr)
-                return 1
-            sink.write(chunk)
-            digest.update(chunk)
-            remaining -= len(chunk)
-    if digest.hexdigest() != partition["sha256"]:
-        print(f"the copied {arguments.partition} partition does not match "
-              "the digest the release records", file=sys.stderr)
+    if not copy_partition(arguments.release, partition, image):
         return 1
     unpack(arguments.fsck_erofs, image, root)
     image.unlink()

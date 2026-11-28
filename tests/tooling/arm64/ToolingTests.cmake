@@ -25,6 +25,15 @@ uml_add_tooling_test(
     LABELS cpu
     TIMEOUT 60)
 
+# The AOT extractor finds an APEX by its manifest's name, in the system
+# partition or else in the vendor partition.
+uml_add_tooling_test(
+    NAME arm64-aot-extract-image
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/arm64/test_aot_extract_image.py
+    LABELS cpu
+    TIMEOUT 60)
+
 # The AOT guest runner against scripted guests: it fails every incomplete or
 # failed run instead of reporting "identical".
 uml_add_tooling_test(
