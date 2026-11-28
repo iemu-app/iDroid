@@ -77,7 +77,7 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   the minimum installable target SDK; test an older APK with
   `adb install --bypass-low-target-sdk-block`.
 - **Applications.** Settings, Trebuchet, Files, Package Installer, the LineageOS
-  WebView, LatinIME, ThemePicker, the camera application ([Camera](#camera)),
+  WebView, LatinIME, the camera application ([Camera](#camera)),
   Messaging for the host's [text messages](#text-messages), and TalkBack and
   eSpeak NG ([Accessibility](#accessibility)). There is no browser, app store or
   install restriction, no microG, and no Google apps, services or closed-source

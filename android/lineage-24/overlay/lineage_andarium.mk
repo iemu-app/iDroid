@@ -301,6 +301,14 @@ PRODUCT_COPY_FILES += \
 # setup, the identity credential store (its HAL is not here) and misctrl.
 # LineageOS's SimpleSettingsConfig, which applies an empty settings list at
 # every boot, goes too.
+#
+# So do applications and overlays that serve nothing this machine needs, each
+# scanned at every boot and some started by it: the backup stack (with
+# android.software.backup), the theme, wallpaper and avatar pickers, managed
+# provisioning, domain verification, print services that find no printer,
+# NFC tags, MTP, partner bookmarks, live wallpapers, module metadata, the eye
+# dropper, end-to-end contact keys, AppSearch's AI configuration, and the
+# display cutout emulation, font, black theme and notes role overlays.
 KERNARIUM_REMOVED_PACKAGES := \
     BasicDreams \
     BluetoothMidiService \
@@ -401,7 +409,36 @@ KERNARIUM_REMOVED_PACKAGES := \
     update_verifier \
     usbd \
     wificond \
-    wificond_compat_symlink_module
+    wificond_compat_symlink_module \
+    AppSearchAiSealConfig \
+    AvatarPicker \
+    Backgrounds \
+    BackupRestoreConfirmation \
+    BuiltInPrintService \
+    DisplayCutoutEmulationCornerOverlay \
+    DisplayCutoutEmulationDoubleOverlay \
+    DisplayCutoutEmulationHoleOverlay \
+    DisplayCutoutEmulationTallOverlay \
+    DisplayCutoutEmulationWaterfallOverlay \
+    E2eeContactKeysProvider \
+    EyeDropper \
+    FontGoogleSansFlexOverlay \
+    FontNotoSerifSourceOverlay \
+    LineageBlackTheme \
+    LiveWallpapersPicker \
+    LocalTransport \
+    ManagedProvisioning \
+    ModuleMetadata \
+    MtpService \
+    NotesRoleEnabledOverlay \
+    PartnerBookmarksProvider \
+    PrintRecommendationService \
+    SharedStorageBackup \
+    StatementService \
+    Tag \
+    ThemePicker \
+    ThemesStub \
+    WallpaperBackup
 PRODUCT_PACKAGES_EXCLUDE += $(KERNARIUM_REMOVED_PACKAGES)
 
 # The inherited Cuttlefish product also asks for modules this tree does not
@@ -420,8 +457,7 @@ PRODUCT_PACKAGES += \
     TalkBack \
     eSpeakNG
 
-# The keyboard (LatinIME) and ThemePicker come from the LineageOS product
-# chain. resize2fs grows the compact userdata filesystem
+# The keyboard (LatinIME) comes from the LineageOS product chain. resize2fs grows the compact userdata filesystem
 # online after the host expands its partition, once /data is mounted
 # (init.vendor.rc, post-fs-data).
 PRODUCT_PACKAGES += \

@@ -417,8 +417,7 @@ for package in \
 	LineageParts \
 	LineageSettingsProvider \
 	Provision \
-	resize2fs \
-	ThemePicker; do
+	resize2fs; do
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
 		fail "required UML product package is absent: $package"
 done
@@ -588,7 +587,36 @@ for package in \
 	update_verifier \
 	usbd \
 	wificond \
-	wificond_compat_symlink_module; do
+	wificond_compat_symlink_module \
+	AppSearchAiSealConfig \
+	AvatarPicker \
+	Backgrounds \
+	BackupRestoreConfirmation \
+	BuiltInPrintService \
+	DisplayCutoutEmulationCornerOverlay \
+	DisplayCutoutEmulationDoubleOverlay \
+	DisplayCutoutEmulationHoleOverlay \
+	DisplayCutoutEmulationTallOverlay \
+	DisplayCutoutEmulationWaterfallOverlay \
+	E2eeContactKeysProvider \
+	EyeDropper \
+	FontGoogleSansFlexOverlay \
+	FontNotoSerifSourceOverlay \
+	LineageBlackTheme \
+	LiveWallpapersPicker \
+	LocalTransport \
+	ManagedProvisioning \
+	ModuleMetadata \
+	MtpService \
+	NotesRoleEnabledOverlay \
+	PartnerBookmarksProvider \
+	PrintRecommendationService \
+	SharedStorageBackup \
+	StatementService \
+	Tag \
+	ThemePicker \
+	ThemesStub \
+	WallpaperBackup; do
 	[[ "$PRODUCT_PACKAGES_EXCLUDE" == *" $package "* ]] ||
 		fail "unneeded product package is not excluded: $package"
 	[[ "$PRODUCT_PACKAGES" != *" $package "* ]] ||
