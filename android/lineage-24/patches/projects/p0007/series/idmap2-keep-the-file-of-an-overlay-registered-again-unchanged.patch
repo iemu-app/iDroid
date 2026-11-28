@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 23:43:11 +0800
+Subject: [PATCH] idmap2: keep the file of an overlay registered again
+ unchanged
+
+Every fabricated overlay registration wrote a new file with a random
+suffix, so registering an overlay again with the values it already had
+still changed its path. SystemUI registers its palette overlays at
+every boot, and each time the overlay manager told every process that
+the framework and SystemUI resources had changed: each one reloaded its
+assets and the home screen and fallback home were recreated, while the
+boot was still under way.
+
+An overlay without binary data whose serialized contents equal a file
+the cache already holds for it now keeps that file and its path, so the
+overlay manager sees no change. Other values, and overlays with binary
+data, still get a new file as before.
+---
+ cmds/idmap2/idmap2d/Idmap2Service.cpp | 85 +++++++++++++++++++++++----
+ 1 file changed, 74 insertions(+), 11 deletions(-)
+
+diff --git a/cmds/idmap2/idmap2d/Idmap2Service.cpp b/cmds/idmap2/idmap2d/Idmap2Service.cpp
+index ee2656edf542c4c2ccee524b4b110ef5e6b5f796..b45f75059439d7f0a29ace675bc53d093c08d3a0 100644
+--- a/cmds/idmap2/idmap2d/Idmap2Service.cpp
++++ b/cmds/idmap2/idmap2d/Idmap2Service.cpp
+@@ -19,14 +19,19 @@
+ #include <sys/stat.h>   // umask
+ #include <sys/types.h>  // umask
+ 
++#include <algorithm>
+ #include <cerrno>
+ #include <cstring>
+ #include <filesystem>
+ #include <fstream>
++#include <iterator>
+ #include <limits>
+ #include <memory>
++#include <optional>
+ #include <ostream>
++#include <sstream>
+ #include <string>
++#include <system_error>
+ #include <utility>
+ #include <vector>
+ 
+@@ -89,6 +94,45 @@ std::unique_ptr<const IdmapConstraints> ConvertAidlConstraintsToIdmapConstraints
+   return idmapConstraints;
+ }
+ 
++// A fabricated overlay's file in the cache whose contents are exactly what `builder` would write
++// there, if any. Registering an overlay again with the same values, as SystemUI does with its
++// palette at every boot, then keeps the overlay's path: the overlay manager sees no change, and
++// no process reloads its resources for it.
++std::optional<std::string> FindIdenticalFrro(const std::string& package_name,
++                                             const std::string& overlay_name,
++                                             size_t suffix_length,
++                                             android::idmap2::FabricatedOverlay::Builder& builder) {
++  const std::string prefix = StringPrintf("%s-%s-", package_name.c_str(), overlay_name.c_str());
++  constexpr std::string_view kExtension = ".frro";
++  std::error_code error_code;
++  for (std::filesystem::directory_iterator it(kIdmapCacheDir, error_code), end;
++       !error_code && it != end; it.increment(error_code)) {
++    const std::string file_name = it->path().filename().string();
++    if (file_name.size() != prefix.size() + suffix_length + kExtension.size() ||
++        !file_name.starts_with(prefix) || !file_name.ends_with(kExtension) ||
++        !it->is_regular_file(error_code)) {
++      continue;
++    }
++    const std::string path = it->path().string();
++    builder.setFrroPath(path);
++    const auto frro = builder.Build();
++    if (!frro) {
++      return std::nullopt;
++    }
++    std::ostringstream wanted;
++    if (!frro->ToBinaryStream(wanted)) {
++      return std::nullopt;
++    }
++    std::ifstream file(path, std::ios::binary);
++    const std::string present((std::istreambuf_iterator<char>(file)),
++                              std::istreambuf_iterator<char>());
++    if (!file.bad() && present == wanted.str()) {
++      return path;
++    }
++  }
++  return std::nullopt;
++}
++
+ }  // namespace
+ 
+ namespace android::os {
+@@ -349,12 +393,39 @@ Status Idmap2Service::createFabricatedOverlay(
+     }
+   }
+ 
++  const uid_t uid = IPCThreadState::self()->getCallingUid();
++  const auto registered = [&overlay, _aidl_return](const std::string& path) {
++    os::FabricatedOverlayInfo out_info;
++    out_info.packageName = overlay.packageName;
++    out_info.overlayName = overlay.overlayName;
++    out_info.targetPackageName = overlay.targetPackageName;
++    out_info.targetOverlayable = overlay.targetOverlayable;
++    out_info.path = path;
++    *_aidl_return = out_info;
++    return ok();
++  };
++
++  // An overlay registered again with the values it already has keeps its file. One with binary
++  // data always gets a new file: that data is read from descriptors only once.
++  constexpr size_t kSuffixLength = 4;
++  const bool has_binary_data =
++      std::any_of(overlay.entries.begin(), overlay.entries.end(), [](const auto& res) {
++        return res.dataType != Res_value::TYPE_STRING && res.binaryData.has_value();
++      });
++  if (!has_binary_data) {
++    const auto same = FindIdenticalFrro(overlay.packageName, overlay.overlayName, kSuffixLength,
++                                        builder);
++    if (same && UidHasWriteAccessToPath(uid, *same)) {
++      return registered(*same);
++    }
++  }
++
+   // Generate the file path of the fabricated overlay and ensure it does not collide with an
+-  // existing path. Re-registering a fabricated overlay will always result in an updated path.
++  // existing path. Re-registering a fabricated overlay with other values always results in an
++  // updated path.
+   std::string path;
+   std::string file_name;
+   do {
+-    constexpr size_t kSuffixLength = 4;
+     const std::string random_suffix = RandomStringForPath(kSuffixLength);
+     file_name = StringPrintf("%s-%s-%s.frro", overlay.packageName.c_str(),
+                              overlay.overlayName.c_str(), random_suffix.c_str());
+@@ -371,7 +442,6 @@ Status Idmap2Service::createFabricatedOverlay(
+   } while (std::filesystem::exists(path));
+   builder.setFrroPath(path);
+ 
+-  const uid_t uid = IPCThreadState::self()->getCallingUid();
+   if (!UidHasWriteAccessToPath(uid, path)) {
+     return error(base::StringPrintf("will not write to %s: calling uid %d lacks write access",
+                                     path.c_str(), uid));
+@@ -398,14 +468,7 @@ Status Idmap2Service::createFabricatedOverlay(
+     return error("failed to write to frro path " + path);
+   }
+ 
+-  os::FabricatedOverlayInfo out_info;
+-  out_info.packageName = overlay.packageName;
+-  out_info.overlayName = overlay.overlayName;
+-  out_info.targetPackageName = overlay.targetPackageName;
+-  out_info.targetOverlayable = overlay.targetOverlayable;
+-  out_info.path = path;
+-  *_aidl_return = out_info;
+-  return ok();
++  return registered(path);
+ }
+ 
+ Status Idmap2Service::acquireFabricatedOverlayIterator(int32_t* _aidl_return) {
