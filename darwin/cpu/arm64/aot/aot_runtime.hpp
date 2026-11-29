@@ -158,6 +158,22 @@ struct CrossTable final {
 		std::uint64_t *registers, std::uint64_t kind) noexcept;
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
+	/* The lookups this set of entries answered, by target address: a slot
+	 * holds for the version it was filled under, and the binder starts a new
+	 * version whenever it changes the entries. A hit still tests the target
+	 * page's state, as the full lookup does. */
+	struct Remembered final {
+		std::uint64_t address;
+		const void *native;
+		std::uint32_t version;
+		std::uint16_t entry;
+		std::uint16_t reserved;
+		std::uint64_t page;
+	};
+	static constexpr std::size_t remembered_slots = 256;
+	static_assert(capacity <= 0xFFFF, "a remembered lookup names its entry in 16 bits");
+	std::uint32_t version{1};
+	mutable std::array<Remembered, remembered_slots> remembered{};
 };
 
 /* The libraries an address space has mapped, identified by the digest of

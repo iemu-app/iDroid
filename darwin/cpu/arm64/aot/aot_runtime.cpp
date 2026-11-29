@@ -1172,6 +1172,17 @@ void note_refill(const void *tlb_pointer, std::uint64_t address,
  * native code of the verified instance that holds it, or none. */
 Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 {
+	/* A multiplicative hash of the word address picks the slot. */
+	auto &slot = table->remembered[((address >> 2) * 0x9E3779B97F4A7C15ULL) >>
+		(64 - 8)];
+	static_assert(CrossTable::remembered_slots == 1U << 8);
+	if (slot.address == address && slot.version == table->version) {
+		const auto &entry = table->entries[slot.entry];
+		if (entry.pages[slot.page] != 0) {
+			UML_AOT_COUNT(cross_hits, 1);
+			return {slot.native, &entry};
+		}
+	}
 	for (std::uint64_t index = 0; index < table->count; ++index) {
 		const auto &entry = table->entries[index];
 		if (address < entry.low || address >= entry.high)
@@ -1190,7 +1201,11 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 		if (native == 0)
 			break;
 		UML_AOT_COUNT(cross_hits, 1);
-		return {uml_aot_blob + library.unit_offset + native, &entry};
+		const void *const code = uml_aot_blob + library.unit_offset + native;
+		slot = {address, code, table->version,
+			static_cast<std::uint16_t>(index), 0,
+			(offset - library.table_base) / page_size};
+		return {code, &entry};
 	}
 	UML_AOT_COUNT(cross_misses, 1);
 #if UML_AOT_DIAGNOSTICS
@@ -2145,6 +2160,11 @@ const CrossTable &Binder::cross(unsigned long generation,
 	    cross_changes_ == code_changes)
 		return cross_;
 	cross_.count = 0;
+	/* The remembered lookups name entries by index: they hold no longer. */
+	if (++cross_.version == 0) {
+		cross_.remembered.fill({});
+		cross_.version = 1;
+	}
 	for (std::size_t at = 0; at < used_; ++at) {
 		const auto &instance = instances_[at];
 		if (!instance.used || instance.poisoned ||
