@@ -121,11 +121,13 @@ threshold.
   section names only its start. Threaded dispatch leaves no frame chain (`x29`
   holds the retired-instruction count), but the deepest frame is the real PC.
 - **Guest code sampling.** Every arm64 gadgets build carries a statistical
-  profiler of translated guest code that needs nothing from the guest. Set
-  `DARWIN_UML_GUEST_SAMPLES` to `PATH` or `PATH:HZ`; only the gadgets engine is
-  sampled, so a macOS run needs `--execution-engine=gadgets`.
-  `symbolize_guest_samples.py` places each block in a library and function
-  from the guest's ELF files.
+  profiler of guest code that needs nothing from the guest. Set
+  `DARWIN_UML_GUEST_SAMPLES` to `PATH` or `PATH:HZ`; the gadgets engine and
+  the AOT code it enters are sampled, so a macOS run needs
+  `--execution-engine=gadgets`. Each sample carries its guest thread, address
+  space and 100 ms interval. `symbolize_guest_samples.py` places gadget blocks
+  in a library and function from the guest's ELF files, AOT samples through
+  the run's `blob.bin`, and guest-kernel samples in the kernel ELF.
 - **Guest code coverage.** The same builds record every A64 block the
   gadgets engine translates, with its address space and PC, when
   `DARWIN_UML_GUEST_COVERAGE` names a file. `locate_guest_coverage.py` places

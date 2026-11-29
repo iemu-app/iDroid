@@ -1257,6 +1257,15 @@ std::optional<::uml::cpu::AotRelease> embedded_release() noexcept
 	return header_release();
 }
 
+BlobRange blob_range() noexcept
+{
+	const auto &d = directory();
+	if (!d.valid)
+		return {};
+	/* The page-digest hash, 16 bytes a slot, closes the blob. */
+	return {uml_aot_blob, uml_aot_blob + d.hash + 16 * std::size_t{d.slots}};
+}
+
 bool select(::uml::cpu::AotSelection selection,
 	const ::uml::cpu::AotRelease *release) noexcept
 {

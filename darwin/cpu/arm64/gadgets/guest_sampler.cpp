@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "guest_sampler.hpp"
 
+#include "cpu/arm64/aot/aot_runtime.hpp"
+
 #include <dlfcn.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <signal.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -57,9 +61,11 @@ struct GuestSamplingSlot final {
 	std::atomic_bool active{};
 	/* The guest thread pointer (TPIDR_EL0) of the CPU state the executor
 	 * runs, published once per execution and cleared on leaving it. A
-	 * carrier suspended in gadget code is inside that execution, so the
+	 * carrier suspended while active is inside that execution, so the
 	 * state it points at is live while the sampler reads it. */
 	std::atomic<const std::uint64_t *> guest_thread{};
+	/* The MMU generation of the address space the execution runs in. */
+	std::atomic<unsigned long> space{};
 };
 
 namespace {
@@ -91,12 +97,32 @@ namespace {
 	});
 }
 
-/* Samples of one block are kept apart per guest thread, so a profile of a
- * phase can be narrowed to the thread doing it. */
+/* The interval every sample is counted in. */
+constexpr std::chrono::milliseconds bucket_width{100};
+
+/* Whom a sample worked for and when it was taken: samples are kept apart
+ * per guest thread, address space and interval, so a profile of a phase can
+ * be narrowed to the thread and process doing it. Thread and space are 0 for
+ * a carrier outside guest code. */
+struct Origin final {
+	std::uint64_t thread{};
+	unsigned long space{};
+	std::uint32_t bucket{};
+
+	bool operator==(const Origin &) const noexcept = default;
+};
+
+[[nodiscard]] std::uint64_t origin_hash(const Origin &origin) noexcept
+{
+	return origin.thread * 0xc2b2'ae3d'27d4'eb4fULL ^
+		origin.space * 0x1656'67b1'9e37'79f9ULL ^
+		std::uint64_t{origin.bucket} * 0x27d4'eb2f'1656'67c5ULL;
+}
+
 struct BlockKey final {
 	std::uint64_t address{};
 	std::uint64_t words{};
-	std::uint64_t thread{};
+	Origin origin;
 
 	bool operator==(const BlockKey &) const noexcept = default;
 };
@@ -106,14 +132,30 @@ struct BlockKeyHash final {
 	{
 		return static_cast<std::size_t>(
 			key.address * 0x9e37'79b9'7f4a'7c15ULL ^ key.words ^
-			key.thread * 0xc2b2'ae3d'27d4'eb4fULL);
+			origin_hash(key.origin));
 	}
 };
 
 struct BlockEntry final {
 	SampledBlock block;
-	std::uint64_t thread{};
+	Origin origin;
 	std::uint64_t count{};
+};
+
+/* A host PC (an offset in the AOT blob, or a host address) for an origin. */
+struct PlaceKey final {
+	std::uintptr_t place{};
+	Origin origin;
+
+	bool operator==(const PlaceKey &) const noexcept = default;
+};
+
+struct PlaceKeyHash final {
+	[[nodiscard]] std::size_t operator()(const PlaceKey &key) const noexcept
+	{
+		return static_cast<std::size_t>(
+			key.place * 0x9e37'79b9'7f4a'7c15ULL ^ origin_hash(key.origin));
+	}
 };
 
 [[nodiscard]] std::uint64_t hash_words(const SampledBlock &block) noexcept
@@ -129,8 +171,25 @@ struct BlockEntry final {
 [[nodiscard]] std::string host_symbol(std::uintptr_t pc)
 {
 	Dl_info info{};
-	if (dladdr(reinterpret_cast<const void *>(pc), &info) == 0)
-		return "??";
+	/* Code no image holds (the guest kernel runs from an alias of its ELF)
+	 * keeps its address and the instruction words there, which place it in
+	 * the ELF without knowing the alias. */
+	if (dladdr(reinterpret_cast<const void *>(pc), &info) == 0) {
+		std::uint32_t words[8]{};
+		mach_vm_size_t read = 0;
+		const auto start = pc & ~std::uintptr_t{3};
+		if (mach_vm_read_overwrite(mach_task_self(), start, sizeof(words),
+			    reinterpret_cast<mach_vm_address_t>(words), &read) !=
+		    KERN_SUCCESS)
+			read = 0;
+		char text[24 + 9 * 8];
+		auto used = std::snprintf(text, sizeof(text), "%#llx",
+			static_cast<unsigned long long>(pc));
+		for (std::size_t i = 0; i < read / sizeof(words[0]); ++i)
+			used += std::snprintf(text + used, sizeof(text) - used,
+				"%c%08x", i == 0 ? '/' : ',', words[i]);
+		return text;
+	}
 	if (info.dli_sname != nullptr) {
 		std::string name = info.dli_sname;
 		if (!name.empty() && name.front() == '_')
@@ -146,8 +205,14 @@ struct BlockEntry final {
 class Sampler final {
 public:
 	Sampler(std::string path, unsigned hz) : path_{std::move(path)},
-		period_{std::chrono::nanoseconds{1'000'000'000 / std::max(hz, 1U)}}
+		period_{std::chrono::nanoseconds{1'000'000'000 / std::max(hz, 1U)}},
+		start_{std::chrono::steady_clock::now()},
+		start_unix_{std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::system_clock::now().time_since_epoch())}
 	{
+		const auto blob = aot::blob_range();
+		blob_begin_ = reinterpret_cast<std::uintptr_t>(blob.begin);
+		blob_end_ = reinterpret_cast<std::uintptr_t>(blob.end);
 		targets_.reserve(256);
 		/* Host signals are the guest's interrupts and must never be
 		 * delivered to this thread; it inherits the blocked mask. */
@@ -168,8 +233,9 @@ public:
 		return slots_.back().get();
 	}
 
-	void bind(GuestSamplingSlot &slot) noexcept
+	void bind(GuestSamplingSlot &slot, unsigned long space) noexcept
 	{
+		slot.space.store(space, std::memory_order_relaxed);
 		const auto self = pthread_mach_thread_np(pthread_self());
 		if (slot.thread != self) {
 			const std::scoped_lock lock{mutex_};
@@ -209,9 +275,13 @@ public:
 	}
 
 private:
+	/* A carrier and the slots of the executors it runs. Which of them
+	 * runs guest code is read once the carrier is suspended: read before,
+	 * it can change while the pass samples the carriers ahead of it. */
 	struct Target final {
 		thread_act_t thread{MACH_PORT_NULL};
-		const GuestSamplingSlot *active{};
+		std::array<const GuestSamplingSlot *, 4> slots{};
+		std::size_t slot_count{};
 	};
 
 	void run()
@@ -249,17 +319,19 @@ private:
 			if (target == targets_.end()) {
 				if (targets_.size() == targets_.capacity())
 					continue;
-				targets_.push_back({slot->thread, nullptr});
+				targets_.push_back({slot->thread, {}, 0});
 				target = targets_.end() - 1;
 			}
-			if (slot->active.load(std::memory_order_acquire))
-				target->active = slot.get();
+			if (target->slot_count < target->slots.size())
+				target->slots[target->slot_count++] = slot.get();
 		}
+		const auto bucket = static_cast<std::uint32_t>(
+			(std::chrono::steady_clock::now() - start_) / bucket_width);
 		for (const auto &target : targets_)
-			sample(target);
+			sample(target, bucket);
 	}
 
-	void sample(const Target &target)
+	void sample(const Target &target, std::uint32_t bucket)
 	{
 		/* Between suspend and resume nothing may lock or allocate: the
 		 * suspended thread can hold any lock, the allocator's included. */
@@ -272,18 +344,25 @@ private:
 			&count) == KERN_SUCCESS;
 		const auto pc = read ?
 			static_cast<std::uintptr_t>(arm_thread_state64_get_pc(state)) : 0;
+		const GuestSamplingSlot *active = nullptr;
+		for (std::size_t i = 0; i < target.slot_count; ++i)
+			if (target.slots[i]->active.load(std::memory_order_acquire)) {
+				active = target.slots[i];
+				break;
+			}
 		const bool in_bank = in_gadget_code(pc);
 		SampledBlock block;
 		/* x28 has already advanced past the dispatched gadget's word. */
-		const bool resolved = in_bank && target.active != nullptr &&
-			target.active->executor->sample_block(
+		const bool resolved = in_bank && active != nullptr &&
+			active->executor->sample_block(
 				reinterpret_cast<const void *>(state.__x[28] - 8), block);
-		std::uint64_t guest_thread = 0;
-		if (resolved) {
-			const auto *thread_pointer = target.active->guest_thread.load(
+		Origin origin{0, 0, bucket};
+		if (active != nullptr) {
+			const auto *thread_pointer = active->guest_thread.load(
 				std::memory_order_relaxed);
 			if (thread_pointer != nullptr)
-				guest_thread = *thread_pointer;
+				origin.thread = *thread_pointer;
+			origin.space = active->space.load(std::memory_order_relaxed);
 		}
 		thread_resume(target.thread);
 
@@ -293,16 +372,23 @@ private:
 		try {
 			if (resolved) {
 				auto &entry = blocks_[{block.guest_address,
-					hash_words(block), guest_thread}];
+					hash_words(block), origin}];
 				if (entry.count++ == 0) {
 					entry.block = block;
-					entry.thread = guest_thread;
+					entry.origin = origin;
 				}
 				++gadgets_[pc];
 			} else if (in_bank) {
 				++unresolved_;
+			} else if (active != nullptr && pc >= blob_begin_ &&
+				   pc < blob_end_) {
+				++aot_[{pc - blob_begin_, origin}];
 			} else {
+				/* Host code serving guest code, with its origin, or
+				 * (outside guest code) the guest kernel or an idle
+				 * wait, by interval alone. */
 				++host_[pc];
+				++origins_[{pc, origin}];
 			}
 		} catch (...) {
 			++dropped_;
@@ -327,6 +413,8 @@ private:
 			std::vector<BlockEntry> blocks;
 			std::vector<std::pair<std::uintptr_t, std::uint64_t>> host;
 			std::vector<std::pair<std::uintptr_t, std::uint64_t>> gadgets;
+			std::vector<std::pair<PlaceKey, std::uint64_t>> aot;
+			std::vector<std::pair<PlaceKey, std::uint64_t>> origins;
 			std::uint64_t passes = 0;
 			std::uint64_t samples = 0;
 			std::uint64_t unresolved = 0;
@@ -338,6 +426,8 @@ private:
 					blocks.push_back(entry);
 				host.assign(host_.begin(), host_.end());
 				gadgets.assign(gadgets_.begin(), gadgets_.end());
+				aot.assign(aot_.begin(), aot_.end());
+				origins.assign(origins_.begin(), origins_.end());
 				passes = passes_;
 				samples = samples_;
 				unresolved = unresolved_;
@@ -369,6 +459,38 @@ private:
 			std::uint64_t guest_total = 0;
 			for (const auto &entry : blocks)
 				guest_total += entry.count;
+			std::uint64_t aot_total = 0;
+			for (const auto &[key, count] : aot)
+				aot_total += count;
+			std::ranges::sort(aot, [](const auto &a, const auto &b) {
+				return a.second > b.second;
+			});
+			/* Host work, by symbol and origin: for a guest thread, or
+			 * (thread and space 0) the guest kernel and idle carriers. */
+			struct OriginKey final {
+				const std::string *symbol;
+				Origin origin;
+
+				bool operator==(const OriginKey &) const noexcept = default;
+			};
+			struct OriginKeyHash final {
+				[[nodiscard]] std::size_t operator()(
+					const OriginKey &key) const noexcept
+				{
+					return std::hash<const std::string *>{}(key.symbol) ^
+						static_cast<std::size_t>(origin_hash(key.origin));
+				}
+			};
+			std::unordered_map<OriginKey, std::uint64_t, OriginKeyHash>
+				origin_symbols;
+			for (const auto &[key, count] : origins)
+				origin_symbols[{&cached_host_symbol(key.place),
+					key.origin}] += count;
+			std::vector<std::pair<OriginKey, std::uint64_t>> origin_ranked(
+				origin_symbols.begin(), origin_symbols.end());
+			std::ranges::sort(origin_ranked, [](const auto &a, const auto &b) {
+				return a.second > b.second;
+			});
 
 			const auto temporary = path_ + ".tmp";
 			std::FILE *out = std::fopen(temporary.c_str(), "we");
@@ -376,14 +498,19 @@ private:
 				return;
 			std::fprintf(out,
 				"# guest code samples\tpasses %llu\tsamples %llu\t"
-				"guest %llu\tunresolved %llu\thost %llu\tdropped %llu\n",
+				"guest %llu\tunresolved %llu\thost %llu\tdropped %llu\t"
+				"aot %llu\tbucket_ms %lld\tstart_unix_ns %lld\n",
 				static_cast<unsigned long long>(passes),
 				static_cast<unsigned long long>(samples),
 				static_cast<unsigned long long>(guest_total),
 				static_cast<unsigned long long>(unresolved),
 				static_cast<unsigned long long>(host_total),
-				static_cast<unsigned long long>(dropped));
-			std::fprintf(out, "# guest\tcount\taddress\tinstructions\twords\tthread\n");
+				static_cast<unsigned long long>(dropped),
+				static_cast<unsigned long long>(aot_total),
+				static_cast<long long>(bucket_width.count()),
+				static_cast<long long>(start_unix_.count()));
+			std::fprintf(out, "# guest\tcount\taddress\tinstructions\twords\t"
+				"thread\tspace\tbucket\n");
 			for (const auto &entry : blocks) {
 				const auto &block = entry.block;
 				std::fprintf(out, "guest\t%llu\t%#llx\t%u\t",
@@ -393,14 +520,29 @@ private:
 				for (std::uint32_t i = 0; i < block.word_count; ++i)
 					std::fprintf(out, "%s%08x", i == 0 ? "" : ",",
 						block.words[i]);
-				std::fprintf(out, "\t%#llx\n",
-					static_cast<unsigned long long>(entry.thread));
+				std::fprintf(out, "\t%#llx\t%lu\t%u\n",
+					static_cast<unsigned long long>(entry.origin.thread),
+					entry.origin.space, entry.origin.bucket);
 			}
+			std::fprintf(out, "# aot\tcount\toffset\tthread\tspace\tbucket\n");
+			for (const auto &[key, count] : aot)
+				std::fprintf(out, "aot\t%llu\t%#llx\t%#llx\t%lu\t%u\n",
+					static_cast<unsigned long long>(count),
+					static_cast<unsigned long long>(key.place),
+					static_cast<unsigned long long>(key.origin.thread),
+					key.origin.space, key.origin.bucket);
 			std::fprintf(out, "# host\tcount\tsymbol\n");
 			for (const auto &[count, name] : ranked)
 				std::fprintf(out, "host\t%llu\t%s\n",
 					static_cast<unsigned long long>(count),
 					name.c_str());
+			std::fprintf(out, "# origin\tcount\tsymbol\tthread\tspace\tbucket\n");
+			for (const auto &[key, count] : origin_ranked)
+				std::fprintf(out, "origin\t%llu\t%s\t%#llx\t%lu\t%u\n",
+					static_cast<unsigned long long>(count),
+					key.symbol->c_str(),
+					static_cast<unsigned long long>(key.origin.thread),
+					key.origin.space, key.origin.bucket);
 			std::fprintf(out, "# gadget\tcount\tsymbol\n");
 			for (const auto &[count, name] : gadget_ranked)
 				std::fprintf(out, "gadget\t%llu\t%s\n",
@@ -414,6 +556,10 @@ private:
 
 	std::string path_;
 	std::chrono::nanoseconds period_;
+	std::chrono::steady_clock::time_point start_;
+	std::chrono::nanoseconds start_unix_;
+	std::uintptr_t blob_begin_{};
+	std::uintptr_t blob_end_{};
 	std::mutex dump_mutex_;
 	std::unordered_map<std::uintptr_t, std::string> host_symbols_;
 	std::mutex mutex_;
@@ -422,6 +568,8 @@ private:
 	std::unordered_map<BlockKey, BlockEntry, BlockKeyHash> blocks_;
 	std::unordered_map<std::uintptr_t, std::uint64_t> host_;
 	std::unordered_map<std::uintptr_t, std::uint64_t> gadgets_;
+	std::unordered_map<PlaceKey, std::uint64_t, PlaceKeyHash> aot_;
+	std::unordered_map<PlaceKey, std::uint64_t, PlaceKeyHash> origins_;
 	std::uint64_t passes_{};
 	std::uint64_t samples_{};
 	std::uint64_t unresolved_{};
@@ -471,9 +619,9 @@ GuestSamplingSlot *guest_sampling_register(
 	}
 }
 
-void guest_sampling_enter(GuestSamplingSlot &slot) noexcept
+void guest_sampling_enter(GuestSamplingSlot &slot, unsigned long space) noexcept
 {
-	sampler()->bind(slot);
+	sampler()->bind(slot, space);
 }
 
 void guest_sampling_leave(GuestSamplingSlot &slot) noexcept

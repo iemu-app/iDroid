@@ -188,6 +188,109 @@ class SymbolizeGuestSamplesTests(unittest.TestCase):
             self.assertEqual(symbolize.symbol_for(elf, TEXT_VADDR + 36),
                              f"{TEXT_VADDR + 36:#x}")
 
+    def test_aot_offsets_name_their_library_and_function(self) -> None:
+        # One library unit at 4096: the exits its functions share, `first`
+        # at 4160 and `second` at 4352, then (from 8192) its entry table of
+        # 16-bit entries with one anchor per text page.
+        unit, first, second, table = 4096, 4160, 4352, 8192
+        anchors, hash_at, slots = 12288, 16384, 16
+        blob = bytearray(hash_at + 16 * slots)
+        struct.pack_into("<8sIIIIIIII", blob, 0, b"UMLAOT1C", 4, 256, 1,
+                         256, 512, hash_at, slots, 0)
+        struct.pack_into("96s", blob, 256, b"/system/lib64/libdemo.so")
+        struct.pack_into("<QQIIIIQIIII", blob, 256 + 152, TEXT_VADDR,
+                         TEXT_VADDR + 64, table, 16, 0, 1, TEXT_VADDR + 64,
+                         16, 0, unit, 0)
+        anchor = first - 4
+        struct.pack_into("<i", blob, anchors, anchor - anchors)
+        struct.pack_into("<H", blob, table, (first - anchor) // 4)
+        # Every word of `second` has an entry, 16 bytes of native code each.
+        for word in range(8):
+            struct.pack_into("<H", blob, table + 2 * (8 + word),
+                             (second + 16 * word - anchor) // 4)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            library = root / "system/lib64/libdemo.so"
+            library.parent.mkdir(parents=True)
+            library.write_bytes(build_elf())
+            (root / "blob.bin").write_bytes(blob)
+            samples = root / "samples.tsv"
+            samples.write_text(
+                "# guest code samples\tbucket_ms 100\tstart_unix_ns 7\n"
+                f"aot\t4\t{unit + 8:#x}\t0x7000\t3\t0\n"
+                f"aot\t3\t{first + 12:#x}\t0x7000\t3\t0\n"
+                f"aot\t2\t{second + 48:#x}\t0x7000\t3\t1\n"
+                f"aot\t1\t{second + 400:#x}\t0x7000\t3\t1\n")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), mock.patch.object(
+                    sys, "argv", ["symbolize", str(samples), str(root),
+                                  "--aot-blob", str(root / "blob.bin")]):
+                self.assertEqual(symbolize.main(), 0)
+            report = output.getvalue()
+            self.assertIn("40.00%  [unit exits]  [/system/lib64/libdemo.so]",
+                          report)
+            self.assertIn("30.00%  first  [/system/lib64/libdemo.so]", report)
+            self.assertIn("20.00%  second  [/system/lib64/libdemo.so]",
+                          report)
+            self.assertIn("10.00%  [after the last entry]", report)
+            self.assertIn("100.00%  aot", report)
+
+    def test_origins_narrow_by_window_and_space(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "libdemo.so").write_bytes(build_elf())
+            samples = root / "samples.tsv"
+            # Bucket 0 and 1 are the run's first 0.2 s; host work for space
+            # 5 and, outside guest code, an idle wait and kernel work.
+            samples.write_text(
+                "# guest code samples\tbucket_ms 100\tstart_unix_ns 7\n"
+                f"guest\t6\t0x1000\t4\t{words(FIRST[:4])}\t0x7000\t5\t0\n"
+                f"guest\t2\t0x2000\t4\t{words(SECOND[:4])}\t0x8000\t6\t1\n"
+                "origin\t2\ttranslate\t0x7000\t5\t1\n"
+                "origin\t9\tkevent\t0x0\t0\t0\n"
+                "origin\t3\tkernel_work\t0x0\t0\t1\n")
+            report_json = root / "attributed.json"
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), mock.patch.object(
+                    sys, "argv", ["symbolize", str(samples), str(root),
+                                  "--window", "0.1:", "--json",
+                                  str(report_json)]):
+                self.assertEqual(symbolize.main(), 0)
+            report = output.getvalue()
+            self.assertIn("guest samples 4,", report)
+            self.assertIn("50.00%  second  [libdemo.so]", report)
+            self.assertIn("50.00%  translate  [[host]]", report)
+            self.assertIn("100.00%  kernel_work", report)
+            self.assertNotIn("kevent", report)
+            rows = symbolize.json.loads(report_json.read_text())["rows"]
+            self.assertIn(["outside", "[host]", "kernel_work", 0, 0, 1, 3],
+                          rows)
+
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), mock.patch.object(
+                    sys, "argv", ["symbolize", str(samples), str(root),
+                                  "--space", "5"]):
+                self.assertEqual(symbolize.main(), 0)
+            report = output.getvalue()
+            self.assertIn("guest samples 8,", report)
+            self.assertIn("75.00%  first  [libdemo.so]", report)
+            self.assertNotIn("outside guest code", report)
+
+    def test_kernel_samples_are_placed_by_their_words(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            kernel = root / "vmlinux"
+            kernel.write_bytes(build_elf())
+            # The alias holds the kernel's text at an address of its own.
+            alias = 0x6000_0000_0000 - TEXT_VADDR
+            places = {f"{alias + TEXT_VADDR + 4:#x}/{words(FIRST[1:8])}",
+                      f"{alias + TEXT_VADDR + 36:#x}/{words(SECOND[1:8])}",
+                      f"{alias + TEXT_VADDR + 40:#x}/{words(SECOND[2:4])}"}
+            names = symbolize.kernel_names(symbolize.read_elf(kernel), places)
+            self.assertEqual(sorted(names.values()),
+                             ["[kernel] first", "[kernel] second",
+                              "[kernel] second"])
+
     def test_short_blocks_are_not_guessed(self) -> None:
         block = symbolize.Block(1, 0x1000, 2, tuple(FIRST[:2]))
         with tempfile.TemporaryDirectory() as directory:

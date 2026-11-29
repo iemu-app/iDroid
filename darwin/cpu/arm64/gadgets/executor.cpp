@@ -3097,7 +3097,7 @@ bool GadgetExecutor::begin_execution(unsigned long generation,
 		announce_entry(*announcement_);
 	note_run(generation);
 	if (sampling_ != nullptr)
-		diagnostics::guest_sampling_enter(*sampling_);
+		diagnostics::guest_sampling_enter(*sampling_, generation);
 	return true;
 }
 

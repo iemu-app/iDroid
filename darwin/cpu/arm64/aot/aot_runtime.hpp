@@ -32,6 +32,16 @@ namespace uml::cpu::arm64::aot {
  * (the ID points into the blob); empty when the blob is not valid. */
 [[nodiscard]] std::optional<::uml::cpu::AotRelease> embedded_release() noexcept;
 
+/* Where the framework's blob lies, for the host-side guest sampler: a host PC
+ * in [begin, end) is in the entry routine or a unit, and its offset from begin
+ * places it in a library (tools/aot/rewrite.py: build_blob). Both null when
+ * the blob is not valid. */
+struct BlobRange final {
+	const std::uint8_t *begin{};
+	const std::uint8_t *end{};
+};
+[[nodiscard]] BlobRange blob_range() noexcept;
+
 /* A launch's own word (--aot=) and the release it boots (null for a guest
  * that is not an Android release). The blob runs only with the release it
  * was made from: `automatic` is on (unless DARWIN_UML_AOT=0) only for that

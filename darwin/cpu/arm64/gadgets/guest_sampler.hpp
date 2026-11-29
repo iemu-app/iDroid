@@ -14,9 +14,18 @@
  * and the carrier's own executor names the guest block it belongs to and the
  * guest instruction words the block was translated from. Those words identify
  * the code independently of where the guest loaded it, so a host tool can
- * symbolize the profile against the guest's ELF files afterwards. Other host
- * PCs (the guest kernel, the executor, MMU and translation paths) are counted
+ * symbolize the profile against the guest's ELF files afterwards. A PC in the
+ * AOT framework's blob is counted by its offset there, which the blob's own
+ * tables map to a library and guest instruction. Other host PCs (the guest
+ * kernel, the executor, MMU and translation paths, idle waits) are counted
  * by host symbol.
+ *
+ * Every sample also carries the 100 ms interval since the sampler started
+ * that it was taken in, and a sample taken while the carrier ran guest code
+ * (in rewritten code, the gadget bank or the host paths that serve them) the
+ * guest thread pointer (TPIDR_EL0) and address space (the MMU's generation,
+ * never reused) it worked for; outside guest code both are 0. The header
+ * gives the start as Unix time, so a tool can cut a run at guest events.
  *
  * Set DARWIN_UML_GUEST_SAMPLES to PATH or PATH:HZ (default 1000 passes per
  * second) to have the profile rewritten there periodically, when the last
@@ -55,8 +64,9 @@ struct GuestSamplingSlot;
 /* Null when sampling is disabled, which is the only cost it then has. */
 [[nodiscard]] GuestSamplingSlot *guest_sampling_register(
 	const SampledExecutor &executor) noexcept;
-/* Bracket guest execution on the calling thread. */
-void guest_sampling_enter(GuestSamplingSlot &slot) noexcept;
+/* Bracket guest execution on the calling thread, in the address space of
+ * MMU generation `space`. */
+void guest_sampling_enter(GuestSamplingSlot &slot, unsigned long space) noexcept;
 void guest_sampling_leave(GuestSamplingSlot &slot) noexcept;
 /* Attribute this execution's samples to the guest thread whose TPIDR_EL0
  * lives at thread. The CPU state must outlive the execution; leaving clears
