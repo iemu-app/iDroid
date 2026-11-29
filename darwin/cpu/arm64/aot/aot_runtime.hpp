@@ -158,23 +158,31 @@ struct CrossTable final {
 		std::uint64_t *registers, std::uint64_t kind) noexcept;
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
-	/* The lookups this set of entries answered, by target address: a slot
-	 * holds for the version it was filled under, and the binder starts a new
-	 * version whenever it changes the entries. A hit still tests the target
-	 * page's state, as the full lookup does. */
+	/* The lookups this set of entries answered, which rewritten code reads
+	 * itself before it asks (tools/aot/rewrite.py: XTAB_VERSION,
+	 * XTAB_REMEMBERED): the slot of a target is bits 2 to 9 of it, and the
+	 * key is the target XOR the version << 48, so a slot holds for the
+	 * version it was filled under. The binder starts a new version whenever
+	 * it changes the entries. A hit still tests the target page's state, as
+	 * the full lookup does. */
 	struct Remembered final {
-		std::uint64_t address;
+		std::uint64_t key;
 		const void *native;
-		std::uint32_t version;
-		std::uint16_t entry;
-		std::uint16_t reserved;
-		std::uint64_t page;
+		const CrossEntry *entry;
+		const std::uint8_t *state;
 	};
 	static constexpr std::size_t remembered_slots = 256;
-	static_assert(capacity <= 0xFFFF, "a remembered lookup names its entry in 16 bits");
-	std::uint32_t version{1};
+	static constexpr unsigned version_shift = 48;
+	static constexpr std::uint64_t version_mask = 0xFFFF;
+	std::uint64_t version{1};
 	mutable std::array<Remembered, remembered_slots> remembered{};
 };
+static_assert(offsetof(CrossTable, refill) == 0 &&
+	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
+	offsetof(CrossTable, version) == 2592 &&
+	offsetof(CrossTable, remembered) == 2600 &&
+	sizeof(CrossTable::Remembered) == 32,
+	"tools/aot/rewrite.py: XTAB_* and REMEMBERED_SLOT_BITS");
 
 /* The libraries an address space has mapped, identified by the digest of
  * their code pages. Each text page is hashed (SHA-256) and the hash compared

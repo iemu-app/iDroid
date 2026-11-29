@@ -60,13 +60,13 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', '6'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'C'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
  * above the one it was built for (tools/aot/rewrite.py: BLOB_VERSION). */
 constexpr std::size_t header_version = 8;
-constexpr std::uint32_t blob_version = 3;
+constexpr std::uint32_t blob_version = 4;
 /* The stored hash of a text page: SHA-256 (tools/aot/rewrite.py:
  * page_hashes). */
 constexpr std::size_t page_hash_size = CC_SHA256_DIGEST_LENGTH;
@@ -1172,17 +1172,8 @@ void note_refill(const void *tlb_pointer, std::uint64_t address,
  * native code of the verified instance that holds it, or none. */
 Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 {
-	/* A multiplicative hash of the word address picks the slot. */
-	auto &slot = table->remembered[((address >> 2) * 0x9E3779B97F4A7C15ULL) >>
-		(64 - 8)];
-	static_assert(CrossTable::remembered_slots == 1U << 8);
-	if (slot.address == address && slot.version == table->version) {
-		const auto &entry = table->entries[slot.entry];
-		if (entry.pages[slot.page] != 0) {
-			UML_AOT_COUNT(cross_hits, 1);
-			return {slot.native, &entry};
-		}
-	}
+	/* Rewritten code reads the remembered lookups itself and asks only on a
+	 * miss; the answer below fills the target's slot. */
 	for (std::uint64_t index = 0; index < table->count; ++index) {
 		const auto &entry = table->entries[index];
 		if (address < entry.low || address >= entry.high)
@@ -1202,9 +1193,10 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 			break;
 		UML_AOT_COUNT(cross_hits, 1);
 		const void *const code = uml_aot_blob + library.unit_offset + native;
-		slot = {address, code, table->version,
-			static_cast<std::uint16_t>(index), 0,
-			(offset - library.table_base) / page_size};
+		table->remembered[(address >> 2) % CrossTable::remembered_slots] = {
+			address ^ (table->version << CrossTable::version_shift), code,
+			&entry,
+			&entry.pages[(offset - library.table_base) / page_size]};
 		return {code, &entry};
 	}
 	UML_AOT_COUNT(cross_misses, 1);
@@ -2160,10 +2152,13 @@ const CrossTable &Binder::cross(unsigned long generation,
 	    cross_changes_ == code_changes)
 		return cross_;
 	cross_.count = 0;
-	/* The remembered lookups name entries by index: they hold no longer. */
-	if (++cross_.version == 0) {
+	/* A remembered lookup holds for the entries it was filled under: a new
+	 * version leaves every slot's key behind. A key keeps the version's low
+	 * 16 bits, so the slots are cleared before those bits come round again
+	 * (a cleared key, 0, is no branch target). */
+	if ((++cross_.version & CrossTable::version_mask) == 0) {
 		cross_.remembered.fill({});
-		cross_.version = 1;
+		++cross_.version;
 	}
 	for (std::size_t at = 0; at < used_; ++at) {
 		const auto &instance = instances_[at];

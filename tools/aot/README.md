@@ -89,12 +89,12 @@ accepts any version at or above the one it was built for. The header names the
 release the blob was made from: its ID (offset 0x30), the SHA-256 of its
 release manifest (0x90) and the SHA-256 of its system partition (0xB0), which
 the runtime compares with the release it boots (version 3); `verify` holds all
-three to `artifact.json`.
+three to `artifact.json`. Version 4, with the magic `UMLAOT1C`, is code that
+reads the host's remembered cross-library lookups itself (below).
 
 The entry table holds 16 bits per source word (the offset of the word's native
 code, in words, from its page's anchor) and one signed 32-bit anchor per text
-page, half the bytes of a 32-bit entry per word; the blob's magic is
-`UMLAOT16`. An indirect branch and a refill spend four words more to reach the
+page, half the bytes of a 32-bit entry per word. An indirect branch and a refill spend four words more to reach the
 native code than a table of 32-bit entries would. A page that holds the end of
 a function of 32 KiB or more (its out-of-line stubs follow it, so its entries
 can lie further apart than 16 bits reach) is a row of branches, one per word,
@@ -103,6 +103,16 @@ entries are still further apart, or more than 32 MiB of text) is not in the
 blob: the engine runs it, the manifest's `refused` lists it, and the
 diagnostics report counts it (`libraries_refused`, from the header;
 `BLOB_VERSION` 2 or later).
+
+An indirect branch to another library reads the host's cross table first:
+256 remembered lookups, the slot chosen by bits 2 to 9 of the target, each
+holding the target XOR the table's version << 48 as its key, the native code,
+the target instance's entry and its target page's state byte. A hit whose page
+state is set goes on in the other library without saving a register; a miss
+saves the host ABI's caller-saved state and asks the host, which fills the
+slot. The binder starts a new version each time it rebuilds the table and
+clears the slots once every 65,536 versions, so a key never outlives its
+entries.
 
 `UML_AOT_INSTANCE_CAPACITY` (a CMake cache value, 2048 by default) is the
 number of library instances each executor thread's binder holds before it
