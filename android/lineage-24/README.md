@@ -1177,21 +1177,23 @@ framework containers, which the platform SDK classes link. EasterEgg stays
 too: Settings' Android version row opens the platform logo screen, which starts
 the egg, and the verifier requires its package.
 
-The privacy sandbox (AdServices and the SDK sandbox), on-device personalization
-and Health Connect ship their APIs only. Routes `p0038`, `p0040` and `p0039`
-keep each APEX's framework and system server jars and leave its applications
-and JNI libraries out, and the system server starts neither the
-personalization system service nor Health Connect
-(`ro.system_settings.service.odp_enabled` and, through route `p0007`,
-`ro.system_settings.service.health_connect_enabled`). Bluetooth, UWB with
+The privacy sandbox (AdServices and the SDK sandbox) and on-device
+personalization ship their APIs only. Routes `p0038` and `p0040` keep each
+APEX's framework and system server jars and leave its applications and JNI
+libraries out, and the system server does not start the personalization system
+service (`ro.system_settings.service.odp_enabled`). Bluetooth, UWB with
 ranging, device lock and NFC ship their APIs the same way: routes `p0037`,
 `p0042`, `p0043` and `p0044` leave out their applications, JNI stacks and stack
 configuration, and Cuttlefish's NFC overlays go with them. Their services wait
 for features the image does not declare; the device lock controller's
 permission file, which declared `android.software.device_lock`, leaves with the
 controller. Apps get what Android reports where these modules are unavailable.
-The verifier requires the jars and the two switches and refuses an
-application, a native library or a module's stack files in those APEXes.
+Health Connect stays whole, its boot receiver off and its process reclaimed:
+its controller defines the health permissions, which the platform's split
+permissions give every app that asks for the body sensors, and the system
+server stops at a split permission no package defines. The verifier requires
+the jars and the switch and refuses an application, a native library or a
+module's stack files in those APEXes.
 
 Android suspends itself when the screen is off and nothing holds a wakelock, and
 this machine's adb host arrives over the network, which only briefly wakes a

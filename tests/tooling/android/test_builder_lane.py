@@ -1234,13 +1234,11 @@ def synthetic_resource_table(
 # The system server's service switches, which the product sets in the system_ext partition.
 SYSTEM_EXT_SERVICE_SWITCHES = (
     b"ro.system_settings.service.odp_enabled=false\n"
-    b"ro.system_settings.service.health_connect_enabled=false\n"
 )
 # The API-only APEXes and the jars each keeps (routes p0037 to p0044).
 SLIM_APEX_JARS = {
     "com.android.adservices": ("framework-adservices", "framework-sdksandbox",
                                "service-adservices", "service-sdksandbox"),
-    "com.android.healthfitness": ("framework-healthfitness", "service-healthfitness"),
     "com.android.ondevicepersonalization": ("framework-ondevicepersonalization",
                                             "service-ondevicepersonalization"),
     "com.android.bt": ("framework-bluetooth", "service-bluetooth"),
@@ -2285,8 +2283,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # server's switches leave their services out.
                 for apex, jars in SLIM_APEX_JARS.items():
                     files = [f"javalib/{jar}.jar" for jar in jars]
-                    if slim_apex_variant == "missing-jar" and apex == "com.android.healthfitness":
-                        files.remove("javalib/service-healthfitness.jar")
+                    if slim_apex_variant == "missing-jar" and apex == "com.android.uwb":
+                        files.remove("javalib/service-uwb.jar")
                     if slim_apex_variant == "app" and apex == "com.android.adservices":
                         files.append("priv-app/AdServicesApk/AdServicesApk.apk")
                     if slim_apex_variant == "jni" and apex == "com.android.ondevicepersonalization":
@@ -2301,9 +2299,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 switches = SYSTEM_EXT_SERVICE_SWITCHES
                 if slim_apex_variant == "odp-on":
                     switches = switches.replace(b"odp_enabled=false", b"odp_enabled=true")
-                if slim_apex_variant == "health-connect-unset":
-                    switches = switches.replace(
-                        b"ro.system_settings.service.health_connect_enabled=false\n", b"")
                 if slim_apex_variant != "missing-switches":
                     archive.writestr("SYSTEM_EXT/etc/build.prop", switches)
                 # The other SDK APEXes; the API-only ones are written above.
@@ -5994,7 +5989,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("slim-apex-missing-cause", {"slim_apex_variant": "missing-apex"},
              "com.android.adservices.apex is missing: the product needs the module's SDK classes"),
             ("slim-apex-missing-jar-cause", {"slim_apex_variant": "missing-jar"},
-             "com.android.healthfitness.apex does not hold the jar javalib/service-healthfitness.jar"),
+             "com.android.uwb.apex does not hold the jar javalib/service-uwb.jar"),
             ("slim-apex-app-cause", {"slim_apex_variant": "app"},
              "com.android.adservices.apex holds priv-app: the module ships its APIs only"),
             ("slim-apex-jni-cause", {"slim_apex_variant": "jni"},
@@ -6008,8 +6003,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "PRODUCT/overlay/cuttlefish_overlay_nfc.apk"),
             ("odp-service-on-cause", {"slim_apex_variant": "odp-on"},
              "SYSTEM_EXT/etc/build.prop lacks ro.system_settings.service.odp_enabled=false: 'true'"),
-            ("health-connect-switch-unset-cause", {"slim_apex_variant": "health-connect-unset"},
-             "lacks ro.system_settings.service.health_connect_enabled=false: None"),
             ("missing-service-switches-cause", {"slim_apex_variant": "missing-switches"},
              "SYSTEM_EXT/etc/build.prop is missing: it holds the system server's service switches"),
             ("reclaim-missing-service-cause", {"reclaim_variant": "missing-service"},

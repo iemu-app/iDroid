@@ -926,6 +926,7 @@ RECLAIM_APPS = (
     ("com.android.localtransport", ("com.android.localtransport",)),
     ("com.android.rkpdapp", ("com.android.rkpdapp",)),
     ("com.android.statementservice", ("com.android.statementservice",)),
+    ("com.android.healthconnect.controller", ("com.android.healthconnect.controller",)),
     ("com.android.messaging", ("com.android.messaging",)),
     # The SMS provider's process is named com.android.phone.
     ("com.android.providers.telephony", ("com.android.phone",)),
@@ -3047,19 +3048,18 @@ def check_wifi_hals(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo])
     check_example_hal(archive, infos, WIFI_SUPPLICANT)
 
 
-# The privacy sandbox, on-device personalization, Health Connect, Bluetooth, UWB, device lock and
-# NFC ship their APIs only (routes p0037 to p0044): each APEX keeps its framework and system server
-# jars, so the SDK's classes stay, and holds no application or JNI library, nor the stack files
-# named beside it. The system server starts neither the personalization system service nor Health
-# Connect (route p0007), whose switches are system_ext properties; the hardware modules' services
-# wait for features the image does not declare, the device lock's for the one the controller's
-# permission file declared.
+# The privacy sandbox, on-device personalization, Bluetooth, UWB, device lock and NFC ship their
+# APIs only (routes p0037, p0038 and p0040 to p0044): each APEX keeps its framework and system
+# server jars, so the SDK's classes stay, and holds no application or JNI library, nor the stack
+# files named beside it. The system server does not start the personalization system service,
+# whose switch is a system_ext property; the hardware modules' services wait for features the
+# image does not declare, the device lock's for the one the controller's permission file declared.
+# Health Connect stays whole: its controller defines the health permissions, which the platform's
+# split permissions name for every app that asks for the body sensors.
 SLIM_APEXES = (
     ("SYSTEM/apex/com.android.adservices.apex",
      ("framework-adservices", "framework-sdksandbox", "service-adservices", "service-sdksandbox"),
      ()),
-    ("SYSTEM/apex/com.android.healthfitness.apex",
-     ("framework-healthfitness", "service-healthfitness"), ()),
     ("SYSTEM/apex/com.android.ondevicepersonalization.apex",
      ("framework-ondevicepersonalization", "service-ondevicepersonalization"), ()),
     ("SYSTEM/apex/com.android.bt.apex",
@@ -3075,7 +3075,6 @@ SLIM_APEX_ABSENT = ("app", "priv-app", "lib", "lib64")
 SERVICE_SWITCHES_FILE = "SYSTEM_EXT/etc/build.prop"
 SERVICE_SWITCHES = (
     ("ro.system_settings.service.odp_enabled", "false"),
-    ("ro.system_settings.service.health_connect_enabled", "false"),
 )
 
 
@@ -6329,6 +6328,8 @@ BOOT_COMPONENTS = (
     ("com.android.rkpdapp", ".BootReceiver"),
     ("android.ext.services", "com.android.adservices.service.common.AdExtBootCompletedReceiver"),
     ("com.android.managedprovisioning", ".BootReminder"),
+    ("com.android.healthconnect.controller",
+     "com.android.healthconnect.controller.safetycenter.SafetySourceBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.development.Enable16KBootReceiver"),
     ("com.android.settings", "com.android.settings.fuelgauge.batteryusage.BootBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.dream.BootBroadcastReceiver"),

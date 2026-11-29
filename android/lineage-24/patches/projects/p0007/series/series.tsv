@@ -28,4 +28,3 @@ patch	SystemUI-ask-for-the-host-s-biometrics-on-a-sensor-the-HAL-owns.patch
 patch	idmap2-keep-the-file-of-an-overlay-registered-again-unchanged.patch
 patch	wm-let-the-boot-leave-the-system-s-decor-windows-undrawn.patch
 patch	zygote-optionally-preload-while-the-system-server-starts.patch
-patch	SystemServer-leave-Health-Connect-out-when-the-product-does.patch
