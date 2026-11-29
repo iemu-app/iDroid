@@ -850,15 +850,16 @@ outcomes are known and not defects of the image:
 - The end of the boot waits for the applications' windows only: not for the
   lock screen, which never shows, nor for the system UI's decor windows and the
   wallpaper (`config_bootWaitsForSystemDecorWindows`, route `p0007`). The
-  zygote forks the system server before it preloads
-  (`ro.zygote.preload_after_system_server`; the `runtime_native_boot` device
+  zygote forks the system server before it preloads, and collects only after
+  that preload (`ro.zygote.preload_after_system_server`; the `runtime_native_boot` device
   config flag `zygote_preload_after_system_server`, which the shell may write
   through route `p0041`, overrides it from the next boot). There is no odsign: ART runs the system image's boot image, and
   `tools/kernarium_no_odsign.rc` sets the properties init waits for.
-- Init starts the zygote before it loads the BPF programs and starts netd, and
-  runs no vold checkpoint step (the fstab asks for none), no cleanup of a
-  virtualization service and no BoringSSL self test (route `p0045`; the product
-  leaves the self tests out). apexd mounts each preinstalled EROFS APEX from its
+- Init starts the zygote before it loads the BPF programs, and the loader runs
+  beside the rest of the boot: netd's one-shot setup and netd follow once it
+  has exited (routes `p0045` and `p0003`). Init runs no vold checkpoint step
+  (the fstab asks for none), no cleanup of a virtualization service and no
+  BoringSSL self test (route `p0045`; the product leaves the self tests out). apexd mounts each preinstalled EROFS APEX from its
   file rather than through a loop device: route `p0046` lets
   `apexd.config.erofs_file_backed_mount`, which the product sets because the
   host verifies the partitions it serves, decide without dm-verity.

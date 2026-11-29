@@ -14,15 +14,16 @@ their immutable overlays, which only the zygote may run idmap2 for, the
 compatibility rules and the Android Keystore provider), forks the
 system server, and preloads while the system server starts, before it
 accepts its first command; the system server loads its classes itself.
-Off by default.
+The collection before the fork, which has almost nothing to collect by
+then, moves after that preload. Off by default.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../com/android/internal/os/ZygoteInit.java   | 52 ++++++++++++++++++-
- 1 file changed, 51 insertions(+), 1 deletion(-)
+ .../com/android/internal/os/ZygoteInit.java   | 64 +++++++++++++++++--
+ 1 file changed, 59 insertions(+), 5 deletions(-)
 
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
-index ccd664d12bc0e872d83bb818285898bf7cd6412b..49bce1ae5c09488acf8f6c941e31485bde6d3b55 100644
+index ccd664d12bc0e872d83bb818285898bf7cd6412b..b84e301cb12868b2f6e29baa46d2a78f063b886e 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
 +++ b/core/java/com/android/internal/os/ZygoteInit.java
 @@ -106,6 +106,18 @@ public class ZygoteInit {
@@ -89,7 +90,26 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..49bce1ae5c09488acf8f6c941e31485b
                  bootTimingsTraceLog.traceBegin("ZygotePreload");
                  EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_START,
                          SystemClock.uptimeMillis());
-@@ -919,6 +958,17 @@ public class ZygoteInit {
+@@ -895,10 +934,14 @@ public class ZygoteInit {
+                 bootTimingsTraceLog.traceEnd(); // ZygotePreload
+             }
+ 
+-            // Do an initial gc to clean up after startup
+-            bootTimingsTraceLog.traceBegin("PostZygoteInitGC");
+-            gcAndFinalize();
+-            bootTimingsTraceLog.traceEnd(); // PostZygoteInitGC
++            // Do an initial gc to clean up after startup. A zygote that preloads after the
++            // system server's fork has almost nothing to collect yet, and collects after
++            // that preload instead.
++            if (!preloadAfterSystemServer) {
++                bootTimingsTraceLog.traceBegin("PostZygoteInitGC");
++                gcAndFinalize();
++                bootTimingsTraceLog.traceEnd(); // PostZygoteInitGC
++            }
+ 
+             bootTimingsTraceLog.traceEnd(); // ZygoteInit
+ 
+@@ -919,6 +962,17 @@ public class ZygoteInit {
                  }
              }
  

@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 22:06:42 +0800
+Subject: [PATCH] netbpfload: let the loader run beside the boot
+
+init waited for the BPF loader and netd's one-shot setup before it went
+on to the next triggers, so the HALs and SurfaceFlinger started about
+0.16 s later on a guest whose kernel has no BPF JIT. init now starts the
+loader and goes on; once the loader has exited with the programs loaded
+it starts netd's one-shot setup, and once that has exited, netd. Nothing
+init starts meanwhile needs a BPF program before netd; the system server
+reaches netd through its service, long after.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ bpf/loader/netbpfload.rc | 22 ++++++++++------------
+ 1 file changed, 10 insertions(+), 12 deletions(-)
+
+diff --git a/bpf/loader/netbpfload.rc b/bpf/loader/netbpfload.rc
+index a937d7e6feaee2a3a968b6bfb43ac8f3710967b8..3b903cda3a3260caa447219c42c4ff21843bca74 100644
+--- a/bpf/loader/netbpfload.rc
++++ b/bpf/loader/netbpfload.rc
+@@ -42,25 +42,23 @@ on load-bpf-programs
+     # NOTE: Still requires CAP_SYSLOG and sepolicy allow rules to read /proc/kallsyms
+     write /proc/sys/kernel/kptr_restrict 1
+ 
+-    # 'exec_start' is synchronous, a successful bpfloader invocation will
+-    # result in 'bpf.progs_loaded' property being set to '1'.
+-    exec_start bpfloader
+-
+-    # Wait for bpf programs to be loaded before proceeding.
+-    # (this will hang if bpfloader fails)
+-    wait_for_prop bpf.progs_loaded 1
++    # The loader runs beside the rest of the boot. A successful bpfloader
++    # invocation sets 'bpf.progs_loaded' to '1' before it exits; nothing init
++    # starts meanwhile needs a BPF program before netd, which starts below once
++    # the loader has finished.
++    start bpfloader
+ 
++on property:init.svc.bpfloader=stopped && property:bpf.progs_loaded=1
+     # Restore kallsyms protection after bpf programs have been loaded.
+     # This has to happen after bpfloader has already terminated.
+     write /proc/sys/kernel/kptr_restrict 2
+ 
+-    # At this point 'bpf.progs_loaded' is guaranteed to be '1'
+-    exec_start netd1shot
++    # netd's one-shot setup needs the programs, and netd needs the setup.
++    start netd1shot
++
++on property:init.svc.netd1shot=stopped && property:bpf.progs_loaded=1
+     start netd
+ 
+-# Note: This will actually execute /apex/com.android.tethering/bin/netbpfload
+-# by virtue of 'service bpfloader' being overridden by the apex shipped .rc
+-# Warning: the below settings are irrelevant unless the apex is missing.
+ service bpfloader /system/bin/false
+     disabled # started on demand via trigger
+     user root
