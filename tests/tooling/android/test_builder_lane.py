@@ -4535,9 +4535,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("lzma-product-image",
              {"entries": {"IMAGES/product.img": synthetic_erofs_image(
                  algorithms=1 << 1, sparse=True)}}),
-            ("two-algorithm-odm-image",
+            ("lzma-and-zstd-odm-image",
              {"entries": {"IMAGES/odm.img": synthetic_erofs_image(
-                 algorithms=(1 << 0) | (1 << 3))}}),
+                 algorithms=(1 << 1) | (1 << 3))}}),
             ("small-cluster-system-ext-image",
              {"entries": {"IMAGES/system_ext.img": synthetic_erofs_image(features=0x1)}}),
             ("tail-packing-system-image",
@@ -6154,7 +6154,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("apex-lz4-payload-cause",
              {"entries": {"SYSTEM/apex/com.android.fixture.apex": synthetic_apex(
                  algorithms=1 << 0)}},
-             "APEX payload SYSTEM/apex/com.android.fixture.apex is not compressed with zstd alone: "
+             "APEX payload SYSTEM/apex/com.android.fixture.apex is not compressed with zstd and "
+             "lz4hc alone: "
              "algorithms 0x1"),
             ("apex-small-cluster-payload-cause",
              {"entries": {"SYSTEM/apex/com.android.fixture.apex": synthetic_apex(
@@ -6220,15 +6221,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "IMAGES/system.img is not an EROFS image"),
             ("lz4-vendor-image-cause",
              {"entries": {"IMAGES/vendor.img": synthetic_erofs_image(algorithms=1 << 0)}},
-             "IMAGES/vendor.img is not compressed with zstd alone: algorithms 0x1"),
+             "IMAGES/vendor.img is not compressed with zstd and lz4hc alone: algorithms 0x1"),
             ("lzma-product-image-cause",
              {"entries": {"IMAGES/product.img": synthetic_erofs_image(
                  algorithms=1 << 1, sparse=True)}},
-             "IMAGES/product.img is not compressed with zstd alone: algorithms 0x2"),
-            ("two-algorithm-odm-image-cause",
+             "IMAGES/product.img is not compressed with zstd and lz4hc alone: algorithms 0x2"),
+            ("lzma-and-zstd-odm-image-cause",
              {"entries": {"IMAGES/odm.img": synthetic_erofs_image(
-                 algorithms=(1 << 0) | (1 << 3))}},
-             "IMAGES/odm.img is not compressed with zstd alone: algorithms 0x9"),
+                 algorithms=(1 << 1) | (1 << 3))}},
+             "IMAGES/odm.img is not compressed with zstd and lz4hc alone: algorithms 0xa"),
             ("small-cluster-system-ext-image-cause",
              {"entries": {"IMAGES/system_ext.img": synthetic_erofs_image(features=0x1)}},
              "IMAGES/system_ext.img has no physical cluster larger than a block"),
@@ -7743,18 +7744,29 @@ def verify_erofs_board(android_root: Path) -> None:
                 fail(f"{name} does not mount {partition} as '{expected.strip()}'")
     hints = (android_root / "overlay/config/erofs_compress_hints.txt").read_text()
     if [line for line in hints.splitlines() if line and not line.startswith("#")] != [
-        "0 .*\\.apex$"
+        "0 .*\\.apex$",
+        "16384 1 .*\\.so$",
+        "16384 1 (^|.*/)bin/.*",
+        "16384 1 .*/framework/.*\\.(oat|odex|vdex|art)$",
+        "16384 1 .*/SystemUI/oat/.*",
+        "16384 1 .*/framework-res\\.apk$",
     ]:
-        fail("erofs_compress_hints.txt is not the single rule that stores .apex uncompressed")
+        fail(
+            "erofs_compress_hints.txt is not the rules that store .apex uncompressed and give "
+            "the boot's code and resources LZ4HC"
+        )
     payload_hints = (android_root / "overlay/config/erofs_apex_payload_hints.txt").read_text()
     if [line for line in payload_hints.splitlines() if line and not line.startswith("#")] != [
         "0 .*\\.rc$",
         "0 .*\\.xml$",
         "0 .*bin/adbd$",
+        "16384 1 .*\\.so$",
+        "16384 1 (^|.*/)bin/.*",
+        "16384 1 .*/icudt[0-9]+l\\.dat$",
     ]:
         fail(
             "erofs_apex_payload_hints.txt is not the rules that store init scripts, VINTF "
-            "fragments and the adb daemon uncompressed"
+            "fragments and the adb daemon uncompressed and give native code and ICU data LZ4HC"
         )
 
 
