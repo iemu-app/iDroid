@@ -4197,8 +4197,7 @@ WIFI_KERNEL_OPTIONS = (
     "CONFIG_UML_DARWIN_HOST_NETWORK=y", "CONFIG_CFG80211=y", "CONFIG_VIRT_WIFI=y"
 )
 # First-stage init mounts the five read-only partitions as compressed EROFS before any module
-# could load, so the kernel needs the file system and the product's decompressors built in
-# (LZ4, the product's second compressor, comes with CONFIG_EROFS_FS_ZIP).
+# could load, so the kernel needs the file system and the product's decompressor built in.
 EROFS_KERNEL_OPTIONS = (
     "CONFIG_EROFS_FS=y",
     "CONFIG_EROFS_FS_ZIP=y",
@@ -6696,16 +6695,15 @@ def erofs_parameters() -> tuple[str, str]:
 
 
 def check_erofs_superblock(name: str, prefix: bytes) -> None:
-    """The image is EROFS on 4 KiB blocks, compressed with the product's algorithms alone and
+    """The image is EROFS on 4 KiB blocks, compressed with the product's algorithm alone and
     with clusters larger than a block, and uses none of the extended layout options."""
-    compressors = erofs_parameters()[0]
+    compressor = erofs_parameters()[0]
     superblock = android_image.erofs_superblock(prefix, name, error)
     if superblock.block_size_bits != 12:
         fail(f"{name} does not use 4 KiB blocks")
-    if superblock.compression_algorithms != android_image.erofs_algorithm_mask(compressors, error):
+    if superblock.compression_algorithms != 1 << android_image.EROFS_ALGORITHM_ZSTD:
         fail(
-            f"{name} is not compressed with "
-            f"{' and '.join(android_image.erofs_compressor_names(compressors))} alone: "
+            f"{name} is not compressed with {compressor.partition(',')[0]} alone: "
             f"algorithms {superblock.compression_algorithms:#x}"
         )
     if not superblock.feature_incompat & android_image.EROFS_FEATURE_INCOMPAT_BIG_PCLUSTER:

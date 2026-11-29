@@ -63,14 +63,13 @@ def synthetic_erofs_tree(files: tuple[str, ...]) -> bytes:
     return bytes(block)
 
 
-def synthetic_erofs_image(*, algorithms: int = (1 << 0) | (1 << 3), features: int = 0x3,
+def synthetic_erofs_image(*, algorithms: int = 1 << 3, features: int = 0x3,
                           block_bits: int = 12, sparse: bool = False,
                           files: tuple[str, ...] = ()) -> bytes:
     """The head of an EROFS image: the superblock at 1024, then the metadata of `files`.
 
-    The defaults are what mkfs.erofs writes for zstd and LZ4HC and 16 KiB clusters on
-    4 KiB blocks (ZERO_PADDING and BIG_PCLUSTER, the LZ4 and zstd bits of the algorithm
-    mask). A
+    The defaults are what mkfs.erofs writes for zstd and 16 KiB clusters on 4 KiB
+    blocks (ZERO_PADDING and BIG_PCLUSTER, the zstd bit of the algorithm mask). A
     sparse image carries the first block as a RAW chunk and a hole behind it.
     """
     block = bytearray(4096)
@@ -101,9 +100,8 @@ class Compressed:
     """A file compressed with full logical-cluster indexes, as mkfs.erofs
     writes one: `extents` are (start, kind) in file order, kind "zstd" for a
     zstd cluster, "big" for one spanning several blocks (BIG_PCLUSTER_1 with
-    the block count in the next index), "lz4" for a one-block LZ4 cluster (the
-    file's second algorithm, HEAD2, as a block of literals), or "plain" and
-    "interlaced" for an uncompressed one-block cluster. Each extent runs to the next one's start,
+    the block count in the next index), or "plain" and "interlaced" for an
+    uncompressed one-block cluster. Each extent runs to the next one's start,
     and no two start in the same 4 KiB logical cluster."""
 
     data: bytes
@@ -111,21 +109,11 @@ class Compressed:
     advise: int = 0
 
 
-def lz4_literal_block(data: bytes) -> bytes:
-    """An LZ4 block of one sequence that holds `data` as literals, which every
-    decoder reads back."""
-    length = len(data)
-    if length < 15:
-        return bytes([length << 4]) + data
-    extra = length - 15
-    return bytes([0xF0]) + b"\xff" * (extra // 255) + bytes([extra % 255]) + data
-
-
 def erofs_image(tree: dict[str, object]) -> bytes:
     """A whole EROFS image on 4 KiB blocks holding `tree`: each absolute path
     maps to bytes (a flat file), (INLINE, bytes), (SYMLINK, target) or a
     Compressed file; directories are implied. Inodes are compact, directories
-    inline, and the superblock is what mkfs.erofs writes for zstd and LZ4HC."""
+    inline, and the superblock is what mkfs.erofs writes for zstd."""
     block = 4096
     nodes: list[dict] = [{"kind": "dir", "children": {}, "parent": 0}]
     for path, value in sorted(tree.items()):
@@ -206,11 +194,6 @@ def erofs_image(tree: dict[str, object]) -> bytes:
                     blocks = 1 if kind == "zstd" else -(-len(frame) // block)
                     stored = bytes(blocks * block - len(frame)) + frame
                     head_type = 1
-                elif kind == "lz4":
-                    frame = lz4_literal_block(chunk)
-                    blocks = 1
-                    stored = bytes(block - len(frame)) + frame
-                    head_type = 3
                 else:
                     blocks = 1
                     stored = bytearray(block)
@@ -233,8 +216,7 @@ def erofs_image(tree: dict[str, object]) -> bytes:
                         delta0 = 0x800 | blocks
                     indexes[nonhead] = struct.pack("<HHHH", 2, 0, delta0, next_head - nonhead)
             struct.pack_into("<HHHHIII", meta, at, 1 << 1, 0, 0o100644, 1, size, 0, 0)
-            second = 0 if any(kind == "lz4" for _, kind in value.extents) else 3
-            header = struct.pack("<IHBB", 0, advise, 3 | second << 4, 0)
+            header = struct.pack("<IHBB", 0, advise, 3 | 3 << 4, 0)
             meta[at + 32 : at + 40] = header
             for lcn, entry in enumerate(indexes):
                 meta[at + 40 + 8 * lcn : at + 48 + 8 * lcn] = entry
@@ -252,5 +234,5 @@ def erofs_image(tree: dict[str, object]) -> bytes:
     superblock[1024 + 12] = 12
     struct.pack_into("<H", superblock, 1024 + 14, nids[0])
     struct.pack_into("<I", superblock, 1024 + 40, 1)
-    struct.pack_into("<IH", superblock, 1024 + 80, 0x3, (1 << 0) | (1 << 3))
+    struct.pack_into("<IH", superblock, 1024 + 80, 0x3, 1 << 3)
     return bytes(superblock + meta + data)

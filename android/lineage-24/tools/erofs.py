@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Read files out of an EROFS image, compressed ones included.
 
-The product's read-only partitions and APEX payloads are EROFS with zstd and
-LZ4 on 4 KiB blocks (android_image.py reads the parameters). This reader
-follows the on-disk format of the kernel's fs/erofs (erofs_fs.h, zmap.c): flat
-and inline files, compressed files with full or compact logical-cluster
-indexes, big physical clusters, zero padding, and uncompressed clusters stored
-shifted or interlaced. Tail packing, fragments and chunk-based files raise
-ErofsError, as does any algorithm but zstd and LZ4; none of them is in the
-product's images.
+The product's read-only partitions and APEX payloads are EROFS with zstd on
+4 KiB blocks (android_image.py reads the parameters). This reader follows the
+on-disk format of the kernel's fs/erofs (erofs_fs.h, zmap.c): flat and inline
+files, compressed files with full or compact logical-cluster indexes, big
+physical clusters, zero padding, and uncompressed clusters stored shifted or
+interlaced. Tail packing, fragments and chunk-based files raise ErofsError,
+as does any algorithm but zstd; none of them is in the product's images.
 """
 
 from __future__ import annotations
@@ -50,7 +49,6 @@ TYPE_NONHEAD = 2
 TYPE_HEAD2 = 3
 
 INDEX_D0_CBLKCNT = 1 << 11
-ALGORITHM_LZ4 = 0
 ALGORITHM_ZSTD = 3
 
 
@@ -414,77 +412,23 @@ class _CompressedFile:
                     data = stored[:length]
             else:
                 algorithm = self.algorithms[0 if head.type == TYPE_HEAD1 else 1]
+                if algorithm != ALGORITHM_ZSTD:
+                    raise ErofsError(f"{self.label} uses compression algorithm {algorithm}")
                 # The compressed bytes sit at the end of the physical cluster,
                 # behind zeros.
                 payload = stored.lstrip(b"\0")
-                if algorithm == ALGORITHM_LZ4:
-                    data = _lz4_block(payload, length, f"{self.label} cluster at {start}")
-                elif algorithm == ALGORITHM_ZSTD:
-                    try:
-                        from compression import zstd  # Python 3.14
-                    except ImportError:
-                        raise ErofsError(
-                            "reading zstd clusters needs Python 3.14 (compression.zstd)"
-                        ) from None
-                    try:
-                        data = zstd.decompress(payload)
-                    except zstd.ZstdError as error:
-                        raise ErofsError(f"{self.label} cluster at {start}: {error}") from None
-                else:
-                    raise ErofsError(f"{self.label} uses compression algorithm {algorithm}")
+                try:
+                    from compression import zstd  # Python 3.14
+                except ImportError:
+                    raise ErofsError("reading zstd clusters needs Python 3.14 (compression.zstd)") from None
+                try:
+                    data = zstd.decompress(payload)
+                except zstd.ZstdError as error:
+                    raise ErofsError(f"{self.label} cluster at {start}: {error}") from None
             if len(data) < length:
                 raise ErofsError(f"{self.label} cluster at {start} gives {len(data)} of {length} bytes")
             out[start:end] = data[:length]
         return bytes(out)
-
-
-def _lz4_block(block: bytes, limit: int, label: str) -> bytes:
-    """Decode an LZ4 block (no frame header) until it ends or `limit` bytes are out: a
-    cluster's stream may run past the end of the extent its head starts, as the
-    kernel's partial decoding allows."""
-    out = bytearray()
-    index = 0
-    end = len(block)
-    try:
-        while index < end:
-            token = block[index]
-            index += 1
-            literals = token >> 4
-            if literals == 15:
-                while True:
-                    extra = block[index]
-                    index += 1
-                    literals += extra
-                    if extra != 255:
-                        break
-            if index + literals > end:
-                raise ErofsError(f"{label}: truncated LZ4 literals")
-            out += block[index : index + literals]
-            index += literals
-            if index == end or len(out) >= limit:
-                break
-            offset = block[index] | (block[index + 1] << 8)
-            index += 2
-            if offset == 0 or offset > len(out):
-                raise ErofsError(f"{label}: LZ4 match offset outside the decoded data")
-            matched = token & 15
-            if matched == 15:
-                while True:
-                    extra = block[index]
-                    index += 1
-                    matched += extra
-                    if extra != 255:
-                        break
-            matched += 4
-            source = out[len(out) - offset :]
-            if offset >= matched:
-                out += source[:matched]
-            else:
-                repeats, rest = divmod(matched, offset)
-                out += source * repeats + source[:rest]
-    except IndexError:
-        raise ErofsError(f"{label}: truncated LZ4 block") from None
-    return bytes(out)
 
 
 def _align(value: int, alignment: int) -> int:

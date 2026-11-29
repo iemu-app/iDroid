@@ -33,14 +33,11 @@ UML_ANDROID_DISABLE_LEGACY_VNDK := true
 # partition; this keeps the build type's value (see the adb paragraph below).
 UML_ANDROID_KEEP_ADB_SECURE := true
 # The compressed EROFS of the five read-only partitions and of every APEX
-# payload: the compressors with their levels, and the physical cluster size in
+# payload: the compressor with its level, and the physical cluster size in
 # bytes. These two lines are the only place either value is written;
 # BoardConfig.mk and the APEX payload settings below hand them to the image
 # builder and apexer, and the target-files verifier reads them from here.
-# Zstandard is the default; the code and data a boot reads take LZ4HC, the
-# second compressor (config/erofs_compress_hints.txt and
-# erofs_apex_payload_hints.txt), which the kernel decodes several times faster.
-UML_ANDROID_EROFS_COMPRESSOR := zstd,15:lz4hc,12
+UML_ANDROID_EROFS_COMPRESSOR := zstd,15
 UML_ANDROID_EROFS_PCLUSTER_SIZE := 16384
 BOARD_HAVE_BLUETOOTH := false
 CF_VENDOR_NO_UWB := true

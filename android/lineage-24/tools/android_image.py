@@ -95,8 +95,7 @@ EROFS_PARAMETER = re.compile(
 
 
 def tracked_erofs_parameters(error: Error) -> tuple[str, str]:
-    """Return the compressors (name,level[:name,level]) and the cluster size in bytes the
-    product sets."""
+    """Return the compressor (name,level) and the cluster size in bytes the product sets."""
     path = ANDROID_ROOT / EROFS_PARAMETERS_MAKEFILE
     if path.is_symlink() or not path.is_file():
         raise error(f"tracked product makefile is missing: {path}")
@@ -168,25 +167,6 @@ EROFS_FEATURE_INCOMPAT_BIG_PCLUSTER = 0x2
 EROFS_FEATURE_INCOMPAT_ZTAILPACKING = 0x10
 EROFS_FEATURE_INCOMPAT_FRAGMENTS = 0x20
 EROFS_ALGORITHM_ZSTD = 3
-# The algorithm number of each compressor mkfs.erofs takes (erofs_fs.h).
-EROFS_COMPRESSOR_ALGORITHMS = {"lz4": 0, "lz4hc": 0, "lzma": 1, "deflate": 2, "zstd": 3}
-
-
-def erofs_compressor_names(compressors: str) -> list[str]:
-    """The compressor names of a mkfs.erofs -z value, in order (zstd,15:lz4hc,12 names
-    zstd and lz4hc)."""
-    return [part.partition(",")[0] for part in compressors.split(":")]
-
-
-def erofs_algorithm_mask(compressors: str, error: Error) -> int:
-    """The superblock's algorithm mask for a mkfs.erofs -z value: mkfs.erofs marks every
-    compressor it is given, whether or not a file uses it."""
-    mask = 0
-    for name in erofs_compressor_names(compressors):
-        if name not in EROFS_COMPRESSOR_ALGORITHMS:
-            raise error(f"unknown EROFS compressor: {name}")
-        mask |= 1 << EROFS_COMPRESSOR_ALGORITHMS[name]
-    return mask
 
 
 @dataclass(frozen=True)
