@@ -86,6 +86,21 @@ library /system/lib64/libandroid_servers.so
 library /apex/com.android.hardware.keymint/bin/hw/android.hardware.security.keymint-service.nonsecure
 library /apex/com.android.hardware.graphics.composer/bin/hw/android.hardware.composer.hwc3-service.drm
 library /apex/com.google.cf.gralloc/bin/hw/android.hardware.graphics.allocator-service.minigbm
+# The other short processes init runs one after another before the zygote,
+# each of which the engine would otherwise translate from the start: the
+# network BPF loader, the linker configuration, the flag daemons, the
+# classpath and SDK derivations, vold's client, netd, ART's boot step and
+# statsd.
+library /apex/com.android.tethering/bin/netbpfload
+library /apex/com.android.runtime/bin/linkerconfig
+library /system/bin/aconfigd-system
+library /apex/com.android.configinfrastructure/bin/aconfigd-mainline
+library /apex/com.android.sdkext/bin/derive_classpath
+library /apex/com.android.sdkext/bin/derive_sdk
+library /system/bin/vdc
+library /system/bin/netd
+library /apex/com.android.art/bin/art_boot
+library /apex/com.android.os.statsd/bin/statsd
 
 # The compiled Java of the system server, the system UI and the framework's
 # boot image, rewritten for the methods a boot ran in the engine only
