@@ -55,6 +55,10 @@ MIXED_EXTENTS = ((0, "big"), (2 * 4096 + 900, "plain"), (3 * 4096, "zstd"))
 # interlaced uncompressed cluster that wraps from its block's end to its start.
 INTERLACED = text(2, 4096 + 1000) + noise(3, 4096)
 INTERLACED_EXTENTS = ((0, "zstd"), (4096 + 1000, "interlaced"))
+# Two logical clusters: a zstd head, then an LZ4 one (the file's second
+# algorithm) that ends the file.
+TWO_CODECS = text(5, 4096 + 300) + text(6, 2000)
+TWO_CODECS_EXTENTS = ((0, "zstd"), (4096 + 300, "lz4"))
 
 
 def sample_tree() -> dict[str, object]:
@@ -66,6 +70,7 @@ def sample_tree() -> dict[str, object]:
         "/lib/absolute": (SYMLINK, "/bin/flat"),
         "/lib64/mixed.so": Compressed(MIXED, MIXED_EXTENTS),
         "/lib64/interlaced.so": Compressed(INTERLACED, INTERLACED_EXTENTS),
+        "/lib64/two.so": Compressed(TWO_CODECS, TWO_CODECS_EXTENTS),
     }
 
 
@@ -82,6 +87,18 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(image.read_path("/etc/inline"), b"a short inline file\n")
         self.assertEqual(image.read_path("/lib64/mixed.so"), MIXED)
         self.assertEqual(image.read_path("/lib64/interlaced.so"), INTERLACED)
+        self.assertEqual(image.read_path("/lib64/two.so"), TWO_CODECS)
+
+    def test_lz4_blocks(self) -> None:
+        # Three literals, a match of eight that overlaps itself, one literal.
+        block = bytes([0x34]) + b"abc" + bytes([3, 0, 0x10]) + b"Z"
+        self.assertEqual(erofs._lz4_block(block, 100, "t"), b"abcabcabcabZ")
+        # A stream that runs past the extent stops once the extent is out.
+        self.assertEqual(erofs._lz4_block(block, 3, "t"), b"abc")
+        with self.assertRaisesRegex(erofs.ErofsError, "match offset"):
+            erofs._lz4_block(bytes([0x14]) + b"a" + bytes([2, 0]), 100, "t")
+        with self.assertRaisesRegex(erofs.ErofsError, "truncated"):
+            erofs._lz4_block(bytes([0x50]) + b"ab", 100, "t")
 
     def test_paths_follow_links(self) -> None:
         image = erofs.Erofs(erofs_image(sample_tree()))
@@ -91,7 +108,7 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(image.lookup("/lib64/missing.so"))
         self.assertIsNone(image.lookup("/bin/flat/below"))
         self.assertEqual(sorted(image.directory(image.lookup("/lib64"))),
-                         [".", "..", "interlaced.so", "mixed.so"])
+                         [".", "..", "interlaced.so", "mixed.so", "two.so"])
 
     def test_unsupported_and_malformed_images_are_refused(self) -> None:
         with self.assertRaises(erofs.ErofsError):
@@ -102,10 +119,10 @@ class ReaderTests(unittest.TestCase):
         image = erofs.Erofs(erofs_image(sample_tree()))
         with self.assertRaisesRegex(erofs.ErofsError, "not a regular file"):
             image.read_path("/lib64")
-        # The last data block is mixed.so's tail cluster.
+        # The last data block is two.so's LZ4 cluster.
         truncated = erofs_image(sample_tree())
         with self.assertRaises(erofs.ErofsError):
-            erofs.Erofs(truncated[: len(truncated) - 4096]).read_path("/lib64/mixed.so")
+            erofs.Erofs(truncated[: len(truncated) - 4096]).read_path("/lib64/two.so")
 
 
 def apex(name: str, files: dict[str, object]) -> bytes:
