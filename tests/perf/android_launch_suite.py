@@ -261,8 +261,9 @@ def summarize(records: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
             summary[label][app] = row
     for label, runs in boots.items():
         row = {"boots": len(runs)}
-        for key in ("boot_seconds", "boot_emulator_cpu", "hold_emulator_cpu",
-                    "hold_cycles", "hold_instructions"):
+        for key in ("boot_seconds", "boot_emulator_cpu", "boot_cycles",
+                    "boot_instructions", "hold_emulator_cpu", "hold_cycles",
+                    "hold_instructions"):
             values = [run[key] for run in runs if run.get(key) is not None]
             if values:
                 row[f"median_{key}"] = statistics.median(values)
@@ -581,6 +582,9 @@ def run(arguments: argparse.Namespace) -> int:
         boot_cpu = cpu_seconds(subprocess.run(
             ["ps", "-o", "time=", "-p", str(emulator_pid)],
             capture_output=True, text=True).stdout)
+        # Its retired instructions then measure the same work without the
+        # host's load and core types, which skew seconds and cycles.
+        boot_counters = cycles_and_instructions(emulator_pid)
         if arguments.hold is not None:
             time.sleep(max(0.0, boot_started + arguments.hold - time.monotonic()))
             counters = cycles_and_instructions(emulator_pid)
@@ -588,6 +592,8 @@ def run(arguments: argparse.Namespace) -> int:
                       "cpus": arguments.cpus, "engine": arguments.engine,
                       "boot_seconds": boot_seconds,
                       "boot_emulator_cpu": boot_cpu,
+                      "boot_cycles": boot_counters[0] if boot_counters else None,
+                      "boot_instructions": boot_counters[1] if boot_counters else None,
                       "hold_seconds": arguments.hold,
                       "hold_emulator_cpu": cpu_seconds(subprocess.run(
                           ["ps", "-o", "time=", "-p", str(emulator_pid)],
