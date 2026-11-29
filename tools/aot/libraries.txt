@@ -110,5 +110,17 @@ library /apex/com.android.os.statsd/bin/statsd
 partial /system/framework/oat/arm64/services.odex
 partial /system_ext/priv-app/SystemUI/oat/arm64/SystemUI.odex
 partial /system/framework/arm64/boot-framework.oat
+# The rest of the system server's code a boot runs (its mainline modules'
+# services, LineageOS's services and the settings provider it hosts) and the
+# home screen's, rewritten the same way for the methods a boot ran.
+partial /system/framework/oat/arm64/apex@com.android.wifi@javalib@service-wifi.jar@classes.odex
+partial /system/framework/oat/arm64/apex@com.android.tethering@javalib@service-connectivity.jar@classes.odex
+partial /system/framework/oat/arm64/apex@com.android.appsearch@javalib@service-appsearch.jar@classes.odex
+partial /system/framework/oat/arm64/apex@com.android.permission@javalib@service-permission.jar@classes.odex
+partial /system/framework/oat/arm64/apex@com.android.art@javalib@service-art.jar@classes.odex
+partial /system/framework/oat/arm64/apex@com.android.healthfitness@javalib@service-healthfitness.jar@classes.odex
+partial /system/framework/oat/arm64/org.lineageos.platform.odex
+partial /system/priv-app/SettingsProvider/oat/arm64/SettingsProvider.odex
+partial /system_ext/priv-app/IDroidLauncher/oat/arm64/IDroidLauncher.odex
 
 boot /system/framework/arm64/boot*.oat
