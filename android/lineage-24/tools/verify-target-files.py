@@ -455,7 +455,9 @@ FORBIDDEN_STATIC_ENTRIES = {
     "PRODUCT/overlay/cuttlefish_overlay_uwb.apk",
     "SYSTEM_EXT/etc/permissions/privapp-permissions-com.android.threadnetwork.demoapp.xml",
     "SYSTEM_EXT/priv-app/ThreadNetworkDemoApp/ThreadNetworkDemoApp.apk",
+    "SYSTEM/bin/boringssl_self_test64",
     "SYSTEM/bin/wificond",
+    "VENDOR/bin/boringssl_self_test64",
     "VENDOR/apex/com.android.hardware.boot.apex",
     "VENDOR/apex/com.android.hardware.contexthub.apex",
     "VENDOR/apex/com.android.hardware.gnss.apex",
@@ -7091,6 +7093,9 @@ def check_audio_policy(
         # apexd's pinned APEX images (a dm-linear table over that partition) fail with EBUSY,
         # so every staged APEX install is rejected unless apexd stages through /data/app-staging.
         "apexd.config.use_fiemap": "false",
+        # The host verifies the partitions it serves, so apexd mounts preinstalled EROFS
+        # APEXes from their files without dm-verity or a loop device (route p0046).
+        "apexd.config.erofs_file_backed_mount": "true",
     }
     for property_name, expected in expected_properties.items():
         values = [

@@ -855,6 +855,13 @@ outcomes are known and not defects of the image:
   config flag `zygote_preload_after_system_server`, which the shell may write
   through route `p0041`, overrides it from the next boot). There is no odsign: ART runs the system image's boot image, and
   `tools/kernarium_no_odsign.rc` sets the properties init waits for.
+- Init starts the zygote before it loads the BPF programs and starts netd, and
+  runs no vold checkpoint step (the fstab asks for none), no cleanup of a
+  virtualization service and no BoringSSL self test (route `p0045`; the product
+  leaves the self tests out). apexd mounts each preinstalled EROFS APEX from its
+  file rather than through a loop device: route `p0046` lets
+  `apexd.config.erofs_file_backed_mount`, which the product sets because the
+  host verifies the partitions it serves, decide without dm-verity.
 - The guest has one user and no profiles, and no notification assistant. Boot
   receivers that only schedule reminders and refreshes (PermissionController's
   privacy checks and Safety Center, the keyboard's setup) are disabled by

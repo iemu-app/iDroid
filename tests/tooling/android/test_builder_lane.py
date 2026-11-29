@@ -2006,6 +2006,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           adb_secure_variant: str | None = None,
                           missing_lockscreen_default: bool = False,
                           use_fiemap_variant: str | None = None,
+                          file_backed_variant: str | None = None,
                           lmkd_variant: str | None = None,
                           userdata_grow_variant: str | None = None,
                           userdata_grow_policy_variant: str | None = None,
@@ -2243,6 +2244,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "missing": "",
                         "true": "apexd.config.use_fiemap=true\n",
                     }[use_fiemap_variant]
+                    + {
+                        None: "apexd.config.erofs_file_backed_mount=true\n",
+                        "missing": "",
+                    }[file_backed_variant]
                     + "".join(
                         f"ro.product.product.{key}={value}\n"
                         for key, value in dict(
@@ -4724,6 +4729,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-lockscreen-default", {"missing_lockscreen_default": True}),
             ("missing-use-fiemap", {"use_fiemap_variant": "missing"}),
             ("use-fiemap-true", {"use_fiemap_variant": "true"}),
+            ("missing-file-backed-mount", {"file_backed_variant": "missing"}),
+            ("boringssl-self-test-present",
+             {"entries": {"VENDOR/bin/boringssl_self_test64": synthetic_aarch64_elf()}}),
             ("missing-lmkd-binary", {"lmkd_variant": "missing-binary"}),
             ("lmkd-without-the-gpu-reclaim", {"lmkd_variant": "old-binary"}),
             ("lmkd-without-the-setting-name", {"lmkd_variant": "no-property-name"}),
@@ -5517,6 +5525,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "unexpected product property apexd.config.use_fiemap: \\[\\]"),
             ("use-fiemap-true-cause", {"use_fiemap_variant": "true"},
              "unexpected product property apexd.config.use_fiemap: \\['true'\\]"),
+            ("missing-file-backed-mount-cause", {"file_backed_variant": "missing"},
+             "unexpected product property apexd.config.erofs_file_backed_mount: \\[\\]"),
+            ("boringssl-self-test-present-cause",
+             {"entries": {"VENDOR/bin/boringssl_self_test64": synthetic_aarch64_elf()}},
+             "nonstatic image or metadata is forbidden: VENDOR/bin/boringssl_self_test64"),
             ("missing-lmkd-binary-cause", {"lmkd_variant": "missing-binary"},
              "SYSTEM/bin/lmkd is missing"),
             ("lmkd-without-the-gpu-reclaim-cause", {"lmkd_variant": "old-binary"},

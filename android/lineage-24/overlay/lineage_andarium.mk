@@ -310,6 +310,9 @@ PRODUCT_COPY_FILES += \
 # dropper, end-to-end contact keys, AppSearch's AI configuration, and the
 # display cutout emulation, font, black theme and notes role overlays.
 #
+# The BoringSSL self tests guard a FIPS claim the product does not make; route
+# p0045 drops their import from init.rc.
+#
 # The CTS shim APEX and the two CTS shim applications it carries serve only the
 # compatibility test suite's update tests. Private space needs a second profile,
 # which the one-user product never creates. Cuttlefish's NFC overlays configure
@@ -448,7 +451,9 @@ KERNARIUM_REMOVED_PACKAGES := \
     cuttlefish_overlay_nfc_gsi \
     ThemePicker \
     ThemesStub \
-    WallpaperBackup
+    WallpaperBackup \
+    boringssl_self_test \
+    boringssl_self_test_vendor
 PRODUCT_PACKAGES_EXCLUDE += $(KERNARIUM_REMOVED_PACKAGES)
 
 # The inherited Cuttlefish product also asks for modules this tree does not
@@ -946,6 +951,13 @@ PRODUCT_PRODUCT_PROPERTIES += \
 # namespaces (ro.init.mnt_ns.count 2). The target-files verifier requires the property.
 PRODUCT_PRODUCT_PROPERTIES += \
     apexd.config.use_fiemap=false
+
+# The host verifies the read-only partitions it serves, so apexd mounts each
+# preinstalled EROFS APEX straight from its file instead of through a loop
+# device (route p0046 lets this property decide without dm-verity). The
+# target-files verifier requires the property.
+PRODUCT_PRODUCT_PROPERTIES += \
+    apexd.config.erofs_file_backed_mount=true
 
 # lmkd ends the cached app that holds the most host graphics memory when the host
 # reports pressure in /sys/class/drm/card0/gpu_memory_report (route p0027). The code

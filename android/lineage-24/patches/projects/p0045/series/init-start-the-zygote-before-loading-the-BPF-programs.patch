@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:30:23 +0800
+Subject: [PATCH] init: start the zygote before loading the BPF programs
+
+The zygote waited for the BPF loader and netd's one-shot setup, which
+take about 0.16 s of a guest's boot. It needs no BPF program; the system
+server it starts reaches netd only through its service, and netd starts
+right after the programs load, well before the system server asks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/init.rc | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index 56024b9394607fa40c77c8d0db87649c2c88accf..88e8c24f3d8db7f8111e6bc2ec84f885b727db10 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -585,12 +585,13 @@ on late-init
+     # /data, which in turn can only be loaded when system properties are present.
+     trigger post-fs-data
+ 
++    # Now we can start zygote. It needs no BPF program, and the system server it
++    # starts waits for netd, which the BPF programs' action starts.
++    trigger zygote-start
++
+     # Should be before netd, but after apex, properties and logging is available.
+     trigger load-bpf-programs
+ 
+-    # Now we can start zygote.
+-    trigger zygote-start
+-
+     # Remove a file to wake up anything waiting for firmware.
+     trigger firmware_mounts_complete
+ 

@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:30:23 +0800
+Subject: [PATCH] init: leave out steps a guest never needs
+
+The product's fstab asks for no userdata checkpoint, so vold's checkpoint
+calls at post-fs and post-fs-data only cost init a vdc process each. No
+virtualization service runs, so there are no stale files of its old uid
+to delete. The BoringSSL self tests guard a FIPS claim the product does
+not make; the product leaves their binaries out.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rootdir/init.rc | 11 -----------
+ 1 file changed, 11 deletions(-)
+
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..c4ecc71cffa5c081091051484ca258e181678379 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -522,9 +522,6 @@ on init
+     chmod 0770 /mnt/vm
+     mkdir /mnt/vm/early 0770 system system
+ 
+-# Run boringssl self test for each ABI.  Any failures trigger reboot to firmware.
+-import /system/etc/init/hw/init.boringssl.${ro.zygote}.rc
+-
+ service boringssl_self_test32 /system/bin/boringssl_self_test32
+     reboot_on_failure reboot,boringssl-self-check-failed
+     stdio_to_kmsg
+@@ -603,8 +600,6 @@ on early-fs
+     start vold
+ 
+ on post-fs
+-    exec - system system -- /system/bin/vdc checkpoint markBootAttempt
+-
+     # Once everything is setup, no need to modify /.
+     # The bind+remount combination allows this to work in containers.
+     mount rootfs rootfs / remount bind ro nodev
+@@ -707,9 +702,6 @@ on property:ro.product.cpu.abilist64=* && property:bootreceiver.enable=1
+ 
+ on post-fs-data
+ 
+-    # Start checkpoint before we touch data
+-    exec - system system -- /system/bin/vdc checkpoint prepareCheckpoint
+-
+     # We chown/chmod /data again so because mount is run as root + defaults
+     chown system system /data
+     chmod 0771 /data
+@@ -884,9 +876,6 @@ on post-fs-data
+     setprop service.sf.cache_dir_available 1
+ 
+     # Directory for VirtualizationService temporary image files.
+-    # Delete any stale files owned by the old virtualizationservice uid (b/230056726).
+-    chmod 0770 /data/misc/virtualizationservice
+-    exec - virtualizationservice system -- /bin/rm -rf /data/misc/virtualizationservice
+     mkdir /data/misc/virtualizationservice 0771 system system
+ 
+     # /data/preloads uses encryption=None because it only contains preloaded

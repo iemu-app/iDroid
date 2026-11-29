@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:30:06 +0800
+Subject: [PATCH] apexd: let the device property enable file-backed mounts
+
+A preinstalled EROFS APEX can be mounted straight from its file instead
+of through a loop device, but apexd allowed that only when the boot
+reported dm-verity enforcing. A device whose read-only partitions are
+verified another way, such as by the host that serves them, now enables
+it with apexd.config.erofs_file_backed_mount, which apexd consults first.
+Preinstalled APEXes on such partitions were never mounted on dm-verity.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apexd/apexd_mount.cpp | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/apexd/apexd_mount.cpp b/apexd/apexd_mount.cpp
+index e18eab7b88dc861493d21964ffdbe29b5971c61a..790959daa576c91e0e976dd99a7c47bc985a874b 100644
+--- a/apexd/apexd_mount.cpp
++++ b/apexd/apexd_mount.cpp
+@@ -54,13 +54,8 @@ static constexpr const char* kTestMountImage =
+     "/system/etc/apexd/empty_erofs.img";
+ 
+ bool GetFileBackedMountEnabled() {
+-  auto verity_mode = android::base::GetProperty("ro.boot.veritymode", "");
+-  if (verity_mode != "enforcing") {
+-    LOG(INFO) << "File-backed mount is disabled: ro.boot.veritymode="
+-              << verity_mode;
+-    return false;
+-  }
+-
++  // A device whose read-only partitions are verified outside dm-verity says
++  // so with the property, which then decides before the verity mode does.
+   auto enabled = android::base::GetProperty(kFileBackedMountProp, "");
+   if (enabled != "") {
+     bool result = android::base::ParseBool(enabled) ==
+@@ -70,6 +65,13 @@ bool GetFileBackedMountEnabled() {
+     return result;
+   }
+ 
++  auto verity_mode = android::base::GetProperty("ro.boot.veritymode", "");
++  if (verity_mode != "enforcing") {
++    LOG(INFO) << "File-backed mount is disabled: ro.boot.veritymode="
++              << verity_mode;
++    return false;
++  }
++
+   enabled = android::base::GetProperty(kFileBackedMountRuntimeProp, "");
+   if (enabled != "") {
+     return android::base::ParseBool(enabled) ==
