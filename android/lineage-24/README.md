@@ -1180,7 +1180,10 @@ the egg, and the verifier requires its package.
 The privacy sandbox (AdServices and the SDK sandbox) and on-device
 personalization ship their APIs only. Routes `p0038` and `p0040` keep each
 APEX's framework and system server jars and leave its applications and JNI
-libraries out, and the system server does not start the personalization system
+libraries out, but for the SDK sandbox application: the package manager
+requires exactly one SDK sandbox package, and it defines the AdServices
+permissions. Without the AdServices application the SDK sandbox reports itself
+disabled, and the system server does not start the personalization system
 service (`ro.system_settings.service.odp_enabled`). Bluetooth, UWB with
 ranging, device lock and NFC ship their APIs the same way: routes `p0037`,
 `p0042`, `p0043` and `p0044` leave out their applications, JNI stacks and stack
@@ -1192,8 +1195,8 @@ Health Connect stays whole, its boot receiver off and its process reclaimed:
 its controller defines the health permissions, which the platform's split
 permissions give every app that asks for the body sensors, and the system
 server stops at a split permission no package defines. The verifier requires
-the jars and the switch and refuses an application, a native library or a
-module's stack files in those APEXes.
+the jars, the SDK sandbox application and the switch, and refuses another
+application, a native library or a module's stack files in those APEXes.
 
 Android suspends itself when the screen is off and nothing holds a wakelock, and
 this machine's adb host arrives over the network, which only briefly wakes a

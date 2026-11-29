@@ -872,7 +872,8 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 
 # The privacy sandbox and on-device personalization ship their APIs only: each
 # APEX keeps its framework and system server jars and leaves out its
-# applications and JNI libraries (routes p0038 and p0040). Apps see what Android
+# applications and JNI libraries, but for the SDK sandbox application, which the
+# package manager requires (routes p0038 and p0040). Apps see what Android
 # reports where a module is unavailable: the AdServices and personalization
 # clients find no service and the SDK sandbox reports itself disabled. The
 # system server does not start the personalization system service.

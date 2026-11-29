@@ -3050,8 +3050,9 @@ def check_wifi_hals(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo])
 
 # The privacy sandbox, on-device personalization, Bluetooth, UWB, device lock and NFC ship their
 # APIs only (routes p0037, p0038 and p0040 to p0044): each APEX keeps its framework and system
-# server jars, so the SDK's classes stay, and holds no application or JNI library, nor the stack
-# files named beside it. The system server does not start the personalization system service,
+# server jars, so the SDK's classes stay, and holds no JNI library, nor an application other than
+# the ones named beside it, nor its stack files. The package manager requires exactly one SDK
+# sandbox package, which also defines the AdServices permissions. The system server does not start the personalization system service,
 # whose switch is a system_ext property; the hardware modules' services wait for features the
 # image does not declare, the device lock's for the one the controller's permission file declared.
 # Health Connect stays whole: its controller defines the health permissions, which the platform's
@@ -3059,19 +3060,19 @@ def check_wifi_hals(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo])
 SLIM_APEXES = (
     ("SYSTEM/apex/com.android.adservices.apex",
      ("framework-adservices", "framework-sdksandbox", "service-adservices", "service-sdksandbox"),
-     ()),
+     (), ("SdkSandbox",)),
     ("SYSTEM/apex/com.android.ondevicepersonalization.apex",
-     ("framework-ondevicepersonalization", "service-ondevicepersonalization"), ()),
+     ("framework-ondevicepersonalization", "service-ondevicepersonalization"), (), ()),
     ("SYSTEM/apex/com.android.bt.apex",
-     ("framework-bluetooth", "service-bluetooth"), ("etc/bluetooth",)),
+     ("framework-bluetooth", "service-bluetooth"), ("etc/bluetooth",), ()),
     ("SYSTEM/apex/com.android.uwb.apex",
-     ("framework-ranging", "framework-uwb", "service-ranging", "service-uwb"), ()),
+     ("framework-ranging", "framework-uwb", "service-ranging", "service-uwb"), (), ()),
     ("SYSTEM/apex/com.android.devicelock.apex",
-     ("framework-devicelock", "service-devicelock"), ("etc/permissions",)),
+     ("framework-devicelock", "service-devicelock"), ("etc/permissions",), ()),
     ("SYSTEM/apex/com.android.nfcservices.apex",
-     ("framework-nfc",), ("etc/libnfc-nci.conf",)),
+     ("framework-nfc",), ("etc/libnfc-nci.conf",), ()),
 )
-SLIM_APEX_ABSENT = ("app", "priv-app", "lib", "lib64")
+SLIM_APEX_ABSENT = ("priv-app", "lib", "lib64")
 SERVICE_SWITCHES_FILE = "SYSTEM_EXT/etc/build.prop"
 SERVICE_SWITCHES = (
     ("ro.system_settings.service.odp_enabled", "false"),
@@ -3081,18 +3082,25 @@ SERVICE_SWITCHES = (
 def check_slim_apexes(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The API-only APEXes keep their jars and hold no application or native library, and the
     system server's switches leave their services out."""
-    for apex_name, jars, stack_files in SLIM_APEXES:
+    for apex_name, jars, stack_files, apps in SLIM_APEXES:
         payload = read_apex_payload(archive, infos, apex_name, "the module's SDK classes",
                                     limit=APEX_PAYLOAD_READ_LIMIT)
         for jar in jars:
             check_payload_regular_file(payload, f"javalib/{jar}.jar", apex_name, "the jar")
-        for path in (*SLIM_APEX_ABSENT, *stack_files):
-            try:
-                file_type = android_image.erofs_file_type(payload, path, apex_name, error)
-            except (struct.error, ValueError) as parse_error:
-                fail(f"cannot read the directories of {apex_name}: {parse_error}")
-            if file_type is not None:
-                fail(f"{apex_name} holds {path}: the module ships its APIs only")
+        try:
+            for path in (*SLIM_APEX_ABSENT, *stack_files):
+                if android_image.erofs_file_type(payload, path, apex_name, error) is not None:
+                    fail(f"{apex_name} holds {path}: the module ships its APIs only")
+            # An application's directory carries the module's version after an "@".
+            held = sorted(
+                name.split("@", 1)[0]
+                for name in (android_image.erofs_directory_entries(payload, "app", apex_name, error)
+                             or {})
+            )
+        except (struct.error, ValueError) as parse_error:
+            fail(f"cannot read the directories of {apex_name}: {parse_error}")
+        if held != sorted(apps):
+            fail(f"{apex_name} holds the applications {held}: it ships {sorted(apps)} only")
     info = infos.get(SERVICE_SWITCHES_FILE)
     if info is None or info.is_dir():
         fail(f"{SERVICE_SWITCHES_FILE} is missing: it holds the system server's service switches")

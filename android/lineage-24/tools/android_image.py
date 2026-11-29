@@ -271,6 +271,21 @@ def erofs_file_type(image: bytes, path: str, label: str, error: Error) -> int | 
     return file_type
 
 
+def erofs_directory_entries(
+    image: bytes, path: str, label: str, error: Error
+) -> dict[str, tuple[int, int]] | None:
+    """The entries of a directory in an uncompressed-metadata EROFS image, without "." and "..",
+    None when absent."""
+    nid = struct.unpack_from("<H", image, EROFS_SUPERBLOCK_OFFSET + 14)[0]
+    for component in [part for part in path.strip("/").split("/") if part]:
+        found = erofs_directory(image, nid, label, error).get(component)
+        if found is None or found[1] != EROFS_FILE_TYPE_DIRECTORY:
+            return None
+        nid = found[0]
+    entries = erofs_directory(image, nid, label, error)
+    return {name: entry for name, entry in entries.items() if name not in (".", "..")}
+
+
 def is_module_payload(basename: str) -> bool:
     """Whether a file name is a kernel module or a module-tool index.
 

@@ -1235,7 +1235,9 @@ def synthetic_resource_table(
 SYSTEM_EXT_SERVICE_SWITCHES = (
     b"ro.system_settings.service.odp_enabled=false\n"
 )
-# The API-only APEXes and the jars each keeps (routes p0037 to p0044).
+# The API-only APEXes and the jars each keeps (routes p0037 to p0044); the privacy sandbox's also
+# keeps the SDK sandbox application.
+SLIM_APEX_APPS = {"com.android.adservices": ("app/SdkSandbox@370000000/SdkSandbox.apk",)}
 SLIM_APEX_JARS = {
     "com.android.adservices": ("framework-adservices", "framework-sdksandbox",
                                "service-adservices", "service-sdksandbox"),
@@ -2282,7 +2284,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # The API-only modules hold their jars and nothing else, and the system
                 # server's switches leave their services out.
                 for apex, jars in SLIM_APEX_JARS.items():
-                    files = [f"javalib/{jar}.jar" for jar in jars]
+                    files = [f"javalib/{jar}.jar" for jar in jars] + list(SLIM_APEX_APPS.get(apex, ()))
+                    if slim_apex_variant == "extra-app" and apex == "com.android.adservices":
+                        files.append("app/AdServicesApk@370000000/AdServicesApk.apk")
+                    if slim_apex_variant == "missing-sdk-sandbox" and apex == "com.android.adservices":
+                        files.remove("app/SdkSandbox@370000000/SdkSandbox.apk")
+                    if slim_apex_variant == "nfc-app" and apex == "com.android.nfcservices":
+                        files.append("app/NfcNciApex@370000000/NfcNciApex.apk")
                     if slim_apex_variant == "missing-jar" and apex == "com.android.uwb":
                         files.remove("javalib/service-uwb.jar")
                     if slim_apex_variant == "app" and apex == "com.android.adservices":
@@ -5994,6 +6002,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "com.android.adservices.apex holds priv-app: the module ships its APIs only"),
             ("slim-apex-jni-cause", {"slim_apex_variant": "jni"},
              "com.android.ondevicepersonalization.apex holds lib64: the module ships its APIs only"),
+            ("slim-apex-extra-app-cause", {"slim_apex_variant": "extra-app"},
+             r"com\.android\.adservices\.apex holds the applications \['AdServicesApk', 'SdkSandbox'\]: "
+             r"it ships \['SdkSandbox'\] only"),
+            ("slim-apex-missing-sdk-sandbox-cause", {"slim_apex_variant": "missing-sdk-sandbox"},
+             r"com\.android\.adservices\.apex holds the applications \[\]: it ships \['SdkSandbox'\] only"),
+            ("slim-apex-nfc-app-cause", {"slim_apex_variant": "nfc-app"},
+             r"com\.android\.nfcservices\.apex holds the applications \['NfcNciApex'\]: it ships \[\] only"),
             ("slim-apex-stack-file-cause", {"slim_apex_variant": "stack-file"},
              "com.android.bt.apex holds etc/bluetooth: the module ships its APIs only"),
             ("slim-apex-device-lock-feature-cause", {"slim_apex_variant": "device-lock-feature"},
