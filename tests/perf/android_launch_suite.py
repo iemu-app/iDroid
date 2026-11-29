@@ -17,8 +17,10 @@ what the guest does after it; with --launches 0 that is the whole run. The
 boot record carries Android's boot milestones from its event log, in seconds
 of the guest's monotonic clock (from its kernel's start): the zygote, the
 preload, system_server, the screen turning on, the user's unlock, the home
-activity's first frame after it (`home`), and every process started before
-that frame, so a change to the boot's critical path shows where it moved.
+screen's first frame (`home`: of the activity HOME resolves to once the boot
+completes, which can draw before the unlock when it is direct boot aware),
+and every process started before that frame, so a change to the boot's
+critical path shows where it moved.
 
 A --scenario file, one per application and repeatable, continues that
 application's launch into a phase the application reports itself: after the
@@ -159,9 +161,17 @@ def launch_seconds(logcat: str, app: App) -> float | None:
     return None if finished is None else round(finished - started, 3)
 
 
-def boot_timeline(events: str) -> dict:
-    """The boot's milestones, the home activity's first display after the
-    user's unlock, and the processes started before it, from the event log."""
+def resolved_component(resolved: str) -> str | None:
+    """The component `cmd package resolve-activity --brief` printed last."""
+    lines = [line.strip() for line in resolved.splitlines() if "/" in line]
+    return lines[-1] if lines else None
+
+
+def boot_timeline(events: str, home_component: str | None = None) -> dict:
+    """The boot's milestones, the home screen's first display, and the
+    processes started before it, from the event log: the first display of
+    `home_component`, or without it the first display of any activity after
+    the user's unlock."""
     milestones: dict[str, float] = {}
     tags = dict((tag, name) for name, tag in BOOT_MILESTONES)
     home = None
@@ -178,9 +188,10 @@ def boot_timeline(events: str) -> dict:
             milestones.setdefault("boot_completed", seconds)
         elif home is not None:
             continue
-        elif tag == "wm_activity_launch_time" and "user_unlocked" in milestones:
+        elif tag == "wm_activity_launch_time" and (
+                home_component is not None or "user_unlocked" in milestones):
             fields = value.strip("[]").split(",")
-            if len(fields) >= 3:
+            if len(fields) >= 3 and home_component in (None, fields[2]):
                 home = {"seconds": seconds, "component": fields[2]}
         elif tag == "am_proc_start":
             fields = value.strip("[]").split(",", 5)
@@ -583,8 +594,11 @@ def run(arguments: argparse.Namespace) -> int:
                           capture_output=True, text=True).stdout),
                       "hold_cycles": counters[0] if counters else None,
                       "hold_instructions": counters[1] if counters else None}
+            home = resolved_component(guest.shell(
+                "cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                "-c android.intent.category.HOME"))
             record.update(boot_timeline(guest.shell(
-                "logcat -b events -v monotonic -d", timeout=60)))
+                "logcat -b events -v monotonic -d", timeout=60), home))
             with arguments.output.open("a") as handle:
                 handle.write(json.dumps(record) + "\n")
             print(json.dumps(record), flush=True)
