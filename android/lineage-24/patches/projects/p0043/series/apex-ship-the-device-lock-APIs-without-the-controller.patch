@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 09:16:43 +0800
+Subject: [PATCH] apex: ship the device lock APIs without the controller
+
+The APEX keeps the framework and system server jars, so the SDK's
+device lock classes stay, and leaves out DeviceLockController, the
+financed-device controller application that its boot receivers started
+at every boot, and with it the permission file that declares
+android.software.device_lock. The system server then starts no device
+lock service, and getSystemService(DeviceLockManager.class) returns
+null, as on any device without the feature.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index 1034377594ea86dc59e1c0e8fba8ef43f6106603..169e019cd98274c7524a59ceeb4ce9b0c7cefdde 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -89,9 +89,6 @@ apex {
+     file_contexts: ":com.android.devicelock-file_contexts",
+     key: "com.android.devicelock.key",
+     certificate: ":com.android.devicelock.certificate",
+-    apps: [
+-        "DeviceLockController",
+-    ],
+     updatable: false,
+     future_updatable: true,
+ }

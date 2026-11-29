@@ -451,6 +451,7 @@ FORBIDDEN_STATIC_ENTRIES = {
     "PRODUCT/app/QuickSearchBox/QuickSearchBox.apk",
     "PRODUCT/etc/init/init.rc",
     "PRODUCT/etc/permissions/privapp-permissions-org.fdroid.fdroid.privileged.xml",
+    "PRODUCT/overlay/cuttlefish_overlay_nfc.apk",
     "PRODUCT/overlay/cuttlefish_overlay_uwb.apk",
     "SYSTEM_EXT/etc/permissions/privapp-permissions-com.android.threadnetwork.demoapp.xml",
     "SYSTEM_EXT/priv-app/ThreadNetworkDemoApp/ThreadNetworkDemoApp.apk",
@@ -479,6 +480,7 @@ FORBIDDEN_STATIC_ENTRIES = {
     "VENDOR/lib64/hw/android.hardware.sensors@2.1-impl.cuttlefish.so",
     "VENDOR/overlay/CuttlefishTetheringOverlay.apk",
     "VENDOR/overlay/CuttlefishWifiOverlay.apk",
+    "VENDOR/overlay/cuttlefish_overlay_nfc_gsi.apk",
     "VENDOR/overlay/cuttlefish_overlay_uwb_gsi.apk",
     "VENDOR/bin/install-recovery.sh",
     "VENDOR/etc/recovery.img",
@@ -3045,18 +3047,29 @@ def check_wifi_hals(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo])
     check_example_hal(archive, infos, WIFI_SUPPLICANT)
 
 
-# The privacy sandbox, on-device personalization and Health Connect ship their APIs only (routes
-# p0038 to p0040): each APEX keeps its framework and system server jars, so the SDK's classes and
-# the system server's services stay, and holds no application or JNI library. The system server
-# starts neither the personalization system service nor Health Connect (route p0007), whose
-# switches are system_ext properties.
+# The privacy sandbox, on-device personalization, Health Connect, Bluetooth, UWB, device lock and
+# NFC ship their APIs only (routes p0037 to p0044): each APEX keeps its framework and system server
+# jars, so the SDK's classes stay, and holds no application or JNI library, nor the stack files
+# named beside it. The system server starts neither the personalization system service nor Health
+# Connect (route p0007), whose switches are system_ext properties; the hardware modules' services
+# wait for features the image does not declare, the device lock's for the one the controller's
+# permission file declared.
 SLIM_APEXES = (
     ("SYSTEM/apex/com.android.adservices.apex",
-     ("framework-adservices", "framework-sdksandbox", "service-adservices", "service-sdksandbox")),
+     ("framework-adservices", "framework-sdksandbox", "service-adservices", "service-sdksandbox"),
+     ()),
     ("SYSTEM/apex/com.android.healthfitness.apex",
-     ("framework-healthfitness", "service-healthfitness")),
+     ("framework-healthfitness", "service-healthfitness"), ()),
     ("SYSTEM/apex/com.android.ondevicepersonalization.apex",
-     ("framework-ondevicepersonalization", "service-ondevicepersonalization")),
+     ("framework-ondevicepersonalization", "service-ondevicepersonalization"), ()),
+    ("SYSTEM/apex/com.android.bt.apex",
+     ("framework-bluetooth", "service-bluetooth"), ("etc/bluetooth",)),
+    ("SYSTEM/apex/com.android.uwb.apex",
+     ("framework-ranging", "framework-uwb", "service-ranging", "service-uwb"), ()),
+    ("SYSTEM/apex/com.android.devicelock.apex",
+     ("framework-devicelock", "service-devicelock"), ("etc/permissions",)),
+    ("SYSTEM/apex/com.android.nfcservices.apex",
+     ("framework-nfc",), ("etc/libnfc-nci.conf",)),
 )
 SLIM_APEX_ABSENT = ("app", "priv-app", "lib", "lib64")
 SERVICE_SWITCHES_FILE = "SYSTEM_EXT/etc/build.prop"
@@ -3069,18 +3082,18 @@ SERVICE_SWITCHES = (
 def check_slim_apexes(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The API-only APEXes keep their jars and hold no application or native library, and the
     system server's switches leave their services out."""
-    for apex_name, jars in SLIM_APEXES:
+    for apex_name, jars, stack_files in SLIM_APEXES:
         payload = read_apex_payload(archive, infos, apex_name, "the module's SDK classes",
                                     limit=APEX_PAYLOAD_READ_LIMIT)
         for jar in jars:
             check_payload_regular_file(payload, f"javalib/{jar}.jar", apex_name, "the jar")
-        for directory in SLIM_APEX_ABSENT:
+        for path in (*SLIM_APEX_ABSENT, *stack_files):
             try:
-                file_type = android_image.erofs_file_type(payload, directory, apex_name, error)
+                file_type = android_image.erofs_file_type(payload, path, apex_name, error)
             except (struct.error, ValueError) as parse_error:
                 fail(f"cannot read the directories of {apex_name}: {parse_error}")
             if file_type is not None:
-                fail(f"{apex_name} holds {directory}/: the module ships its APIs only")
+                fail(f"{apex_name} holds {path}: the module ships its APIs only")
     info = infos.get(SERVICE_SWITCHES_FILE)
     if info is None or info.is_dir():
         fail(f"{SERVICE_SWITCHES_FILE} is missing: it holds the system server's service switches")

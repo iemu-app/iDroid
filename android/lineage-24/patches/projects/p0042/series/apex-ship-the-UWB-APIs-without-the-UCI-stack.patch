@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 09:16:13 +0800
+Subject: [PATCH] apex: ship the UWB APIs without the UCI stack
+
+The APEX keeps the framework and system server jars, so the SDK's UWB
+and ranging classes stay, and leaves out the UCI JNI library and the
+UWB service's resource application. A device that declares none of
+android.hardware.uwb, android.hardware.wifi.aware and
+android.hardware.bluetooth_le starts neither the UWB nor the ranging
+service, and getSystemService(UwbManager.class) returns null, as on any
+device without UWB.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 10 ----------
+ 1 file changed, 10 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index 401ea75f700c997e117e56625ab72740cd784990..2faea3be2c22f563572db396f0185a56fa0a64f1 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -23,16 +23,6 @@ apex_defaults {
+     name: "com.android.uwb-defaults",
+     bootclasspath_fragments: ["com.android.uwb-bootclasspath-fragment"],
+     systemserverclasspath_fragments: ["com.android.uwb-systemserverclasspath-fragment"],
+-    multilib: {
+-        both: {
+-            jni_libs: [
+-                "libuwb_uci_jni_rust",
+-            ],
+-        },
+-    },
+-    apps: [
+-        "ServiceUwbResources",
+-    ],
+     key: "com.android.uwb.key",
+     certificate: ":com.android.uwb.certificate",
+     defaults: ["t-launched-apex-module"],

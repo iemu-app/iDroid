@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 09:15:50 +0800
+Subject: [PATCH] apex: ship the Bluetooth APIs without the stack
+
+The APEX keeps the framework and system server jars, so the SDK's
+Bluetooth classes stay, and leaves out the Bluetooth application, its
+JNI stack and the stack's configuration files. A device that does not
+declare android.hardware.bluetooth starts no Bluetooth service, and
+BluetoothAdapter.getDefaultAdapter() returns null, as on any device
+without Bluetooth.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 21 ---------------------
+ 1 file changed, 21 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index d6c7dca7ab7fac65974354fed9544880a1b0174a..7326b4a4ee03ebb1b119d437469590b451af4927 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -29,27 +29,6 @@ apex {
+         "bluetoothapk-platform-compat-config",
+         "framework-bluetooth-compat-config",
+     ],
+-    apps: ["Bluetooth"],
+-
+-    multilib: {
+-        first: {
+-            // Extractor process runs only with the primary ABI.
+-            jni_libs: [
+-                "libbluetooth_jni",
+-            ],
+-        },
+-    },
+-
+-    prebuilts: [
+-        "audio_set_configurations_bfbs",
+-        "audio_set_configurations_json",
+-        "audio_set_scenarios_bfbs",
+-        "audio_set_scenarios_json",
+-        "audio_set_scenarios_test_json",
+-        "bt_did.conf",
+-        "bt_stack.conf",
+-        "interop_database.conf",
+-    ],
+     key: "com.android.bt.key",
+     certificate: ":com.android.bt.certificate",
+     visibility: ["//packages/modules/common/build"],

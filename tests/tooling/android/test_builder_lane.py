@@ -1236,13 +1236,17 @@ SYSTEM_EXT_SERVICE_SWITCHES = (
     b"ro.system_settings.service.odp_enabled=false\n"
     b"ro.system_settings.service.health_connect_enabled=false\n"
 )
-# The API-only APEXes and the jars each keeps (routes p0038 to p0040).
+# The API-only APEXes and the jars each keeps (routes p0037 to p0044).
 SLIM_APEX_JARS = {
     "com.android.adservices": ("framework-adservices", "framework-sdksandbox",
                                "service-adservices", "service-sdksandbox"),
     "com.android.healthfitness": ("framework-healthfitness", "service-healthfitness"),
     "com.android.ondevicepersonalization": ("framework-ondevicepersonalization",
                                             "service-ondevicepersonalization"),
+    "com.android.bt": ("framework-bluetooth", "service-bluetooth"),
+    "com.android.uwb": ("framework-ranging", "framework-uwb", "service-ranging", "service-uwb"),
+    "com.android.devicelock": ("framework-devicelock", "service-devicelock"),
+    "com.android.nfcservices": ("framework-nfc",),
 }
 
 
@@ -2289,6 +2293,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         files.append("lib64/libfcp_hpke_jni.so")
                     if slim_apex_variant == "missing-apex" and apex == "com.android.adservices":
                         continue
+                    if slim_apex_variant == "stack-file" and apex == "com.android.bt":
+                        files.append("etc/bluetooth/bt_stack.conf")
+                    if slim_apex_variant == "device-lock-feature" and apex == "com.android.devicelock":
+                        files.append("etc/permissions/com.android.devicelockcontroller.xml")
                     archive.writestr(f"SYSTEM/apex/{apex}.apex", synthetic_apex(files=tuple(files)))
                 switches = SYSTEM_EXT_SERVICE_SWITCHES
                 if slim_apex_variant == "odp-on":
@@ -2298,14 +2306,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         b"ro.system_settings.service.health_connect_enabled=false\n", b"")
                 if slim_apex_variant != "missing-switches":
                     archive.writestr("SYSTEM_EXT/etc/build.prop", switches)
+                # The other SDK APEXes; the API-only ones are written above.
                 required_sdk_apexes = (
-                    "com.android.bt",
-                    "com.android.devicelock",
-                    "com.android.nfcservices",
                     "com.android.rkpd",
                     "com.android.telephonycore",
                     "com.android.tethering",
-                    "com.android.uwb",
                     "com.android.virt",
                     "com.android.wifi",
                 )
@@ -5991,9 +5996,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("slim-apex-missing-jar-cause", {"slim_apex_variant": "missing-jar"},
              "com.android.healthfitness.apex does not hold the jar javalib/service-healthfitness.jar"),
             ("slim-apex-app-cause", {"slim_apex_variant": "app"},
-             "com.android.adservices.apex holds priv-app/: the module ships its APIs only"),
+             "com.android.adservices.apex holds priv-app: the module ships its APIs only"),
             ("slim-apex-jni-cause", {"slim_apex_variant": "jni"},
-             "com.android.ondevicepersonalization.apex holds lib64/: the module ships its APIs only"),
+             "com.android.ondevicepersonalization.apex holds lib64: the module ships its APIs only"),
+            ("slim-apex-stack-file-cause", {"slim_apex_variant": "stack-file"},
+             "com.android.bt.apex holds etc/bluetooth: the module ships its APIs only"),
+            ("slim-apex-device-lock-feature-cause", {"slim_apex_variant": "device-lock-feature"},
+             "com.android.devicelock.apex holds etc/permissions: the module ships its APIs only"),
+            ("cuttlefish-nfc-overlay-cause",
+             {"entries": {"PRODUCT/overlay/cuttlefish_overlay_nfc.apk": b"apk"}},
+             "PRODUCT/overlay/cuttlefish_overlay_nfc.apk"),
             ("odp-service-on-cause", {"slim_apex_variant": "odp-on"},
              "SYSTEM_EXT/etc/build.prop lacks ro.system_settings.service.odp_enabled=false: 'true'"),
             ("health-connect-switch-unset-cause", {"slim_apex_variant": "health-connect-unset"},

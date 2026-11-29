@@ -312,7 +312,8 @@ PRODUCT_COPY_FILES += \
 #
 # The CTS shim APEX and the two CTS shim applications it carries serve only the
 # compatibility test suite's update tests. Private space needs a second profile,
-# which the one-user product never creates.
+# which the one-user product never creates. Cuttlefish's NFC overlays configure
+# an NFC service the image does not ship.
 KERNARIUM_REMOVED_PACKAGES := \
     BasicDreams \
     BluetoothMidiService \
@@ -443,6 +444,8 @@ KERNARIUM_REMOVED_PACKAGES := \
     CtsShimPrebuilt \
     CtsShimPrivPrebuilt \
     PrivateSpace \
+    cuttlefish_overlay_nfc \
+    cuttlefish_overlay_nfc_gsi \
     ThemePicker \
     ThemesStub \
     WallpaperBackup

@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 09:17:29 +0800
+Subject: [PATCH] apex: ship the NFC APIs without the NFC service
+
+The APEX keeps the framework jar, so the SDK's NFC classes stay, and
+leaves out the NFC service application, its JNI stack and the stack's
+configuration. On a device that does not declare android.hardware.nfc,
+NfcAdapter.getDefaultAdapter() returns null, as on any device without
+NFC.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apex/Android.bp | 21 ---------------------
+ 1 file changed, 21 deletions(-)
+
+diff --git a/apex/Android.bp b/apex/Android.bp
+index b57b7a92fb551cc5f10f3052d9f06a456622a85e..2ccbd5b2f5c3414419e8963a9e546f4e5394b93e 100644
+--- a/apex/Android.bp
++++ b/apex/Android.bp
+@@ -43,33 +43,12 @@ soong_config_module_type {
+ custom_apex {
+     name: "com.android.nfcservices",
+     manifest: "manifest.json",
+-    apps: ["NfcNciApex"],
+     defaults: ["b-launched-apex-module"],
+-    multilib: {
+-        first: {
+-            // Extractor process runs only with the primary ABI.
+-            jni_libs: [
+-                "libnfc_nci_jni",
+-            ],
+-        },
+-    },
+     soong_config_variables: {
+         nfc_apex_bootclasspath_fragment: {
+             bootclasspath_fragments: ["com.android.nfcservices-bootclasspath-fragment"],
+         },
+     },
+-    // For non-mainline builds
+-    required: [
+-        // Provide a default libnfc-nci.conf in /system/etc for devices that
+-        // does not ship one in /product
+-        "libnfc-nci.conf-default",
+-    ],
+-    // For mainline builds
+-    prebuilts: [
+-        // Provide a default libnfc-nci.conf in /system/etc for devices that
+-        // does not ship one in /product
+-        "libnfc-nci.conf-default",
+-    ],
+     file_contexts: ":com.android.nfcservices-file_contexts",
+     key: "com.android.nfcservices.key",
+     certificate: ":com.android.nfcservices.certificate",
