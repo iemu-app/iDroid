@@ -88,12 +88,12 @@ library /apex/com.android.hardware.graphics.composer/bin/hw/android.hardware.com
 library /apex/com.google.cf.gralloc/bin/hw/android.hardware.graphics.allocator-service.minigbm
 # The other short processes init runs one after another before the zygote,
 # each of which the engine would otherwise translate from the start: the
-# network BPF loader, the linker configuration, the flag daemons, the
-# classpath and SDK derivations, vold's client, netd, ART's boot step and
-# statsd.
+# network BPF loader, the linker configuration, the mainline flag daemon,
+# the classpath and SDK derivations, vold's client, netd, ART's boot step and
+# statsd. The system flag daemon stays out: the image's NOTICE does not list
+# it.
 library /apex/com.android.tethering/bin/netbpfload
 library /apex/com.android.runtime/bin/linkerconfig
-library /system/bin/aconfigd-system
 library /apex/com.android.configinfrastructure/bin/aconfigd-mainline
 library /apex/com.android.sdkext/bin/derive_classpath
 library /apex/com.android.sdkext/bin/derive_sdk
