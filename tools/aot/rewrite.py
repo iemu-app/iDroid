@@ -2578,9 +2578,14 @@ def build_blob(units: list[dict], layout: dict[str, int],
     struct.pack_into("32s32s", blob, 0x90, bytes.fromhex(manifest_sha256),
                      bytes.fromhex(system_sha256))
     for unit, base in zip(units, bases):
+        # The record's name is for a reader of the blob; the runtime finds a
+        # library by its pages, and the manifest names it in full. A path the
+        # field cannot hold leaves its file name.
         name = unit["path"].encode()
         if len(name) > 95:
-            raise ValueError("library path too long")
+            name = unit["path"].rpartition("/")[2].encode()
+        if len(name) > 95:
+            raise ValueError("library file name too long")
         record = record_at + LIB_RECORD_SIZE * unit["index"]
         struct.pack_into("96s", blob, record, name)
         struct.pack_into("32s", blob, record + 96,
