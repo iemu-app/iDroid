@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 08:50:02 +0800
+Subject: [PATCH] WritableFlags: let the shell choose the zygote's preload
+ order
+
+runtime_native_boot/zygote_preload_after_system_server overrides, from
+the next boot, whether the zygote forks the system server before its
+preload (route p0007 of the product's frameworks/base reads it). The
+shell may now write it, so one image boots either way to compare them;
+the flag changes the order of the boot's work, not what a process may
+do.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ framework/java/android/provider/WritableFlags.java | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/framework/java/android/provider/WritableFlags.java b/framework/java/android/provider/WritableFlags.java
+index 62b03dc3ae374c7822293955c7162aacca1e4a98..636f8de9f64935aeea91098f26cc791b1b12522e 100644
+--- a/framework/java/android/provider/WritableFlags.java
++++ b/framework/java/android/provider/WritableFlags.java
+@@ -570,6 +570,7 @@ final class WritableFlags {
+                 "runtime_native_boot/gctype",
+                 "runtime_native_boot/is_uffd_gc_enabled",
+                 "runtime_native_boot/options",
++                "runtime_native_boot/zygote_preload_after_system_server",
+                 "runtime_native/metrics_reporting_mods",
+                 "runtime_native/metrics_reporting_mods_server",
+                 "runtime_native/metrics_reporting_num_mods",

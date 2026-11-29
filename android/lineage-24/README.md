@@ -852,8 +852,8 @@ outcomes are known and not defects of the image:
   wallpaper (`config_bootWaitsForSystemDecorWindows`, route `p0007`). The
   zygote forks the system server before it preloads
   (`ro.zygote.preload_after_system_server`; the `runtime_native_boot` device
-  config flag `zygote_preload_after_system_server` overrides it from the next
-  boot). There is no odsign: ART runs the system image's boot image, and
+  config flag `zygote_preload_after_system_server`, which the shell may write
+  through route `p0041`, overrides it from the next boot). There is no odsign: ART runs the system image's boot image, and
   `tools/kernarium_no_odsign.rc` sets the properties init waits for.
 - The guest has one user and no profiles, and no notification assistant. Boot
   receivers that only schedule reminders and refreshes (PermissionController's

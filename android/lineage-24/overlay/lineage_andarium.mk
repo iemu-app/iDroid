@@ -862,7 +862,8 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 
 # The zygote forks the system server first and preloads while it starts (route
 # p0007); the runtime_native_boot device config flag
-# zygote_preload_after_system_server overrides it from the next boot.
+# zygote_preload_after_system_server, which the shell may write (route p0041),
+# overrides it from the next boot.
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.zygote.preload_after_system_server=true
 
