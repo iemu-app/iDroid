@@ -1,13 +1,5 @@
-# mkfs.erofs --compress-hints: "<physical cluster size in bytes> [<compressor>]
-# <pattern>", the first matching line deciding. A size of 0 stores the matching
-# files uncompressed. Every .apex stays uncompressed so that apexd reads it
-# straight from its file and the payload's pages are cached once; the APEX
-# payload inside is compressed itself. Compressor 1 is the product's second one,
-# LZ4HC: the native code, the boot image and system server code, the system
-# UI's code and the framework's resources, which a boot reads.
+# mkfs.erofs --compress-hints: "<physical cluster size in bytes> <pattern>".
+# A size of 0 stores the matching files uncompressed. Every .apex stays
+# uncompressed so that apexd's loop devices read it with direct I/O and the
+# payload's pages are cached once; the APEX payload inside is compressed itself.
 0 .*\.apex$
-16384 1 .*\.so$
-16384 1 (^|.*/)bin/.*
-16384 1 .*/framework/.*\.(oat|odex|vdex|art)$
-16384 1 .*/SystemUI/oat/.*
-16384 1 .*/framework-res\.apk$
