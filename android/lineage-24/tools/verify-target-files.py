@@ -4055,8 +4055,7 @@ def check_app_dexpreopt(seen: set[str]) -> None:
 # start of the file. The applications that run heavy code of their own compile speed, and so do the ones whose odex
 # the release's AOT artifact rewrites (tools/aot/libraries.txt names them), the platform's own speed applications
 # and its applications that run in the system server (PRODUCT_DEXPREOPT_SPEED_APPS and PRODUCT_SYSTEM_SERVER_APPS
-# of the inherited products); an application that ships a profile of its own compiles speed-profile, Soong's rule
-# for it. Every other application of the system and system_ext partitions and of the APEXes compiles verify; one on
+# of the inherited products). Every other application of the system and system_ext partitions and of the APEXes compiles verify; one on
 # the product partition compiles verify or speed, as an overlay of the product compiles its preloads speed (iDroid's
 # does). The system server's jars compile speed.
 SPEED_APPS = frozenset({"DuckDuckGo", "GmsCore", "MicrogCompanion", "MediaProvider", "TalkBack"})
@@ -4064,7 +4063,6 @@ PLATFORM_SPEED_APPS = frozenset({
     "CarSystemUI", "FusedLocation", "InputDevices", "KeyChain", "Launcher3QuickStep", "SettingsProvider",
     "SystemUI", "TelecomShim", "WallpaperBackup",
 })
-PROFILE_APPS = {"CredentialManager": "speed-profile"}
 AOT_LIBRARIES = Path(__file__).resolve().parents[3] / "tools/aot/libraries.txt"
 AOT_APP_ODEX = re.compile(r"^partial /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$", re.MULTILINE)
 ODEX_FILTER_KEY = b"compiler-filter\x00"
@@ -4102,8 +4100,6 @@ def expected_app_filters(name: str, partition: str) -> frozenset[str]:
     """The filters an application of this name on this partition (APEX for one inside an APEX) may have."""
     if name in SPEED_APPS or name in PLATFORM_SPEED_APPS or name in aot_rewritten_apps():
         return frozenset({"speed"})
-    if name in PROFILE_APPS:
-        return frozenset({PROFILE_APPS[name]})
     return frozenset({"verify", "speed"}) if partition == "PRODUCT" else frozenset({"verify"})
 
 

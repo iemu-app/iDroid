@@ -2907,8 +2907,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     }.get(odex_variant or "")
                     if changed and changed[0] == name:
                         return changed[1]
-                    if name == "CredentialManager":
-                        return "speed-profile"
                     return "speed" if name in (
                         "SystemUI", "Launcher3QuickStep", "IDroidLauncher", "TalkBack", "MediaProvider",
                         "services.odex", "apex@com.android.wifi@javalib@service-wifi.jar@classes.odex",
@@ -4621,7 +4619,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              r"unexpected vendor pm\.dexopt\.first-boot: \['speed'\], expected 'verify'"),
             # Each application's odex records the filter the product gives it: verify for the light
             # system applications, speed for the heavy ones and the ones the AOT artifact rewrites
-            # (tools/aot/libraries.txt), speed-profile for one with a profile; the system server's jars speed.
+            # (tools/aot/libraries.txt); the system server's jars speed.
             ("odex-settings-speed-cause", {"odex_variant": "settings-speed"},
              "SYSTEM_EXT/priv-app/Settings/oat/arm64/Settings.odex is compiled speed, not verify"),
             ("odex-settings-no-filter-cause", {"odex_variant": "settings-no-filter"},
@@ -4630,8 +4628,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "PRODUCT/app/TalkBack/oat/arm64/TalkBack.odex is compiled verify, not speed"),
             ("odex-aot-rewritten-app-verify-cause", {"odex_variant": "systemui-verify"},
              "SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI.odex is compiled verify, not speed"),
-            ("odex-profile-app-speed-cause", {"odex_variant": "credential-manager-speed"},
-             "CredentialManager.odex is compiled speed, not speed-profile"),
+            ("odex-light-app-speed-cause", {"odex_variant": "credential-manager-speed"},
+             "CredentialManager.odex is compiled speed, not verify"),
             ("odex-apex-speed-app-verify-cause", {"odex_variant": "mediaprovider-verify"},
              "MediaProvider.apk@classes.odex is compiled verify, not speed"),
             ("odex-apex-app-speed-cause", {"odex_variant": "permission-controller-speed"},

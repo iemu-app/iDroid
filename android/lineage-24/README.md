@@ -727,8 +727,7 @@ outcomes are known and not defects of the image:
   iDroid's overlay preloads) and the ones whose odex the AOT artifact rewrites
   (`tools/aot/libraries.txt`). Every other
   application is compiled `verify`, as its launch runs mostly framework code,
-  and so are the jars outside the system server; one that ships a profile of
-  its own (CredentialManager, `org.apache.http.legacy`) is `speed-profile`.
+  and so are the jars outside the system server.
   `build-aosp.sh` verifies the filters in Soong's dexpreopt configuration and
   the target-files verifier the filter each odex records. On the device, ART
   Service compiles what a person installs `speed` and compiles `verify` at
