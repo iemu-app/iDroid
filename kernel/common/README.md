@@ -100,10 +100,27 @@ it. The bridge fields used below are defined by the comments in
   `/dev/mem`: UML's physical address 0 is the kernel image, so a mapping would
   expose kernel memory. `guest-kernel-dmi` checks both.
 - Every host thread the kernel creates names itself (`uml-vcpu-N-carrier`,
-  `uml-irq-notify`, `uml-rtc-alarm`); `guest-kernel-thread-names` checks them.
+  `uml-irq-notify`, `uml-rtc-alarm`, `uml-host-call`);
+  `guest-kernel-thread-names` checks them.
   A Darwin kernel never changes the host process's session, process group, or
   controlling terminal, so a signal to the launcher's process group reaches the
   emulator (`guest-console-session`).
+- A Darwin kernel makes a host call that can block on a host worker
+  (`uml-host-call`, two per CPU and at least four), so the vCPU of the task
+  that needs it runs other tasks meanwhile: the caller sleeps in
+  `um_host_call()`, or has `um_host_call_submit()` run its completion in
+  interrupt context, and a worker that finishes a call raises the
+  `UML_IPI_HOST_CALL` vector on an idle CPU, else on one that runs guest code,
+  else on the CPU that queued it, never through a host descriptor event. Calls
+  start in the order they were queued and end in any order; nothing cancels one
+  that has started. A system suspend waits for every queued call before the
+  guest reports that it sleeps, and the run's end, after the carriers have
+  gone, waits for the calls under way and drops the queued ones. A host
+  function a worker runs is host code, returns a count or a negated host errno,
+  and must not wait without bound, since every caller shares the workers.
+  `arch/um/include/asm/host_call.h` states the interface; the UBD driver is
+  its first user. `kernel-darwin-host-calls` checks the workers' order,
+  completion, hand-over to a spinning caller, drain and stop.
 
 ## Stack traces and user memory
 
@@ -324,6 +341,15 @@ it. The bridge fields used below are defined by the comments in
   writeback under pressure (`guest-ubd-request-memory`). The project adds no
   behavior to upstream UML's COW implementation, and Apple launchers never
   construct a COW image pair.
+- Darwin UBD requests run concurrently, at most one per online CPU, on a
+  high-priority unbound workqueue, as on a disk with a queue: no request waits
+  for another to complete, a request completes only after its host calls have
+  returned, and a flush is an `fsync()` of the host file. Host workers make
+  the host calls while the request's worker sleeps, except a read of a
+  read-only direct image whose pages the host caches (`mincore()` on an
+  untouched mapping), which the request's worker copies itself. A direct image
+  reads and writes a request with `preadv()` and `pwritev()`, up to 16 buffers
+  a call; a COW pair runs its requests one at a time.
 - A UBD read ends each page it filled with `flush_dcache_page()`. On x86-64 a
   page some process runs, pinned before the read (`O_DIRECT`, an io_uring fixed
   buffer), is named to the host so that its translation is not stale; an arm64
@@ -337,10 +363,11 @@ it. The bridge fields used below are defined by the comments in
   the file system does not see a failure. A write, a flush or a write of zeroes
   that the host refuses with `ENOSPC` is redone, after a back-off that doubles
   from 10 ms to 1 s, until the host has room. The driver prints one line when a
-  hold begins and one when it ends. The requests behind the held one wait, on
-  every disk, and so does whatever needs a held write: a guest's own power-off
-  or restart ends only when the host has room again. The worker sleeps as
-  `TASK_IDLE` and the driver has no timeout handler, so no watchdog reports it.
+  hold begins and one when it ends. A held request keeps its worker while the
+  other requests run, each held in turn if the host refuses it, and whatever
+  needs a held write waits with it: a guest's own power-off or restart ends
+  only when the host has room again. The worker sleeps as `TASK_IDLE` and the
+  driver has no timeout handler, so no watchdog reports it.
   A discard and a COW disk are not held and fail as before. Once the kernel's
   exitcall begins, a held request fails (the journal aborts); a host stop ends
   the run without waiting for it. `kernel-darwin-ubd-hold` checks the

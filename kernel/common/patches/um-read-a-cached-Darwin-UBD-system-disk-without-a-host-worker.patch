@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:43:30 +0800
+Subject: [PATCH] um: read a cached Darwin UBD system disk without a host
+ worker
+
+A read that the host's cache answers is a copy of a few microseconds,
+and handing it to a host worker adds a worker's wake and the completion
+interrupt's to it. On an Android boot, whose system disk the host caches,
+the summed latency of the system disk's reads grew four to six times with
+every read on a worker.
+
+Map a read-only direct disk's file, untouched, and ask mincore() whether
+the host caches every host page of a read: the work item then makes the
+read itself, and only a read that would wait for storage goes to a
+worker. A writable disk's reads and every write, flush and discard still
+go to a worker, since a write can wait for the host's own file system
+even into cached pages. A disk whose file the host cannot map reads
+through workers only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/um/drivers/ubd_kern.c  | 26 +++++++++++++++++++-
+ arch/um/include/shared/os.h |  6 +++++
+ arch/um/os-Darwin/file.c    | 48 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 79 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/drivers/ubd_kern.c b/arch/um/drivers/ubd_kern.c
+index be16c7fda28b5d173f503dc455120514c2cd254c..7df39fa8f61a2693f80e69b5bf35a33bfcde9d96 100644
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -180,6 +180,8 @@ struct ubd {
+ #ifdef UML_HOST_DARWIN
+ 	/* Held by the work item of a COW disk's request (darwin_ubd_work()). */
+ 	struct mutex cow_lock;
++	/* A read-only direct disk's residency map (darwin_ubd_preadv()). */
++	void *residency;
+ #endif
+ };
+ 
+@@ -769,6 +771,10 @@ static int create_cow_file(char *cow_file, char *backing_file,
+ 
+ static void ubd_close_dev(struct ubd *ubd_dev)
+ {
++#ifdef UML_HOST_DARWIN
++	os_unmap_file_residency(ubd_dev->residency, ubd_dev->size);
++	ubd_dev->residency = NULL;
++#endif
+ 	os_close_file(ubd_dev->fd);
+ 	if(ubd_dev->cow.file == NULL)
+ 		return;
+@@ -934,6 +940,11 @@ static int ubd_add(int n, char **error_out)
+ 		goto out;
+ 	}
+ 
++#ifdef UML_HOST_DARWIN
++	if (!ubd_dev->cow.file && !ubd_dev->openflags.w)
++		ubd_dev->residency = os_map_file_residency(ubd_dev->fd,
++							   ubd_dev->size);
++#endif
+ 	ubd_dev->size = ROUND_BLOCK(ubd_dev->size);
+ 
+ 	ubd_dev->tag_set.ops = &ubd_mq_ops;
+@@ -1405,11 +1416,24 @@ static void darwin_ubd_run(struct ubd *dev, struct io_thread_req *io_req,
+ 			jiffies_to_msecs(jiffies - since));
+ }
+ 
+-/* A host worker reads or writes a direct disk while the work item sleeps. */
++/*
++ * A host worker reads or writes a direct disk while the work item sleeps.  A
++ * read of a read-only disk whose pages the host caches is a copy, which the
++ * item makes itself: it waits for no storage, and is over before a worker
++ * would have woken.
++ */
+ static long darwin_ubd_preadv(struct io_thread_req *io_req,
+ 			      const struct os_iovec *vector, int count,
+ 			      u64 offset)
+ {
++	struct ubd *dev = io_req->req->q->queuedata;
++	unsigned long length = 0;
++	int i;
++
++	for (i = 0; i < count; i++)
++		length += vector[i].length;
++	if (os_file_range_resident(dev->residency, dev->size, offset, length))
++		return os_preadv_file(io_req->fds[0], vector, count, offset);
+ 	return um_host_preadv(io_req->fds[0], vector, count, offset);
+ }
+ 
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index b9dea07333e377fd429ac350253a8addc1e33c21..4b7d0ee32da2c4af1704a1e37748b75579648c57 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -164,6 +164,12 @@ extern int os_preadv_file(int fd, const struct os_iovec *vector, int count,
+ 			  unsigned long long offset);
+ extern int os_pwritev_file(int fd, const struct os_iovec *vector, int count,
+ 			   unsigned long long offset);
++#ifdef UML_HOST_DARWIN
++void *os_map_file_residency(int fd, unsigned long long size);
++void os_unmap_file_residency(void *map, unsigned long long size);
++int os_file_range_resident(const void *map, unsigned long long size,
++			   unsigned long long offset, unsigned long length);
++#endif
+ extern int os_file_modtime(const char *file, long long *modtime);
+ extern int os_pipe(int *fd, int stream, int close_on_exec);
+ extern int os_set_fd_async(int fd);
+diff --git a/arch/um/os-Darwin/file.c b/arch/um/os-Darwin/file.c
+index 1be02b15bbd3b9c1361e12439b8b2af83bb26fcc..38296b5a6e1357958b2d9ed78451f4213eee6c7f 100644
+--- a/arch/um/os-Darwin/file.c
++++ b/arch/um/os-Darwin/file.c
+@@ -260,6 +260,54 @@ int os_pwritev_file(int fd, const struct os_iovec *vector, int count,
+ 	return result < 0 ? -errno : (int)result;
+ }
+ 
++/*
++ * A read-only mapping of a file that no one touches, which tells whether the
++ * host caches a range of it (os_file_range_resident()), or NULL.
++ */
++void *os_map_file_residency(int fd, unsigned long long size)
++{
++	void *map;
++
++	if (size == 0 || size > SIZE_MAX)
++		return NULL;
++	map = mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, fd, 0);
++	return map == MAP_FAILED ? NULL : map;
++}
++
++void os_unmap_file_residency(void *map, unsigned long long size)
++{
++	if (map != NULL)
++		munmap(map, (size_t)size);
++}
++
++/*
++ * Whether every host page of a file's range is in the host's cache, so that a
++ * read of it copies and never waits for storage.  A range of more than 64
++ * host pages, or one the host cannot say about, is not.
++ */
++int os_file_range_resident(const void *map, unsigned long long size,
++			   unsigned long long offset, unsigned long length)
++{
++	unsigned long page = (unsigned long)getpagesize();
++	unsigned long long first = offset & ~(unsigned long long)(page - 1);
++	unsigned long long end = offset + length;
++	char pages[64];
++	size_t count;
++	size_t index;
++
++	if (map == NULL || length == 0 || end > size || end < offset)
++		return 0;
++	count = (size_t)((end - first + page - 1) / page);
++	if (count > sizeof(pages))
++		return 0;
++	if (mincore((caddr_t)map + first, (size_t)(end - first), pages) != 0)
++		return 0;
++	for (index = 0; index < count; index++)
++		if (!(pages[index] & MINCORE_INCORE))
++			return 0;
++	return 1;
++}
++
+ int os_sync_file(int fd)
+ {
+ 	return fsync(fd) < 0 ? -errno : 0;

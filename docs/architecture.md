@@ -423,9 +423,13 @@ CPU-rendering GPU prefix ([`graphics.md`](graphics.md)).
 
 Darwin owns one persistent pthread per configured vCPU, including vCPU0
 (`uml-vcpu-N-carrier`). Linux task contexts remain on guest kernel stacks and
-migrate between carriers; guest task creation does not create host threads. An
-embedded run returns to the loader, which unmaps the image, only after the
-kernel has joined every carrier and stopped its RTC alarm helper.
+migrate between carriers; guest task creation does not create host threads.
+The kernel's host workers (`uml-host-call`) make the host calls that can block,
+so a vCPU whose task waits for one runs other tasks
+([kernel contract](../kernel/common/README.md#machine-description-and-host-threads)).
+An embedded run returns to the loader, which unmaps the image, only after the
+kernel has joined every carrier and stopped its host workers and its RTC alarm
+helper.
 
 **Exit contract.** A host can call `exit()` while carriers still run, as an iOS
 application and an XCTest host do. State that carriers use until their process

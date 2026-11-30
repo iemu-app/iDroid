@@ -6,7 +6,8 @@ Boots a guest to a shell and lists the emulator's threads with libproc, as
 host tools and crash reports see them. The kernel's own threads must be
 there by name, each once: a carrier per vCPU (uml-vcpu-N-carrier), the IRQ
 notification thread (uml-irq-notify) and the RTC alarm helper
-(uml-rtc-alarm). A Darwin kernel starts no window-size helper for a terminal
+(uml-rtc-alarm); and its host workers (uml-host-call), two per vCPU and at
+least four. A Darwin kernel starts no window-size helper for a terminal
 console (guest-console-session). The contract is in
 kernel/common/README.md. macOS only.
 """
@@ -32,6 +33,7 @@ VCPUS = 2
 PROC_PIDTHREADINFO = 5
 PROC_PIDLISTTHREADS = 6
 SINGLE_THREADS = ("uml-irq-notify", "uml-rtc-alarm")
+HOST_WORKERS = max(4, 2 * VCPUS)
 
 
 class ThreadInfo(ctypes.Structure):
@@ -115,6 +117,11 @@ def main() -> int:
             raise RuntimeError(
                 "kernel threads not found exactly once by name: "
                 + ", ".join(f"{name} x{counts[name]}" for name in missing)
+            )
+        if counts["uml-host-call"] != HOST_WORKERS:
+            raise RuntimeError(
+                f"{counts['uml-host-call']} host workers (uml-host-call), "
+                f"not {HOST_WORKERS}"
             )
         extra_carriers = [
             name

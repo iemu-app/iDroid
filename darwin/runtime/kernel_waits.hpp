@@ -20,7 +20,7 @@ namespace uml::runtime {
  *   poll                                                        answer
  *   read, recvfrom                                              receive
  *   sendmsg, sendto                                             send
- *   pread, pwrite                                               disk read, write
+ *   pread, preadv, pwrite, pwritev                              disk read, write
  *   fsync                                                       flush
  *
  * An idle wait of a vCPU carrier is also reported to the activity record the

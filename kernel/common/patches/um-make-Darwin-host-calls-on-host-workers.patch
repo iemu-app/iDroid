@@ -1,0 +1,898 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:14:10 +0800
+Subject: [PATCH] um: make Darwin host calls on host workers
+
+A host call that blocks, a disk read or a flush, blocks the vCPU that
+makes it: the guest's scheduler sees its task running and runs nothing
+else on that CPU until the host returns.
+
+Add host workers: host threads, two per CPU and at least four, that the
+kernel starts once its CPUs are up. A kernel caller fills a struct
+os_host_call with a host function and queues it. um_host_call() sleeps
+until the call is done and returns its result; um_host_call_submit()
+returns at once, and the completion interrupt runs the call's ->done.
+A worker takes calls in the order they were queued, puts each finished
+call on a lock-free completion list and raises a new IPI vector,
+UML_IPI_HOST_CALL, on the CPU that queued it when that CPU is idle, else
+on an idle CPU, else on that CPU all the same. A worker is no carrier,
+so it never signals: an idle CPU wakes on its pipe, one that runs
+translated guest code leaves at its next block, and one in kernel code
+takes the vector at its next interrupt boundary. A host descriptor
+event, which a busy CPU0 collects only at its tick, would end a call up
+to 10 ms late.
+
+um_host_call() can spin for its call before it sleeps, serving its
+CPU's interrupts (host_call.spin_us, none by default: on an Android
+boot 30 us of spinning saved nothing, since a worker took longer to
+wake). A worker that finishes a call whose caller still spins hands the
+result over with a compare-and-swap and raises nothing; once the caller
+has given up, the same swap sends the call through the interrupt.
+
+A worker runs only host code, blocks every signal and has the QoS of
+the CPU that started it. A system suspend waits until every queued
+call has run before it tells the host that the guest sleeps, since the
+host may then hold the guest while a worker would still write its
+memory. The run's end, a power-off or a host stop, stops the workers
+once the carriers have gone: the calls under way finish and the queued
+ones are abandoned. Before the workers start, and without SMP, a call
+runs at once in its caller.
+
+File calls (pread, pwrite, preadv, pwritev, fsync, a hole punch and a
+write of zeroes) are the first host functions, and os_preadv_file() and
+os_pwritev_file() come with them; no kernel caller uses them yet. The
+host/Linux bridge is unchanged: the workers are threads the kernel
+creates, which the loader records as it does the others, and they call
+the kernel's own libSystem imports.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/um/include/asm/host_call.h |  56 ++++++++
+ arch/um/include/shared/os.h     |  67 ++++++++++
+ arch/um/include/shared/smp.h    |  11 ++
+ arch/um/kernel/Makefile         |   3 +
+ arch/um/kernel/host_call.c      | 218 ++++++++++++++++++++++++++++++++
+ arch/um/kernel/smp.c            |  17 +--
+ arch/um/kernel/um_arch.c        |   7 +
+ arch/um/os-Darwin/Makefile      |   8 +-
+ arch/um/os-Darwin/file.c        |  25 ++++
+ arch/um/os-Darwin/host_call.c   | 201 +++++++++++++++++++++++++++++
+ arch/um/os-Darwin/main.c        |   4 +
+ arch/um/os-Darwin/smp.c         |  50 ++++++++
+ 12 files changed, 655 insertions(+), 12 deletions(-)
+ create mode 100644 arch/um/include/asm/host_call.h
+ create mode 100644 arch/um/kernel/host_call.c
+ create mode 100644 arch/um/os-Darwin/host_call.c
+
+diff --git a/arch/um/include/asm/host_call.h b/arch/um/include/asm/host_call.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a1ce37100d8e64697c796437fc52a8d2e236f943
+--- /dev/null
++++ b/arch/um/include/asm/host_call.h
+@@ -0,0 +1,56 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __UM_HOST_CALL_H
++#define __UM_HOST_CALL_H
++
++#include <os.h>
++
++/*
++ * Host calls made by host workers (Darwin hosts only).  A call that can block
++ * the host thread, a disk read or a flush, is made by one of a fixed set of
++ * host threads, so the vCPU of the task that needs it runs other tasks
++ * meanwhile, and an interrupt ends it:
++ *
++ * - um_host_call() queues @call and returns @call->run's result once a worker
++ *   has run it.  It spins for host_call.spin_us microseconds (a module
++ *   parameter, 0 by default) and then sleeps, uninterruptibly, until the
++ *   completion interrupt wakes it.  It may sleep and is for task context; it
++ *   sets ->done, ->context and ->state.
++ * - um_host_call_submit() queues @call and returns; the completion interrupt
++ *   runs @call->done, in hard interrupt context, with @call->result set.
++ *   @call stays the caller's, untouched by the kernel, until then.
++ *
++ * Calls run in the order they were queued, as many at once as there are
++ * workers (um_host_call_workers()), and end in any order.  A call that has
++ * started runs to its end; nothing cancels it, and the guest's end waits for
++ * the calls under way and abandons the queued ones.  A system suspend first
++ * waits until every queued call has run (um_host_calls_drain()), since the
++ * host may hold the suspended guest and a worker still writes its memory.  @call->run is host code
++ * (an os-Darwin function), never kernel code, and it should not wait without
++ * bound, which would hold a worker that every other caller shares.  Its result
++ * passes through unchanged; the os_* convention is a count or a negated host
++ * errno.  Before the workers start, or without SMP, a call runs at once in
++ * the caller, and ->done then runs before um_host_call_submit() returns.
++ */
++void um_host_call_submit(struct os_host_call *call);
++long um_host_call(struct os_host_call *call);
++int um_host_call_workers(void);
++void um_host_calls_drain(void);
++/* The completion vector's handler (arch/um/kernel/smp.c). */
++void um_host_call_interrupt(void);
++
++/* File calls, with the results of the os_*_file() functions they make. */
++long um_host_pread(int fd, void *buffer, unsigned long length,
++		   unsigned long long offset);
++long um_host_pwrite(int fd, const void *buffer, unsigned long length,
++		    unsigned long long offset);
++long um_host_preadv(int fd, const struct os_iovec *vector, int count,
++		    unsigned long long offset);
++long um_host_pwritev(int fd, const struct os_iovec *vector, int count,
++		     unsigned long long offset);
++long um_host_fsync(int fd);
++long um_host_falloc_punch(int fd, unsigned long long offset,
++			  unsigned long length);
++long um_host_falloc_zeroes(int fd, unsigned long long offset,
++			   unsigned long length);
++
++#endif
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 7950c3f1a95380d0bd9820dfedd28f6c9d20c532..b9dea07333e377fd429ac350253a8addc1e33c21 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -155,6 +155,15 @@ extern int os_sync_file(int fd);
+ extern int os_file_size(const char *file, unsigned long long *size_out);
+ extern int os_pread_file(int fd, void *buf, int len, unsigned long long offset);
+ extern int os_pwrite_file(int fd, const void *buf, int count, unsigned long long offset);
++/* One buffer of a vectored transfer, laid out as the host's struct iovec. */
++struct os_iovec {
++	void *base;
++	unsigned long length;
++};
++extern int os_preadv_file(int fd, const struct os_iovec *vector, int count,
++			  unsigned long long offset);
++extern int os_pwritev_file(int fd, const struct os_iovec *vector, int count,
++			   unsigned long long offset);
+ extern int os_file_modtime(const char *file, long long *modtime);
+ extern int os_pipe(int *fd, int stream, int close_on_exec);
+ extern int os_set_fd_async(int fd);
+@@ -420,6 +429,61 @@ extern void um_trace_signals_off(void);
+ /* time-travel */
+ extern void deliver_time_travel_irqs(void);
+ 
++/*
++ * host_call.c: a host call that a host worker makes for the kernel, so that
++ * the vCPU of the task that needs it runs other tasks while the call blocks
++ * (asm/host_call.h is the kernel's side).  ->run is host code, which calls
++ * no kernel function; ->done is kernel code, which the completion interrupt
++ * runs.  The workers own ->next from the queue to the interrupt.
++ *
++ * ->state is how the call ends.  A caller that spins sets OS_HOST_CALL_SPIN;
++ * a worker that finishes the call changes it to OS_HOST_CALL_FINISHED and
++ * touches the call no more, or, once the caller has changed it to
++ * OS_HOST_CALL_INTERRUPT, puts the call on the completion list.  The changes
++ * are compare-and-swaps, so exactly one side ends the call.
++ */
++enum {
++	OS_HOST_CALL_INTERRUPT,
++	OS_HOST_CALL_SPIN,
++	OS_HOST_CALL_FINISHED,
++};
++struct os_host_call {
++	struct os_host_call *next;
++	long (*run)(struct os_host_call *call);
++	void (*done)(struct os_host_call *call);
++	void *context;
++	long result;
++	int cpu;
++	int state;
++};
++int os_host_calls_start(int workers, int vector);
++void os_host_calls_stop(void);
++void os_host_calls_drain(void);
++void os_host_call_queue(struct os_host_call *call);
++struct os_host_call *os_host_calls_completed(void);
++
++/* A file call: struct os_host_file_call's run is os_host_file_call_run(). */
++enum os_host_file_op {
++	OS_HOST_FILE_PREAD,
++	OS_HOST_FILE_PWRITE,
++	OS_HOST_FILE_PREADV,
++	OS_HOST_FILE_PWRITEV,
++	OS_HOST_FILE_FSYNC,
++	OS_HOST_FILE_PUNCH,
++	OS_HOST_FILE_ZEROES,
++};
++struct os_host_file_call {
++	struct os_host_call call;
++	enum os_host_file_op op;
++	int fd;
++	/* A buffer for PREAD and PWRITE, a struct os_iovec array otherwise. */
++	void *buffer;
++	/* Bytes, or the vector's entries for PREADV and PWRITEV. */
++	unsigned long length;
++	unsigned long long offset;
++};
++long os_host_file_call_run(struct os_host_call *call);
++
+ /* smp.c */
+ #if IS_ENABLED(CONFIG_SMP)
+ void os_init_smp(void);
+@@ -431,6 +495,9 @@ void __attribute__((noreturn)) os_restart_secondary(void *stack,
+ #endif
+ int os_send_ipi(int cpu, int vector);
+ void os_raise_local_ipi(int vector);
++#ifdef UML_HOST_DARWIN
++void os_send_host_call_ipi(int preferred, int vector);
++#endif
+ void os_local_ipi_enable(void);
+ void os_local_ipi_disable(void);
+ #else
+diff --git a/arch/um/include/shared/smp.h b/arch/um/include/shared/smp.h
+index 7e55aa69f7c282f33d947f58b723fbe31cec9e43..f7c1ae68643812083f7884c4534d86cd05805679 100644
+--- a/arch/um/include/shared/smp.h
++++ b/arch/um/include/shared/smp.h
+@@ -4,6 +4,17 @@
+ 
+ #if IS_ENABLED(CONFIG_SMP)
+ 
++/* The IPI vectors.  A host worker raises UML_IPI_HOST_CALL for the calls it
++ * has finished (asm/host_call.h). */
++enum {
++	UML_IPI_RES = 0,
++	UML_IPI_CALL_SINGLE,
++	UML_IPI_CALL,
++	UML_IPI_STOP,
++	UML_IPI_IRQ_WORK,
++	UML_IPI_HOST_CALL,
++};
++
+ extern int uml_ncpus;
+ 
+ int uml_curr_cpu(void);
+diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
+index e60afe7d2769b4eff2b235a90018a2a91076a75a..70709e06d79f98741c66cd9c1ea15e9243b1d7db 100644
+--- a/arch/um/kernel/Makefile
++++ b/arch/um/kernel/Makefile
+@@ -30,6 +30,9 @@ obj-$(CONFIG_OF) += dtb.o
+ obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
+ obj-$(CONFIG_STACKTRACE) += stacktrace.o
+ obj-$(CONFIG_SMP) += smp.o
++ifeq ($(UML_HOST_OS),Darwin)
++obj-y += host_call.o
++endif
+ 
+ USER_OBJS := config.o
+ 
+diff --git a/arch/um/kernel/host_call.c b/arch/um/kernel/host_call.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b447ccfe017b1189547e27800c25eefcf2b2da0
+--- /dev/null
++++ b/arch/um/kernel/host_call.c
+@@ -0,0 +1,218 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The kernel's side of host calls made by host workers (asm/host_call.h);
++ * os-Darwin/host_call.c is the host's.
++ */
++
++#include <linux/completion.h>
++#include <linux/cpumask.h>
++#include <linux/init.h>
++#include <linux/minmax.h>
++#include <linux/moduleparam.h>
++#include <linux/printk.h>
++#include <linux/sched/clock.h>
++#include <linux/time64.h>
++#include <linux/smp.h>
++#include <asm/host_call.h>
++#include <os.h>
++#include <smp.h>
++
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "host_call."
++
++static int host_call_workers;
++
++/*
++ * How long um_host_call() spins for its call before it sleeps, for a caller
++ * whose calls are often over sooner than a sleep's two wakes.  None by
++ * default: on an Android boot a worker took longer to wake than 30 us of
++ * spinning.
++ */
++static unsigned int host_call_spin_us;
++module_param_named(spin_us, host_call_spin_us, uint, 0644);
++
++int um_host_call_workers(void)
++{
++	return READ_ONCE(host_call_workers);
++}
++
++static void host_call_queue(struct os_host_call *call)
++{
++	call->cpu = raw_smp_processor_id();
++	os_host_call_queue(call);
++}
++
++void um_host_call_submit(struct os_host_call *call)
++{
++	if (!READ_ONCE(host_call_workers)) {
++		call->result = call->run(call);
++		call->done(call);
++		return;
++	}
++	call->state = OS_HOST_CALL_INTERRUPT;
++	host_call_queue(call);
++}
++
++void um_host_calls_drain(void)
++{
++	os_host_calls_drain();
++}
++
++void um_host_call_interrupt(void)
++{
++	struct os_host_call *call = os_host_calls_completed();
++	struct os_host_call *first = NULL;
++	struct os_host_call *next;
++
++	/* The list holds the last call first; end them in the order they
++	 * finished.  A call may be gone once its ->done has run.
++	 */
++	for (; call; call = next) {
++		next = call->next;
++		call->next = first;
++		first = call;
++	}
++	for (call = first; call; call = next) {
++		next = call->next;
++		call->done(call);
++	}
++}
++
++static void host_call_wake(struct os_host_call *call)
++{
++	complete(call->context);
++}
++
++long um_host_call(struct os_host_call *call)
++{
++	DECLARE_COMPLETION_ONSTACK(done);
++	u64 spin_ns = (u64)READ_ONCE(host_call_spin_us) * NSEC_PER_USEC;
++	int spinning = OS_HOST_CALL_SPIN;
++	u64 start;
++
++	might_sleep();
++	if (!READ_ONCE(host_call_workers))
++		return call->run(call);
++	call->done = host_call_wake;
++	call->context = &done;
++	call->state = OS_HOST_CALL_SPIN;
++	host_call_queue(call);
++	/* cpu_relax() serves this CPU's interrupts while it spins. */
++	start = local_clock();
++	while (local_clock() - start < spin_ns) {
++		if (smp_load_acquire(&call->state) == OS_HOST_CALL_FINISHED)
++			return call->result;
++		cpu_relax();
++	}
++	/* The worker has finished in the meantime, or will interrupt.  A
++	 * failed exchange orders nothing, so the result is read after an
++	 * acquire of the state the worker released.
++	 */
++	if (!try_cmpxchg(&call->state, &spinning, OS_HOST_CALL_INTERRUPT)) {
++		(void)smp_load_acquire(&call->state);
++		return call->result;
++	}
++	wait_for_completion(&done);
++	return call->result;
++}
++
++static long host_file_call(struct os_host_file_call *file)
++{
++	file->call.run = os_host_file_call_run;
++	return um_host_call(&file->call);
++}
++
++long um_host_pread(int fd, void *buffer, unsigned long length,
++		   unsigned long long offset)
++{
++	struct os_host_file_call file = {
++		.op = OS_HOST_FILE_PREAD, .fd = fd, .buffer = buffer,
++		.length = length, .offset = offset,
++	};
++
++	return host_file_call(&file);
++}
++
++long um_host_pwrite(int fd, const void *buffer, unsigned long length,
++		    unsigned long long offset)
++{
++	struct os_host_file_call file = {
++		.op = OS_HOST_FILE_PWRITE, .fd = fd, .buffer = (void *)buffer,
++		.length = length, .offset = offset,
++	};
++
++	return host_file_call(&file);
++}
++
++long um_host_preadv(int fd, const struct os_iovec *vector, int count,
++		    unsigned long long offset)
++{
++	struct os_host_file_call file = {
++		.op = OS_HOST_FILE_PREADV, .fd = fd, .buffer = (void *)vector,
++		.length = count, .offset = offset,
++	};
++
++	return host_file_call(&file);
++}
++
++long um_host_pwritev(int fd, const struct os_iovec *vector, int count,
++		     unsigned long long offset)
++{
++	struct os_host_file_call file = {
++		.op = OS_HOST_FILE_PWRITEV, .fd = fd, .buffer = (void *)vector,
++		.length = count, .offset = offset,
++	};
++
++	return host_file_call(&file);
++}
++
++long um_host_fsync(int fd)
++{
++	struct os_host_file_call file = { .op = OS_HOST_FILE_FSYNC, .fd = fd };
++
++	return host_file_call(&file);
++}
++
++long um_host_falloc_punch(int fd, unsigned long long offset,
++			  unsigned long length)
++{
++	struct os_host_file_call file = {
++		.op = OS_HOST_FILE_PUNCH, .fd = fd, .length = length,
++		.offset = offset,
++	};
++
++	return host_file_call(&file);
++}
++
++long um_host_falloc_zeroes(int fd, unsigned long long offset,
++			   unsigned long length)
++{
++	struct os_host_file_call file = {
++		.op = OS_HOST_FILE_ZEROES, .fd = fd, .length = length,
++		.offset = offset,
++	};
++
++	return host_file_call(&file);
++}
++
++/*
++ * Two workers per CPU, at least four: a disk keeps at most one per CPU busy
++ * (ubd), which leaves the rest to other callers.  The workers start once the
++ * CPUs are up, before the drivers that use them.
++ */
++static int __init host_calls_init(void)
++{
++#ifdef CONFIG_SMP
++	int count = clamp(2 * (int)num_online_cpus(), 4, 32);
++	int started = os_host_calls_start(count, UML_IPI_HOST_CALL);
++
++	if (started < 0) {
++		pr_warn("host calls: no host worker started (%d); calls block their CPU\n",
++			started);
++		return 0;
++	}
++	WRITE_ONCE(host_call_workers, started);
++#endif
++	return 0;
++}
++core_initcall(host_calls_init);
+diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
+index b00efb7aa817c07900c2f869be746c973d8ead2a..455377259fdf503cf161a8f630d378f5f1a0321e 100644
+--- a/arch/um/kernel/smp.c
++++ b/arch/um/kernel/smp.c
+@@ -23,18 +23,13 @@
+ #include <linux/smp-internal.h>
+ #include <init.h>
+ #include <kern.h>
++#ifdef UML_HOST_DARWIN
++#include <asm/host_call.h>
++#endif
+ #include <os.h>
+ #include <skas.h>
+ #include <smp.h>
+ 
+-enum {
+-	UML_IPI_RES = 0,
+-	UML_IPI_CALL_SINGLE,
+-	UML_IPI_CALL,
+-	UML_IPI_STOP,
+-	UML_IPI_IRQ_WORK,
+-};
+-
+ #ifdef CONFIG_IRQ_WORK
+ /*
+  * UML has no asynchronous self-interrupt, so the generic weak stub leaves
+@@ -119,6 +114,12 @@ static void ipi_handler(int vector, struct uml_pt_regs *regs)
+ 		irq_work_run();
+ 		break;
+ 
++#ifdef UML_HOST_DARWIN
++	case UML_IPI_HOST_CALL:
++		um_host_call_interrupt();
++		break;
++#endif
++
+ 	default:
+ 		pr_err("CPU#%d received unknown IPI (vector=%d)!\n", cpu, vector);
+ 		break;
+diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
+index a350b79721d49850c56f2e1f4868323504cf54c7..d733a717a536bb86f70daeb3ae29f3a7d0652ec5 100644
+--- a/arch/um/kernel/um_arch.c
++++ b/arch/um/kernel/um_arch.c
+@@ -27,6 +27,9 @@
+ #include <asm/sections.h>
+ #include <asm/setup.h>
+ #include <asm/text-patching.h>
++#ifdef UML_HOST_DARWIN
++#include <asm/host_call.h>
++#endif
+ #include <as-layout.h>
+ #include <arch.h>
+ #include <init.h>
+@@ -771,6 +774,10 @@ static int um_suspend_enter(suspend_state_t state)
+ 	if (WARN_ON(state != PM_SUSPEND_MEM))
+ 		return -EINVAL;
+ 
++#ifdef UML_HOST_DARWIN
++	/* No host worker writes the guest's memory once it says it sleeps. */
++	um_host_calls_drain();
++#endif
+ 	um_suspend_notify_entered();
+ 	/*
+ 	 * This is identical to the idle sleep, but we've just
+diff --git a/arch/um/os-Darwin/Makefile b/arch/um/os-Darwin/Makefile
+index 5198f30224d81b37c844027754f026a37f0bbe23..bd96ec7f539f14e027a21d9c432171795c9dfe93 100644
+--- a/arch/um/os-Darwin/Makefile
++++ b/arch/um/os-Darwin/Makefile
+@@ -3,12 +3,12 @@
+ # The Darwin backend is deliberately separate from os-Linux: no ptrace,
+ # clone, eventfd, epoll, signalfd, timerfd, or Linux raw syscall may leak into
+ # the single-process runtime.
+-obj-y := compat.o file.o helper.o irq.o main.o mem.o process.o signal.o sigio.o \
+-	start_up.o time.o tty.o umid.o util.o skas/
++obj-y := compat.o file.o helper.o host_call.o irq.o main.o mem.o process.o signal.o \
++	sigio.o start_up.o time.o tty.o umid.o util.o skas/
+ obj-$(CONFIG_SMP) += smp.o
+ 
+-USER_OBJS := compat.o file.o helper.o irq.o main.o mem.o process.o signal.o sigio.o \
+-	start_up.o time.o tty.o umid.o util.o smp.o
++USER_OBJS := compat.o file.o helper.o host_call.o irq.o main.o mem.o process.o \
++	signal.o sigio.o start_up.o time.o tty.o umid.o util.o smp.o
+ 
+ CFLAGS_main.o += -Wno-frame-larger-than
+ 
+diff --git a/arch/um/os-Darwin/file.c b/arch/um/os-Darwin/file.c
+index ba95a9351b2f20fa8c46ada584e065ba9da2ec50..1be02b15bbd3b9c1361e12439b8b2af83bb26fcc 100644
+--- a/arch/um/os-Darwin/file.c
++++ b/arch/um/os-Darwin/file.c
+@@ -4,6 +4,7 @@
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <poll.h>
++#include <stddef.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -11,6 +12,7 @@
+ #include <sys/mman.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
++#include <sys/uio.h>
+ #include <sys/un.h>
+ #include <unistd.h>
+ #include <os.h>
+@@ -235,6 +237,29 @@ int os_pwrite_file(int fd, const void *buffer, int length,
+ 	return result < 0 ? -errno : (int)result;
+ }
+ 
++_Static_assert(sizeof(struct os_iovec) == sizeof(struct iovec) &&
++	       offsetof(struct os_iovec, base) ==
++		       offsetof(struct iovec, iov_base) &&
++	       offsetof(struct os_iovec, length) ==
++		       offsetof(struct iovec, iov_len),
++	       "struct os_iovec is the host's struct iovec");
++
++int os_preadv_file(int fd, const struct os_iovec *vector, int count,
++		   unsigned long long offset)
++{
++	ssize_t result = preadv(fd, (const struct iovec *)vector, count,
++				(off_t)offset);
++	return result < 0 ? -errno : (int)result;
++}
++
++int os_pwritev_file(int fd, const struct os_iovec *vector, int count,
++		    unsigned long long offset)
++{
++	ssize_t result = pwritev(fd, (const struct iovec *)vector, count,
++				 (off_t)offset);
++	return result < 0 ? -errno : (int)result;
++}
++
+ int os_sync_file(int fd)
+ {
+ 	return fsync(fd) < 0 ? -errno : 0;
+diff --git a/arch/um/os-Darwin/host_call.c b/arch/um/os-Darwin/host_call.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f792cf452c19a38021de296a952ad5d52bffb98
+--- /dev/null
++++ b/arch/um/os-Darwin/host_call.c
+@@ -0,0 +1,201 @@
++// SPDX-License-Identifier: GPL-2.0
++
++/*
++ * Host workers: host threads that make host calls for the kernel.
++ *
++ * A worker takes calls in the order the kernel queued them and runs each to
++ * its end; calls queued together run concurrently, one per worker, and finish
++ * in any order.  A finished call goes on the completion list, and the worker
++ * raises the completion vector on a CPU (os_send_host_call_ipi()), whose
++ * handler takes the whole list (os_host_calls_completed()) and runs each
++ * call's ->done.
++ *
++ * A caller that spins for its call (OS_HOST_CALL_SPIN) takes the result
++ * itself when the worker finishes in time, and the call raises nothing.
++ *
++ * The workers block every signal, never run kernel code and have the QoS of
++ * the CPU that starts them.  A drain waits until every queued call has run and
++ * no worker touches the kernel's memory, as a suspend that the host may hold
++ * needs.  A stop lets the calls under way finish and abandons the ones still
++ * queued: it comes after the kernel's last call, or when the host ends the
++ * run, whose kernel waits for nothing any more.
++ */
++
++#include <errno.h>
++#include <pthread.h>
++#include <pthread/qos.h>
++#include <os.h>
++
++#define HOST_CALL_WORKERS_MAX 32
++
++static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t queue_ready = PTHREAD_COND_INITIALIZER;
++static pthread_cond_t queue_drained = PTHREAD_COND_INITIALIZER;
++/* Calls queued or under way, under queue_lock. */
++static int busy;
++static struct os_host_call *queue_head;
++static struct os_host_call **queue_tail = &queue_head;
++static int stopping;
++static pthread_t workers[HOST_CALL_WORKERS_MAX];
++static int worker_count;
++static int completion_vector;
++/* Finished calls, last first; the interrupt takes them all at once. */
++static struct os_host_call *completed;
++
++static void finish(struct os_host_call *call)
++{
++	int spinning = OS_HOST_CALL_SPIN;
++	struct os_host_call *head;
++	int cpu = call->cpu;
++
++	/* The releases publish the call's result, and what its host call
++	 * wrote, to the caller or to the interrupt that takes the list.  The
++	 * call may be gone once either has it.
++	 */
++	if (__atomic_compare_exchange_n(&call->state, &spinning,
++					OS_HOST_CALL_FINISHED, 0,
++					__ATOMIC_RELEASE, __ATOMIC_ACQUIRE))
++		return;
++	head = __atomic_load_n(&completed, __ATOMIC_RELAXED);
++	do {
++		call->next = head;
++	} while (!__atomic_compare_exchange_n(&completed, &head, call, 1,
++					      __ATOMIC_RELEASE,
++					      __ATOMIC_RELAXED));
++#if IS_ENABLED(CONFIG_SMP)
++	os_send_host_call_ipi(cpu, completion_vector);
++#else
++	(void)cpu;
++#endif
++}
++
++static void *host_worker(void *unused)
++{
++	(void)unused;
++	os_fix_helper_thread_signals();
++	os_set_thread_name("uml-host-call");
++	pthread_mutex_lock(&queue_lock);
++	for (;;) {
++		struct os_host_call *call;
++
++		while (queue_head == NULL && !stopping)
++			pthread_cond_wait(&queue_ready, &queue_lock);
++		if (stopping)
++			break;
++		call = queue_head;
++		queue_head = call->next;
++		if (queue_head == NULL)
++			queue_tail = &queue_head;
++		pthread_mutex_unlock(&queue_lock);
++		call->result = call->run(call);
++		finish(call);
++		pthread_mutex_lock(&queue_lock);
++		if (--busy == 0)
++			pthread_cond_broadcast(&queue_drained);
++	}
++	pthread_mutex_unlock(&queue_lock);
++	return NULL;
++}
++
++int os_host_calls_start(int count, int vector)
++{
++	qos_class_t qos = qos_class_self();
++	pthread_attr_t attributes;
++	int error = 0;
++
++	if (count < 1 || count > HOST_CALL_WORKERS_MAX)
++		return -EINVAL;
++	error = pthread_attr_init(&attributes);
++	if (error != 0)
++		return -error;
++	/* A worker runs the waits of the CPUs' tasks, at their QoS. */
++	if (qos != QOS_CLASS_UNSPECIFIED)
++		(void)pthread_attr_set_qos_class_np(&attributes, qos, 0);
++	completion_vector = vector;
++	pthread_mutex_lock(&queue_lock);
++	stopping = 0;
++	while (worker_count < count) {
++		error = pthread_create(&workers[worker_count], &attributes,
++				       host_worker, NULL);
++		if (error != 0)
++			break;
++		worker_count++;
++	}
++	pthread_mutex_unlock(&queue_lock);
++	pthread_attr_destroy(&attributes);
++	if (error != 0 && worker_count == 0)
++		return -error;
++	return worker_count;
++}
++
++void os_host_calls_stop(void)
++{
++	int index;
++
++	pthread_mutex_lock(&queue_lock);
++	stopping = 1;
++	pthread_cond_broadcast(&queue_ready);
++	pthread_mutex_unlock(&queue_lock);
++	for (index = 0; index < worker_count; index++)
++		pthread_join(workers[index], NULL);
++	pthread_mutex_lock(&queue_lock);
++	worker_count = 0;
++	busy = 0;
++	queue_head = NULL;
++	queue_tail = &queue_head;
++	pthread_mutex_unlock(&queue_lock);
++	__atomic_store_n(&completed, NULL, __ATOMIC_RELAXED);
++}
++
++void os_host_call_queue(struct os_host_call *call)
++{
++	call->next = NULL;
++	pthread_mutex_lock(&queue_lock);
++	*queue_tail = call;
++	queue_tail = &call->next;
++	busy++;
++	pthread_cond_signal(&queue_ready);
++	pthread_mutex_unlock(&queue_lock);
++}
++
++void os_host_calls_drain(void)
++{
++	pthread_mutex_lock(&queue_lock);
++	while (busy != 0 && worker_count != 0 && !stopping)
++		pthread_cond_wait(&queue_drained, &queue_lock);
++	pthread_mutex_unlock(&queue_lock);
++}
++
++struct os_host_call *os_host_calls_completed(void)
++{
++	return __atomic_exchange_n(&completed, NULL, __ATOMIC_ACQUIRE);
++}
++
++long os_host_file_call_run(struct os_host_call *call)
++{
++	struct os_host_file_call *file = (struct os_host_file_call *)call;
++
++	switch (file->op) {
++	case OS_HOST_FILE_PREAD:
++		return os_pread_file(file->fd, file->buffer, (int)file->length,
++				     file->offset);
++	case OS_HOST_FILE_PWRITE:
++		return os_pwrite_file(file->fd, file->buffer,
++				      (int)file->length, file->offset);
++	case OS_HOST_FILE_PREADV:
++		return os_preadv_file(file->fd, file->buffer,
++				      (int)file->length, file->offset);
++	case OS_HOST_FILE_PWRITEV:
++		return os_pwritev_file(file->fd, file->buffer,
++				       (int)file->length, file->offset);
++	case OS_HOST_FILE_FSYNC:
++		return os_sync_file(file->fd);
++	case OS_HOST_FILE_PUNCH:
++		return os_falloc_punch(file->fd, file->offset,
++				       (int)file->length);
++	case OS_HOST_FILE_ZEROES:
++		return os_falloc_zeroes(file->fd, file->offset,
++					(int)file->length);
++	}
++	return -EINVAL;
++}
+diff --git a/arch/um/os-Darwin/main.c b/arch/um/os-Darwin/main.c
+index cbaf450b37873a730a7928f190a819c5c45ac6bc..69d773fdc1a031ef418e0e899b2b05fcc78209cb 100644
+--- a/arch/um/os-Darwin/main.c
++++ b/arch/um/os-Darwin/main.c
+@@ -50,6 +50,10 @@ int main(int argc, char **argv, char **envp)
+ 		 */
+ 		_exit(2);
+ 	}
++	/* No carrier queues a host call any more; the host workers run this
++	 * image's code too.
++	 */
++	os_host_calls_stop();
+ 	/* A host stop skips Linux exitcalls, including the one which stops the
+ 	 * RTC alarm helper.  Stop it here, before the loader unmaps its code.
+ 	 */
+diff --git a/arch/um/os-Darwin/smp.c b/arch/um/os-Darwin/smp.c
+index 1ce68154da03765b0a2ca1c3e732f9ce7db5b035..8b7833be19d71fb76c964bbacc10d2bf1f94c614 100644
+--- a/arch/um/os-Darwin/smp.c
++++ b/arch/um/os-Darwin/smp.c
+@@ -451,6 +451,56 @@ int darwin_wake_idle_secondary(void)
+ 	return 0;
+ }
+ 
++/*
++ * Raise `vector' for a host worker's finished call (host_call.c).  The
++ * worker is no carrier and has no hazard slot, so it never signals: it picks
++ * a CPU that reaches the vector without one.  That is `preferred' (the CPU the
++ * call was queued on) or another CPU in its idle wait, which wakes on its
++ * pipe, else one that runs translated guest code, which leaves at its next
++ * block, else `preferred', whose kernel code takes the vector at its next
++ * interrupt boundary.  The vector's handler takes every finished call, so a
++ * CPU that finds none left has lost nothing.
++ */
++static int host_call_cpu(int preferred)
++{
++	int ncpus = uml_ncpus;
++	int cpu = preferred >= 0 && preferred < ncpus ? preferred : 0;
++	int guest = -1;
++	int step;
++
++	for (step = 0; step < ncpus; step++) {
++		int other = (cpu + step) % ncpus;
++
++		if (__atomic_load_n(&ipi_idle_waiting[other], __ATOMIC_ACQUIRE))
++			return other;
++		if (guest < 0 &&
++		    __atomic_load_n(&guest_executing[other], __ATOMIC_ACQUIRE))
++			guest = other;
++	}
++	return guest >= 0 ? guest : cpu;
++}
++
++void os_send_host_call_ipi(int preferred, int vector)
++{
++	char wake = 1;
++	unsigned int previous;
++	int cpu;
++
++	if (vector < 0 || vector >= 32)
++		return;
++	cpu = host_call_cpu(preferred);
++	__atomic_fetch_add(&guest_ipi_sequences[cpu], 1, __ATOMIC_RELEASE);
++	previous = __atomic_fetch_or(&pending_ipis[cpu], 1U << vector,
++				     __ATOMIC_RELEASE);
++	/* As os_send_ipi(): a pipe byte for every transition to pending, unless
++	 * the CPU runs guest code, which polls the sequence instead.
++	 */
++	if (previous == 0 &&
++	    !__atomic_load_n(&guest_executing[cpu], __ATOMIC_ACQUIRE) &&
++	    ipi_wake_pipes[cpu][1] >= 0)
++		(void)write(ipi_wake_pipes[cpu][1], &wake, sizeof(wake));
++}
++
+ unsigned int darwin_ipi_guest_snapshot(const unsigned int **sequence)
+ {
+ 	int cpu = uml_curr_cpu();

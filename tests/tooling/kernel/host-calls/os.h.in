@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * The parts of the kernel's os.h that os-Darwin/host_call.c uses.
+ * test_darwin_host_calls.py puts the series' own host-call declarations in
+ * place of the marker below; driver.cpp defines the functions.
+ */
+#ifndef HOST_CALLS_OS_H
+#define HOST_CALLS_OS_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CONFIG_SMP 1
+#define IS_ENABLED(option) (option)
+
+struct os_iovec {
+	void *base;
+	unsigned long length;
+};
+
+void os_fix_helper_thread_signals(void);
+void os_set_thread_name(const char *name);
+void os_send_host_call_ipi(int preferred, int vector);
+int os_pread_file(int fd, void *buffer, int length, unsigned long long offset);
+int os_pwrite_file(int fd, const void *buffer, int length,
+		   unsigned long long offset);
+int os_preadv_file(int fd, const struct os_iovec *vector, int count,
+		   unsigned long long offset);
+int os_pwritev_file(int fd, const struct os_iovec *vector, int count,
+		    unsigned long long offset);
+int os_sync_file(int fd);
+int os_falloc_punch(int fd, unsigned long long offset, int length);
+int os_falloc_zeroes(int fd, unsigned long long offset, int length);
+
+/* HOST CALL DECLARATIONS */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

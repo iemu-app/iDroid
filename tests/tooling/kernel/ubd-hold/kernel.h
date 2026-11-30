@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Just enough of the kernel for the UBD driver's held-request functions, which
- * test_darwin_ubd_hold.py cuts out of the series' topic and compiles with this
- * header in front. Everything the functions call is declared here and defined
- * by driver.cpp, which scripts the host's answers.
+ * Just enough of the kernel for the UBD driver's held-request and vectored
+ * transfer functions, which test_darwin_ubd_hold.py cuts out of the series'
+ * topics and compiles with this header in front. Everything the functions call
+ * is declared here and defined by driver.cpp, which scripts the host's answers.
  */
 #ifndef UBD_HOLD_KERNEL_H
 #define UBD_HOLD_KERNEL_H
@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef uint64_t u64;
 typedef unsigned char blk_status_t;
@@ -44,6 +45,7 @@ struct io_thread_req {
 	bool direct;
 	u64 offset;
 	blk_status_t error;
+	int fds[2];
 };
 
 struct gendisk {
@@ -81,5 +83,20 @@ void darwin_ubd_do_segment(struct ubd *dev, struct io_thread_req *io_req,
 			   char *buffer, unsigned long length,
 			   unsigned long byte_offset);
 void do_io(struct io_thread_req *req, struct io_desc *desc);
+
+/* The driver's host calls of a vectored transfer and its errno mapping; host
+ * errno values are Linux's for the ones the functions name. */
+#define EINTR 4
+#define EIO 5
+#define ENOSPC 28
+struct os_iovec {
+	void *base;
+	unsigned long length;
+};
+long darwin_ubd_preadv(struct io_thread_req *io_req,
+		       const struct os_iovec *vector, int count, u64 offset);
+long darwin_ubd_pwritev(struct io_thread_req *io_req,
+			const struct os_iovec *vector, int count, u64 offset);
+int map_error(int error_code);
 
 #endif

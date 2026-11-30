@@ -150,3 +150,8 @@ patch	um-mount-directories-the-Darwin-host-shares-through-darwinfs.patch
 patch	virt_wifi-drop-the-connection-when-the-lower-device-loses-its-carrie.patch
 patch	um-mirror-the-Darwin-host-s-network-instead-of-a-user-network.patch
 patch	um-mirror-the-Darwin-host-s-other-interfaces-under-their-own-names.patch
+patch	um-make-Darwin-host-calls-on-host-workers.patch
+patch	um-run-Darwin-UBD-requests-concurrently.patch
+patch	um-read-and-write-a-Darwin-UBD-request-with-few-host-calls.patch
+patch	um-let-host-workers-make-the-Darwin-UBD-driver-s-other-host-calls.patch
+patch	um-read-a-cached-Darwin-UBD-system-disk-without-a-host-worker.patch

@@ -42,6 +42,8 @@ struct Real final {
 		socklen_t){};
 	ssize_t (*pread)(int, void *, size_t, off_t){};
 	ssize_t (*pwrite)(int, const void *, size_t, off_t){};
+	ssize_t (*preadv)(int, const iovec *, int, off_t){};
+	ssize_t (*pwritev)(int, const iovec *, int, off_t){};
 	int (*fsync)(int){};
 	int (*setname)(const char *){};
 	int (*kevent)(int, const struct kevent *, int, struct kevent *, int,
@@ -182,6 +184,20 @@ ssize_t kernel_pwrite(int descriptor, const void *buffer, size_t length,
 	return real.pwrite(descriptor, buffer, length, offset);
 }
 
+ssize_t kernel_preadv(int descriptor, const iovec *vector, int count,
+	off_t offset)
+{
+	const ScopedHostWait wait{HostWait::disk_read};
+	return real.preadv(descriptor, vector, count, offset);
+}
+
+ssize_t kernel_pwritev(int descriptor, const iovec *vector, int count,
+	off_t offset)
+{
+	const ScopedHostWait wait{HostWait::disk_write};
+	return real.pwritev(descriptor, vector, count, offset);
+}
+
 int kernel_fsync(int descriptor)
 {
 	const ScopedHostWait wait{HostWait::flush};
@@ -246,6 +262,10 @@ void *kernel_wait_import(const char *name) noexcept
 		{"pread", reinterpret_cast<void *>(&kernel_pread), slot(real.pread)},
 		{"pwrite", reinterpret_cast<void *>(&kernel_pwrite),
 			slot(real.pwrite)},
+		{"preadv", reinterpret_cast<void *>(&kernel_preadv),
+			slot(real.preadv)},
+		{"pwritev", reinterpret_cast<void *>(&kernel_pwritev),
+			slot(real.pwritev)},
 		{"fsync", reinterpret_cast<void *>(&kernel_fsync), slot(real.fsync)},
 		{"pthread_setname_np", reinterpret_cast<void *>(&kernel_setname),
 			slot(real.setname)},

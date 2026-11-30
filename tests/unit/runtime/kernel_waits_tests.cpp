@@ -28,6 +28,7 @@
 #include <sys/select.h>
 #include <string>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <vector>
 
@@ -229,6 +230,8 @@ void other_calls_are_marked_and_immediate_ones_are_not()
 {
 	using Pread = ssize_t (*)(int, void *, size_t, off_t);
 	using Pwrite = ssize_t (*)(int, const void *, size_t, off_t);
+	using Preadv = ssize_t (*)(int, const iovec *, int, off_t);
+	using Pwritev = ssize_t (*)(int, const iovec *, int, off_t);
 	using Fsync = int (*)(int);
 	using Poll = int (*)(pollfd *, nfds_t, int);
 	using Pselect = int (*)(int, fd_set *, fd_set *, fd_set *, const timespec *,
@@ -255,6 +258,16 @@ void other_calls_are_marked_and_immediate_ones_are_not()
 		char back[16];
 		require(import_of<Pread>("pread")(file, back, 16, 0) == 16);
 		require(std::memcmp(data, back, 16) == 0);
+		char head[8] = "ABCDEFG";
+		char tail[8] = "hijklmn";
+		const iovec out[2]{{head, 8}, {tail, 8}};
+		require(import_of<Pwritev>("pwritev")(file, out, 2, 16) == 16);
+		char first[8];
+		char second[8];
+		const iovec in[2]{{first, 8}, {second, 8}};
+		require(import_of<Preadv>("preadv")(file, in, 2, 16) == 16);
+		require(std::memcmp(first, head, 8) == 0 &&
+			std::memcmp(second, tail, 8) == 0);
 		require(import_of<Fsync>("fsync")(file) == 0);
 		sequence_after_marked = uml::platform::wait_sequence(word());
 		pollfd descriptor{file, POLLIN, 0};
@@ -280,8 +293,8 @@ void other_calls_are_marked_and_immediate_ones_are_not()
 		return running.job.finished.load(std::memory_order_acquire);
 	}));
 	running.join();
-	require(sequence_after_marked == sequence_before + 3,
-		"pwrite, pread and fsync are one mark each");
+	require(sequence_after_marked == sequence_before + 5,
+		"pwrite, pread, pwritev, preadv and fsync are one mark each");
 	require(sequence_after_immediate == sequence_after_marked,
 		"an immediate poll or select, or a kevent that cannot wait, was marked");
 	(void)close(file);
