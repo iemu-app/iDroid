@@ -309,6 +309,18 @@ def synthetic_compiled_manifest(
     return struct.pack("<HHI", 0x0003, 8, 8 + len(payload)) + payload
 
 
+def synthetic_odex(compiler_filter: str | None) -> bytes:
+    """An odex as far as the filter check reads it: the oat header's key-value store, a NUL after each key and
+    value, with the compiler filter among the keys unless it is None. It is no ELF file, which the fixture's
+    other odex files are not either."""
+    keys = [("classpath", "PCL[]"), ("compilation-reason", "prebuilt")]
+    if compiler_filter is not None:
+        keys.append(("compiler-filter", compiler_filter))
+    keys.append(("concurrent-copying", "true"))
+    return (b"odex" + b"\x00" * 4092 + b"oat\n259\x00"
+            + b"".join(f"{key}\x00{value}\x00".encode() for key, value in keys))
+
+
 def synthetic_apk(debuggable: bool | str | None = None, permissions: tuple[str, ...] = (),
                   declared: tuple[str, ...] = (), sdk23: tuple[str, ...] = ()) -> bytes:
     """An application archive whose compiled manifest is the one synthetic_compiled_manifest builds."""
@@ -433,404 +445,47 @@ def load_tool(path: Path):
     return module
 
 
-_SMS_TOOL = None
+_VSOCK_TOOL = None
 
 
-def sms_policy_fixture(verifier: Path, variant: str | None, build_variant: str = "user") -> dict[str, str]:
-    """The text message service's part of the policy a target-files fixture carries: the platform's vsock
-    and property rules as the reviewed lists give them, the service's own domain, data type and rules (as
-    overlay/sepolicy/system_ext/private/kernarium_sms.te makes them), the seapp_contexts lines and the property
-    label. A variant breaks one thing, in the way the verifier's check must catch. The lists come from the
-    verifier, so that the fixture is the baseline the check accepts and the variants differ from it by one
-    defect."""
-    global _SMS_TOOL
-    if _SMS_TOOL is None:
-        _SMS_TOOL = load_tool(verifier)
-    tool = _SMS_TOOL
+def vsock_policy_fixture(verifier: Path, variant: str | None) -> dict[str, str]:
+    """The vsock and adb listener part of the policy a target-files fixture carries: the platform's vsock rules
+    and the setters of service.adb.listen_addrs as the reviewed lists give them, and the property's label. A
+    variant breaks one thing, in the way the verifier's check must catch. The lists come from the verifier, so
+    that the fixture is the baseline the check accepts and the variants differ from it by one defect."""
+    global _VSOCK_TOOL
+    if _VSOCK_TOOL is None:
+        _VSOCK_TOOL = load_tool(verifier)
+    tool = _VSOCK_TOOL
     plat = ""
     for name in sorted(tool.VSOCK_SOCKET_TYPES):
+        if variant == "reviewed-creator-missing" and name == "traced":
+            continue
         permissions = "create bind connect read write getattr getopt shutdown"
-        if name not in tool.VSOCK_TYPES_WITHOUT_LISTEN:
+        if name not in tool.VSOCK_TYPES_WITHOUT_LISTEN or (
+                variant == "listener-without-a-listener" and name == "storageproxyd_system"):
             permissions += " listen accept"
         # adbd has its compatibility type of the platform version, which the verifier counts as adbd.
         plat += f"(allow {name}{'_202604' if name == 'adbd' else ''} self (vsock_socket ({permissions})))\n"
     for setter in sorted(tool.ADB_LISTEN_ADDRS_SETTERS):
         plat += f"(allow {setter} system_prop (property_service (set)))\n"
-    # The platform's own rule for dumpstate, the vsock instance of its getattr rule for every socket class:
-    # over the attribute domain it reaches the service's sockets, and every Android 17 platform policy has it.
+    # The platform's own rule for dumpstate, the vsock instance of its getattr rule for every socket class, which
+    # makes nothing.
     plat += "(allow dumpstate domain (vsock_socket (getattr)))\n"
-    # The platform's own rule for init, which owns the property service: it may set every property type, ours among
-    # them (the system_ext policy lists the type in property_type, as the compiler writes it).
-    plat += "(allow init property_type (property_service (set)))\n"
-    # What the platform gives the application domains through groups of them: each group is the application
-    # domains but the isolated, sandboxed and ephemeral ones, as the compiler writes the platform's rules.
-    # The service is an application domain, so it inherits them, and they are accepted; a variant takes one
-    # ordinary application domain out of a group, or puts the same rule in the system_ext policy.
-    gap = {
-        "inherited-find-without-untrusted-app": ("base_typeattr_275", "untrusted_app"),
-        "inherited-find-without-platform-app": ("base_typeattr_275", "platform_app"),
-        "inherited-find-without-priv-app": ("base_typeattr_275", "priv_app"),
-        "inherited-find-without-system-app": ("base_typeattr_275", "system_app"),
-        "inherited-file-without-priv-app": ("base_typeattr_280", "priv_app"),
-        "inherited-vsock-without-platform-app": ("base_typeattr_285", "platform_app"),
-    }.get(variant or "", (None, None))
-    inherited = {
-        "base_typeattr_275": "(allow base_typeattr_275 keystore_service (service_manager (find)))\n",
-        "base_typeattr_280": "(allow base_typeattr_280 system_app_data_file (file (read write getattr map)))\n",
-        "base_typeattr_285": "(allow base_typeattr_285 virtualizationservice (vsock_socket (read write getattr)))\n",
-    }
-    # A group that lists the four ordinary application domains by name, with the service: the control for a
-    # variant that lists a type of a version suffix in place of one of them.
-    stand_in = "priv_app_299999" if variant == "inherited-find-with-a-lookalike" else "priv_app"
-    plat += (f"(typeattributeset base_typeattr_290 (kernarium_sms untrusted_app platform_app {stand_in} system_app))\n"
-             "(allow base_typeattr_290 window_service (service_manager (find)))\n")
-    for attribute, rule in inherited.items():
-        left_out = " ".join(["isolated_app", "ephemeral_app", "sdk_sandbox_34", "sdk_sandbox_audit", "sdk_sandbox_next"]
-                            + ([gap[1]] if gap[0] == attribute else []))
-        plat += f"(typeattributeset {attribute} (and (appdomain ) (not ({left_out} ))))\n{rule}"
-    # What the platform grants every domain in the binder family (the rules over the attribute domain with a few
-    # exclusions, as the compiler writes them): a binder call to system_server and the lookup of the binder statistics
-    # service. The holder and the waker hold them in effect; the group lists the ordinary application domains, as
-    # for the service above. The platform's control property rules: system_app and system_server may set
-    # ctl_default_prop, the label of every control key that has no entry of its own.
-    plat += ("(typeattributeset base_typeattr_291 (kernarium_sms kernarium_sms_listener kernarium_sms_wake "
-             "untrusted_app platform_app priv_app system_app))\n"
-             f"(allow base_typeattr_291 system_server (binder ({'call transfer' if variant == 'holder-binder-grant-widened' else 'call'})))\n"
-             "(allow base_typeattr_291 binder_stats_consumer_service (service_manager (find)))\n"
-             "(allow system_app ctl_default_prop (property_service (set)))\n"
-             "(allow system_server ctl_default_prop (property_service (set)))\n"
-             # The platform lets every domain open the binder and the hardware binder device nodes (the vendor's
-             # is the vendor's alone).
-             "(allow base_typeattr_291 binder_device (chr_file (append getattr ioctl lock map open read watch "
-             "watch_reads write)))\n"
-             "(allow base_typeattr_291 hwbinder_device (chr_file (append getattr ioctl lock map open read watch "
-             "watch_reads write)))\n")
-    # A debuggable build lets every domain call the root shell (the variant puts the rule in a user build, which has
-    # no such shell).
-    if (build_variant != "user" or variant == "su-binder-in-a-user-build") and variant != "su-binder-removed":
-        su_rights = {"su-binder-call-only": "call", "su-binder-transfer-only": "transfer"}.get(variant or "", "call transfer")
-        plat += f"(allow domain su (binder ({su_rights})))\n"
-    ext = (
-        "(type kernarium_sms)\n(type kernarium_sms_data_file)\n"
-        "(type kernarium_sms_listener)\n(type kernarium_sms_listener_exec)\n(type kernarium_sms_socket)\n"
-        "(type kernarium_sms_wake)\n(type kernarium_sms_wake_exec)\n(type ctl_kernarium_sms_wake_prop)\n"
-        "(type ctl_kernarium_sms_locked_prop)\n"
-        "(typeattributeset property_type (ctl_kernarium_sms_wake_prop ctl_kernarium_sms_locked_prop))\n"
-        "(typeattributeset domain (kernarium_sms kernarium_sms_listener kernarium_sms_wake))\n"
-        "(typeattributeset data_file_type (kernarium_sms_data_file))\n"
-        "(typeattributeset core_data_file_type (kernarium_sms_data_file))\n"
-        "(typeattributeset app_data_file_type (kernarium_sms_data_file))\n"
-        "(allow kernarium_sms kernarium_sms_data_file (dir (create getattr open read search write add_name remove_name "
-        "rename reparent rmdir setattr lock)))\n"
-        "(allow kernarium_sms kernarium_sms_data_file (file (create getattr open read write append rename setattr "
-        "unlink lock map)))\n"
-        "(allow kernarium_sms activity_service (service_manager (find)))\n"
-        "(allow kernarium_sms package_service (service_manager (find)))\n"
-        "(allow kernarium_sms role_service (service_manager (find)))\n"
-        # The holder makes the socket of port 5560 and listens; the service accepts from the descriptor it is passed
-        # and connects to the holder's unix socket to be passed it.
-        "(allow kernarium_sms_listener self (vsock_socket (create bind listen)))\n"
-        "(allow kernarium_sms kernarium_sms_listener (vsock_socket (accept read write shutdown getattr getopt)))\n"
-        "(allow kernarium_sms kernarium_sms_listener (fd (use)))\n"
-        "(allow kernarium_sms kernarium_sms_socket (sock_file (write)))\n"
-        "(allow kernarium_sms kernarium_sms_listener (unix_stream_socket (connectto)))\n"
-        # Init makes and binds the handoff socket and does not listen on a stream socket: the holder does.
-        "(allow kernarium_sms_listener self (unix_stream_socket (accept getattr getopt listen read write)))\n"
-        "(allow init kernarium_sms_listener (unix_stream_socket (create bind)))\n"
-        "(allow kernarium_sms_listener ctl_kernarium_sms_wake_prop (property_service (set)))\n"
-        "(allow kernarium_sms_listener property_socket (sock_file (write)))\n"
-        "(allow kernarium_sms_listener init (unix_stream_socket (connectto)))\n"
-        # init enters the holder's and the waker's domains through their own executables, and no one else does.
-        "(allow init kernarium_sms_listener_exec (file (read getattr map execute open)))\n"
-        "(allow init kernarium_sms_listener (process (transition)))\n"
-        "(typetransition init kernarium_sms_listener_exec process kernarium_sms_listener)\n"
-        "(allow init kernarium_sms_wake_exec (file (read getattr map execute open)))\n"
-        "(allow init kernarium_sms_wake (process (transition)))\n"
-        "(typetransition init kernarium_sms_wake_exec process kernarium_sms_wake)\n"
-        # The waker is the framework's client for one call and holds nothing else.
-        "(allow kernarium_sms_wake servicemanager (binder (call transfer)))\n"
-        "(allow kernarium_sms_wake activity_service (service_manager (find)))\n"
-        "(allow kernarium_sms_wake system_server (binder (transfer)))\n"
-        "(allow system_server kernarium_sms_wake (binder (call)))\n"
-        "(allow system_server kernarium_sms_wake (fd (use)))\n"
-        # The platform's fd use over every domain, which reaches the holder as it reaches every domain.
-        "(allow crash_dump domain (fd (use)))\n"
-        "(allow installd app_data_file_type (dir (create getattr open read search write)))\n"
-        "(allow installd app_data_file_type (file (create getattr open read write unlink)))\n"
-    )
-    # init checks the legacy key ctl.kernarium_sms_wake first, and the holder is denied it: the policy silences the denial.
-    if variant == "holder-dontaudit-for-another":
-        ext += "(dontaudit system_app ctl_kernarium_sms_locked_prop (property_service (set)))\n"
-    elif variant == "holder-dontaudit-over-an-attribute":
-        ext += "(dontaudit kernarium_sms_listener property_type (property_service (set)))\n"
-    elif variant != "no-holder-dontaudit":
-        ext += "(dontaudit kernarium_sms_listener ctl_kernarium_sms_locked_prop (property_service (set)))\n"
-    if variant == "holder-dontaudit-of-another-type":
-        ext += "(dontaudit kernarium_sms_listener ctl_kernarium_sms_wake_prop (property_service (set)))\n"
-    elif variant == "holder-dontaudit-for-every-domain":
-        ext += "(dontaudit domain system_prop (property_service (set)))\n"
-    elif variant == "holder-dontaudit-over-an-attribute-too":
-        ext += "(dontaudit kernarium_sms_listener property_type (property_service (set)))\n"
-    if variant != "no-vsock-attribute":
-        ext += "(typeattributeset unconstrained_vsock_violators (kernarium_sms))\n"
-    if variant != "holder-without-the-vsock-attribute":
-        ext += "(typeattributeset unconstrained_vsock_violators (kernarium_sms_listener))\n"
-    # The platform labels the user's directories with the user's categories, which the service's level lacks: only a
-    # domain that is trusted against the multi-level constraints can search them. The daemons search none.
-    # The platform's compiler writes a membership as a chain of set expressions that name one another, which the
-    # service's trust is here (the expression that the attribute names comes first, as the compiler's order allows).
-    def trusted_through_expressions(domain: str, number: int) -> str:
-        return (f"(typeattributeset mlstrustedsubject (and (base_typeattr_{number} ) (not (surfaceflinger ))))\n"
-                f"(typeattributeset base_typeattr_{number} (and (base_typeattr_{number + 1} ) (not (surfaceflinger ))))\n"
-                f"(typeattributeset base_typeattr_{number + 1} ({domain}))\n")
-
-    if variant != "no-mls-trust":
-        ext += trusted_through_expressions("kernarium_sms", 501)
-    if variant == "holder-mls-trusted":
-        ext += "(typeattributeset mlstrustedsubject (kernarium_sms_listener))\n"
-    if variant == "waker-mls-trusted":
-        ext += "(typeattributeset mlstrustedsubject (kernarium_sms_wake))\n"
-    if variant == "holder-mls-trusted-through-expressions":
-        ext += trusted_through_expressions("kernarium_sms_listener", 503)
-    if variant == "waker-mls-trusted-through-expressions":
-        ext += trusted_through_expressions("kernarium_sms_wake", 505)
-    if variant != "no-core-domain":
-        ext += "(typeattributeset coredomain (kernarium_sms))\n"
-    if variant != "holder-not-a-core-domain":
-        ext += "(typeattributeset coredomain (kernarium_sms_listener))\n"
-    if variant != "waker-not-a-core-domain":
-        ext += "(typeattributeset coredomain (kernarium_sms_wake))\n"
-    if variant != "no-app-domain":
-        ext += "(typeattributeset appdomain (kernarium_sms))\n"
-    seapp_plat = (
-        "user=system seinfo=platform domain=system_app type=system_app_data_file\n"
-        "user=_app seinfo=platform domain=platform_app type=app_data_file levelFrom=user\n"
-        "isSystemServer=true domain=system_server_app\n"
-    )
-    seapp_ext = (
-        "" if variant == "no-seapp-line" else
-        "user=system seinfo=platform name=android.kernarium.sms domain=kernarium_sms type=kernarium_sms_data_file\n"
-    )
+    ext = ""
     property_context = "" if variant == "no-property-label" else (
         "service.adb.listen_addrs  u:object_r:system_prop:s0 exact string\n")
-    # The control properties: the platform's generic entries (the default of every ctl. key, and the qualified keys of
-    # start, stop, restart and sigstop) and the product's own, which label the key that starts the waker, the legacy
-    # ctl.<service> key init checks first, and the oneshot keys the platform leaves to the default.
-    property_context += (
-        "ctl.  u:object_r:ctl_default_prop:s0\n"
-        "ctl.sigstop_on$  u:object_r:ctl_sigstop_prop:s0\n"
-        "ctl.sigstop_off$  u:object_r:ctl_sigstop_prop:s0\n"
-        "ctl.start$  u:object_r:ctl_start_prop:s0\n"
-        # A word that reads exact among the values of the type is not the match operation (the third field): the entry
-        # is a prefix, and labels every longer name, which the product's keys include.
-        "ctl.stop$  u:object_r:ctl_stop_prop:s0 prefix enum on exact off\n"
-        "ctl.restart$  u:object_r:ctl_restart_prop:s0\n"
-    )
-    if variant != "wake-property-generic":
-        property_context += ("ctl.start$kernarium_sms_wake  u:object_r:ctl_kernarium_sms_wake_prop:s0"
-                             + {"wake-property-not-exact": "", "wake-property-exact-in-a-later-field": " prefix enum on exact off"
-                                }.get(variant or "", " exact") + "\n")
-    locked, generic = "u:object_r:ctl_kernarium_sms_locked_prop:s0", "u:object_r:ctl_default_prop:s0"
-    for service in ("kernarium_sms_listener", "kernarium_sms_wake"):
-        if variant != "control-legacy-unlabelled":
-            as_generic = variant == "control-legacy-generic" or (
-                variant == "control-legacy-waker-generic" and service == "kernarium_sms_wake")
-            property_context += (f"ctl.{service}  {generic if as_generic else locked}"
-                                 + {"control-legacy-not-exact": "", "control-legacy-exact-in-a-later-field": " prefix enum on exact off"
-                                    }.get(variant or "", " exact") + "\n")
-        if variant != "control-oneshot-unlabelled":
-            for state in ("on", "off"):
-                property_context += (f"ctl.oneshot_{state}${service}  "
-                                     f"{generic if variant == 'control-oneshot-generic' else locked}"
-                                     f"{' prefix enum on exact off' if variant == 'control-oneshot-exact-in-a-later-field' else ' exact'}\n")
-    labels = {
-        "holder-unlabelled": "kernarium_sms_listener_exec", "waker-unlabelled": "kernarium_sms_wake_exec",
-        "socket-unlabelled": "kernarium_sms_socket",
-    }
-    file_context = "".join(
-        f"{path}  u:object_r:{label}:s0\n" for path, label in (
-            ("/(system_ext|system/system_ext)/bin/kernarium_sms_listener", "kernarium_sms_listener_exec"),
-            ("/(system_ext|system/system_ext)/bin/kernarium_sms_wake\\.sh", "kernarium_sms_wake_exec"),
-            ("/dev/socket/kernarium_sms", "kernarium_sms_socket"))
-        if labels.get(variant or "") != label)
-    # What each variant adds: one defect.
     if variant == "listener-through-attribute":
         ext += ("(typeattributeset base_typeattr_77 (untrusted_app))\n"
                 "(allow base_typeattr_77 self (vsock_socket (create bind listen accept)))\n")
     elif variant == "creator-by-name":
         plat += "(allow hal_audio_default self (vsock_socket (create bind connect)))\n"
-    elif variant == "listener-without-the-holder":
-        ext = ext.replace("(allow kernarium_sms_listener self (vsock_socket (create bind listen)))\n", "")
-    elif variant == "service-creates-vsock":
-        ext += "(allow kernarium_sms self (vsock_socket (create bind listen)))\n"
-    elif variant == "service-accepts-on-its-own":
-        ext += "(allow kernarium_sms self (vsock_socket (accept read write)))\n"
-    elif variant == "service-holds-more-on-the-holder":
-        ext += "(allow kernarium_sms kernarium_sms_listener (vsock_socket (connect)))\n"
-    elif variant == "holder-sockets-through-domain":
-        ext += "(allow domain kernarium_sms_listener (vsock_socket (read write)))\n"
-    elif variant == "holder-sockets-by-another-domain":
-        ext += "(allow system_server kernarium_sms_listener (vsock_socket (read)))\n"
-    elif variant == "holder-connects-out":
-        ext += "(allow kernarium_sms_listener virtualizationservice (vsock_socket (getattr)))\n"
-    elif variant and variant.startswith("holder-holds-"):
-        ext += f"(allow kernarium_sms_listener self (vsock_socket ({variant.removeprefix('holder-holds-')})))\n"
-    elif variant == "holder-app-domain":
-        ext += "(typeattributeset appdomain (kernarium_sms_listener))\n"
-    elif variant == "waker-with-vsock":
-        ext += "(allow kernarium_sms_wake self (vsock_socket (create)))\n"
-    elif variant == "waker-on-the-holder":
-        ext += "(allow kernarium_sms_wake kernarium_sms_listener (vsock_socket (getattr)))\n"
-    elif variant == "waker-finds-another-service":
-        ext += "(allow kernarium_sms_wake window_service (service_manager (find)))\n"
-    elif variant == "waker-finds-nothing":
-        ext = ext.replace("(allow kernarium_sms_wake activity_service (service_manager (find)))\n", "")
-    elif variant in ("holder-binder-through-a-group", "holder-finds-a-service-through-a-group",
-                     "holder-capability-through-a-group", "holder-vendor-binder-device"):
-        # The holder in a group of the policy's own, which an allow rule names in place of the holder.
-        ext += "(typeattributeset base_typeattr_93 (kernarium_sms_listener))\n" + {
-            "holder-binder-through-a-group": "(allow base_typeattr_93 servicemanager (binder (call)))\n",
-            "holder-finds-a-service-through-a-group": "(allow base_typeattr_93 activity_service (service_manager (find)))\n",
-            "holder-capability-through-a-group": "(allow base_typeattr_93 self (capability (net_admin)))\n",
-            "holder-vendor-binder-device": "(allow base_typeattr_93 vndbinder_device (chr_file (read write open)))\n",
-        }[variant]
-    elif variant == "holder-hwservice-through-domain":
-        plat += "(allow domain hal_foo_hwservice (hwservice_manager (find)))\n"
-    elif variant in ("waker-finds-another-service-through-a-group", "waker-hwservice-through-a-group"):
-        ext += "(typeattributeset base_typeattr_94 (kernarium_sms_wake))\n" + {
-            "waker-finds-another-service-through-a-group": "(allow base_typeattr_94 window_service (service_manager (find)))\n",
-            "waker-hwservice-through-a-group": "(allow base_typeattr_94 hal_foo_hwservice (hwservice_manager (find)))\n",
-        }[variant]
-    elif variant in ("control-stop-by-another", "control-start-by-another", "control-sigstop-by-another"):
-        plat += "(allow system_app ctl_" + variant.split("-")[1] + "_prop (property_service (set)))\n"
-    elif variant == "control-restart-through-attribute":
-        plat += ("(typeattributeset base_typeattr_92 (shell))\n"
-                 "(allow base_typeattr_92 ctl_restart_prop (property_service (set)))\n")
-    elif variant == "control-locked-set-by-another":
-        ext += "(allow system_app ctl_kernarium_sms_locked_prop (property_service (set)))\n"
-    elif variant == "control-locked-set-by-the-holder":
-        ext += "(allow kernarium_sms_listener ctl_kernarium_sms_locked_prop (property_service (set)))\n"
-    elif variant == "control-stop-by-the-holder":
-        ext += "(allow kernarium_sms_listener ctl_stop_prop (property_service (set)))\n"
-    elif variant == "holder-calls-binder":
-        ext += "(allow kernarium_sms_listener servicemanager (binder (call)))\n"
-    elif variant == "holder-finds-a-service":
-        ext += "(allow kernarium_sms_listener activity_service (service_manager (find)))\n"
-    elif variant == "holder-binder-device-widened":
-        ext += ("(typeattributeset base_typeattr_93 (kernarium_sms_listener))\n"
-                "(allow base_typeattr_93 binder_device (chr_file (setattr)))\n")
-    elif variant == "holder-hwbinder-device-widened":
-        ext += ("(typeattributeset base_typeattr_93 (kernarium_sms_listener))\n"
-                "(allow base_typeattr_93 hwbinder_device (chr_file (execute)))\n")
-    elif variant == "waker-binder-device-widened":
-        ext += "(allow kernarium_sms_wake binder_device (chr_file (unlink)))\n"
-    elif variant == "waker-hwbinder-device-widened":
-        ext += "(allow kernarium_sms_wake hwbinder_device (chr_file (relabelto)))\n"
-    elif variant == "waker-binder-to-another":
-        ext += "(allow kernarium_sms_wake surfaceflinger (binder (call)))\n"
-    elif variant == "waker-binder-widened":
-        ext += "(allow kernarium_sms_wake servicemanager (binder (set_context_mgr)))\n"
-    elif variant == "waker-binder-through-a-group":
-        ext += ("(typeattributeset base_typeattr_94 (kernarium_sms_wake))\n"
-                "(allow base_typeattr_94 system_app (binder (call)))\n")
-    elif variant == "su-binder-widened":
-        ext += ("(typeattributeset base_typeattr_93 (kernarium_sms_listener))\n"
-                "(allow base_typeattr_93 su (binder (impersonate)))\n")
-    elif variant == "holder-owns-files":
-        ext += "(allow kernarium_sms_listener system_data_file (dir (search)))\n"
-    elif variant == "holder-entered-by-another":
-        ext += "(typetransition shell kernarium_sms_listener_exec process kernarium_sms_listener)\n"
-    elif variant == "holder-entered-through-another-file":
-        ext += "(typetransition init system_file process kernarium_sms_listener)\n"
-    elif variant == "holder-never-entered":
-        ext = ext.replace("(typetransition init kernarium_sms_listener_exec process kernarium_sms_listener)\n", "")
-    elif variant == "waker-entered-by-another":
-        ext += "(typetransition shell kernarium_sms_wake_exec process kernarium_sms_wake)\n"
-    elif variant == "waker-transition-by-another":
-        ext += "(allow shell kernarium_sms_wake (process (transition)))\n"
-    elif variant == "handoff-connect-by-another":
-        ext += "(allow shell kernarium_sms_listener (unix_stream_socket (connectto)))\n"
-    elif variant == "handoff-service-cannot-connect":
-        ext = ext.replace("(allow kernarium_sms kernarium_sms_listener (unix_stream_socket (connectto)))\n", "")
-    elif variant == "handoff-file-written-by-another":
-        ext += "(allow untrusted_app kernarium_sms_socket (sock_file (write)))\n"
-    elif variant == "handoff-holder-cannot-listen":
-        ext = ext.replace("(unix_stream_socket (accept getattr getopt listen read write))",
-                          "(unix_stream_socket (accept getattr getopt read write))")
-    elif variant == "handoff-holder-cannot-accept":
-        ext = ext.replace("(unix_stream_socket (accept getattr getopt listen read write))",
-                          "(unix_stream_socket (getattr getopt listen read write))")
-    elif variant == "handoff-holder-listens-by-its-own-name":
-        # The same right, spelt with the holder's own name as the target instead of self: still the holder's.
-        ext = ext.replace("(allow kernarium_sms_listener self (unix_stream_socket (accept getattr getopt listen read write)))",
-                          "(allow kernarium_sms_listener self (unix_stream_socket (accept getattr getopt read write)))\n"
-                          "(allow kernarium_sms_listener kernarium_sms_listener (unix_stream_socket (listen)))")
-    elif variant == "handoff-service-cannot-write-the-file":
-        ext = ext.replace("(allow kernarium_sms kernarium_sms_socket (sock_file (write)))\n", "")
-    elif variant == "handoff-fd-use-by-another":
-        ext += "(allow shell kernarium_sms_listener (fd (use)))\n"
-    elif variant == "handoff-service-cannot-use-the-fd":
-        ext = ext.replace("(allow kernarium_sms kernarium_sms_listener (fd (use)))\n", "")
-    elif variant == "wake-property-by-another":
-        ext += "(allow shell ctl_kernarium_sms_wake_prop (property_service (set)))\n"
-    elif variant == "wake-property-through-attribute":
-        ext += ("(typeattributeset base_typeattr_91 (shell))\n"
-                "(allow base_typeattr_91 ctl_kernarium_sms_wake_prop (property_service (set)))\n")
-    elif variant == "wake-property-by-nobody":
-        ext = ext.replace("(allow kernarium_sms_listener ctl_kernarium_sms_wake_prop (property_service (set)))\n", "")
-    elif variant == "sockets-through-domain":
-        ext += "(allow domain kernarium_sms (vsock_socket (read write)))\n"
-    elif variant == "dumpstate-reads":
-        plat = plat.replace("(allow dumpstate domain (vsock_socket (getattr)))",
-                            "(allow dumpstate domain (vsock_socket (getattr read)))")
-    elif variant == "another-domain-getattr":
-        plat += "(allow system_server domain (vsock_socket (getattr)))\n"
-    elif variant == "dumpstate-getattr-over-a-smaller-group":
-        plat = plat.replace("(allow dumpstate domain (vsock_socket (getattr)))",
-                            "(allow dumpstate coredomain (vsock_socket (getattr)))")
-    elif variant == "dumpstate-lookalike-source":
-        plat = plat.replace("(allow dumpstate domain (vsock_socket (getattr)))",
-                            "(allow dumpstate_299999 domain (vsock_socket (getattr)))")
-    elif variant == "dumpstate-lookalike-target":
-        plat = plat.replace("(allow dumpstate domain (vsock_socket (getattr)))",
-                            "(typeattributeset domain_299999 (kernarium_sms))\n"
-                            "(allow dumpstate domain_299999 (vsock_socket (getattr)))")
-    elif variant == "dumpstate-getattr-of-ours":
-        ext += "(allow dumpstate kernarium_sms (vsock_socket (getattr)))\n"
-    elif variant == "dumpstate-getattr-repeated-outside-the-platform":
-        ext += "(allow dumpstate domain (vsock_socket (getattr)))\n"
-    elif variant == "outbound-to-a-group-with-the-service":
-        ext += ("(typeattributeset base_typeattr_95 (kernarium_sms virtualizationservice))\n"
-                "(allow kernarium_sms base_typeattr_95 (vsock_socket (getattr)))\n")
-    elif variant == "inherited-find-service-only":
-        plat += "(allow kernarium_sms credstore_service (service_manager (find)))\n"
-    elif variant == "inherited-find-split-over-two-rules":
-        plat += ("(typeattributeset base_typeattr_276 (kernarium_sms untrusted_app platform_app))\n"
-                 "(typeattributeset base_typeattr_277 (kernarium_sms priv_app system_app))\n"
-                 "(allow base_typeattr_276 credstore_service (service_manager (find)))\n"
-                 "(allow base_typeattr_277 credstore_service (service_manager (find)))\n")
-    elif variant in ("inherited-find-in-system-ext", "inherited-file-in-system-ext", "inherited-vsock-in-system-ext"):
-        ext += inherited[{"find": "base_typeattr_275", "file": "base_typeattr_280",
-                          "vsock": "base_typeattr_285"}[variant.split("-")[1]]]
-    elif variant == "service-on-another-sockets":
-        ext += "(allow kernarium_sms virtualizationservice (vsock_socket (read write)))\n"
-    elif variant == "data-through-app-data-file-type":
-        ext += "(allow untrusted_app app_data_file_type (file (read write open create)))\n"
-    elif variant == "data-by-another-domain":
-        ext += "(allow hal_audio_default kernarium_sms_data_file (file (getattr)))\n"
     elif variant == "property-through-attribute":
         plat += ("(typeattributeset base_typeattr_88 (shell))\n"
                  "(allow base_typeattr_88 system_prop (property_service (set)))\n")
     elif variant == "property-by-another-domain":
         plat += "(allow vendor_init system_prop (property_service (set)))\n"
-    elif variant == "extra-service":
-        ext += "(allow kernarium_sms window_service (service_manager (find)))\n"
-    elif variant == "system-app-data":
-        ext += "(allow kernarium_sms system_app_data_file (file (read)))\n"
-    elif variant == "settings-in-the-domain":
-        seapp_ext += "user=system seinfo=platform name=com.android.settings domain=kernarium_sms type=kernarium_sms_data_file\n"
-    return {"plat": plat, "ext": ext, "seapp_plat": seapp_plat, "seapp_ext": seapp_ext,
-            "property_context": property_context, "file_context": file_context}
+    return {"plat": plat, "ext": ext, "property_context": property_context}
 
 
 _ORIENTATION_PROBE = None
@@ -980,132 +635,6 @@ def icons_fixture(verifier: Path, variant: str | None) -> dict:
     return {"entries": entries, "apkcerts": table, "seapp_plat": seapp_plat, "seapp_ext": seapp_ext}
 
 
-SMS_APK_ENTRY = "SYSTEM_EXT/app/KernariumSms/KernariumSms.apk"
-SMS_ATTRIBUTE_IDS = {
-    "allowBackup": 0x01010280, "persistent": 0x0101000D, "sharedUserId": 0x0101000B, "enabled": 0x0101000E,
-    "permission": 0x01010006, "isolatedProcess": 0x010103A9, "directBootAware": 0x01010505,
-    "foregroundServiceType": 0x01010599, "useAppZygote": 0x0101059E, "maxSdkVersion": 0x01010271,
-}
-
-
-def sms_service_fixture(verifier: Path, variant: str | None) -> dict[str, bytes | None]:
-    """The text message service's files in a target-files fixture: the holder's binary, the init script of the
-    holder and the waker, the waker's script and the application with its manifest, as overlay/sms and
-    overlay/sms/listener build them. A variant breaks one thing, in the way check_sms_service_files must catch;
-    None for a path leaves it out."""
-    global _ORIENTATION_PROBE
-    if _ORIENTATION_PROBE is None:
-        path = verifier.parents[3] / "tests" / "integration" / "android" / "orientation_probe_apk.py"
-        spec = importlib.util.spec_from_file_location("orientation_probe_apk", path)
-        _ORIENTATION_PROBE = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = _ORIENTATION_PROBE  # its dataclasses look their module up by name
-        spec.loader.exec_module(_ORIENTATION_PROBE)
-    binary_xml = _ORIENTATION_PROBE
-    element = binary_xml.Element
-    listener = verifier.parents[1] / "overlay/sms/listener"
-    rc = (listener / "kernarium_sms_listener.rc").read_text()
-    script = (listener / "kernarium_sms_wake.sh").read_text()
-    rc_edits = {
-        "rc-missing-holder": ("service kernarium_sms_listener ", "service other_service "),
-        "rc-holder-other-executable": ("/system_ext/bin/kernarium_sms_listener\n", "/system_ext/bin/other\n"),
-        "rc-holder-not-in-main": ("    class main\n", "    class late_start\n"),
-        "rc-holder-as-root": ("    user nobody\n", "    user root\n"),
-        "rc-holder-without-a-group": ("    group nobody\n", ""),
-        "rc-holder-in-group-root": ("    group nobody\n", "    group root\n"),
-        "rc-holder-extra-group": ("    group nobody\n", "    group nobody system\n"),
-        "rc-holder-without-the-socket": ("    socket kernarium_sms stream 0660 system system\n", ""),
-        "rc-holder-socket-open": ("socket kernarium_sms stream 0660 system system", "socket kernarium_sms stream 0666 system system"),
-        "rc-holder-socket-for-shell": ("socket kernarium_sms stream 0660 system system", "socket kernarium_sms stream 0660 shell shell"),
-        "rc-holder-seclabel": ("    user nobody\n", "    user nobody\n    seclabel u:r:init:s0\n"),
-        "rc-holder-capability": ("    user nobody\n", "    user nobody\n    capabilities NET_ADMIN\n"),
-        "rc-holder-oneshot": ("    user nobody\n", "    user nobody\n    oneshot\n"),
-        "rc-missing-waker": ("service kernarium_sms_wake ", "service other_wake "),
-        "rc-waker-other-executable": ("/system_ext/bin/kernarium_sms_wake.sh\n", "/system_ext/bin/other.sh\n"),
-        "rc-waker-as-root": ("    user system\n    group system\n", "    user root\n    group shell\n"),
-        "rc-waker-not-oneshot": ("    oneshot\n", ""),
-        "rc-waker-not-disabled": ("    disabled\n", ""),
-        "rc-waker-capability": ("    disabled\n", "    disabled\n    capabilities SYS_ADMIN\n"),
-    }
-    if variant in rc_edits:
-        old, new = rc_edits[variant]
-        if old not in rc:
-            fail(f"the text message init script lacks '{old}' for the {variant} variant")
-        rc = rc.replace(old, new)
-    elif variant == "rc-trigger":
-        rc += "\non property:sys.boot_completed=1\n    start kernarium_sms_wake\n"
-    elif variant == "rc-third-service":
-        rc += "\nservice kernarium_sms_other /system_ext/bin/other\n    class main\n"
-    script_edits = {
-        "script-other-command": ("cmd activity start-service", "cmd activity start-foreground-service"),
-        "script-other-component": ("android.kernarium.sms/.HostService", "android.kernarium.sms/.Other"),
-        "script-other-user": ("--user 0", "--user all"),
-        "script-keeps-output": (">/dev/null 2>&1", ""),
-    }
-    if variant in script_edits:
-        old, new = script_edits[variant]
-        if old not in script:
-            fail(f"the waker's script lacks '{old}' for the {variant} variant")
-        script = script.replace(old, new)
-    elif variant == "script-extra-command":
-        script += "setprop sys.kernarium.woke 1\n"
-    manifest = {"package": "android.kernarium.sms", "sharedUserId": "android.uid.system"}
-    application = {"label": "Andarium SMS", "allowBackup": False}
-    service = {"name": ".HostService", "exported": False}
-    # The build injects <uses-sdk> into every packaged manifest (the manifest fixer of the Soong application rule): the
-    # SDK levels of the platform it was built with, which a platform application takes as codenames or numbers.
-    uses_sdk = {"minSdkVersion": 37, "targetSdkVersion": 37}
-    top, inside, services, children = [], [], [service], []
-    edits = {
-        "apk-uses-sdk-codenames": lambda: uses_sdk.update(minSdkVersion="CANARY", targetSdkVersion="CANARY"),
-        "apk-uses-sdk-max": lambda: uses_sdk.update(maxSdkVersion=40),
-        "apk-uses-sdk-twice": lambda: top.append(element("uses-sdk", tuple(uses_sdk.items()))),
-        "apk-uses-sdk-named": lambda: uses_sdk.update(name="android.permission.INTERNET"),
-        "apk-uses-sdk-permission": lambda: uses_sdk.update(permission="android.permission.DUMP"),
-        "apk-other-package": lambda: manifest.update(package="android.kernarium.other"),
-        "apk-no-shared-user": lambda: manifest.pop("sharedUserId"),
-        "apk-persistent": lambda: application.update(persistent=True),
-        "apk-persistent-false": lambda: application.update(persistent=False),
-        "apk-application-class": lambda: application.update(name=".HostChannel"),
-        "apk-service-exported": lambda: service.update(exported=True),
-        "apk-service-exported-unset": lambda: service.pop("exported"),
-        "apk-service-other-class": lambda: service.update(name=".Other"),
-        "apk-service-guarded": lambda: service.update(permission="android.permission.DUMP"),
-        "apk-service-own-process": lambda: service.update(process=":other"),
-        "apk-service-isolated": lambda: service.update(isolatedProcess=True),
-        "apk-service-disabled": lambda: service.update(enabled=False),
-        "apk-service-direct-boot-aware": lambda: service.update(directBootAware=True),
-        "apk-service-foreground": lambda: service.update(foregroundServiceType="dataSync"),
-        "apk-second-service": lambda: services.append({"name": ".Second", "exported": False}),
-        "apk-has-an-activity": lambda: inside.append(element("activity", (("name", ".Main"),))),
-        "apk-has-a-receiver": lambda: inside.append(element("receiver", (("name", ".Boot"),))),
-        "apk-has-a-provider": lambda: inside.append(element("provider", (("name", ".Data"),))),
-        "apk-asks-a-permission": lambda: top.append(element("uses-permission", (("name", "android.permission.INTERNET"),))),
-        "apk-service-filter": lambda: children.append(
-            element("intent-filter", (), (element("action", (("name", "x"),)),))),
-    }
-    if variant in edits:
-        edits[variant]()
-    elif variant is not None and variant.startswith(("apk-", "rc-", "script-")) and variant not in rc_edits \
-            and variant not in script_edits and variant not in ("rc-trigger", "rc-third-service", "script-extra-command",
-                                                                 "apk-not-an-apk", "apk-no-service"):
-        fail(f"sms_service_fixture does not know the variant {variant}")
-    ids = dict(binary_xml.ATTRIBUTES)
-    ids.update(SMS_ATTRIBUTE_IDS)
-    components = tuple(element("service", tuple(item.items()), tuple(children) if index == 0 else ())
-                       for index, item in enumerate([] if variant == "apk-no-service" else services)) + tuple(inside)
-    tree = element("manifest", tuple(manifest.items()), (
-        element("uses-sdk", tuple(uses_sdk.items())), *top, element("application", tuple(application.items()), components)))
-    package = io.BytesIO()
-    with zipfile.ZipFile(package, "w") as apk:
-        apk.writestr("AndroidManifest.xml", binary_xml.encode_manifest(tree, ids))
-    return {
-        SMS_APK_ENTRY: b"not a package" if variant == "apk-not-an-apk" else package.getvalue(),
-        "SYSTEM_EXT/bin/kernarium_sms_listener": synthetic_aarch64_elf(),
-        "SYSTEM_EXT/bin/kernarium_sms_wake.sh": script.encode(),
-        "SYSTEM_EXT/etc/init/kernarium_sms_listener.rc": rc.encode(),
-    }
-
-
 def tracked_fstab(android_root: Path, name: str = "fstab.uml") -> str:
     """A UML fstab the product installs, which the verifiers compare against."""
     return (android_root / "overlay/config" / name).read_text()
@@ -1134,15 +663,14 @@ def tracked_erofs_parameters(android_root: Path) -> tuple[str, str]:
 def synthetic_resource_table(
     arrays: list[tuple[str, list[str]]], *, utf8: bool = True,
     booleans: list[tuple[str, bool]] = (), compact: bool = False,
-    integers: list[tuple[str, int]] = (), overlayable: bool = False, qualified: frozenset[str] = frozenset(),
+    integers: list[tuple[str, int]] = (), qualified: frozenset[str] = frozenset(),
     strings: list[tuple[str, str | None]] = (),
 ) -> bytes:
     """A compiled resource table whose one package holds the given string-array resources, bool
     resources, integer resources and plain string resources (the bools and integers as compact entries
-    when `compact` is set, as a recent aapt2 writes them), and an <overlayable> section when
-    `overlayable` is set. A plain string whose text is None has a reference to another resource as its
-    value, as `<string name=...>@string/other</string>` compiles. The resources named in `qualified`
-    are defined under a resource configuration (portrait), not by default."""
+    when `compact` is set, as a recent aapt2 writes them). A plain string whose text is None has a reference
+    to another resource as its value, as `<string name=...>@string/other</string>` compiles. The resources
+    named in `qualified` are defined under a resource configuration (portrait), not by default."""
 
     def pool(strings: list[str]) -> bytes:
         data, offsets = b"", []
@@ -1211,8 +739,6 @@ def synthetic_resource_table(
         return chunks + (type_chunk(type_id, under, portrait) if under else b"")
 
     chunks = configured(1, array_entries, [name for name, _ in arrays], always=True)
-    if overlayable:  # the <overlayable> section: its name and actor (256 UTF-16 units each) and no policy
-        chunks += struct.pack("<HHI", 0x0204, 1032, 1032) + b"\x00" * 1024
     type_names = ["array"]
     for type_name, typed, typed_names in (("bool", bool_entries, [name for name, _ in booleans]),
                                           ("integer", integer_entries, [name for name, _ in integers]),
@@ -1465,13 +991,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 fail(f"the resource integer reader misreads {'compact' if compact else 'full'} entries")
             if tool.resource_arrays(table) != expected_arrays:
                 fail("the resource array reader misreads a table that also holds integers")
-    # ... and an <overlayable> section is seen in a table that holds the other resource types, however they are stored.
-    for compact in (False, True):
-        for declared in (False, True):
-            table = synthetic_resource_table(tables, booleans=flags, integers=numbers, compact=compact, overlayable=declared)
-            if tool.resource_table_defines_overlayable(table) != declared:
-                fail(f"the overlayable reader misreads a {'compact' if compact else 'full'} table "
-                     f"{'with' if declared else 'without'} the section")
     # ... and which resources a table defines by default: the ones outside a resource configuration only.
     for compact in (False, True):
         table = synthetic_resource_table(
@@ -1484,28 +1003,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             fail(f"the resource reader misreads which {'compact' if compact else 'full'} entries are in the default configuration")
         if tool.resource_booleans(table)["only_portrait"] != [True]:
             fail("the resource bool reader drops a definition under a resource configuration")
-    # A table that does not hold together is no table without the section: the header, the declared size and
-    # every chunk's bounds are checked.
-    good = synthetic_resource_table(tables, booleans=flags, overlayable=False)
-    package_at = struct.unpack_from("<H", good, 2)[0] + struct.unpack_from("<I", good, struct.unpack_from("<H", good, 2)[0] + 4)[0]
-    broken_tables = {
-        "empty": b"",
-        "text": b"not a resource table",
-        "wrong type": struct.pack("<H", 3) + good[2:],
-        "short header": struct.pack("<HHI", 2, 4, len(good)) + good[8:],
-        "declared size beyond the data": good[:-4],
-        "declared size below the header": good[:4] + struct.pack("<I", 8) + good[8:],
-        "chunk without a header": good[:12] + struct.pack("<HHI", 1, 4, 100) + good[20:],
-        "chunk past the table": good[:package_at] + struct.pack("<HHI", 0x0200, 288, len(good)) + good[package_at + 8:],
-    }
-    for label, broken in broken_tables.items():
-        try:
-            found = tool.resource_table_defines_overlayable(broken)
-        except ValueError:
-            continue
-        fail(f"the overlayable reader reads a table with a {label} as one {'with' if found else 'without'} the section")
-    if tool.resource_table_defines_overlayable(good):
-        fail("the overlayable reader finds a section in the good table")
     # The attributes of a compiled manifest's <overlay> element, through either string pool: a string, a boolean, or none.
     for utf8 in (True, False):
         for target, static in (("org.example.app", True), ("org.example.app", False), (None, True), ("org.example.app", None)):
@@ -1588,9 +1085,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         if entry.endswith(".apk") and entry not in tool.REQUIRED_PREOPT_APKS
         and entry != pinner_overlay_entry
         and entry != wifi_overlay_entry  # written with its own resources
-        and entry != tool.CAMERA_APP  # written with its own resources
         and entry != tool.ICONS_APK  # written with its own manifest
-        and entry != SMS_APK_ENTRY  # written with its own manifest
     )
     uml_fstab = tracked_fstab(verifier.parents[1])
     erofs_compressor, erofs_pcluster_size = tracked_erofs_parameters(verifier.parents[1])
@@ -1756,9 +1251,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         camera_with_cameras = [layout.name for layout in camera_layouts.all_layouts() if layout.has_front]
         camera_start_action = (f"\non {camera_layouts.provider_trigger(camera_with_cameras[0])}\n"
                                f"    {camera_layouts.PROVIDER_COMMAND} {camera_service}\n")
-        camera_app_path = "PRODUCT/app/Aperture/Aperture.apk"
-        camera_overlay_path = tool.CAMERA_APP_OVERLAY
-        camera_app_package = tool.CAMERA_APP_PACKAGE
         good_camera_rc = (
             f"service vendor.camera-provider-2-7-google /vendor/bin/hw/{camera_provider}\n"
             "    interface aidl android.hardware.camera.provider.ICameraProvider/internal/0\n"
@@ -1956,8 +1448,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           missing_net_library: bool = False,
                           net_policy_variant: str | None = None,
                           gamepad_policy_variant: str | None = None,
-                          sms_policy_variant: str | None = None,
-                          sms_service_variant: str | None = None,
+                          vsock_policy_variant: str | None = None,
                           wifi_network_variant: str | None = None,
                           wifi_hal_variant: str | None = None,
                           wifi_dirs_variant: str | None = None,
@@ -1996,6 +1487,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           webview_providers: tuple[str, ...] | None = None,
                           homes: tuple[str, ...] | None = None,
                           wrong_audio_defaults: bool = False,
+                          sound_variant: str | None = None,
+                          odex_variant: str | None = None,
                           wrong_product_model: bool = False,
                           earlier_product_identity: str | None = None,
                           wrong_vendor_identity: bool = False,
@@ -2016,7 +1509,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           statistics_variant: str | None = None,
                           navigation_variant: str | None = None,
                           launcher_variant: str | None = None,
-                          easter_egg_variant: str | None = None,
                           accessibility_variant: str | None = None,
                           network_time_variant: str | None = None,
                           flip_variant: str | None = None,
@@ -2223,6 +1715,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "ro.config.alarm_vol_default=7\n"
                     "ro.config.system_vol_default=7\n"
                     "ro.config.assistant_vol_default=15\n"
+                    # The default sounds; the vendor's notification sound, which product's replaces, names a file
+                    # the image does not carry.
+                    "ro.config.ringtone=Ring_Synth_04.ogg\n"
+                    + ("" if sound_variant == "default-unset" else "ro.config.notification_sound=Argon.ogg\n")
+                    + "ro.config.alarm_alert=Hassium.ogg\n"
                     + ("persist.sys.usb.config=adb\n" if usb_debugging_default else "")
                     + {
                         "product": "ro.adb.secure=0\n",
@@ -2647,7 +2144,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "extra-package": ("com.android.rkpdapp com.android.rkpdapp\n",
                                       "com.android.rkpdapp com.android.rkpdapp\ncom.example.app com.example.app\n"),
                     "missing-package": ("com.stevesoltys.seedvault com.stevesoltys.seedvault\n", ""),
-                    "missing-messaging": ("com.android.messaging com.android.messaging\n", ""),
                     "missing-telephony-provider": ("com.android.providers.telephony com.android.phone\n", ""),
                     "missing-icons": ("com.kernarium.icons com.kernarium.icons\n", ""),
                     "telephony-package-as-process": (
@@ -2856,13 +2352,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         if keyboard_default_variant == "missing-label"
                         else "/(system_ext|system/system_ext)/bin/kernarium_keyboard_default\\.sh  "
                         "u:object_r:kernarium_keyboard_default_exec:s0\n"
-                    )
-                    + sms_policy_fixture(verifier, sms_policy_variant)["file_context"],
+                    ),
                 )
-                sms_policy = sms_policy_fixture(verifier, sms_policy_variant, build_variant)
+                vsock_policy = vsock_policy_fixture(verifier, vsock_policy_variant)
                 icons = icons_fixture(verifier, icons_variant)
-                archive.writestr("SYSTEM/etc/selinux/plat_seapp_contexts", sms_policy["seapp_plat"] + icons["seapp_plat"])
-                archive.writestr("SYSTEM_EXT/etc/selinux/system_ext_seapp_contexts", sms_policy["seapp_ext"] + icons["seapp_ext"])
+                archive.writestr(
+                    "SYSTEM/etc/selinux/plat_seapp_contexts",
+                    "user=system seinfo=platform domain=system_app type=system_app_data_file\n"
+                    "user=_app seinfo=platform domain=platform_app type=app_data_file levelFrom=user\n"
+                    "isSystemServer=true domain=system_server_app\n" + icons["seapp_plat"])
+                archive.writestr("SYSTEM_EXT/etc/selinux/system_ext_seapp_contexts", icons["seapp_ext"])
                 # Platform, vendor and system_ext policy as the builder emits them: the
                 # platform's core domains, a vendor-owned property that only
                 # vendor_init sets, and the system-owned property adbd reports its host in.
@@ -2915,7 +2414,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + "))\n"
                     + ("(typepermissive su)\n"
                        if build_variant != "user" or user_permissive_su else "")
-                    + sms_policy["plat"]
+                    + vsock_policy["plat"]
                     + "; padding to the size of a real platform policy\n" * (
                         (17 << 20 if oversize_platform_policy else 3_441_569) // 48
                     ),
@@ -2933,7 +2432,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "debug.  u:object_r:debug_prop:s0\n"
                     "ro.hardware.  u:object_r:vendor_default_prop:s0\n"
                     "ro.hardware.audio.primary  u:object_r:exported_default_prop:s0 exact string\n"
-                    + sms_policy["property_context"]
+                    + vsock_policy["property_context"]
                     + ("ro.lmk.low  u:object_r:lmkd_config_prop:s0 exact int\n"
                        if lmkd_variant == "no-property-label" else
                        "ro.lmk.gpu_reclaim  u:object_r:lmkd_config_prop:s0 exact bool\n"),
@@ -2983,7 +2482,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 )
                 archive.writestr(
                     "SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil",
-                    sms_policy["ext"]
+                    vsock_policy["ext"]
                     + "(typeattributeset vendor_property_type (vendor_aware_available_prop ))\n"
                     # The report file's type (sysfs_gpu_memory.te) and what lmkd may do with it and
                     # with the directories of the virtio-gpu device that lead to it.
@@ -3392,6 +2891,29 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "VENDOR/etc/permissions/android.hardware.fingerprint.xml",
                     '<permissions><feature name="android.hardware.fingerprint"/></permissions>',
                 )
+                def odex_filter(name: str) -> str | None:
+                    """The filter the product compiles an odex of this name with (an application's
+                    module name, or the odex file of a jar); a variant changes one."""
+                    changed = {
+                        "settings-speed": ("Settings", "speed"),
+                        "settings-no-filter": ("Settings", None),
+                        "talkback-verify": ("TalkBack", "verify"),
+                        "systemui-verify": ("SystemUI", "verify"),
+                        "credential-manager-speed": ("CredentialManager", "speed"),
+                        "mediaprovider-verify": ("MediaProvider", "verify"),
+                        "permission-controller-speed": ("PermissionController", "speed"),
+                        "services-verify": ("services.odex", "verify"),
+                        "service-jar-verify": ("apex@com.android.wifi@javalib@service-wifi.jar@classes.odex", "verify"),
+                    }.get(odex_variant or "")
+                    if changed and changed[0] == name:
+                        return changed[1]
+                    if name == "CredentialManager":
+                        return "speed-profile"
+                    return "speed" if name in (
+                        "SystemUI", "Launcher3QuickStep", "IDroidLauncher", "TalkBack", "MediaProvider",
+                        "services.odex", "apex@com.android.wifi@javalib@service-wifi.jar@classes.odex",
+                    ) else "verify"
+
                 def application_payload(apk: str) -> bytes:
                     # Settings and SystemUI store their dex files uncompressed; the key that the p0033
                     # WifiTrackerLib topic's predicate reads is in the bytes.
@@ -3447,17 +2969,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         missing_required_preopt
                         and apk.endswith("/CredentialManager.apk")
                     ):
-                        archive.writestr(f"{artifact}.odex", b"odex")
+                        archive.writestr(f"{artifact}.odex", synthetic_odex(odex_filter(apk_path.stem)))
                         if not (
-                            half_preopt_pair and apk.endswith("/LatinIME.apk")
+                            half_preopt_pair and apk.endswith("/Settings.apk")
                         ):
                             archive.writestr(f"{artifact}.vdex", b"vdex")
                 for apk in plain_apks:
                     archive.writestr(apk, application_payload(apk))
-                # The text message service: the holder, the init script, the waker's script and the application.
-                for entry, payload in sms_service_fixture(verifier, sms_service_variant).items():
-                    if payload is not None:
-                        archive.writestr(entry, payload)
                 # The icon renderer: its own manifest, and its line of the package signing table.
                 for entry, payload in icons["entries"].items():
                     if payload is not None:
@@ -3573,21 +3091,35 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # are the component names.
                 if launcher_variant != "no-documentsui":
                     archive.writestr("SYSTEM/priv-app/DocumentsUI/DocumentsUI.apk", release_apk)
-                # The easter egg that the platform logo screen opens; the framework's list installs it
-                # as a platform application.
-                if easter_egg_variant is None:
-                    archive.writestr("SYSTEM/app/EasterEgg/EasterEgg.apk", release_apk)
-                elif easter_egg_variant == "product-partition":
-                    archive.writestr("PRODUCT/app/EasterEgg/EasterEgg.apk", release_apk)
-                elif easter_egg_variant == "wrong-directory":
-                    archive.writestr("SYSTEM/app/Egg/EasterEgg.apk", release_apk)
-                # TalkBack and eSpeak NG, the image build's two APKs.
+                # TalkBack, the image build's APK, compiled speed.
                 if accessibility_variant not in ("missing-talkback", "talkback-in-system"):
                     archive.writestr("PRODUCT/app/TalkBack/TalkBack.apk", release_apk)
+                    archive.writestr("PRODUCT/app/TalkBack/oat/arm64/TalkBack.odex",
+                                     synthetic_odex(odex_filter("TalkBack")))
+                    archive.writestr("PRODUCT/app/TalkBack/oat/arm64/TalkBack.vdex", b"vdex")
+                # The first-boot tool's odex of applications inside APEXes (MediaProvider speed, the
+                # others verify), and the system server's jars, speed.
+                for apex_odex, apex_app in (
+                    ("apex@com.android.mediaprovider@priv-app@MediaProvider@CP2A.1@MediaProvider.apk", "MediaProvider"),
+                    ("apex@com.android.permission@priv-app@PermissionController@CP2A.1@PermissionController.apk",
+                     "PermissionController"),
+                ):
+                    archive.writestr(f"SYSTEM/framework/oat/arm64/{apex_odex}@classes.odex",
+                                     synthetic_odex(odex_filter(apex_app)))
+                    archive.writestr(f"SYSTEM/framework/oat/arm64/{apex_odex}@classes.vdex", b"vdex")
+                for jar_odex in ("services.odex", "apex@com.android.wifi@javalib@service-wifi.jar@classes.odex"):
+                    archive.writestr(f"SYSTEM/framework/oat/arm64/{jar_odex}",
+                                     synthetic_odex(odex_filter(jar_odex)))
                 if accessibility_variant == "talkback-in-system":
                     archive.writestr("SYSTEM/app/TalkBack/TalkBack.apk", release_apk)
-                if accessibility_variant != "missing-espeak":
-                    archive.writestr("PRODUCT/app/eSpeakNG/eSpeakNG.apk", release_apk)
+                # The sounds: the three defaults and the UI sounds.
+                for sound in ("alarms/Hassium.ogg", "notifications/Argon.ogg", "ringtones/Ring_Synth_04.ogg",
+                              "ui/Effect_Tick.ogg", "ui/KeypressStandard.ogg"):
+                    if not (sound_variant == "default-missing" and sound == "ringtones/Ring_Synth_04.ogg"
+                            or sound_variant == "no-ui" and sound.startswith("ui/")):
+                        archive.writestr(f"PRODUCT/media/audio/{sound}", b"OggS")
+                if sound_variant == "extra-alarm":
+                    archive.writestr("PRODUCT/media/audio/alarms/Barium.ogg", b"OggS")
                 if launcher_variant != "no-overlay":
                     layout_strings = [name for pair in launcher_dock for name in pair]
                     if launcher_variant == "six-application-layout":
@@ -3734,7 +3266,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     apk_path = Path(apk)
                     for isa in ("arm64",):
                         artifact = apk_path.parent / "oat" / isa / apk_path.stem
-                        archive.writestr(f"{artifact}.odex", b"odex")
+                        archive.writestr(f"{artifact}.odex", synthetic_odex(odex_filter(apk_path.stem)))
                         archive.writestr(f"{artifact}.vdex", b"vdex")
                 archive.writestr("VENDOR/bin/hw/android.hardware.sensors-service.multihal", synthetic_aarch64_elf())
                 archive.writestr("VENDOR/lib64/hw/android.hardware.sensors@2.1-impl.andarium.so",
@@ -3763,78 +3295,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr(camera_fragment_path, good_camera_manifest)
                 archive.writestr(camera_library_path, camera_library(*good_camera_markers))
                 archive.writestr(camera_template_path, good_camera_template)
-                # Aperture as the build leaves it: its own resources keep the defaults (the lens settings
-                # off, no ignored ID, free zoom on) and declare no overlayable section; the product's values
-                # are in the static overlay beside the other auto-generated ones. With the values on, each
-                # lens of the host is its own camera device, a host's camera 2 stays out of the list, and
-                # the lens buttons are the only zoom.
-                aux_booleans = {
-                    None: [("config_enableAuxCameras", True)],
-                    "aux-off": [("config_enableAuxCameras", False)],
-                    "aux-missing": [],
-                    "aux-duplicate": [("config_enableAuxCameras", True), ("config_enableAuxCameras", False)],
-                }[camera_variant if camera_variant in {"aux-off", "aux-missing", "aux-duplicate"} else None]
-                ignored_ids = {
-                    "ignored-extra": [["2", "3"]],
-                    "ignored-none": [[]],
-                    "ignored-missing": [],
-                }.get(camera_variant, [["2"]])
-                zoom_booleans = {
-                    "zoom-on": [("config_enableZoom", True)],
-                    "zoom-missing": [],
-                    "zoom-duplicate": [("config_enableZoom", False), ("config_enableZoom", True)],
-                }.get(camera_variant, [("config_enableZoom", False)])
-                # "...-only-qualified": the one definition sits under a resource configuration (portrait), so
-                # it applies on a device in that orientation alone, whatever its value says.
-                overlay_qualified = {
-                    "aux-only-qualified": frozenset({"config_enableAuxCameras"}),
-                    "ignored-only-qualified": frozenset({"config_ignoredAuxCameraIds"}),
-                    "zoom-only-qualified": frozenset({"config_enableZoom"}),
-                }.get(camera_variant, frozenset())
-                overlay_table = synthetic_resource_table(
-                    [("config_ignoredAuxCameraIds", items) for items in ignored_ids],
-                    booleans=aux_booleans + zoom_booleans, compact=camera_variant == "compact",
-                    qualified=overlay_qualified,
-                )
-                # "app-values": the old assumption, the values in the application's own table and no overlay
-                # "app-no-aux", "app-no-ignored", "app-no-zoom": the application lost a name the overlay replaces (an
-                # uprev renamed it), so the overlay applies to nothing; "app-aux-qualified", "app-zoom-qualified": it
-                # keeps one under a qualifier only.
-                aperture_table = synthetic_resource_table(
-                    [] if camera_variant == "app-no-ignored" else
-                    [("config_ignoredAuxCameraIds", ["2"] if camera_variant == "app-values" else [])],
-                    booleans=([] if camera_variant == "app-no-aux" else
-                              [("config_enableAuxCameras", camera_variant == "app-values")])
-                    + ([] if camera_variant == "app-no-zoom" else [("config_enableZoom", True)]),
-                    compact=camera_variant == "compact", overlayable=camera_variant == "app-overlayable",
-                    qualified=frozenset({"config_enableAuxCameras"}) if camera_variant == "app-aux-qualified"
-                    else frozenset({"config_enableZoom"}) if camera_variant == "app-zoom-qualified"
-                    else frozenset(),
-                )
-                # ... and a file that is no resource table, or one cut short, must not read as a table
-                # without an overlayable section.
-                if camera_variant == "app-not-a-table":
-                    aperture_table = b"not a resource table"
-                elif camera_variant == "app-truncated-table":
-                    aperture_table = aperture_table[:len(aperture_table) // 2]
-                aperture_apk = io.BytesIO()
-                with zipfile.ZipFile(aperture_apk, "w") as apk:
-                    apk.writestr("AndroidManifest.xml", synthetic_compiled_manifest(None))
-                    apk.writestr("resources.arsc", aperture_table)
-                archive.writestr(camera_app_path, aperture_apk.getvalue())
-                overlay_apk = io.BytesIO()
-                overlay_target, overlay_static = {
-                    "overlay-target": ("com.example.other", True),
-                    "overlay-not-static": (camera_app_package, False),
-                    "overlay-static-missing": (camera_app_package, None),
-                    "overlay-target-missing": (None, True),
-                }.get(camera_variant, (camera_app_package, True))
-                with zipfile.ZipFile(overlay_apk, "w") as apk:
-                    apk.writestr("AndroidManifest.xml", synthetic_overlay_manifest(
-                        overlay_target, overlay_static, utf8=camera_variant == "compact"))
-                    apk.writestr("resources.arsc", overlay_table)
-                if camera_variant not in {"app-values", "overlay-missing"}:
-                    archive.writestr(camera_overlay_path, overlay_apk.getvalue())
                 archive.writestr("VENDOR/bin/hw/android.hardware.thermal-service.andarium", synthetic_aarch64_elf())
                 archive.writestr(thermal_rc_path, good_thermal_rc)
                 archive.writestr(thermal_fragment_path, good_thermal_manifest)
@@ -3845,8 +3305,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr("SYSTEM/etc/gps_debug.conf", "# SUPL_HOST=supl.example\n# NTP_SERVER=ntp.example\n\n")
                 advertised_features = ["android.hardware.touchscreen",
                                        "android.hardware.sensor.accelerometer",
-                                       "android.hardware.sensor.gyroscope",
-                                       "android.hardware.telephony.messaging"]
+                                       "android.hardware.sensor.gyroscope"]
                 advertised_features.extend(
                     feature for feature in (
                         "android.hardware.touchscreen.multitouch",
@@ -3972,6 +3431,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         for key, value in vendor_identity.items()
                     )
                     + abi_properties("vendor", vendor_abilist32)
+                    + "ro.config.notification_sound=OnTheHunt.ogg\n"
                     + f"ro.zygote={zygote}\n"
                     + ("dalvik.vm.dex2oat64.enabled=true\n" if dex2oat64 else "")
                     # A 64-bit-only build writes the bionic variants empty.
@@ -4027,11 +3487,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     # ART's JIT is off.
                     + ("" if boot_tuning_variant == "jit-on" else "dalvik.vm.usejit=false\n")
-                    # Every dexopt reason compiles speed.
+                    # Every dexopt reason has the product's filter: verify at first boot, after an update
+                    # and in idle maintenance, speed for the others.
                     + "".join(
                         f"pm.dexopt.{reason}="
                         + ("speed-profile" if boot_tuning_variant == "dexopt-install-profile"
-                           and reason == "install" else "speed")
+                           and reason == "install"
+                           else "speed" if boot_tuning_variant == "dexopt-first-boot-speed"
+                           and reason == "first-boot"
+                           else "verify" if reason in ("first-boot", "boot-after-ota",
+                                                       "boot-after-mainline-update", "bg-dexopt")
+                           else "speed")
                         + "\n"
                         for reason in (
                             "post-boot", "first-boot", "boot-after-ota",
@@ -4273,8 +3739,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         run_tool(verifier, "--target-files", good, *kernel_options, check=True)
         # A recent aapt2 writes a resource that holds one value as a compact entry.
         compact_good = root / "compact-good.zip"
-        write_fixture(compact_good, flip_variant="compact", camera_variant="compact",
-                      wifi_overlay_variant="compact")
+        write_fixture(compact_good, flip_variant="compact", wifi_overlay_variant="compact")
         run_tool(verifier, "--target-files", compact_good, *kernel_options, check=True)
         # Signed target files are checked with --signed: the release certificate alone is trusted,
         # and only a user build is signed. The unsigned fixtures above hold the test certificate's
@@ -4286,10 +3751,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         disabled_configuration = root / "navigation-configuration-disabled.zip"
         write_fixture(disabled_configuration, navigation_variant="config-disables-gestural")
         run_tool(verifier, "--target-files", disabled_configuration, *kernel_options, check=True)
-        # The framework's product list decides which application directory holds the easter egg.
-        egg_in_product = root / "easter-egg-in-product.zip"
-        write_fixture(egg_in_product, easter_egg_variant="product-partition")
-        run_tool(verifier, "--target-files", egg_in_product, *kernel_options, check=True)
         # The overlay's string pools may be UTF-16, as the build packs them.
         utf16_layouts = root / "launcher-layouts-utf16.zip"
         write_fixture(utf16_layouts, launcher_variant="utf16-layout")
@@ -4323,25 +3784,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"a {variant} build verified as {requested}: "
                         f"{result.returncode} {result.stdout}"
                     )
-
-        # The root shell of a debuggable build is the platform's: it may be called through binder from every domain,
-        # the holder's and the waker's among them, with call and transfer, and with neither less nor more.
-        for sms_variant, reason in (
-            ("su-binder-widened",
-             r"kernarium_sms_listener holds \['impersonate'\] on su of the binder class in effect"),
-            ("su-binder-removed",
-             r"kernarium_sms_listener holds \[\] on su of the binder class in effect in a userdebug build"),
-            ("su-binder-call-only",
-             r"kernarium_sms_listener holds \['call'\] on su of the binder class in effect in a userdebug build"),
-            ("su-binder-transfer-only",
-             r"kernarium_sms_listener holds \['transfer'\] on su of the binder class in effect in a userdebug build"),
-        ):
-            su_fixture = root / f"userdebug-{sms_variant}.zip"
-            write_fixture(su_fixture, build_variant="userdebug", sms_policy_variant=sms_variant)
-            result = run_tool(verifier, "--target-files", su_fixture, "--build-variant", "userdebug", *kernel_options)
-            if result.returncode == 0 or not re.search(reason, result.stdout):
-                fail(f"a userdebug build with the {sms_variant} policy verified or failed for another reason: "
-                     f"{result.returncode} {result.stdout}")
 
         # Only a user build refuses a debuggable application: the diagnostics
         # variant is debuggable as a whole.
@@ -4479,10 +3921,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("64-bit-egl-is-arm",
              {"entries": {"VENDOR/lib64/egl/libEGL_kernarium.so": synthetic_arm_elf()}}),
             ("32-bit-odex",
-             {"entries": {"PRODUCT/app/LatinIME/oat/arm/LatinIME.odex": b"odex",
-                          "PRODUCT/app/LatinIME/oat/arm/LatinIME.vdex": b"vdex"}}),
+             {"entries": {"SYSTEM_EXT/priv-app/Settings/oat/arm/Settings.odex": b"odex",
+                          "SYSTEM_EXT/priv-app/Settings/oat/arm/Settings.vdex": b"vdex"}}),
             ("unknown-isa",
-             {"entries": {"PRODUCT/app/LatinIME/oat/x86_64/LatinIME.odex": b"odex"}}),
+             {"entries": {"SYSTEM_EXT/priv-app/Settings/oat/x86_64/Settings.odex": b"odex"}}),
             ("32-bit-elf-in-lib64",
              {"entries": {"VENDOR/lib64/libfixture.so": synthetic_arm_elf()}}),
             ("64-bit-elf-in-lib",
@@ -4841,11 +4283,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("launcher-layout-without-files", {"launcher_variant": "lacks-files"}),
             ("launcher-overlay-with-the-six-application-layout", {"launcher_variant": "six-application-layout"}),
             ("launcher-layout-names-an-application-the-image-lacks", {"launcher_variant": "no-documentsui"}),
-            ("missing-easter-egg", {"easter_egg_variant": "missing"}),
             ("missing-talkback", {"accessibility_variant": "missing-talkback"}),
-            ("missing-espeak-ng", {"accessibility_variant": "missing-espeak"}),
             ("talkback-in-the-system-partition", {"accessibility_variant": "talkback-in-system"}),
-            ("easter-egg-in-a-directory-of-another-name", {"easter_egg_variant": "wrong-directory"}),
             ("ntp-server-left", {"network_time_variant": "ntp-server"}),
             ("ntp-server-left-in-a-qualified-definition",
              {"network_time_variant": "ntp-server-in-a-qualified-table"}),
@@ -4888,6 +4327,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("jit-on", {"boot_tuning_variant": "jit-on"}),
             ("jit-in-product", {"boot_tuning_variant": "jit-in-product"}),
             ("dexopt-install-profile", {"boot_tuning_variant": "dexopt-install-profile"}),
+            ("dexopt-first-boot-speed", {"boot_tuning_variant": "dexopt-first-boot-speed"}),
             ("dexopt-in-product", {"boot_tuning_variant": "dexopt-in-product"}),
             ("reclaim-not-oneshot", {"reclaim_variant": "not-oneshot"}),
             ("reclaim-not-disabled", {"reclaim_variant": "not-disabled"}),
@@ -4904,7 +4344,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("reclaim-second-list", {"reclaim_variant": "second-list"}),
             ("reclaim-extra-package", {"reclaim_variant": "extra-package"}),
             ("reclaim-missing-package", {"reclaim_variant": "missing-package"}),
-            ("reclaim-missing-messaging", {"reclaim_variant": "missing-messaging"}),
             ("reclaim-missing-telephony-provider", {"reclaim_variant": "missing-telephony-provider"}),
             ("reclaim-missing-icons", {"reclaim_variant": "missing-icons"}),
             ("reclaim-telephony-package-as-process", {"reclaim_variant": "telephony-package-as-process"}),
@@ -5013,9 +4452,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           synthetic_apk(permissions=(
                               "com.google.android.providers.gsf.permission.READ_GSERVICES",
                               "com.google.android.apps.aicore.service.BIND_SERVICE"))}}),
-            ("espeak-that-requests-the-local-network",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=("android.permission.ACCESS_LOCAL_NETWORK",))}}),
             ("talkback-that-requests-a-play-store-permission",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("com.android.vending.BILLING",))}}),
@@ -5024,9 +4460,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           synthetic_apk(sdk23=("android.permission.INTERNET",))}}),
             ("talkback-that-requests-the-old-guard-permission",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=(OLD_GUARD_PERMISSION,))}}),
-            ("espeak-that-requests-the-old-guard-permission",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
                           synthetic_apk(permissions=(OLD_GUARD_PERMISSION,))}}),
             ("talkback-that-requests-the-network-settings-permission",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
@@ -5040,12 +4473,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("android.permission.VIBRATE",
                                                      "android.permission.CAMERA"))}}),
-            ("espeak-that-requests-a-permission-at-all",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=("android.permission.VIBRATE",))}}),
-            ("espeak-that-requests-the-guard-permission-of-talkbacks-package",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=(TALKBACK_GUARD_PERMISSION,))}}),
             ("talkback-that-requests-a-permission-by-resource-reference",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("@0x7f0a0001",))}}),
@@ -5190,6 +4617,31 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              r"unexpected vendor pm\.dexopt\.install: \['speed-profile'\], expected 'speed'"),
             ("dexopt-in-product-cause", {"boot_tuning_variant": "dexopt-in-product"},
              "PRODUCT/etc/build.prop sets pm.dexopt.bg-dexopt after the vendor's"),
+            ("dexopt-first-boot-speed-cause", {"boot_tuning_variant": "dexopt-first-boot-speed"},
+             r"unexpected vendor pm\.dexopt\.first-boot: \['speed'\], expected 'verify'"),
+            # Each application's odex records the filter the product gives it: verify for the light
+            # system applications, speed for the heavy ones and the ones the AOT artifact rewrites
+            # (tools/aot/libraries.txt), speed-profile for one with a profile; the system server's jars speed.
+            ("odex-settings-speed-cause", {"odex_variant": "settings-speed"},
+             "SYSTEM_EXT/priv-app/Settings/oat/arm64/Settings.odex is compiled speed, not verify"),
+            ("odex-settings-no-filter-cause", {"odex_variant": "settings-no-filter"},
+             "SYSTEM_EXT/priv-app/Settings/oat/arm64/Settings.odex records no compiler filter"),
+            ("odex-talkback-verify-cause", {"odex_variant": "talkback-verify"},
+             "PRODUCT/app/TalkBack/oat/arm64/TalkBack.odex is compiled verify, not speed"),
+            ("odex-aot-rewritten-app-verify-cause", {"odex_variant": "systemui-verify"},
+             "SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI.odex is compiled verify, not speed"),
+            ("odex-profile-app-speed-cause", {"odex_variant": "credential-manager-speed"},
+             "CredentialManager.odex is compiled speed, not speed-profile"),
+            ("odex-apex-speed-app-verify-cause", {"odex_variant": "mediaprovider-verify"},
+             "MediaProvider.apk@classes.odex is compiled verify, not speed"),
+            ("odex-apex-app-speed-cause", {"odex_variant": "permission-controller-speed"},
+             "PermissionController.apk@classes.odex is compiled speed, not verify"),
+            ("odex-system-server-verify-cause", {"odex_variant": "services-verify"},
+             "SYSTEM/framework/oat/arm64/services.odex is compiled verify, not speed"),
+            ("odex-apex-system-server-jar-verify-cause", {"odex_variant": "service-jar-verify"},
+             "service-wifi.jar@classes.odex is compiled verify, not speed"),
+            ("odex-system-server-missing-cause", {"entries": {"SYSTEM/framework/oat/arm64/services.odex": None}},
+             "SYSTEM/framework/oat/arm64/services.odex is missing"),
             ("module-object-suffix", {"extra_entry": "VENDOR/etc/fixture.ko.xz"}, "kernel module"),
             ("module-metadata", {"extra_entry": "VENDOR/etc/modules.dep"}, "kernel module"),
             ("module-metadata-case", {"extra_entry": "VENDOR/etc/MODULES.Dep"}, "kernel module"),
@@ -5789,7 +5241,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                                      "android.permission.INTERNET",
                                                      "android.permission.ACCESS_NETWORK_STATE"))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.ACCESS_NETWORK_STATE, "
-             "android.permission.INTERNET: TalkBack and eSpeak NG hold no network access"),
+             "android.permission.INTERNET: TalkBack holds no network access"),
             ("talkback-that-requests-a-google-service-permission-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=(
@@ -5797,37 +5249,27 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                               "com.google.android.apps.aicore.service.BIND_SERVICE"))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests "
              "com.google.android.apps.aicore.service.BIND_SERVICE, "
-             "com.google.android.providers.gsf.permission.READ_GSERVICES: TalkBack and eSpeak NG"),
-            ("espeak-that-requests-the-local-network-cause",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=("android.permission.ACCESS_LOCAL_NETWORK",))}},
-             "PRODUCT/app/eSpeakNG/eSpeakNG.apk requests android.permission.ACCESS_LOCAL_NETWORK: "
-             "TalkBack and eSpeak NG hold no network access and no Google service permission"),
+             "com.google.android.providers.gsf.permission.READ_GSERVICES: TalkBack holds"),
             ("talkback-that-requests-a-play-store-permission-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("com.android.vending.BILLING",))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests com.android.vending.BILLING: "
-             "TalkBack and eSpeak NG hold no network access"),
+             "TalkBack holds no network access"),
             ("talkback-that-requests-the-network-as-an-sdk-23-permission-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(sdk23=("android.permission.INTERNET",))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.INTERNET: "
-             "TalkBack and eSpeak NG hold no network access"),
+             "TalkBack holds no network access"),
             ("talkback-that-requests-the-old-guard-permission-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=(OLD_GUARD_PERMISSION,))}},
              f"PRODUCT/app/TalkBack/TalkBack.apk requests {OLD_GUARD_PERMISSION}: "
-             "TalkBack and eSpeak NG hold no network access"),
-            ("espeak-that-requests-the-old-guard-permission-cause",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=(OLD_GUARD_PERMISSION,))}},
-             f"PRODUCT/app/eSpeakNG/eSpeakNG.apk requests {OLD_GUARD_PERMISSION}: "
-             "TalkBack and eSpeak NG hold no network access"),
+             "TalkBack holds no network access"),
             ("talkback-that-requests-the-network-settings-permission-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("android.permission.NETWORK_SETTINGS",))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.NETWORK_SETTINGS: "
-             "TalkBack and eSpeak NG hold no network access"),
+             "TalkBack holds no network access"),
             ("talkback-that-requests-a-network-permission-no-name-rule-catches-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk": synthetic_apk(permissions=(
                  "android.permission.MANAGE_IPSEC_TUNNELS", "android.permission.ACCESS_LOWPAN_STATE",
@@ -5836,29 +5278,19 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.ACCESS_LOWPAN_STATE, "
              "android.permission.MANAGE_IPSEC_TUNNELS, android.permission.PACKET_KEEPALIVE_OFFLOAD, "
              "android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND: "
-             "TalkBack and eSpeak NG hold no network access"),
+             "TalkBack holds no network access"),
             ("talkback-that-requests-an-ordinary-permission-outside-its-list-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("android.permission.VIBRATE",
                                                      "android.permission.CAMERA"))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.CAMERA: "
-             "TalkBack and eSpeak NG hold no network access and no Google service permission, "
+             "TalkBack holds no network access and no Google service permission, "
              "and request only the permissions the build is known to need"),
-            ("espeak-that-requests-a-permission-at-all-cause",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=("android.permission.VIBRATE",))}},
-             "PRODUCT/app/eSpeakNG/eSpeakNG.apk requests android.permission.VIBRATE: "
-             "TalkBack and eSpeak NG hold no network access"),
-            ("espeak-that-requests-the-guard-permission-of-talkbacks-package-cause",
-             {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk":
-                          synthetic_apk(permissions=(TALKBACK_GUARD_PERMISSION,))}},
-             f"PRODUCT/app/eSpeakNG/eSpeakNG.apk requests {TALKBACK_GUARD_PERMISSION}: "
-             "TalkBack and eSpeak NG hold no network access"),
             ("talkback-that-requests-a-permission-by-resource-reference-cause",
              {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
                           synthetic_apk(permissions=("@0x7f0a0001",))}},
              "PRODUCT/app/TalkBack/TalkBack.apk requests @resource 0x7f0a0001: "
-             "TalkBack and eSpeak NG hold no network access"),
+             "TalkBack holds no network access"),
             ("device-diagnostics-in-the-image-cause",
              {"extra_entry": "SYSTEM/priv-app/DeviceDiagnostics/DeviceDiagnostics.apk"},
              "unneeded built-in application payload is forbidden: "
@@ -5910,14 +5342,31 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "holds only the dock"),
             ("missing-talkback-cause", {"accessibility_variant": "missing-talkback"},
              "TalkBack.apk is missing from the image: the image build supplies TalkBack"),
-            ("missing-espeak-ng-cause", {"accessibility_variant": "missing-espeak"},
-             "eSpeakNG.apk is missing from the image: the image build supplies TalkBack"),
             ("talkback-in-the-system-partition-cause", {"accessibility_variant": "talkback-in-system"},
              "TalkBack.apk is missing from the image: the image build supplies TalkBack"),
-            ("missing-easter-egg-cause", {"easter_egg_variant": "missing"},
-             "EasterEgg.apk is missing from the image: the Android version row opens the logo screen"),
-            ("easter-egg-in-a-directory-of-another-name-cause", {"easter_egg_variant": "wrong-directory"},
-             "EasterEgg.apk is missing from the image: the Android version row opens the logo screen"),
+            # The sounds: the default ringtone, notification and alarm alone, and the UI sounds.
+            ("sound-extra-alarm-cause", {"sound_variant": "extra-alarm"},
+             "PRODUCT/media/audio/alarms/ holds \\['Barium.ogg', 'Hassium.ogg'\\], not the default "
+             "ro.config.alarm_alert=Hassium.ogg alone"),
+            ("sound-default-missing-cause", {"sound_variant": "default-missing"},
+             "PRODUCT/media/audio/ringtones/ holds \\[\\], not the default ro.config.ringtone=Ring_Synth_04.ogg alone"),
+            ("sound-default-unset-cause", {"sound_variant": "default-unset"},
+             "PRODUCT/media/audio/notifications/ holds \\['Argon.ogg'\\], not the default "
+             "ro.config.notification_sound=OnTheHunt.ogg alone"),
+            ("sound-no-ui-cause", {"sound_variant": "no-ui"},
+             "PRODUCT/media/audio/ui/ holds no sound"),
+            # The image has no easter egg, speech engine, keyboard or SMS application of its own.
+            ("easter-egg-in-the-image-cause", {"entries": {"SYSTEM/app/EasterEgg/EasterEgg.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden: SYSTEM/app/EasterEgg/EasterEgg.apk"),
+            ("espeak-ng-in-the-image-cause", {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden: PRODUCT/app/eSpeakNG/eSpeakNG.apk"),
+            ("latinime-in-the-image-cause", {"entries": {"PRODUCT/app/LatinIME/LatinIME.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden: PRODUCT/app/LatinIME/LatinIME.apk"),
+            ("messaging-in-the-image-cause", {"entries": {"PRODUCT/app/messaging/messaging.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden: PRODUCT/app/messaging/messaging.apk"),
+            ("accessibility-menu-in-the-image-cause",
+             {"entries": {"SYSTEM_EXT/app/AccessibilityMenu/AccessibilityMenu.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden: SYSTEM_EXT/app/AccessibilityMenu/AccessibilityMenu.apk"),
             ("launcher-layout-names-an-application-the-image-lacks-cause", {"launcher_variant": "no-documentsui"},
              "SYSTEM/priv-app/DocumentsUI/DocumentsUI.apk is missing: the launcher's default workspace"),
             ("ntp-server-left-cause", {"network_time_variant": "ntp-server"},
@@ -6064,8 +5513,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("reclaim-extra-package-cause", {"reclaim_variant": "extra-package"},
              "lists .*com.example.app.*not the reviewed packages"),
             ("reclaim-missing-package-cause", {"reclaim_variant": "missing-package"},
-             "not the reviewed packages"),
-            ("reclaim-missing-messaging-cause", {"reclaim_variant": "missing-messaging"},
              "not the reviewed packages"),
             ("reclaim-missing-telephony-provider-cause", {"reclaim_variant": "missing-telephony-provider"},
              "not the reviewed packages"),
@@ -6268,11 +5715,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"entries": {"VENDOR/lib64/egl/libEGL_kernarium.so": synthetic_arm_elf()}},
              "32-bit ELF in a 64-bit-only product"),
             ("32-bit-odex-cause",
-             {"entries": {"PRODUCT/app/LatinIME/oat/arm/LatinIME.odex": b"odex",
-                          "PRODUCT/app/LatinIME/oat/arm/LatinIME.vdex": b"vdex"}},
+             {"entries": {"SYSTEM_EXT/priv-app/Settings/oat/arm/Settings.odex": b"odex",
+                          "SYSTEM_EXT/priv-app/Settings/oat/arm/Settings.vdex": b"vdex"}},
              "not for the product's one ISA, arm64"),
             ("unknown-isa-cause",
-             {"entries": {"PRODUCT/app/LatinIME/oat/x86_64/LatinIME.odex": b"odex"}},
+             {"entries": {"SYSTEM_EXT/priv-app/Settings/oat/x86_64/Settings.odex": b"odex"}},
              "not for the product's one ISA, arm64"),
             ("32-bit-elf-in-lib64-cause",
              {"entries": {"VENDOR/lib64/libfixture.so": synthetic_arm_elf()}},
@@ -6690,368 +6137,22 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "does not give the gamepad relay vsock sockets to listen on"),
             ("gamepad-policy-without-the-vsock-attribute", {"gamepad_policy_variant": "no-attribute"},
              "does not classify the gamepad relay as an unconstrained vsock user"),
-            # The text message service: only the host can cause a delivery. Each row is one defect
-            # of the policy that the baseline fixture does not have.
-            ("sms-listener-through-an-attribute", {"sms_policy_variant": "listener-through-attribute"},
+            # The vsock sockets and adbd's listener: each row is one defect of the policy that the baseline
+            # fixture does not have.
+            ("vsock-listener-through-an-attribute", {"vsock_policy_variant": "listener-through-attribute"},
              "vsock socket are not the reviewed ones \\(unreviewed: \\['untrusted_app"),
-            ("sms-vsock-creator-by-name", {"sms_policy_variant": "creator-by-name"},
+            ("vsock-creator-by-name", {"vsock_policy_variant": "creator-by-name"},
              "unreviewed: \\['hal_audio_default'\\]"),
-            ("sms-holder-without-its-vsock-rule", {"sms_policy_variant": "listener-without-the-holder"},
-             "reviewed and missing: \\['kernarium_sms_listener'\\]"),
-            ("sms-sockets-through-domain", {"sms_policy_variant": "sockets-through-domain"},
-             "hold \\['read', 'write'\\] on a vsock socket of kernarium_sms"),
-            # The platform's grant of getattr to dumpstate over domain is accepted by the baseline; each of
-            # these differs from it by one thing and is refused.
-            ("sms-dumpstate-reads", {"sms_policy_variant": "dumpstate-reads"},
-             "\\['dumpstate'\\] hold \\['getattr', 'read'\\] on a vsock socket of kernarium_sms"),
-            ("sms-another-domain-getattr", {"sms_policy_variant": "another-domain-getattr"},
-             "\\['system_server'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms"),
-            ("sms-dumpstate-getattr-over-a-smaller-group",
-             {"sms_policy_variant": "dumpstate-getattr-over-a-smaller-group"},
-             "\\['dumpstate'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms"),
-            # A type or attribute whose name differs from dumpstate or domain by a platform version suffix is
-            # another type: the rule must be the platform's own, token for token.
-            ("sms-dumpstate-lookalike-source", {"sms_policy_variant": "dumpstate-lookalike-source"},
-             "\\['dumpstate'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms"),
-            ("sms-dumpstate-lookalike-target", {"sms_policy_variant": "dumpstate-lookalike-target"},
-             "\\['dumpstate'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms"),
-            ("sms-dumpstate-getattr-of-ours", {"sms_policy_variant": "dumpstate-getattr-of-ours"},
-             "\\['dumpstate'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms"),
-            ("sms-dumpstate-getattr-repeated-outside-the-platform",
-             {"sms_policy_variant": "dumpstate-getattr-repeated-outside-the-platform"},
-             "\\['dumpstate'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms"),
-            # What the service inherits: the baseline has the platform's rules over groups of the application
-            # domains, which hold all four ordinary ones. A group without one of them, rules that split
-            # the four, the service alone, and the same rule in the system_ext policy are the service's own.
-            ("sms-find-service-only-in-the-platform-policy", {"sms_policy_variant": "inherited-find-service-only"},
-             "may find \\['credstore_service'\\]"),
-            ("sms-find-split-over-two-rules", {"sms_policy_variant": "inherited-find-split-over-two-rules"},
-             "may find \\['credstore_service'\\]"),
-            # A type that differs from one of the four by a platform version suffix is another type.
-            ("sms-find-group-with-a-lookalike-of-priv-app", {"sms_policy_variant": "inherited-find-with-a-lookalike"},
-             "may find \\['window_service'\\]"),
-            ("sms-find-group-without-untrusted-app", {"sms_policy_variant": "inherited-find-without-untrusted-app"},
-             "may find \\['keystore_service'\\]"),
-            ("sms-find-group-without-platform-app", {"sms_policy_variant": "inherited-find-without-platform-app"},
-             "may find \\['keystore_service'\\]"),
-            ("sms-find-group-without-priv-app", {"sms_policy_variant": "inherited-find-without-priv-app"},
-             "may find \\['keystore_service'\\]"),
-            ("sms-find-group-without-system-app", {"sms_policy_variant": "inherited-find-without-system-app"},
-             "may find \\['keystore_service'\\]"),
-            ("sms-file-group-without-priv-app", {"sms_policy_variant": "inherited-file-without-priv-app"},
-             "has a rule on system_app_data_file"),
-            ("sms-vsock-group-without-platform-app", {"sms_policy_variant": "inherited-vsock-without-platform-app"},
-             "kernarium_sms holds .* on the vsock sockets of"),
-            ("sms-find-in-system-ext", {"sms_policy_variant": "inherited-find-in-system-ext"},
-             "may find \\['keystore_service'\\]"),
-            ("sms-file-in-system-ext", {"sms_policy_variant": "inherited-file-in-system-ext"},
-             "has a rule on system_app_data_file"),
-            ("sms-vsock-in-system-ext", {"sms_policy_variant": "inherited-vsock-in-system-ext"},
-             "kernarium_sms holds .* on the vsock sockets of"),
-            # A target group that holds the service and another type is the other type's socket too.
-            ("sms-vsock-outbound-to-a-group-with-the-service",
-             {"sms_policy_variant": "outbound-to-a-group-with-the-service"},
-             "kernarium_sms holds .* on the vsock sockets of \\['virtualizationservice'\\]"),
-            ("sms-service-on-other-sockets", {"sms_policy_variant": "service-on-another-sockets"},
-             "kernarium_sms holds .* on the vsock sockets of"),
-            ("sms-data-through-app-data-file-type", {"sms_policy_variant": "data-through-app-data-file-type"},
-             "may .* kernarium_sms_data_file"),
-            ("sms-data-by-another-domain", {"sms_policy_variant": "data-by-another-domain"},
-             "hold rights on kernarium_sms_data_file"),
-            ("sms-property-through-attribute", {"sms_policy_variant": "property-through-attribute"},
+            ("vsock-reviewed-creator-missing", {"vsock_policy_variant": "reviewed-creator-missing"},
+             "reviewed and missing: \\['traced'\\]"),
+            ("vsock-listener-without-a-listener", {"vsock_policy_variant": "listener-without-a-listener"},
+             "may listen on a vsock socket are not the reviewed ones \\(unreviewed: \\['storageproxyd_system'\\]"),
+            ("adb-listen-addrs-through-attribute", {"vsock_policy_variant": "property-through-attribute"},
              "may set service.adb.listen_addrs"),
-            ("sms-property-by-another-domain", {"sms_policy_variant": "property-by-another-domain"},
+            ("adb-listen-addrs-by-another-domain", {"vsock_policy_variant": "property-by-another-domain"},
              "\\['vendor_init'\\] may set service.adb.listen_addrs"),
-            ("sms-property-without-a-label", {"sms_policy_variant": "no-property-label"},
+            ("adb-listen-addrs-without-a-label", {"vsock_policy_variant": "no-property-label"},
              "do not label service.adb.listen_addrs"),
-            ("sms-service-finds-another-service", {"sms_policy_variant": "extra-service"},
-             "may find \\['window_service'\\]"),
-            ("sms-service-on-system-app-data", {"sms_policy_variant": "system-app-data"},
-             "has a rule on system_app_data_file"),
-            ("sms-service-not-a-core-domain", {"sms_policy_variant": "no-core-domain"},
-             "kernarium_sms is not in coredomain"),
-            ("sms-service-not-an-app-domain", {"sms_policy_variant": "no-app-domain"},
-             "kernarium_sms is not in appdomain"),
-            ("sms-service-without-the-vsock-attribute", {"sms_policy_variant": "no-vsock-attribute"},
-             "kernarium_sms is not in unconstrained_vsock_violators"),
-            ("sms-service-not-mls-trusted", {"sms_policy_variant": "no-mls-trust"},
-             "kernarium_sms is not in mlstrustedsubject: the directories of the user it runs for carry categories"),
-            ("sms-holder-mls-trusted", {"sms_policy_variant": "holder-mls-trusted"},
-             "kernarium_sms_listener is in mlstrustedsubject: it searches no directory of the user"),
-            ("sms-waker-mls-trusted", {"sms_policy_variant": "waker-mls-trusted"},
-             "kernarium_sms_wake is in mlstrustedsubject: it searches no directory of the user"),
-            ("sms-holder-mls-trusted-through-expressions", {"sms_policy_variant": "holder-mls-trusted-through-expressions"},
-             "kernarium_sms_listener is in mlstrustedsubject: it searches no directory of the user"),
-            ("sms-waker-mls-trusted-through-expressions", {"sms_policy_variant": "waker-mls-trusted-through-expressions"},
-             "kernarium_sms_wake is in mlstrustedsubject: it searches no directory of the user"),
-            ("sms-package-selects-no-domain", {"sms_policy_variant": "no-seapp-line"},
-             "seapp_contexts do not select kernarium_sms"),
-            ("sms-domain-for-another-package", {"sms_policy_variant": "settings-in-the-domain"},
-             "seapp_contexts select .* for com.android.settings"),
-            # The holder of port 5560 and the waker (overlay/sms/listener): the holder alone creates, binds and listens
-            # on the vsock socket and never accepts, reads, writes or connects; the service alone accepts on it, and
-            # makes none; neither daemon is the framework's client but the waker, for one call; init alone enters
-            # their domains; the handoff is the service's alone and the control property that starts the waker is the
-            # holder's and init's alone.
-            ("sms-service-creates-vsock", {"sms_policy_variant": "service-creates-vsock"},
-             "unreviewed: \\['kernarium_sms'\\]"),
-            ("sms-service-accepts-on-its-own", {"sms_policy_variant": "service-accepts-on-its-own"},
-             "kernarium_sms holds \\['accept', 'read', 'write'\\] on its own vsock sockets"),
-            ("sms-service-holds-more-on-the-holder", {"sms_policy_variant": "service-holds-more-on-the-holder"},
-             "kernarium_sms holds \\['connect'\\] on the vsock sockets of kernarium_sms_listener: only"),
-            ("sms-holder-sockets-through-domain", {"sms_policy_variant": "holder-sockets-through-domain"},
-             "hold \\['read', 'write'\\] on a vsock socket of kernarium_sms_listener"),
-            ("sms-holder-sockets-by-another-domain", {"sms_policy_variant": "holder-sockets-by-another-domain"},
-             "\\['system_server'\\] hold \\['read'\\] on a vsock socket of kernarium_sms_listener"),
-            ("sms-holder-connects-out", {"sms_policy_variant": "holder-connects-out"},
-             "kernarium_sms_listener holds \\['getattr'\\] on the vsock sockets of \\['virtualizationservice'\\]: "
-             "it connects to none"),
-            *(
-                (f"sms-holder-holds-{permission}", {"sms_policy_variant": f"holder-holds-{permission}"},
-                 f"kernarium_sms_listener holds \\['{permission}'\\] on its vsock sockets: it never accepts")
-                for permission in ("accept", "read", "write", "connect", "shutdown")
-            ),
-            ("sms-holder-without-the-vsock-attribute", {"sms_policy_variant": "holder-without-the-vsock-attribute"},
-             "kernarium_sms_listener is not in unconstrained_vsock_violators"),
-            ("sms-holder-not-a-core-domain", {"sms_policy_variant": "holder-not-a-core-domain"},
-             "kernarium_sms_listener is not in coredomain"),
-            ("sms-waker-not-a-core-domain", {"sms_policy_variant": "waker-not-a-core-domain"},
-             "kernarium_sms_wake is not in coredomain"),
-            ("sms-holder-app-domain", {"sms_policy_variant": "holder-app-domain"}, "are plain daemons"),
-            ("sms-waker-with-vsock", {"sms_policy_variant": "waker-with-vsock"}, "unreviewed: \\['kernarium_sms_wake'\\]"),
-            ("sms-waker-on-the-holder", {"sms_policy_variant": "waker-on-the-holder"},
-             "\\['kernarium_sms_wake'\\] hold \\['getattr'\\] on a vsock socket of kernarium_sms_listener"),
-            ("sms-waker-finds-another-service", {"sms_policy_variant": "waker-finds-another-service"},
-             "kernarium_sms_wake may find \\['activity_service', 'window_service'\\]"),
-            ("sms-waker-finds-nothing", {"sms_policy_variant": "waker-finds-nothing"},
-             "kernarium_sms_wake may not find activity_service"),
-            # What each holds in effect, through any group: the platform's grants to every domain are the reviewed
-            # set and nothing more is accepted.
-            ("sms-holder-binder-through-a-group", {"sms_policy_variant": "holder-binder-through-a-group"},
-             "kernarium_sms_listener holds \\['call'\\] on servicemanager of the binder class in effect"),
-            ("sms-holder-binder-grant-widened", {"sms_policy_variant": "holder-binder-grant-widened"},
-             "kernarium_sms_listener holds \\['transfer'\\] on system_server of the binder class in effect"),
-            ("sms-holder-finds-a-service-through-a-group", {"sms_policy_variant": "holder-finds-a-service-through-a-group"},
-             "kernarium_sms_listener holds \\['find'\\] on activity_service of the service_manager class in effect"),
-            ("sms-holder-hwservice-through-domain", {"sms_policy_variant": "holder-hwservice-through-domain"},
-             "kernarium_sms_listener holds rights of the hwservice_manager class in effect"),
-            ("sms-holder-capability-through-a-group", {"sms_policy_variant": "holder-capability-through-a-group"},
-             "kernarium_sms_listener holds rights of the capability class in effect"),
-            ("sms-holder-vendor-binder-device", {"sms_policy_variant": "holder-vendor-binder-device"},
-             "kernarium_sms_listener may use the vendor binder device in effect"),
-            ("sms-holder-binder-device-widened", {"sms_policy_variant": "holder-binder-device-widened"},
-             "kernarium_sms_listener holds \\['setattr'\\] on binder_device of the chr_file class in effect"),
-            ("sms-holder-hwbinder-device-widened", {"sms_policy_variant": "holder-hwbinder-device-widened"},
-             "kernarium_sms_listener holds \\['execute'\\] on hwbinder_device of the chr_file class in effect"),
-            ("sms-waker-binder-device-widened", {"sms_policy_variant": "waker-binder-device-widened"},
-             "kernarium_sms_wake holds \\['unlink'\\] on binder_device of the chr_file class in effect"),
-            ("sms-waker-hwbinder-device-widened", {"sms_policy_variant": "waker-hwbinder-device-widened"},
-             "kernarium_sms_wake holds \\['relabelto'\\] on hwbinder_device of the chr_file class in effect"),
-            ("sms-waker-binder-to-another", {"sms_policy_variant": "waker-binder-to-another"},
-             "kernarium_sms_wake holds \\['call'\\] on surfaceflinger of the binder class in effect"),
-            ("sms-waker-binder-widened", {"sms_policy_variant": "waker-binder-widened"},
-             "kernarium_sms_wake holds \\['set_context_mgr'\\] on servicemanager of the binder class in effect"),
-            ("sms-waker-binder-through-a-group", {"sms_policy_variant": "waker-binder-through-a-group"},
-             "kernarium_sms_wake holds \\['call'\\] on system_app of the binder class in effect"),
-            ("sms-su-binder-in-a-user-build", {"sms_policy_variant": "su-binder-in-a-user-build"},
-             "kernarium_sms_listener holds \\['call', 'transfer'\\] on su of the binder class in effect"),
-            ("sms-waker-finds-another-service-through-a-group",
-             {"sms_policy_variant": "waker-finds-another-service-through-a-group"},
-             "kernarium_sms_wake holds \\['find'\\] on window_service of the service_manager class in effect"),
-            ("sms-waker-hwservice-through-a-group", {"sms_policy_variant": "waker-hwservice-through-a-group"},
-             "kernarium_sms_wake holds rights of the hwservice_manager class in effect"),
-            # The control keys: init authorises start, stop and restart through the legacy ctl.<service> key as well
-            # as the qualified one, and every message through the qualified one.
-            ("sms-control-legacy-unlabelled", {"sms_policy_variant": "control-legacy-unlabelled"},
-             "no exact entry for ctl.kernarium_sms_listener"),
-            ("sms-control-legacy-not-exact", {"sms_policy_variant": "control-legacy-not-exact"},
-             "no exact entry for ctl.kernarium_sms_listener"),
-            ("sms-control-legacy-generic", {"sms_policy_variant": "control-legacy-generic"},
-             "\\['system_app', 'system_server'\\] may start kernarium_sms_listener through ctl.kernarium_sms_listener, "
-             "labelled ctl_default_prop: only \\['init'\\] may"),
-            ("sms-control-legacy-waker-generic", {"sms_policy_variant": "control-legacy-waker-generic"},
-             "\\['system_app', 'system_server'\\] may start kernarium_sms_wake through ctl.kernarium_sms_wake, "
-             "labelled ctl_default_prop: only \\['init', 'kernarium_sms_listener'\\] may"),
-            ("sms-wake-property-not-exact", {"sms_policy_variant": "wake-property-not-exact"},
-             "no exact entry for ctl.start\\$kernarium_sms_wake"),
-            ("sms-wake-property-exact-in-a-later-field", {"sms_policy_variant": "wake-property-exact-in-a-later-field"},
-             "no exact entry for ctl.start\\$kernarium_sms_wake"),
-            ("sms-control-legacy-exact-in-a-later-field",
-             {"sms_policy_variant": "control-legacy-exact-in-a-later-field"},
-             "no exact entry for ctl.kernarium_sms_listener"),
-            ("sms-control-oneshot-exact-in-a-later-field",
-             {"sms_policy_variant": "control-oneshot-exact-in-a-later-field"},
-             "no exact entry for ctl.oneshot_on\\$kernarium_sms_listener"),
-            ("sms-control-oneshot-unlabelled", {"sms_policy_variant": "control-oneshot-unlabelled"},
-             "no exact entry for ctl.oneshot_on\\$kernarium_sms_listener"),
-            ("sms-control-oneshot-generic", {"sms_policy_variant": "control-oneshot-generic"},
-             "\\['system_app', 'system_server'\\] may oneshot_on kernarium_sms_listener through "
-             "ctl.oneshot_on\\$kernarium_sms_listener, labelled ctl_default_prop"),
-            ("sms-control-stop-by-another", {"sms_policy_variant": "control-stop-by-another"},
-             "\\['system_app'\\] may stop kernarium_sms_listener through ctl.stop\\$kernarium_sms_listener, "
-             "labelled ctl_stop_prop"),
-            ("sms-control-start-by-another", {"sms_policy_variant": "control-start-by-another"},
-             "\\['system_app'\\] may start kernarium_sms_listener through ctl.start\\$kernarium_sms_listener, "
-             "labelled ctl_start_prop"),
-            ("sms-control-sigstop-by-another", {"sms_policy_variant": "control-sigstop-by-another"},
-             "\\['system_app'\\] may sigstop_on kernarium_sms_listener through ctl.sigstop_on\\$kernarium_sms_listener"),
-            ("sms-control-restart-through-attribute", {"sms_policy_variant": "control-restart-through-attribute"},
-             "\\['shell'\\] may restart kernarium_sms_listener through ctl.restart\\$kernarium_sms_listener"),
-            ("sms-control-locked-set-by-another", {"sms_policy_variant": "control-locked-set-by-another"},
-             "\\['system_app'\\] may start kernarium_sms_listener through ctl.kernarium_sms_listener, "
-             "labelled ctl_kernarium_sms_locked_prop"),
-            ("sms-control-locked-set-by-the-holder", {"sms_policy_variant": "control-locked-set-by-the-holder"},
-             "\\['kernarium_sms_listener'\\] may start kernarium_sms_listener through ctl.kernarium_sms_listener"),
-            ("sms-control-stop-by-the-holder", {"sms_policy_variant": "control-stop-by-the-holder"},
-             "\\['kernarium_sms_listener'\\] may stop kernarium_sms_listener through ctl.stop\\$kernarium_sms_listener"),
-            ("sms-holder-calls-binder", {"sms_policy_variant": "holder-calls-binder"},
-             "kernarium_sms_listener holds rights of \\['binder'\\] classes"),
-            ("sms-holder-finds-a-service", {"sms_policy_variant": "holder-finds-a-service"},
-             "kernarium_sms_listener holds rights of \\['service_manager'\\] classes"),
-            ("sms-holder-owns-files", {"sms_policy_variant": "holder-owns-files"},
-             "kernarium_sms_listener holds rights of \\['dir'\\] classes"),
-            ("sms-holder-entered-by-another", {"sms_policy_variant": "holder-entered-by-another"},
-             "kernarium_sms_listener is entered by \\[\\('init', 'kernarium_sms_listener_exec'\\), "
-             "\\('shell', 'kernarium_sms_listener_exec'\\)\\]"),
-            ("sms-holder-entered-through-another-file", {"sms_policy_variant": "holder-entered-through-another-file"},
-             "kernarium_sms_listener is entered by .*'system_file'"),
-            ("sms-holder-never-entered", {"sms_policy_variant": "holder-never-entered"},
-             "kernarium_sms_listener is entered by \\[\\]"),
-            ("sms-waker-entered-by-another", {"sms_policy_variant": "waker-entered-by-another"},
-             "kernarium_sms_wake is entered by .*'shell'"),
-            ("sms-waker-transition-by-another", {"sms_policy_variant": "waker-transition-by-another"},
-             "\\['shell'\\] may transition into kernarium_sms_wake: only init does"),
-            ("sms-handoff-connect-by-another", {"sms_policy_variant": "handoff-connect-by-another"},
-             "\\['shell'\\] may connect to the socket of kernarium_sms_listener: only kernarium_sms does"),
-            ("sms-handoff-service-cannot-connect", {"sms_policy_variant": "handoff-service-cannot-connect"},
-             "kernarium_sms may not connect to the socket of kernarium_sms_listener"),
-            ("sms-handoff-file-written-by-another", {"sms_policy_variant": "handoff-file-written-by-another"},
-             "\\['untrusted_app'\\] may write kernarium_sms_socket: only kernarium_sms does"),
-            ("sms-handoff-holder-cannot-listen", {"sms_policy_variant": "handoff-holder-cannot-listen"},
-             "kernarium_sms_listener may not \\['listen'\\] on its own unix socket"),
-            ("sms-handoff-holder-cannot-accept", {"sms_policy_variant": "handoff-holder-cannot-accept"},
-             "kernarium_sms_listener may not \\['accept'\\] on its own unix socket"),
-            ("sms-handoff-service-cannot-write-the-file", {"sms_policy_variant": "handoff-service-cannot-write-the-file"},
-             "kernarium_sms may not write kernarium_sms_socket"),
-            ("sms-handoff-fd-use-by-another", {"sms_policy_variant": "handoff-fd-use-by-another"},
-             "\\['shell'\\] may use the descriptors of kernarium_sms_listener"),
-            ("sms-handoff-service-cannot-use-the-fd", {"sms_policy_variant": "handoff-service-cannot-use-the-fd"},
-             "kernarium_sms may not use the listening descriptor of kernarium_sms_listener"),
-            ("sms-holder-denial-not-silenced", {"sms_policy_variant": "no-holder-dontaudit"},
-             "does not silence the denial of kernarium_sms_listener setting the legacy key ctl.kernarium_sms_wake, "
-             "labelled ctl_kernarium_sms_locked_prop"),
-            ("sms-holder-denial-silenced-for-another", {"sms_policy_variant": "holder-dontaudit-for-another"},
-             "does not silence the denial of kernarium_sms_listener setting the legacy key ctl.kernarium_sms_wake"),
-            # The one rule names the holder and the locked type exactly, and the holder has no other property_service
-            # dontaudit in the product's policies.
-            ("sms-holder-denial-silenced-over-an-attribute", {"sms_policy_variant": "holder-dontaudit-over-an-attribute"},
-             "silences a property_service denial of kernarium_sms_listener beyond its start of the waker: "
-             "\\(dontaudit kernarium_sms_listener property_type "),
-            ("sms-holder-denial-silenced-over-an-attribute-too",
-             {"sms_policy_variant": "holder-dontaudit-over-an-attribute-too"},
-             "silences a property_service denial of kernarium_sms_listener beyond its start of the waker"),
-            ("sms-holder-dontaudit-of-another-type", {"sms_policy_variant": "holder-dontaudit-of-another-type"},
-             "silences a property_service denial of kernarium_sms_listener beyond its start of the waker: "
-             "\\(dontaudit kernarium_sms_listener ctl_kernarium_sms_wake_prop "),
-            ("sms-dontaudit-for-every-domain", {"sms_policy_variant": "holder-dontaudit-for-every-domain"},
-             "silences a property_service denial of kernarium_sms_listener beyond its start of the waker: "
-             "\\(dontaudit domain system_prop "),
-            ("sms-wake-property-generic", {"sms_policy_variant": "wake-property-generic"},
-             "label ctl.start\\$kernarium_sms_wake ctl_start_prop, not ctl_kernarium_sms_wake_prop"),
-            ("sms-wake-property-by-another", {"sms_policy_variant": "wake-property-by-another"},
-             "\\['shell'\\] may set ctl.start\\$kernarium_sms_wake, labelled ctl_kernarium_sms_wake_prop: only "
-             "kernarium_sms_listener does, and init"),
-            ("sms-wake-property-through-attribute", {"sms_policy_variant": "wake-property-through-attribute"},
-             "\\['shell'\\] may set ctl.start\\$kernarium_sms_wake"),
-            ("sms-wake-property-by-nobody", {"sms_policy_variant": "wake-property-by-nobody"},
-             "kernarium_sms_listener may not set ctl.start\\$kernarium_sms_wake"),
-            ("sms-holder-unlabelled", {"sms_policy_variant": "holder-unlabelled"},
-             "system_ext file contexts do not label /system_ext/bin/kernarium_sms_listener as kernarium_sms_listener_exec"),
-            ("sms-waker-unlabelled", {"sms_policy_variant": "waker-unlabelled"},
-             "system_ext file contexts do not label /system_ext/bin/kernarium_sms_wake.sh as kernarium_sms_wake_exec"),
-            ("sms-socket-unlabelled", {"sms_policy_variant": "socket-unlabelled"},
-             "system_ext file contexts do not label /dev/socket/kernarium_sms as kernarium_sms_socket"),
-            # The text message service's files: the holder's binary, the init script (the holder with its class, the
-            # waker through its property only), the waker's one command, and the application with one service that
-            # no application can start and nothing persistent.
-            ("sms-missing-holder-binary", {"entries": {"SYSTEM_EXT/bin/kernarium_sms_listener": None}},
-             "required entries are missing: .*SYSTEM_EXT/bin/kernarium_sms_listener"),
-            ("sms-missing-waker-script", {"entries": {"SYSTEM_EXT/bin/kernarium_sms_wake.sh": None}},
-             "required entries are missing: .*SYSTEM_EXT/bin/kernarium_sms_wake.sh"),
-            ("sms-missing-init-script", {"entries": {"SYSTEM_EXT/etc/init/kernarium_sms_listener.rc": None}},
-             "required entries are missing: .*SYSTEM_EXT/etc/init/kernarium_sms_listener.rc"),
-            ("sms-rc-missing-holder", {"sms_service_variant": "rc-missing-holder"},
-             "text message init script must define the services"),
-            ("sms-rc-missing-waker", {"sms_service_variant": "rc-missing-waker"},
-             "text message init script must define the services"),
-            ("sms-rc-third-service", {"sms_service_variant": "rc-third-service"},
-             "text message init script must define the services"),
-            ("sms-rc-holder-other-executable", {"sms_service_variant": "rc-holder-other-executable"},
-             "kernarium_sms_listener runs /system_ext/bin/other, not /system_ext/bin/kernarium_sms_listener"),
-            ("sms-rc-waker-other-executable", {"sms_service_variant": "rc-waker-other-executable"},
-             "kernarium_sms_wake runs /system_ext/bin/other.sh, not /system_ext/bin/kernarium_sms_wake.sh"),
-            *(
-                (f"sms-{name}", {"sms_service_variant": name}, f"service {service} has the options")
-                for name, service in (
-                    ("rc-holder-not-in-main", "kernarium_sms_listener"), ("rc-holder-as-root", "kernarium_sms_listener"),
-                    ("rc-holder-without-a-group", "kernarium_sms_listener"),
-                    ("rc-holder-in-group-root", "kernarium_sms_listener"),
-                    ("rc-holder-extra-group", "kernarium_sms_listener"),
-                    ("rc-holder-without-the-socket", "kernarium_sms_listener"),
-                    ("rc-holder-socket-open", "kernarium_sms_listener"),
-                    ("rc-holder-socket-for-shell", "kernarium_sms_listener"),
-                    ("rc-holder-seclabel", "kernarium_sms_listener"), ("rc-holder-capability", "kernarium_sms_listener"),
-                    ("rc-holder-oneshot", "kernarium_sms_listener"), ("rc-waker-as-root", "kernarium_sms_wake"),
-                    ("rc-waker-not-oneshot", "kernarium_sms_wake"), ("rc-waker-not-disabled", "kernarium_sms_wake"),
-                    ("rc-waker-capability", "kernarium_sms_wake"))
-            ),
-            ("sms-rc-trigger", {"sms_service_variant": "rc-trigger"}, "init script has a trigger"),
-            *(
-                (f"sms-{name}", {"sms_service_variant": name}, "must run exactly")
-                for name in ("script-other-command", "script-other-component", "script-other-user", "script-keeps-output",
-                             "script-extra-command")
-            ),
-            ("sms-apk-not-an-apk", {"sms_service_variant": "apk-not-an-apk"}, "KernariumSms.apk has no readable manifest"),
-            ("sms-apk-other-package", {"sms_service_variant": "apk-other-package"},
-             "is the package android.kernarium.other, not android.kernarium.sms"),
-            ("sms-apk-no-shared-user", {"sms_service_variant": "apk-no-shared-user"}, "does not share the system uid"),
-            ("sms-apk-persistent", {"sms_service_variant": "apk-persistent"}, "the application sets persistent"),
-            ("sms-apk-persistent-false", {"sms_service_variant": "apk-persistent-false"},
-             "the application sets persistent"),
-            ("sms-apk-application-class", {"sms_service_variant": "apk-application-class"},
-             "the application names a class of its own"),
-            ("sms-apk-service-exported", {"sms_service_variant": "apk-service-exported"},
-             "the service's exported is True, not false"),
-            ("sms-apk-service-exported-unset", {"sms_service_variant": "apk-service-exported-unset"},
-             "the service's exported is None, not false"),
-            ("sms-apk-service-other-class", {"sms_service_variant": "apk-service-other-class"},
-             "the service is '.Other', not .HostService"),
-            *(
-                (f"sms-{name}", {"sms_service_variant": name}, f"the service sets {attribute}")
-                for name, attribute in (
-                    ("apk-service-guarded", "permission"), ("apk-service-own-process", "process"),
-                    ("apk-service-isolated", "isolatedProcess"), ("apk-service-disabled", "enabled"),
-                    ("apk-service-direct-boot-aware", "directBootAware"),
-                    ("apk-service-foreground", "foregroundServiceType"))
-            ),
-            ("sms-apk-second-service", {"sms_service_variant": "apk-second-service"}, "has 2 service elements, not 1"),
-            ("sms-apk-no-service", {"sms_service_variant": "apk-no-service"}, "has 0 service elements, not 1"),
-            ("sms-apk-has-an-activity", {"sms_service_variant": "apk-has-an-activity"},
-             "has \\['activity'\\]: the application has one service"),
-            ("sms-apk-has-a-receiver", {"sms_service_variant": "apk-has-a-receiver"},
-             "has \\['receiver'\\]: the application has one service"),
-            ("sms-apk-has-a-provider", {"sms_service_variant": "apk-has-a-provider"},
-             "has \\['provider'\\]: the application has one service"),
-            ("sms-apk-asks-a-permission", {"sms_service_variant": "apk-asks-a-permission"},
-             "has \\['uses-permission'\\]: the application has one service"),
-            ("sms-apk-uses-sdk-twice", {"sms_service_variant": "apk-uses-sdk-twice"},
-             "has 2 uses-sdk elements, not at most 1"),
-            ("sms-apk-uses-sdk-named", {"sms_service_variant": "apk-uses-sdk-named"},
-             "the uses-sdk element sets \\['name'\\]: it carries SDK levels and nothing else"),
-            ("sms-apk-uses-sdk-permission", {"sms_service_variant": "apk-uses-sdk-permission"},
-             "the uses-sdk element sets \\['permission'\\]: it carries SDK levels and nothing else"),
-            ("sms-apk-service-filter", {"sms_service_variant": "apk-service-filter"},
-             "has \\['action', 'intent-filter'\\]: the application has one service"),
             ("missing-location-feature", {"missing_location_feature": "android.hardware.location"},
              "feature is not declared: android.hardware.location(?!\\.gps)"),
             ("missing-gps-feature", {"missing_location_feature": "android.hardware.location.gps"},
@@ -7062,9 +6163,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("keymouse-probe-left-in-the-image", {"entries": {
                 "SYSTEM/app/AndariumKeyMouseProbe/AndariumKeyMouseProbe.apk": synthetic_apk(debuggable=False)}},
              "unneeded built-in application payload is forbidden: SYSTEM/app/AndariumKeyMouseProbe"),
-            ("sms-probe-left-in-the-image", {"entries": {
-                "SYSTEM/app/AndariumSmsProbe/AndariumSmsProbe.apk": synthetic_apk(debuggable=False)}},
-             "unneeded built-in application payload is forbidden: SYSTEM/app/AndariumSmsProbe"),
             ("bugreport-keychord", {"init_variant": "bugreport-keychord"},
              "starts bugreport on a keychord \\('keycodes 30 48'\\)"),
             ("keyboard-default-missing-script", {"keyboard_default_variant": "missing-script"},
@@ -7450,27 +6548,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "lacks ro.vendor.camera.config=v4l2"),
             ("camera-extensions-property", {"camera_variant": "extensions-property"},
              "sets ro.camerax.extensions.enabled"),
-            # The camera application and the camera switch.
-            ("missing-camera-application", {"entries": {camera_app_path: None}},
-             "required entries are missing"),
+            # The host is the camera application; the camera switch.
+            ("camera-application", {"entries": {"PRODUCT/app/Aperture/Aperture.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden"),
+            ("camera-framework-overlay", {"entries": {"PRODUCT/overlay/ApertureFrameworksBaseOverlay.apk": synthetic_apk()}},
+             "nonstatic image or metadata is forbidden"),
             ("camera-lens-launcher", {"entries": {
                 "PRODUCT/app/ApertureLensLauncher/ApertureLensLauncher.apk": synthetic_apk()}},
              "unneeded built-in application payload is forbidden"),
             ("stock-camera-application", {"entries": {"PRODUCT/app/Camera2/Camera2.apk": synthetic_apk()}},
              "unneeded built-in application payload is forbidden"),
-            # The lens settings are the product overlay's: the application's own table holds the defaults.
-            ("camera-values-only-in-the-application", {"camera_variant": "app-values"},
-             "Aperture__lineage_andarium__auto_generated_rro_product.apk is missing"),
-            ("camera-overlay-missing", {"camera_variant": "overlay-missing"},
-             "Aperture__lineage_andarium__auto_generated_rro_product.apk is missing"),
-            ("camera-overlay-other-target", {"camera_variant": "overlay-target"}, "must be a static overlay of"),
-            ("camera-overlay-not-static", {"camera_variant": "overlay-not-static"}, "must be a static overlay of"),
-            ("camera-overlay-static-missing", {"camera_variant": "overlay-static-missing"},
-             "must be a static overlay of"),
-            ("camera-overlay-target-missing", {"camera_variant": "overlay-target-missing"},
-             "must be a static overlay of"),
-            ("camera-application-overlayable", {"camera_variant": "app-overlayable"},
-             "declares an overlayable section"),
             ("motion-backend-without-orientation", {"entries": {
                 "VENDOR/lib64/hw/android.hardware.sensors@2.1-impl.andarium.so": synthetic_aarch64_elf()}},
              "lacks the device-orientation sensor"),
@@ -7583,39 +6670,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "lacks the SystemConfig topic that reads the compass feature for a host with a magnetometer"),
             ("services-jar-without-the-compass-directory", {"services_jar_variant": "no-compass-directory-marker"},
              "lacks the directory that SystemConfig topic reads"),
-            ("camera-aux-cameras-off", {"camera_variant": "aux-off"}, "must set config_enableAuxCameras to true"),
-            ("camera-aux-cameras-missing", {"camera_variant": "aux-missing"},
-             "must set config_enableAuxCameras to true"),
-            ("camera-aux-cameras-defined-twice", {"camera_variant": "aux-duplicate"},
-             "must set config_enableAuxCameras to true"),
-            ("camera-aux-cameras-only-qualified", {"camera_variant": "aux-only-qualified"},
-             "defines config_enableAuxCameras only under a resource configuration"),
-            ("camera-ignored-ids-only-qualified", {"camera_variant": "ignored-only-qualified"},
-             "defines config_ignoredAuxCameraIds only under a resource configuration"),
-            ("camera-application-lost-aux-cameras", {"camera_variant": "app-no-aux"},
-             "does not define the bool resource config_enableAuxCameras in its default configuration"),
-            ("camera-application-lost-ignored-ids", {"camera_variant": "app-no-ignored"},
-             "does not define the array resource config_ignoredAuxCameraIds in its default configuration"),
-            ("camera-application-aux-cameras-only-qualified", {"camera_variant": "app-aux-qualified"},
-             "does not define the bool resource config_enableAuxCameras in its default configuration"),
-            ("camera-application-not-a-resource-table", {"camera_variant": "app-not-a-table"},
-             "Aperture.apk has no readable resource table: not a resource table"),
-            ("camera-application-truncated-resource-table", {"camera_variant": "app-truncated-table"},
-             "Aperture.apk has no readable resource table: not a resource table"),
-            ("camera-ignored-ids-extra", {"camera_variant": "ignored-extra"},
-             "must list the camera IDs"),
-            ("camera-ignored-ids-empty", {"camera_variant": "ignored-none"}, "must list the camera IDs"),
-            ("camera-ignored-ids-missing", {"camera_variant": "ignored-missing"}, "must list the camera IDs"),
-            ("camera-zoom-on", {"camera_variant": "zoom-on"}, "must set config_enableZoom to false"),
-            ("camera-zoom-missing", {"camera_variant": "zoom-missing"}, "must set config_enableZoom to false"),
-            ("camera-zoom-defined-twice", {"camera_variant": "zoom-duplicate"},
-             "must set config_enableZoom to false"),
-            ("camera-zoom-only-qualified", {"camera_variant": "zoom-only-qualified"},
-             "defines config_enableZoom only under a resource configuration"),
-            ("camera-application-lost-zoom", {"camera_variant": "app-no-zoom"},
-             "does not define the bool resource config_enableZoom in its default configuration"),
-            ("camera-application-zoom-only-qualified", {"camera_variant": "app-zoom-qualified"},
-             "does not define the bool resource config_enableZoom in its default configuration"),
             ("camera-toggle-off", {"camera_variant": "toggle-off"},
              "must set config_supportsHardwareCamToggle to true"),
             ("camera-toggle-missing", {"camera_variant": "toggle-missing"},
@@ -7644,12 +6698,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         system_ext_policy_entry = "SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil"
         for label, options, appended in (
             ("apps-command-preoptimized-code", {"appshell_variant": "preopt-code"}, b""),
-            # The holder's right to listen on its own handoff socket, spelt with its own name as the target.
-            ("sms-handoff-holder-listens-by-its-own-name", {"sms_policy_variant": "handoff-holder-listens-by-its-own-name"}, b""),
-            # The built text message application's manifest carries the <uses-sdk> the build injects, with the
-            # platform's levels as numbers (the baseline) or as codenames, and a maximum level.
-            ("sms-uses-sdk-codenames", {"sms_service_variant": "apk-uses-sdk-codenames"}, b""),
-            ("sms-uses-sdk-max", {"sms_service_variant": "apk-uses-sdk-max"}, b""),
+            # An application an overlay of the product preloads onto the product partition may compile speed.
+            ("product-preload-compiled-speed", {"entries": {
+                "PRODUCT/app/Preload/Preload.apk": synthetic_apk(),
+                "PRODUCT/app/Preload/oat/arm64/Preload.odex": synthetic_odex("speed"),
+                "PRODUCT/app/Preload/oat/arm64/Preload.vdex": b"vdex"}}, b""),
             # A byte that is no UTF-8 in a rule that no check looks at (a type of no check, a
             # permission none compares) is no reason to refuse the policy: the checks decode what
             # they compare, when they compare it.
@@ -8515,143 +7568,6 @@ def verify_secure_element_topic(android_root: Path) -> None:
         fail("the README does not describe the SecureElement topic (route p0024)")
 
 
-def verify_sms_holder(android_root: Path) -> None:
-    """The text message service starts on demand: the sources that produce the holder, the waker, the policy
-    and the service are what the target-files verifier looks for.
-
-    The target-files fixtures prove what the verifier rejects; this proves that the tracked sources say it:
-    the holder's policy is the socket's creation and nothing else of vsock, the waker holds none, the service
-    makes no socket, and the product carries the files the verifier requires."""
-    verifier = load_tool(android_root / "tools/verify-target-files.py")
-    overlay = android_root / "overlay"
-    private = overlay / "sepolicy/system_ext/private"
-    holder = (private / "kernarium_sms_listener.te").read_text()
-    waker = (private / "kernarium_sms_wake.te").read_text()
-    service = (private / "kernarium_sms.te").read_text()
-    for needle in (
-        "type kernarium_sms_listener, domain;",
-        "typeattribute kernarium_sms_listener coredomain;",
-        "typeattribute kernarium_sms_listener unconstrained_vsock_violators;",
-        "init_daemon_domain(kernarium_sms_listener)",
-        "allow kernarium_sms_listener self:vsock_socket { create bind listen };",
-        "allow init kernarium_sms_listener:unix_stream_socket { create bind };",
-        "allow kernarium_sms_listener self:unix_stream_socket { accept getattr getopt listen read write };",
-        "system_internal_prop(ctl_kernarium_sms_wake_prop)",
-        "set_prop(kernarium_sms_listener, ctl_kernarium_sms_wake_prop)",
-        "system_internal_prop(ctl_kernarium_sms_locked_prop)",
-        "dontaudit kernarium_sms_listener ctl_kernarium_sms_locked_prop:property_service set;",
-    ):
-        if needle not in holder:
-            fail(f"the holder's policy lacks '{needle}'")
-    for line in holder.splitlines():
-        if not line.startswith("#") and "vsock_socket" in line and "self:vsock_socket { create bind listen };" not in line:
-            fail(f"the holder's policy has a vsock rule beyond the socket's creation: {line}")
-    for needle in ("binder", "appdomain", "service_manager"):
-        if re.search(rf"^[^#\n]*{needle}", holder, re.M):
-            fail(f"the holder's policy has {needle}: it is a plain daemon and not the framework's client")
-    for needle in (
-        "type kernarium_sms_wake, domain;",
-        "typeattribute kernarium_sms_wake coredomain;",
-        "init_daemon_domain(kernarium_sms_wake)",
-        "allow kernarium_sms_wake activity_service:service_manager find;",
-        "allow kernarium_sms_wake system_server:binder transfer;",
-        "allow system_server kernarium_sms_wake:binder call;",
-        "allow system_server kernarium_sms_wake:fd use;",
-    ):
-        if needle not in waker:
-            fail(f"the waker's policy lacks '{needle}'")
-    if re.search(r"^[^#\n]*(vsock_socket|unconstrained_vsock_violators)", waker, re.M):
-        fail("the waker's policy touches a vsock socket")
-    for needle in (
-        "allow kernarium_sms kernarium_sms_listener:vsock_socket { accept read write shutdown getattr getopt };",
-        "allow kernarium_sms kernarium_sms_listener:fd use;",
-        "unix_socket_connect(kernarium_sms, kernarium_sms, kernarium_sms_listener)",
-        "typeattribute kernarium_sms unconstrained_vsock_violators;",
-        "typeattribute kernarium_sms mlstrustedsubject;",
-    ):
-        if needle not in service:
-            fail(f"the service's policy lacks '{needle}'")
-    for name, text in (("holder", holder), ("waker", waker)):
-        if re.search(r"^[^#\n]*mlstrustedsubject", text, re.M):
-            fail(f"the {name}'s policy makes it an mlstrustedsubject: it searches no directory of the user")
-    if re.search(r"^(?!neverallow)[^#\n]*self:vsock_socket", service, re.M):
-        fail("the service's policy gives it rights on a vsock socket of its own: it makes none")
-    contexts = (private / "file_contexts").read_text()
-    for path, label in (
-        (r"/(system_ext|system/system_ext)/bin/kernarium_sms_listener", "kernarium_sms_listener_exec"),
-        (r"/(system_ext|system/system_ext)/bin/kernarium_sms_wake\.sh", "kernarium_sms_wake_exec"),
-        (verifier.SMS_SOCKET_PATH, verifier.SMS_SOCKET_TYPE),
-    ):
-        if f"{path}  u:object_r:{label}:s0" not in contexts:
-            fail(f"the system_ext file contexts do not label {path} as {label}")
-    properties = (private / "property_contexts").read_text()
-    if f"{verifier.SMS_WAKE_PROPERTY}    u:object_r:{verifier.SMS_WAKE_PROPERTY_TYPE}:s0" not in properties:
-        fail("the system_ext property contexts do not label the control property that starts the waker")
-    # Every control key of the two services that the product labels carries an exact entry; all but the one the holder
-    # sets are the locked type, which nothing in the policy sources lets any domain set but init.
-    for key in verifier.SMS_CONTROL_OWN_KEYS:
-        if not verifier.property_entry_is_exact(key, properties.splitlines()):
-            fail(f"the system_ext property contexts have no exact entry for {key}")
-        wanted = verifier.SMS_WAKE_PROPERTY_TYPE if key == verifier.SMS_WAKE_PROPERTY else "ctl_kernarium_sms_locked_prop"
-        if verifier.property_label(key, properties.splitlines()) != wanted:
-            fail(f"the system_ext property contexts do not label {key} as {wanted}")
-    # The one other line that may name it is the holder's dontaudit of its own denied start of the waker (a dontaudit
-    # grants nothing).
-    if re.search(r"ctl_kernarium_sms_locked_prop", "\n".join(
-            line for line in (holder + waker + service).splitlines() if not line.lstrip().startswith("#")
-            and "system_internal_prop(ctl_kernarium_sms_locked_prop)" not in line
-            and line.strip() != "dontaudit kernarium_sms_listener ctl_kernarium_sms_locked_prop:property_service set;")):
-        fail("a policy source names ctl_kernarium_sms_locked_prop beyond its declaration: nothing sets it but init")
-    listener = overlay / "sms/listener"
-    blueprint = (listener / "Android.bp").read_text()
-    for needle in (
-        'name: "kernarium_sms_listener"',
-        'init_rc: ["kernarium_sms_listener.rc"]',
-        "system_ext_specific: true,",
-        'name: "kernarium_sms_wake_script"',
-        'src: "kernarium_sms_wake.sh"',
-    ):
-        if needle not in blueprint:
-            fail(f"overlay/sms/listener/Android.bp lacks {needle}")
-    product = (overlay / "lineage_andarium.mk").read_text()
-    for package in ("KernariumSms", "kernarium_sms_listener", "kernarium_sms_wake_script"):
-        if len(re.findall(rf"^PRODUCT_PACKAGES \+= .*\b{package}\b", product, re.M)) != 1:
-            fail(f"lineage_andarium.mk does not add {package} to PRODUCT_PACKAGES exactly once")
-    guard = (android_root / "build/build-aosp.sh").read_text()
-    for package in ("kernarium_sms_listener", "kernarium_sms_wake_script"):
-        if f'*" {package} "*' not in guard:
-            fail(f"build-aosp.sh does not guard {package}")
-    sources = overlay / "sms/src/android/kernarium/sms"
-    if (sources / "HostChannel.java").exists() or not (sources / "HostService.java").exists():
-        fail("the text message service is not the on-demand HostService")
-    for source in sorted(sources.glob("*.java")):
-        text = source.read_text()
-        if re.search(r"\bOs\.(socket|bind|listen)\(|\bnew (Server|Vsock)Socket\b", text):
-            fail(f"{source.name} makes a socket: the holder makes the vsock socket")
-    manifest = (overlay / "sms/AndroidManifest.xml").read_text()
-    if re.search(r"android:persistent|<(activity|receiver|provider|uses-permission)\b|android:name=\"\.[A-Za-z]*Application\"",
-                 re.sub(r"<!--.*?-->", "", manifest, flags=re.S)):
-        fail("the text message manifest declares more than its one service, or is persistent")
-    if len(re.findall(r"<service\b", manifest)) != 1:
-        fail("the text message manifest does not declare exactly one service")
-
-    # The waker runs its one command: with a stub for cmd, the script asks the activity manager to start the service.
-    script = listener / "kernarium_sms_wake.sh"
-    with tempfile.TemporaryDirectory(prefix="sms-wake-") as temporary:
-        stubs = Path(temporary)
-        calls = stubs / "calls"
-        (stubs / "cmd").write_text(f'#!/bin/sh\necho "cmd $*" >> {calls}\n')
-        (stubs / "cmd").chmod(0o755)
-        result = subprocess.run(["/bin/sh", str(script)], env={"PATH": f"{stubs}:/usr/bin:/bin"},
-                                capture_output=True, text=True)
-        if result.returncode != 0 or result.stdout or result.stderr:
-            fail(f"the waker's script exited {result.returncode} with output {result.stdout!r} {result.stderr!r}")
-        if calls.read_text().splitlines() != ["cmd activity start-service --user 0 -n android.kernarium.sms/.HostService"]:
-            fail(f"the waker's script ran {calls.read_text().splitlines()}")
-    if verifier.SMS_WAKE_COMMAND not in script.read_text():
-        fail("the waker's script is not the command the verifier requires")
-
-
 def verify_reclaim_boot_apps(android_root: Path) -> None:
     """The reclaim script kills only the cached processes of the listed packages.
 
@@ -8718,8 +7634,8 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         # not listed
         "  #23: cch  + 5 CEM  --------- 1999:com.example.unlisted/u0a200",
         "  #24: cch  + 5 CEM  --------- 1744:org.calyxos.backup.contacts.extra/u0a113",
-        # Messaging, cached since its boot receiver ran
-        "  #31: cch  + 7 CEM  --------- 1870:com.android.messaging/u0a95",
+        # Health Connect, cached since the system bound it at boot
+        "  #31: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95",
         # the SMS provider's process is not named after its package
         "  #32: cch  + 8 CEM  --------- 1860:com.android.phone/1001",
         # the icon renderer's provider, cached after the last listing; its isolated worker is another process
@@ -8731,22 +7647,22 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
     scenarios = (
         ("the cached processes of the listed packages", [base], [
             "android.ext.services", "com.android.localtransport", "com.android.statementservice",
-            "com.android.messaging", "com.android.providers.telephony", "com.kernarium.icons"], [
+            "com.android.healthconnect.controller", "com.android.providers.telephony", "com.kernarium.icons"], [
             "com.android.rkpdapp left alone, not cached: com.android.rkpdapp:svc",
             "com.stevesoltys.seedvault has no cached process (kept: com.stevesoltys.seedvault:prcp)",
             "android.ext.services asked to end cached .adservices (kept: android.ext.services:vis)",
             "org.calyxos.backup.contacts has no cached process (kept: none)",
-            "com.android.messaging asked to end cached com.android.messaging (kept: none)",
+            "com.android.healthconnect.controller asked to end cached com.android.healthconnect.controller (kept: none)",
             "com.android.providers.telephony asked to end cached com.android.phone (kept: none)",
             "com.kernarium.icons asked to end cached com.kernarium.icons (kept: none)"]),
         # An icon renderer that a listing holds (the shell tool's hold on its provider keeps the process above cached)
-        # is left alone, and Messaging in the foreground is too.
-        ("a held renderer and a foreground Messaging", [listing(
+        # is left alone, and Health Connect in the foreground is too.
+        ("a held renderer and a foreground Health Connect", [listing(
             "  #33: fg       FGS  --------- 1900:com.kernarium.icons/u0a30",
             "  #34: cch  +10 CEM  --------- 1901:com.kernarium.icons:IconRenderService/u0i1",
-            "  #35: fg       TOP  LCMNFUATI 1870:com.android.messaging/u0a95 act:activities|recents")], [], [
+            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents")], [], [
             "com.kernarium.icons has no cached process (kept: com.kernarium.icons:fg)",
-            "com.android.messaging has no cached process (kept: com.android.messaging:fg)"]),
+            "com.android.healthconnect.controller has no cached process (kept: com.android.healthconnect.controller:fg)"]),
         # The process name is compared whole: another application's private process is named
         # <its package>:<name>, and it neither makes the provider's process look busy nor cached.
         ("another application's private process named like the provider's, in the foreground, listed first", [listing(
@@ -8758,59 +7674,59 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
             "  #32: prev     LAST --------I 1860:com.android.phone/1001")], [], [
             "com.android.providers.telephony left alone, not cached: com.android.phone:prev"]),
         # Only user 0's rows count: the kill is for user 0.
-        ("another user's cached Messaging listed before user 0's previous Messaging", [listing(
-            "  #40: cch  + 5 CEM  --------- 2400:com.android.messaging/u10a86",
-            "  #26: prev     LAST --------I 1870:com.android.messaging/u0a95")], [], [
-            "com.android.messaging left alone, not cached: com.android.messaging:prev"]),
-        ("another user's previous Messaging listed before user 0's cached Messaging", [listing(
-            "  #40: prev     LAST --------I 2400:com.android.messaging/u10a86",
-            "  #26: cch  + 7 CEM  --------- 1870:com.android.messaging/u0a95")], ["com.android.messaging"], [
-            "com.android.messaging asked to end cached com.android.messaging (kept: none)"]),
+        ("another user's cached Health Connect listed before user 0's previous Health Connect", [listing(
+            "  #40: cch  + 5 CEM  --------- 2400:com.android.healthconnect.controller/u10a86",
+            "  #26: prev     LAST --------I 1870:com.android.healthconnect.controller/u0a95")], [], [
+            "com.android.healthconnect.controller left alone, not cached: com.android.healthconnect.controller:prev"]),
+        ("another user's previous Health Connect listed before user 0's cached Health Connect", [listing(
+            "  #40: prev     LAST --------I 2400:com.android.healthconnect.controller/u10a86",
+            "  #26: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95")], ["com.android.healthconnect.controller"], [
+            "com.android.healthconnect.controller asked to end cached com.android.healthconnect.controller (kept: none)"]),
         # Every row of the process counts: one that is not cached keeps the package, whatever comes first.
         ("two user 0 rows of a process, the cached one first", [listing(
-            "  #40: cch  + 5 CEM  --------- 2500:com.android.messaging/u0a99",
-            "  #26: svc      SVC  --------- 1870:com.android.messaging/u0a95")], [], [
-            "com.android.messaging left alone, not cached: com.android.messaging:svc"]),
+            "  #40: cch  + 5 CEM  --------- 2500:com.android.healthconnect.controller/u0a99",
+            "  #26: svc      SVC  --------- 1870:com.android.healthconnect.controller/u0a95")], [], [
+            "com.android.healthconnect.controller left alone, not cached: com.android.healthconnect.controller:svc"]),
         # A process name counts as cached only when every user 0 row that has it is cached: another uid's process that
         # took the name must not stand for the real one, whichever row comes first.
-        ("the real Messaging in the foreground listed first, another uid's cached row of the same name after", [listing(
-            "  #35: fg       TOP  LCMNFUATI 1870:com.android.messaging/u0a95 act:activities|recents",
-            "  #40: cch  + 5 CEM  --------- 2300:com.android.messaging/u0a99")], [], [
-            "com.android.messaging has no cached process (kept: com.android.messaging:fg)"]),
-        ("another uid's cached row of the name of Messaging first, the real one in the foreground after", [listing(
-            "  #40: cch  + 5 CEM  --------- 2300:com.android.messaging/u0a99",
-            "  #35: fg       TOP  LCMNFUATI 1870:com.android.messaging/u0a95 act:activities|recents")], [], [
-            "com.android.messaging has no cached process (kept: com.android.messaging:fg)"]),
+        ("the real Health Connect in the foreground listed first, another uid's cached row of the same name after", [listing(
+            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents",
+            "  #40: cch  + 5 CEM  --------- 2300:com.android.healthconnect.controller/u0a99")], [], [
+            "com.android.healthconnect.controller has no cached process (kept: com.android.healthconnect.controller:fg)"]),
+        ("another uid's cached row of the name of Health Connect first, the real one in the foreground after", [listing(
+            "  #40: cch  + 5 CEM  --------- 2300:com.android.healthconnect.controller/u0a99",
+            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents")], [], [
+            "com.android.healthconnect.controller has no cached process (kept: com.android.healthconnect.controller:fg)"]),
         ("the provider's process perceptible beside another uid's cached row of its name", [listing(
             "  #32: prcp + 1 IMPB -------TI 1860:com.android.phone/1001",
             "  #40: cch  + 5 CEM  --------- 3000:com.android.phone/u0a200")], [], [
             "com.android.providers.telephony has no cached process (kept: com.android.phone:prcp)"]),
         # The one kill is the package's: cached processes of sibling packages and of private processes do not add to it.
         ("the reviewed packages cached together with siblings by prefix", [listing(
-            "  #31: cch  + 7 CEM  --------- 1870:com.android.messaging/u0a95",
+            "  #31: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95",
             "  #32: cch  + 8 CEM  --------- 1860:com.android.phone/1001",
-            "  #40: cch  + 5 CEM  --------- 2600:com.android.messaging.demo/u0a97",
+            "  #40: cch  + 5 CEM  --------- 2600:com.android.healthconnect.controller.demo/u0a97",
             "  #41: cch  + 5 CEM  --------- 2602:com.android.phone.helper/u0a99",
-            "  #42: cch  + 5 CEM  --------- 2603:com.android.messaging:push/u0a95")],
-         ["com.android.messaging", "com.android.providers.telephony"], [
-            "com.android.messaging asked to end cached com.android.messaging (kept: none)",
+            "  #42: cch  + 5 CEM  --------- 2603:com.android.healthconnect.controller:push/u0a95")],
+         ["com.android.healthconnect.controller", "com.android.providers.telephony"], [
+            "com.android.healthconnect.controller asked to end cached com.android.healthconnect.controller (kept: none)",
             "com.android.providers.telephony asked to end cached com.android.phone (kept: none)"]),
         # A package or a process name that only starts or ends like a listed one is not that process.
         ("processes whose names start or end like a listed process", [listing(
-            "  #40: cch  + 5 CEM  --------- 2600:com.android.messaging.demo/u0a97",
-            "  #41: cch  + 5 CEM  --------- 2601:org.example.com.android.messaging/u0a98",
+            "  #40: cch  + 5 CEM  --------- 2600:com.android.healthconnect.controller.demo/u0a97",
+            "  #41: cch  + 5 CEM  --------- 2601:org.example.com.android.healthconnect.controller/u0a98",
             "  #42: cch  + 5 CEM  --------- 2602:com.android.phone.helper/u0a99",
             "  #43: cch  + 5 CEM  --------- 2603:x.com.android.phone/u0a99")], [], [
-            "com.android.messaging has no cached process (kept: none)",
+            "com.android.healthconnect.controller has no cached process (kept: none)",
             "com.android.providers.telephony has no cached process (kept: none)"]),
-        # Each package is decided from a listing made for it: Messaging is cached in the first listing and the
+        # Each package is decided from a listing made for it: Health Connect is cached in the first listing and the
         # previous app in every later one.
         ("a process that leaves the cached state after the first listing", [listing(
-            "  #31: cch  + 7 CEM  --------- 1870:com.android.messaging/u0a95",
+            "  #31: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95",
             "  #32: cch  + 8 CEM  --------- 1860:com.android.phone/1001"), listing(
-            "  #31: prev     LAST --------I 1870:com.android.messaging/u0a95",
+            "  #31: prev     LAST --------I 1870:com.android.healthconnect.controller/u0a95",
             "  #32: cch  + 8 CEM  --------- 1860:com.android.phone/1001")], ["com.android.providers.telephony"], [
-            "com.android.messaging left alone, not cached: com.android.messaging:prev"]),
+            "com.android.healthconnect.controller left alone, not cached: com.android.healthconnect.controller:prev"]),
         # No process list, no kills.
         ("no process list", [""], [], [f"{package} left alone: no process list" for package in packages]),
     )
@@ -10243,11 +9159,8 @@ def verify_package_assertions(android_root: Path) -> None:
         "com.google.cf.wpa_supplicant",
         "KernariumWifiOverlay",
         "KernariumPinnerOverlay",
-        "KernariumSms",
-        "messaging",
         "TelephonyProvider",
         "SecureElement",
-        "EasterEgg",
         "kernarium_net_setup",
         "kernarium_wifi_network_script",
         "kernarium_reclaim_boot_apps_script",
@@ -10256,6 +9169,36 @@ def verify_package_assertions(android_root: Path) -> None:
     ):
         if package not in present:
             fail(f"build-aosp.sh does not assert that {package} is present")
+
+
+def verify_compiler_filters(android_root: Path) -> None:
+    """The product compiles its applications verify but for the speed list, which holds every application the
+    target-files verifier requires speed of and every application odex the AOT artifact rewrites; no default
+    dex2oat flag names a filter, and the boot images and the system server's jars compile speed."""
+    product = (android_root / "overlay/lineage_andarium.mk").read_text()
+    speed_block = re.search(r"^PRODUCT_DEXPREOPT_SPEED_APPS \+= \\\n((?:    \S+ \\\n)*    \S+)$", product, re.MULTILINE)
+    if speed_block is None:
+        fail("lineage_andarium.mk has no PRODUCT_DEXPREOPT_SPEED_APPS list")
+    speed = set(speed_block.group(1).replace("\\", " ").split())
+    verifier = load_tool(android_root / "tools/verify-target-files.py")
+    rewritten = verifier.aot_rewritten_apps()
+    if not {"SystemUI", "SettingsProvider", "IDroidLauncher"} <= rewritten:
+        fail(f"the verifier reads the AOT list's applications as {sorted(rewritten)}")
+    missing = sorted((set(verifier.SPEED_APPS) | rewritten) - speed)
+    if missing:
+        fail(f"lineage_andarium.mk does not compile {missing} speed")
+    for line in ("PRODUCT_DEX_PREOPT_BOOT_FLAGS += --compiler-filter=speed",
+                 "PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed",
+                 "PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify"):
+        if not re.search(rf"^{re.escape(line)}$", product, re.MULTILINE):
+            fail(f"lineage_andarium.mk lacks '{line}'")
+    if re.search(r"^PRODUCT_DEX_PREOPT_DEFAULT_FLAGS\b.*--compiler-filter", product, re.MULTILINE):
+        fail("lineage_andarium.mk names a filter in the default dex2oat flags, which replaces Soong's choice")
+    # The odex reader takes the value after the key, up to its NUL.
+    for payload, expected in ((b"x\x00compiler-filter\x00verify\x00next\x00", "verify"),
+                              (b"compiler-filter\x00", None), (b"no key", None)):
+        if verifier.odex_compiler_filter(payload) != expected:
+            fail(f"the odex filter reader reads {payload!r} as {verifier.odex_compiler_filter(payload)!r}")
 
 
 def verify_keyboard_default(android_root: Path) -> None:
@@ -11586,7 +10529,6 @@ def main() -> None:
     verify_decoder_output_delay_topic(android_root)
     verify_secure_element_topic(android_root)
     verify_reclaim_boot_apps(android_root)
-    verify_sms_holder(android_root)
     verify_time_zone(android_root)
     verify_keyboard_default(android_root)
     verify_default_wallpaper(android_root)
@@ -11600,6 +10542,7 @@ def main() -> None:
     verify_stale_build_properties(android_root)
     verify_media_codecs_overlay(android_root)
     verify_package_assertions(android_root)
+    verify_compiler_filters(android_root)
     verify_debugging_defaults(android_root)
     verify_adb_secure_and_lunch_topics(android_root)
     verify_pin_manifest(android_root / "tools/render-pin-manifest.py")

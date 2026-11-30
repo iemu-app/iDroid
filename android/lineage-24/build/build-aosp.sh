@@ -38,8 +38,8 @@ Usage: android/lineage-24/build/build-aosp.sh \
 Run locally on the x86_64 Linux builder after applying the routed AOSP patch
 series. The kernel is a published Android kernel artifact of the tracked
 mainline source, whose vmlinux is the runtime image without DWARF. TalkBack
-and eSpeak NG are built from the pinned sources that prepare-sources.sh
-materializes in the workspace. The output
+is built from the pinned source that prepare-sources.sh materializes in the
+workspace. The output
 directory must be an ignored directory inside the AOSP Repo
 workspace; the pinned Android 17 Soong tree rejects generated host-tool paths
 from an external absolute OUT_DIR. Reusing the same output path lets the
@@ -58,8 +58,9 @@ EOF
 
 verify_dexpreopt_config()
 {
-	python3 -B - "$1" <<'PY'
+	python3 -B - "$1" "$OUTER_ROOT/tools/aot/libraries.txt" <<'PY'
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -82,16 +83,40 @@ for key, value in expected.items():
             f"generated dexpreopt config has {key}={config.get(key)!r}, "
             f"expected {value!r}"
         )
-# Everything compiles speed (lineage_andarium.mk): the last filter of the
-# boot images' flags and of every preopted module's.
-for key, flags in (("BootFlags", str(config.get("BootFlags", "")).split()),
-                   ("PreoptFlags", list(config.get("PreoptFlags") or []))):
-    filters = [flag for flag in flags if flag.startswith("--compiler-filter=")]
-    if filters[-1:] != ["--compiler-filter=speed"]:
+# The filters (lineage_andarium.mk): the boot images and the system server's
+# jars compile speed, the speed applications speed and every other application
+# verify. A default flag that named a filter would replace Soong's choice for
+# every module.
+boot_filters = [flag for flag in str(config.get("BootFlags", "")).split()
+                if flag.startswith("--compiler-filter=")]
+if boot_filters[-1:] != ["--compiler-filter=speed"]:
+    raise SystemExit(
+        f"generated dexpreopt config has BootFlags filters {boot_filters!r}, "
+        "expected the last to be --compiler-filter=speed"
+    )
+default_filters = [flag for flag in config.get("PreoptFlags") or []
+                   if flag.startswith("--compiler-filter=")]
+if default_filters:
+    raise SystemExit(
+        f"generated dexpreopt config has PreoptFlags filters {default_filters!r}: "
+        "they would replace the filter Soong picks for each module"
+    )
+for key, value in (("DefaultCompilerFilter", "verify"), ("SystemServerCompilerFilter", "speed")):
+    if config.get(key) != value:
         raise SystemExit(
-            f"generated dexpreopt config has {key} filters {filters!r}, "
-            "expected the last to be --compiler-filter=speed"
+            f"generated dexpreopt config has {key}={config.get(key)!r}, expected {value!r}"
         )
+# Every application whose odex the AOT artifact rewrites compiles speed.
+rewritten = re.findall(
+    r"^partial /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$",
+    Path(sys.argv[2]).read_text(encoding="utf-8"), re.MULTILINE)
+speed = set(config.get("SpeedApps") or []) | set(config.get("SystemServerApps") or [])
+missing = sorted(set(rewritten) - speed)
+if not rewritten or missing:
+    raise SystemExit(
+        "the applications whose odex tools/aot/libraries.txt names are not all "
+        f"speed applications: {missing or 'the list names none'}"
+    )
 print(f"verified generated dexpreopt policy: {config_path}")
 PY
 }
@@ -412,7 +437,6 @@ for package in \
 	com.android.virt \
 	com.android.wifi \
 	e2fsck \
-	LatinIME \
 	LineageParts \
 	LineageSettingsProvider \
 	Provision \
@@ -490,34 +514,26 @@ fi
 	fail "the Wi-Fi overlay that turns MAC randomization off is absent"
 [[ "$PRODUCT_PACKAGES" == *" KernariumPinnerOverlay "* ]] ||
 	fail "the overlay that releases the home app's memory pin is absent"
-[[ "$PRODUCT_PACKAGES" == *" KernariumSms "* ]] ||
-	fail "the service that delivers the host's text messages is absent"
-[[ "$PRODUCT_PACKAGES" == *" kernarium_sms_listener "* ]] ||
-	fail "the holder of the text message service's vsock port is absent"
-[[ "$PRODUCT_PACKAGES" == *" kernarium_sms_wake_script "* ]] ||
-	fail "the script that starts the text message service is absent"
-[[ "$PRODUCT_PACKAGES" == *" messaging "* ]] ||
-	fail "the SMS application that shows the host's text messages is absent"
 [[ "$PRODUCT_PACKAGES" == *" TelephonyProvider "* ]] ||
-	fail "the provider that stores text messages is absent"
+	fail "the provider that answers applications' SMS and carrier queries is absent"
 [[ "$PRODUCT_PACKAGES" == *" SecureElement "* ]] ||
 	fail "the OMAPI service that SEService clients bind on demand is absent"
 for package in \
-	Aperture \
 	android.hardware.camera.provider@2.7-service-google-lazy \
 	emu_camera_v4l2.json \
 	libgooglecamerahwl_impl; do
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
-		fail "the camera application or the lazy camera provider and its HAL are absent: $package"
+		fail "the lazy camera provider or its HAL is absent: $package"
 done
-[[ "$PRODUCT_PACKAGES" == *" EasterEgg "* ]] ||
-	fail "the easter egg that the platform logo screen opens is absent"
 [[ "$PRODUCT_PACKAGES" == *" com.android.hardware.cas "* ]] ||
 	fail "the default CAS HAL that MediaCas needs is absent"
 [[ "$PRODUCT_PACKAGES" == *" libclearkeycasplugin "* ]] ||
 	fail "the ClearKey CAS plugin that the CAS HAL loads is absent"
 PRODUCT_PACKAGES_EXCLUDE=" $(get_build_var PRODUCT_PACKAGES_EXCLUDE) "
 for package in \
+	AccessibilityMenu \
+	Aperture \
+	ApertureFrameworksBaseOverlay \
 	BasicDreams \
 	BluetoothMidiService \
 	Calendar \
@@ -530,8 +546,11 @@ for package in \
 	DeviceDiagnostics \
 	Dialer \
 	DynamicSystemInstallationService \
+	EasterEgg \
 	EyesFreeVidService \
 	Gallery2 \
+	LatinIME \
+	messaging \
 	QuickSearchBox \
 	SimpleSettingsConfig \
 	TeleService \
@@ -718,7 +737,8 @@ fi
 # First boot compiles nothing. Soong preopts the applications it installs but
 # never one inside an APEX, so ART Service would compile them on every fresh
 # /data. After a first pass, the host dex2oat compiles them with the flags and
-# class loader context ART Service uses on the device; a second pass installs
+# class loader context ART Service uses on the device and the filter Soong's
+# dexpreopt configuration gives an application of that name; a second pass installs
 # the artifacts through the product's PRODUCT_COPY_FILES fragment. An unchanged
 # output skips the second pass.
 FIRST_BOOT_OAT=$OUT_DIR/first-boot-oat
@@ -730,6 +750,7 @@ m -j"$JOBS" target-files-package check_target_files_vintf \
 rm -rf -- "$FIRST_BOOT_OAT.new"
 python3 -B "$FIRST_BOOT_TOOL" build --aosp-source "$AOSP_SOURCE" --out-dir "$OUT_DIR" \
 	--product "$(basename -- "$PRODUCT_OUT")" --output "$AOSP_SOURCE/$FIRST_BOOT_OAT.new" \
+	--dexpreopt-config "$OUT_DIR_ABSOLUTE/soong/dexpreopt-${LINEAGE24_PRODUCT}.config" \
 	--previous "$AOSP_SOURCE/$FIRST_BOOT_OAT" --jobs "$JOBS"
 if [[ -d "$FIRST_BOOT_OAT" ]] && diff -r -q -- "$FIRST_BOOT_OAT" "$FIRST_BOOT_OAT.new" >/dev/null; then
 	rm -rf -- "$FIRST_BOOT_OAT.new"

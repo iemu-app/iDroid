@@ -30,9 +30,9 @@ source. The Repo workspace must already exist and be clean. It is synchronized
 to the exact commits of the checked base manifest, and needs Git LFS for its
 WebView prebuilts. The Venus Vulkan HAL's
 Mesa source is materialized at its pinned external commit plus generated local
-patch series. TalkBack, eSpeak NG and libsonic, which the image builds, are
-materialized the same way at their own pinned commits plus the series of the
-first two. No endpoint or transport option is accepted.
+patch series. TalkBack, which the image builds, is materialized the same way
+at its own pinned commit plus its series. No endpoint or transport option is
+accepted.
 EOF
 }
 
@@ -104,15 +104,11 @@ verify_mesa_venus()
 		--aosp-source "$AOSP_SOURCE"
 }
 
-# verify_accessibility NAME: one of talkback, espeak-ng and sonic.
-verify_accessibility()
+verify_talkback()
 {
 	"$ACCESSIBILITY_VERIFIER" --android-root "$ROOT_DIR/android/lineage-24" \
-		--aosp-source "$AOSP_SOURCE" --only "$1"
+		--aosp-source "$AOSP_SOURCE"
 }
-verify_talkback() { verify_accessibility talkback; }
-verify_espeak_ng() { verify_accessibility espeak-ng; }
-verify_sonic() { verify_accessibility sonic; }
 
 # series_tree DIRECTORY: the tree a series, relative to the repository, records.
 series_tree()
@@ -206,22 +202,12 @@ materialize_pinned "Mesa Venus" "$AOSP_SOURCE/$MESA_VENUS_DESTINATION" \
 	"$MESA_VENUS_GUEST_SERIES" "$MESA_VENUS_GUEST_TREE" \
 	android/lineage-24/third_party/mesa-venus/series "$MESA_VENUS_FINAL_TREE"
 
-# TalkBack and eSpeak NG carry the Soong build of the image in their series;
-# libsonic, which eSpeak NG's build takes from its own sonic directory, is
-# pinned as it is and materialized inside the eSpeak NG checkout after it.
+# TalkBack carries the Soong build of the image in its series.
 materialize_pinned "TalkBack" "$AOSP_SOURCE/$TALKBACK_DESTINATION" \
 	verify_talkback "$TALKBACK_UPSTREAM_REPOSITORY" \
 	"$TALKBACK_UPSTREAM_COMMIT" "$TALKBACK_UPSTREAM_TREE" \
 	"$TALKBACK_PATCH_BRANCH" \
 	"$TALKBACK_SERIES" "$(series_tree "$TALKBACK_SERIES")"
-materialize_pinned "eSpeak NG" "$AOSP_SOURCE/$ESPEAK_NG_DESTINATION" \
-	verify_espeak_ng "$ESPEAK_NG_UPSTREAM_REPOSITORY" \
-	"$ESPEAK_NG_UPSTREAM_COMMIT" "$ESPEAK_NG_UPSTREAM_TREE" \
-	"$ESPEAK_NG_PATCH_BRANCH" \
-	"$ESPEAK_NG_SERIES" "$(series_tree "$ESPEAK_NG_SERIES")"
-materialize_pinned "libsonic" "$AOSP_SOURCE/$SONIC_DESTINATION" \
-	verify_sonic "$SONIC_UPSTREAM_REPOSITORY" \
-	"$SONIC_UPSTREAM_COMMIT" "$SONIC_UPSTREAM_TREE" ""
 
 "$SCRIPT_DIR/preflight.sh" \
 	--aosp-source "$AOSP_SOURCE" \

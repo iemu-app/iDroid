@@ -5,12 +5,9 @@
 Andarium's screen-reader switch names TalkBack's accessibility service by its
 component. The series that builds TalkBack for the image gives the app the
 package that component names, and the target-files verifier requires the
-application at the path the product installs it to. A library an application
-does not embed installs as a file of its own, which the product's generic
-system rule keeps off the system partition, so it names the application's
-partition too. Neither application requests a network or Google service
-permission, and the braille keyboard's gesture screen reads only colours its
-theme defines.
+application at the path the product installs it to. It requests no network or
+Google service permission, and the braille keyboard's gesture screen reads only
+colours its theme defines.
 """
 
 from __future__ import annotations
@@ -27,7 +24,7 @@ import unittest
 from pathlib import Path
 
 from test_accessibility_licenses import BUILD_PATCH as BUILD_PATCH_NAME
-from test_accessibility_licenses import added_files, blocks, listed
+from test_accessibility_licenses import added_files, blocks
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 PATCHES = REPOSITORY / "dependencies/patches"
@@ -142,7 +139,6 @@ class AccessibilityPackageTests(unittest.TestCase):
         self.assertIn((BRAILLE_DISPLAY_MANIFEST, "android.permission.INTERNET"), removed)
         self.assertIn((BRAILLE_KEYBOARD_MANIFEST, UNDECLARED_GUARD_PERMISSION), removed)
         self.assertEqual({permission for _, permission in added} & set(NETWORK_PERMISSIONS), set())
-        self.assertEqual(requests_changed("espeak-ng")[0], set())
 
     def test_the_braille_gesture_hint_reads_its_colours_from_a_theme_that_defines_them(self) -> None:
         # CustomGestureView.getTextColor reads colorTertiaryFixed and colorErrorContainer through a
@@ -159,7 +155,7 @@ class AccessibilityPackageTests(unittest.TestCase):
         allowed = verifier.ACCESSIBILITY_PERMISSIONS
         # TalkBack's list is the 16 requests its manifests keep and the guard of its unexported
         # receivers, which androidx core adds and which is named after the installed package,
-        # each with a reason; eSpeak NG's is empty.
+        # each with a reason.
         kept = {f"android.permission.{name}" for name in (
             "USE_FINGERPRINT", "READ_PHONE_STATE", "VIBRATE", "WAKE_LOCK", "MODIFY_AUDIO_SETTINGS",
             "RECORD_AUDIO", "QUERY_ALL_PACKAGES", "RECEIVE_BOOT_COMPLETED", "FOREGROUND_SERVICE",
@@ -171,7 +167,7 @@ class AccessibilityPackageTests(unittest.TestCase):
         guard = f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         self.assertEqual(set(allowed["TalkBack"]), kept | {guard})
         self.assertTrue(all(allowed["TalkBack"].values()))
-        self.assertEqual(allowed["eSpeakNG"], {})
+        self.assertEqual(set(allowed), {"TalkBack"})
         self.assertEqual(refused("TalkBack", kept | {guard}), [])
         # Everything else is refused, the way its name reads or not: a network permission no
         # name rule would catch, the ordinary permissions outside the list, Google's namespace
@@ -189,9 +185,6 @@ class AccessibilityPackageTests(unittest.TestCase):
             "@resource 0x7f0a0001",
         ):
             self.assertEqual(refused("TalkBack", {permission}), [permission])
-            self.assertEqual(refused("eSpeakNG", {permission}), [permission])
-        for permission in kept | {guard}:
-            self.assertEqual(refused("eSpeakNG", {permission}), [permission])
         self.assertEqual(
             refused("TalkBack", {"android.permission.VIBRATE", "android.permission.CAMERA",
                                  "android.permission.INTERNET"}),
@@ -204,25 +197,14 @@ class AccessibilityPackageTests(unittest.TestCase):
         self.assertIsNotNone(package)
         self.assertIn(f'"{package.group(1)}/{SERVICE}"', SCREEN_READER.read_text(encoding="utf-8"))
 
-    def test_a_library_an_app_does_not_embed_installs_on_the_apps_partition(self) -> None:
-        checked = []
-        for project in ("talkback", "espeak-ng"):
-            files = build_files(project)
-            libraries = blocks(files, "cc_library_shared")
-            for app, (_, body) in blocks(files, "android_app").items():
-                if "product_specific: true" not in body or "use_embedded_native_libs: true" in body:
-                    continue
-                for library in listed(body, "jni_libs"):
-                    checked.append(library)
-                    self.assertIn(
-                        "product_specific: true", libraries[library][1],
-                        f"{library} installs outside the product partition of {app}")
-        self.assertIn("espeak_ng_ttsespeak", checked)
+    def test_the_app_embeds_its_native_libraries(self) -> None:
+        # A library an application does not embed installs as a file of its own, which the product's
+        # generic system rule keeps off the system partition.
+        apps = blocks(build_files("talkback"), "android_app")
+        self.assertIn("use_embedded_native_libs: true", apps["TalkBack"][1])
 
-    def test_the_verifier_requires_the_apps_where_the_product_installs_them(self) -> None:
-        text = VERIFIER.read_text(encoding="utf-8")
-        for module in ("TalkBack", "eSpeakNG"):
-            self.assertIn(f"PRODUCT/app/{module}/{module}\\.apk", text)
+    def test_the_verifier_requires_the_app_where_the_product_installs_it(self) -> None:
+        self.assertIn("PRODUCT/app/TalkBack/TalkBack\\.apk", VERIFIER.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

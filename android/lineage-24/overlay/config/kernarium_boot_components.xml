@@ -21,9 +21,8 @@
      KeyMint here has no provisioned keys), the privacy sandbox's
      upgrade-from-S cleanup, the reminder to resume an interrupted managed
      provisioning, Health Connect's safety source, every receiver Settings
-     runs at each boot, and
-     the boot work of Messaging, the calendar provider,
-     domain verification, LineageParts, Shell and the package installer. A
+     runs at each boot, and the boot work of the calendar provider, domain
+     verification, LineageParts, Shell and the package installer. A
      receiver that also listens for another broadcast misses that one too.
      These are manifest defaults: the package manager applies them at every
      scan, and `pm enable` still turns a receiver back on. The target-files
@@ -54,9 +53,6 @@
         <component class="com.android.settings.privatespace.PrivateSpaceBroadcastReceiver" enabled="false" />
         <component class="com.android.settings.shortcut.ShortcutsUpdateReceiver" enabled="false" />
     </component-override>
-    <component-override package="com.android.messaging">
-        <component class="com.android.messaging.receiver.BootAndPackageReplacedReceiver" enabled="false" />
-    </component-override>
     <component-override package="com.android.providers.calendar">
         <component class=".CalendarReceiver" enabled="false" />
     </component-override>
@@ -79,8 +75,5 @@
         <component class="com.android.permissioncontroller.safetycenter.service.SafetyCenterBackgroundRefreshJobService$SetupSafetyCenterBackgroundRefreshReceiver" enabled="false" />
         <component class="com.android.permissioncontroller.permission.service.v34.SafetyLabelChangesJobService$Receiver" enabled="false" />
         <component class="com.android.permissioncontroller.privacysources.AccessibilityOnBootReceiver" enabled="false" />
-    </component-override>
-    <component-override package="com.android.inputmethod.latin">
-        <component class="com.android.inputmethod.latin.SystemBroadcastReceiver" enabled="false" />
     </component-override>
 </config>

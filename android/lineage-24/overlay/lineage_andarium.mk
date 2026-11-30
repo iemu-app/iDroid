@@ -84,9 +84,8 @@ TARGET_NO_RECOVERY := false
 # LineageOS switches, read while its configuration is inherited below. The
 # machine has no charger or fastboot transport, and no hardware to apply
 # effects to, so the matching defaults of the LineageOS product chain stay out.
-# Its cameras are the host's, shared through the camera device (the camera
-# block below), so the camera application of that chain stays in. Its microphone
-# is the Virtio sound capture stream (config/primary_audio_policy_configuration.xml,
+# Its microphone is the Virtio sound capture stream
+# (config/primary_audio_policy_configuration.xml,
 # config/kernarium_core_hardware.xml). Debug builds carry `su` for the
 # development tooling; a user build never does.
 TARGET_EXCLUDES_AUDIOFX := true
@@ -110,13 +109,37 @@ $(call inherit-product, device/google/cuttlefish/vsoc_arm64_pgagnostic/phone/aos
 $(call inherit-product, hardware/interfaces/audio/aidl/default/audio_effects.mk)
 $(call inherit-product, vendor/lineage/config/common_full_tablet_wifionly.mk)
 
-# The inherited desktop product installs the complete historical AOSP sound
-# library. Keep its compact alarm, notification, and UI defaults, but omit the
-# legacy ringtone banks: this product has no telephony stack and the files
-# otherwise crowd useful app payloads out of the fixed product image.
+# The inherited products install AOSP's and LineageOS's sound libraries. Of the
+# ringtones, notification and alarm sounds only the defaults the chain sets stay
+# (ro.config.ringtone Ring_Synth_04, ro.config.notification_sound Argon and
+# ro.config.alarm_alert Hassium), and every UI sound stays. Each pattern matches
+# a whole copy entry with one wildcard, so the notification sounds that share a
+# directory with the default are named by destination. The target-files
+# verifier requires exactly the three defaults.
+KERNARIUM_DROPPED_NOTIFICATION_SOUNDS := \
+    Adara Aldebaran Altair Alya Antares Antimony Arcturus Beat_Box_Android \
+    Bellatrix Beryllium Betelgeuse Canopus Capella Castor CetiAlpha \
+    ChargingStarted Cobalt Cricket Deneb Doink Drip Electra Fluorine Fomalhaut \
+    Gallium Heaven Helium Hojus Iridium Krypton Merope Mira moonbeam Palladium \
+    pixiedust pizzicato Plastic_Pipe Polaris Pollux Procyon Proxima Radon \
+    regulus Rubidium Selenium Shaula sirius Sirrah Spica Strontium Syrma TaDa \
+    Talitha Thallium tweeters Upsilon Vega WirelessChargingStarted Xenon \
+    Zirconium
 PRODUCT_COPY_FILES_EXCLUDE += \
+    frameworks/base/data/sounds/Alarm_% \
+    frameworks/base/data/sounds/F1_% \
+    frameworks/base/data/sounds/Ring_Classic_% \
+    frameworks/base/data/sounds/Ring_Digital_% \
+    frameworks/base/data/sounds/Ring_Synth_02.ogg:% \
+    frameworks/base/data/sounds/alarms/material/% \
+    frameworks/base/data/sounds/alarms/ogg/Barium.ogg:% \
+    frameworks/base/data/sounds/alarms/ogg/Scandium.ogg:% \
     frameworks/base/data/sounds/newwavelabs/% \
-    frameworks/base/data/sounds/ringtones/%
+    frameworks/base/data/sounds/notifications/material/% \
+    frameworks/base/data/sounds/ringtones/% \
+    vendor/lineage/audio/% \
+    vendor/lineage/prebuilt/common/media/audio/% \
+    $(foreach sound,$(KERNARIUM_DROPPED_NOTIFICATION_SOUNDS),%:$(TARGET_COPY_OUT_PRODUCT)/media/audio/notifications/$(sound).ogg)
 
 # LineageOS's recovery also trusts the public LineageOS release certificate, so
 # the project's own builds can be sideloaded. This product is signed with its
@@ -317,7 +340,15 @@ PRODUCT_COPY_FILES += \
 # compatibility test suite's update tests. Private space needs a second profile,
 # which the one-user product never creates. Cuttlefish's NFC overlays configure
 # an NFC service the image does not ship.
+#
+# The host stands in for the keyboard (LatinIME), the camera application
+# (Aperture, with its framework overlay) and the SMS application (Messaging),
+# and the accessibility menu and the easter egg go too: the platform logo
+# screen that Settings' Android version row opens catches the egg's absence.
 KERNARIUM_REMOVED_PACKAGES := \
+    AccessibilityMenu \
+    Aperture \
+    ApertureFrameworksBaseOverlay \
     BasicDreams \
     BluetoothMidiService \
     BookmarkProvider \
@@ -339,11 +370,14 @@ KERNARIUM_REMOVED_PACKAGES := \
     DeviceDiagnostics \
     DynamicSystemInstallationService \
     Dialer \
+    EasterEgg \
     EmergencyInfo \
     EyesFreeVidService \
     Gallery2 \
     ImsServiceEntitlement \
     Jelly \
+    LatinIME \
+    messaging \
     MmsService \
     Music \
     MusicFX \
@@ -464,17 +498,12 @@ PRODUCT_PACKAGES_EXCLUDE += \
     metrics_helper \
     sleep
 
-# TalkBack, Android's screen reader, and eSpeak NG, its voice: the image's
-# only speech engine. Both are built from source, from the pinned trees that
-# prepare-sources.sh materializes at external/talkback and external/espeak-ng
-# (third_party/accessibility).
-PRODUCT_PACKAGES += \
-    TalkBack \
-    eSpeakNG
+# TalkBack, Android's screen reader, built from source from the pinned tree that
+# prepare-sources.sh materializes at external/talkback (third_party/accessibility).
+PRODUCT_PACKAGES += TalkBack
 
-# The keyboard (LatinIME) comes from the LineageOS product chain. resize2fs grows the compact userdata filesystem
-# online after the host expands its partition, once /data is mounted
-# (init.vendor.rc, post-fs-data).
+# resize2fs grows the compact userdata filesystem online after the host expands
+# its partition, once /data is mounted (init.vendor.rc, post-fs-data).
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example \
     android.hardware.health-service.example_recovery \
@@ -637,18 +666,11 @@ PRODUCT_PACKAGES += KernariumWifiOverlay
 # sets the home pin size to zero and leaves the WebView pin as it was.
 PRODUCT_PACKAGES += KernariumPinnerOverlay
 
-# Text messages come from the host only: the Andarium application sends one
-# over its own vsock port to KernariumSms (sms/), which delivers it as the radio
-# stack delivers one from the network. The service runs only while messages are
-# in flight: a small native holder keeps the port from boot and never reads it,
-# and starts the service through a script (sms/listener) when a connection
-# waits. Messaging is the SMS application and
-# TelephonyProvider stores the messages. The product declares
-# android.hardware.telephony.messaging and config_sms_capable, which the SMS
-# role needs, and no telephony: nothing in the guest can send a message.
-# TelephonyProvider requests MANAGE_APP_OPS_MODES itself (route p0034), which
+# The product has no telephony and no messaging. TelephonyProvider stays as the
+# provider that answers the SMS and carrier queries of applications, with empty
+# results. It requests MANAGE_APP_OPS_MODES itself (route p0034), which
 # TeleService otherwise brings to their shared uid.
-PRODUCT_PACKAGES += KernariumSms kernarium_sms_listener kernarium_sms_wake_script messaging TelephonyProvider
+PRODUCT_PACKAGES += TelephonyProvider
 
 # Once boot completes, a script saves the virtual Wi-Fi network (VirtWifi, open)
 # the first time, and saves it again on a boot before the station first joins it
@@ -908,27 +930,45 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.usejit=false
 
-# Without the JIT every method runs compiled or interpreted for good, so
-# everything is compiled speed. Soong passes these flags after the filter it
-# picks (speed-profile wherever a profile exists, which it still generates for
-# the boot images' classes), and dex2oat takes the last one: the boot images,
-# then every preopted application and system server jar. The pm.dexopt values
-# do the same for every reason ART Service compiles for on the device, and
-# replace the inherited system values (build/make/target/product/runtime_libart.mk).
+# Without the JIT every method runs compiled or interpreted for good. The boot
+# images and the system server's jars compile speed, and so do the applications
+# that run heavy code of their own and the ones whose code the release's AOT
+# artifact rewrites (every application odex tools/aot/libraries.txt names);
+# every other application compiles verify, as its launch runs mostly framework
+# code. Soong compiles speed what PRODUCT_DEXPREOPT_SPEED_APPS names and the
+# platform's PRODUCT_SYSTEM_SERVER_APPS, speed-profile an application that ships
+# a profile of its own, and the default filter otherwise; the first-boot tool
+# applies the same lists to the applications inside APEXes. No default flag may
+# name a filter, as one would replace Soong's choice for every module.
 PRODUCT_DEX_PREOPT_BOOT_FLAGS += --compiler-filter=speed
-PRODUCT_DEX_PREOPT_DEFAULT_FLAGS += --compiler-filter=speed
+PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
+PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify
+PRODUCT_DEXPREOPT_SPEED_APPS += \
+    DuckDuckGo \
+    GmsCore \
+    IDroidLauncher \
+    MediaProvider \
+    MicrogCompanion \
+    SettingsProvider \
+    SystemUI \
+    TalkBack
+# On the device, ART Service compiles user-installed applications speed and
+# leaves the system's verify applications as they are at first boot, after an
+# update and in idle maintenance; it never compiles an application below the
+# filter it already has. The values replace the inherited system values
+# (build/make/target/product/runtime_libart.mk).
 PRODUCT_VENDOR_PROPERTIES += \
     pm.dexopt.post-boot=speed \
-    pm.dexopt.first-boot=speed \
-    pm.dexopt.boot-after-ota=speed \
-    pm.dexopt.boot-after-mainline-update=speed \
+    pm.dexopt.first-boot=verify \
+    pm.dexopt.boot-after-ota=verify \
+    pm.dexopt.boot-after-mainline-update=verify \
     pm.dexopt.install=speed \
     pm.dexopt.install-fast=speed \
     pm.dexopt.install-bulk=speed \
     pm.dexopt.install-bulk-secondary=speed \
     pm.dexopt.install-bulk-downgraded=speed \
     pm.dexopt.install-bulk-secondary-downgraded=speed \
-    pm.dexopt.bg-dexopt=speed \
+    pm.dexopt.bg-dexopt=verify \
     pm.dexopt.ab-ota=speed \
     pm.dexopt.inactive=speed \
     pm.dexopt.cmdline=speed \

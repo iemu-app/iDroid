@@ -339,8 +339,8 @@ class CheckTests(unittest.TestCase):
         self.assertNotIn("publish-release.py changed", result.stderr)
 
     def test_a_source_the_image_builds_is_an_input_of_the_release(self) -> None:
-        # TalkBack and eSpeak NG are built by the image build, so their pins and
-        # series decide the release as any other input does.
+        # TalkBack is built by the image build, so its pin and series decide the
+        # release as any other input does.
         for path, text, name in (
             ("android/lineage-24/third_party/accessibility/metadata.env",
              f"TALKBACK_UPSTREAM_COMMIT='{'9' * 40}'\n", "android/lineage-24/third_party"),

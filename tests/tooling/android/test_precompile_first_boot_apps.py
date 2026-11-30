@@ -223,6 +223,12 @@ def build_fixture(root: Path) -> Path:
     for jar in ("libreq", "libopt"):
         (product / "system/framework").mkdir(parents=True, exist_ok=True)
         (product / f"system/framework/{jar}.jar").write_text("jar")
+    # Soong's generated dexpreopt configuration: Plain is a speed application, Settings an
+    # application of the system server's, every other one takes the default filter.
+    (aosp / "out/soong").mkdir(parents=True, exist_ok=True)
+    (aosp / "out/soong/dexpreopt-fixture.config").write_text(json.dumps({
+        "SpeedApps": ["Plain", "SystemUI"], "SystemServerApps": ["Settings"],
+        "DefaultCompilerFilter": "verify", "PreoptFlags": ["--no-inline-from=x.jar"]}))
     return aosp
 
 
@@ -267,7 +273,8 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     aosp = build_fixture(scratch)
     log = scratch / "dex2oat.log"
     os.environ["FIXTURE_LOG"] = str(log)
-    common = ["--aosp-source", str(aosp), "--out-dir", "out"]
+    config = aosp / "out/soong/dexpreopt-fixture.config"
+    common = ["--aosp-source", str(aosp), "--out-dir", "out", "--dexpreopt-config", str(config)]
 
     recorded = aosp / "out/soong/.intermediates/x/dexpreopt"
     attempts = 0
@@ -303,6 +310,20 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         if f"/product/app/{name}/{name}.apk has only 32-bit native libraries" not in message:
             fail(f"a package with only 32-bit libraries must be refused ({name}): {message}")
 
+    # The filters are Soong's: a configuration whose default flags name one would replace its choice,
+    # and one without a default filter leaves the default to dex2oat.
+    config_text = config.read_text()
+    for broken, needle in (
+        (dict(json.loads(config_text), PreoptFlags=["--compiler-filter=speed"]), "name a compiler filter"),
+        ({key: value for key, value in json.loads(config_text).items() if key != "DefaultCompilerFilter"},
+         "names no default compiler filter"),
+    ):
+        config.write_text(json.dumps(broken))
+        message = refuse()
+        if needle not in message:
+            fail(f"a dexpreopt configuration that cannot decide the filters must be refused ({needle}): {message}")
+    config.write_text(config_text)
+
     first = scratch / "first"
     run_tool(tool, "build", *common, "--product", "andarium", "--output", str(first), "--jobs", "2")
     manifest = json.loads((first / "manifest.json").read_text())
@@ -319,8 +340,12 @@ def check_build_and_verify(tool, scratch: Path) -> None:
              f"each for arm64 alone: {compiled}")
     entries = {(p["location"], p["isa"]): p for p in manifest["packages"]}
     entry = entries[("/product/app/Foo/Foo.apk", "arm64")]
-    if entry["odex"] != "product/app/Foo/oat/arm64/Foo.odex" or entry["filter"] != "speed":
+    if entry["odex"] != "product/app/Foo/oat/arm64/Foo.odex" or entry["filter"] != "verify":
         fail(f"manifest entry: {entry}")
+    filters = {location: entry["filter"] for (location, _), entry in entries.items()}
+    if filters != {"/product/app/Foo/Foo.apk": "verify", "/product/app/Plain/Plain.apk": "speed",
+                   "/product/app/webview/webview.apk": "verify"}:
+        fail(f"a speed application compiles speed and every other one the default filter: {filters}")
     if entry["target_sdk"] != 36 or entry["class_loader_context"] != \
             "PCL[]{PCL[/system/framework/libreq.jar]#PCL[/system/framework/libopt.jar]}":
         fail(f"class loader context or target SDK: {entry}")
@@ -341,7 +366,7 @@ def check_build_and_verify(tool, scratch: Path) -> None:
                          "--instruction-set-features=default"] or \
                 "--boot-image=/system/framework/boot.art" not in invocation:
             fail(f"{location} ({isa}) did not keep Soong's ISA flags: {invocation}")
-        for token, wanted in (("--compiler-filter", "speed"), ("--compilation-reason", "prebuilt"),
+        for token, wanted in (("--compiler-filter", filters[location]), ("--compilation-reason", "prebuilt"),
                               ("--dex-location", location)):
             values = [a for a in invocation if a.startswith(token + "=")]
             if values != [f"{token}={wanted}"]:

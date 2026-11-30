@@ -15,8 +15,8 @@ outside this repository.
 ## Producer boundary
 
 `build/prepare-sources.sh` is the only producer command allowed to use the
-network; it pins the Android source, the guest Mesa source and the sources of
-TalkBack and eSpeak NG. Patching, builds,
+network; it pins the Android source, the guest Mesa source and the source of
+TalkBack. Patching, builds,
 verification, image assembly, and publication are offline (a `build/make` topic,
 route `p0002`, keeps `lunch` from calling LineageOS's network-reading
 `roomservice.py`).
@@ -47,11 +47,9 @@ guest bundle.
   synchronized as one verified unit.
 - `third_party/mesa-venus/` and `third_party/meson2hermetic/` pin the guest
   Mesa source and the Soong-port converter, each with its own series.
-  `third_party/accessibility/` pins the upstream commits of TalkBack, eSpeak NG
-  and libsonic, which `build/prepare-sources.sh` materializes at
-  `external/talkback`, `external/espeak-ng` and `external/espeak-ng/sonic`
-  with the series of `dependencies/patches/` (see
-  [Accessibility](#accessibility)).
+  `third_party/accessibility/` pins the upstream commit of TalkBack, which
+  `build/prepare-sources.sh` materializes at `external/talkback` with its
+  series in `dependencies/patches/` (see [Accessibility](#accessibility)).
 - `tools/` holds the regenerators, verifiers and release tools; `support/`
   holds the tracked disk, release and instance policies.
 
@@ -77,9 +75,7 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   the minimum installable target SDK; test an older APK with
   `adb install --bypass-low-target-sdk-block`.
 - **Applications.** Settings, a home screen, Files, Package Installer, the LineageOS
-  WebView, LatinIME, the camera application ([Camera](#camera)),
-  Messaging for the host's [text messages](#text-messages), and TalkBack and
-  eSpeak NG ([Accessibility](#accessibility)). There is no browser, app store or
+  WebView and TalkBack ([Accessibility](#accessibility)). There is no browser, app store or
   install restriction, no microG, and no Google apps, services or closed-source
   Google code; open-source components built from source are allowed and are the
   ones listed here. The two prebuilt files under `root/` ([Root files](#root-files))
@@ -89,9 +85,13 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   product makefile, and the build and the verifier assert that list. So are the
   ones the host stands in for: the gallery (Andarium moves the photos and videos
   Android saves to the device's photo library), the PDF and media viewers (the
-  device's Quick Look opens what Android views), the calendar, the calculator
-  and the backup app (the guest's data lives in the host application's
-  container).
+  device's Quick Look opens what Android views), the calendar, the calculator,
+  the backup app (the guest's data lives in the host application's
+  container), the keyboard, the camera application ([Camera](#camera)), the SMS
+  application and the speech engine ([Accessibility](#accessibility)); iDroid's
+  host services application carries the host's input method, camera and voices.
+  Android's accessibility menu and easter egg are left out too: the platform
+  logo screen that Settings' Android version row opens does without the egg.
 - **Signature spoofing.** The image ships no Google or microG software, and
   no guest interface names Google's services; Andarium names them only to say
   that they are left out on purpose ([No Google
@@ -106,13 +106,16 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
   entry, the Bluetooth developer option, the media output switcher, and the
   hearing, Bluetooth pairing, telephony, biometric and USB pages) and hides the
   Wi-Fi hotspot, wireless display and System update pages.
-- **Hardware not advertised.** Telephony (apart from receiving text
-  messages), NFC, UWB, Thread, face biometrics, secure element, USB, Bluetooth
-  and Trusty; the vibrator only on a device with haptics ([Haptics](#haptics))
-  and the cameras only as the host has them ([Camera](#camera)). The host's
-  position is declared on every device ([Location](#location)). SecureElement
-  is kept but not persistent (route `p0024`): nothing starts it at boot, and the
-  first `SEService` client that binds it starts it.
+- **Hardware not advertised.** Telephony and messaging, NFC, UWB, Thread, face
+  biometrics, secure element, USB, Bluetooth and Trusty; the vibrator only on a
+  device with haptics ([Haptics](#haptics)) and the cameras only as the host has
+  them ([Camera](#camera)). The host's position is declared on every device
+  ([Location](#location)). SecureElement is kept but not persistent
+  (route `p0024`): nothing starts it at boot, and the first `SEService` client
+  that binds it starts it. TelephonyProvider is kept and answers applications'
+  SMS and carrier queries with empty results; without TeleService it requests
+  `MANAGE_APP_OPS_MODES` itself (route `p0034`), and `config_sms_capable` stays
+  false, as LineageOS's Wi-Fi-only tablet overlay sets it.
 - **Diagnostics.** A `user` image needs no guest root for diagnostics: the
   host-captured console, UML's mconsole and tracefs at `/sys/kernel/tracing`
   cover them. Only what these cannot reach needs a `userdebug` build with `su`.
@@ -159,29 +162,26 @@ first page while it has room, then on the later pages in order (route `p0010`).
 
 ### Accessibility
 
-The image carries TalkBack, Android's screen reader, and eSpeak NG, a speech
-engine, as the applications `TalkBack` and `eSpeakNG` in `/product/app`; the
-image turns nothing on by itself, and Andarium turns TalkBack on only at the
-person's request. Both are open source and built from source by the image
-build, signed with the image's other applications. `third_party/accessibility/`
-pins the upstream commits of TalkBack, eSpeak NG and libsonic;
-`build/prepare-sources.sh` materializes them at `external/talkback`,
-`external/espeak-ng` and `external/espeak-ng/sonic`, TalkBack and eSpeak NG
-with the series of `dependencies/patches/talkback` and `espeak-ng`; and
-`tools/verify-accessibility-source.py` checks the pins against
-`dependencies/manifest.tsv`, the series and the checkouts, as the preflight,
-the patch step and the build run it. A series holds the changes to the project
+The image carries TalkBack, Android's screen reader, as the application
+`TalkBack` in `/product/app`; the image turns nothing on by itself, and Andarium
+turns TalkBack on only at the person's request. It is open source and built
+from source by the image build, signed with the image's other applications. The
+image has no speech engine of its own: TalkBack speaks with the text-to-speech
+service of iDroid's host services application, which speaks with the host's
+voices. `third_party/accessibility/` pins the upstream commit of TalkBack;
+`build/prepare-sources.sh` materializes it at `external/talkback` with the
+series of `dependencies/patches/talkback`; and
+`tools/verify-accessibility-source.py` checks the pin against
+`dependencies/manifest.tsv`, the series and the checkout, as the preflight, the
+patch step and the build run it. The series holds the changes to the project
 and its Soong build, `Build with Soong`: the Soong modules, the manifests, and
-the licence modules the image's NOTICE reports. The eSpeak NG series then
-installs the application's JNI library on the application's own partition, as
-the product's generic system rule requires. The TalkBack series also patches
-out the three libraries the tree lacks and leaves every Google Play services
-library out of the phone build, which recognises no text in images (OCR) as a
-result. It leaves every network and Google service permission out as well:
-TalkBack requests none, and its settings offer no web page, store page or image
-description. eSpeak NG requests none either. The target-files verifier requires
-both applications and refuses a request by either for a network or Google
-service permission.
+the licence modules the image's NOTICE reports. It also patches out the three
+libraries the tree lacks and leaves every Google Play services library out of
+the phone build, which recognises no text in images (OCR) as a result. It leaves
+every network and Google service permission out as well: TalkBack requests
+none, and its settings offer no web page, store page or image description. The
+target-files verifier requires the application and refuses a request by it for
+a network or Google service permission.
 
 ### Motion sensors
 
@@ -388,30 +388,11 @@ nodes as `/dev/video10` and above; the codec nodes stay in `video0` to
 `video9`, which the HAL never opens. The HAL's rules (the wire, camera IDs,
 controls, Exif, concurrency) are the headers of `overlay/camera/hal/`, which
 the HAL includes and the `andarium-camera-*` unit tests compile without
-Android. The camera application is LineageOS's Aperture, without its Google
-Lens launcher and button, with lens buttons labelled by focal length and with
-a switch for free zoom (route `p0031`). Its lens selector lists each lens of
-the host as a camera of its own and the camera has no free zoom: a button for
-each lens, ordered ultra wide, main, telephoto, and labelled by the ratio of
-its 35 mm-equivalent focal length to that of the main camera of its side (the
-lowest camera ID; the external cameras are one side), snapped to 0.5, 1, 2,
-2.5, 3, 4 or 5 when within 20 %. Pinch to zoom (the front camera's too),
-the zoom slider and the Zoom action of the hardware keys are off, the volume
-keys keep their other actions (the shutter by default), and a tap on the
-active button does nothing. When CameraX closes the camera with a recoverable
-error and opens it again (the HAL's report that the host ended the camera's
-video, ERROR_DEVICE), the application ends the recording in progress and saves
-its clip, and stays open; a start still waiting for its sound is cancelled.
-While a recording that is ending is not finalized, the pause and resume
-button and the mute of that recording are skipped (the microphone setting
-applies to the next recording), and the button pressed with no recording
-does nothing. A CameraX recording in another camera application goes on across
-the camera's loss and reopening, and its clip holds the gap. A product overlay in
-`overlay/overlay/packages/apps/Aperture` sets the switch and ignores camera
-ID 2, which only a host that publishes the wide lens twice has. The build
-installs it as a static runtime overlay of the application; the application
-declares no overlayable section, so Android applies the preinstalled overlay,
-and the target-files verifier reads the overlay, not the application.
+Android. The image has no camera application: an application that asks for a
+photo or a video gets the host's camera through iDroid's host services
+application, and the HAL serves the applications that use Camera2 or CameraX. A
+CameraX recording goes on across the camera's loss and reopening (the HAL's
+report that the host ended the camera's video), and its clip holds the gap.
 The host publishes each back lens as a camera of its own and no zoom camera,
 and a phone's cameras are the wide lens "0", the front camera "1", the ultra
 wide "3" and the telephoto "4".
@@ -520,105 +501,6 @@ candidate's smoke test is
 `tests/integration/android/run_android_camera.py` (`android-camera`; its
 restart mode, `android-camera-restart`, boots again over a lens's colour data
 and expects the same cameras).
-
-### Text messages
-
-The guest receives text messages from the host and sends none. Port 5560 on
-vsock is held from boot by `kernarium_sms_listener` (`overlay/sms/listener/`), a
-small native daemon in an SELinux domain of its own that creates, binds and
-listens on the socket and never accepts, reads, writes or connects it, so that
-the host's connections queue and no other guest domain can take the port. When a
-connection waits and no session runs, it sets the control property that starts
-`kernarium_sms_wake`, a script in a second domain that asks the activity manager
-to start the service as the system user (again after 20 s if no session attached,
-and after a session that ended early with a connection still waiting, after a wait
-that doubles from half a second to 2 s for the first seventeen such sessions, which
-outlast the host's 30 s window, and to 20 s after them); the service then takes the listening
-socket from the holder over its unix socket (`/dev/socket/kernarium_sms`), which
-only the service's domain may connect to; init makes and binds that socket and
-does not listen on it, so the holder listens on it itself. `KernariumSms` (`overlay/sms/`) is a
-system application with one non-exported, non-persistent service in a third
-domain. It serves the connections from the host's CID 2 alone, ends 30 s after
-the last message, and with it its process: nothing of it is resident in between.
-The waker starts it, and the system uid can, as the service is not exported; it
-serves the connections from CID 2 alone, so neither an adb shell, adb over the
-network included, nor an application can deliver a message. The end of the service loses no
-connection that it had not accepted, as the holder keeps the listening socket; a request it had
-accepted ends with it, and the record answers the host's retry as uncertain or as handed over
-earlier. If the holder ends while a
-connection waits that nothing has accepted (or while a session runs, and that session ends with
-one waiting), the kernel closes the connection: a request the host had already written gets no
-answer, a connection that arrives while no holder listens is refused and asked for again within
-the host's deadline, and the host's retry for the lost request is answered as uncertain and never
-handed over. That message is lost and never delivered twice. While the service keeps ending
-early with a request waiting (the holder runs, and the request stays queued), the request may get
-no answer within the host's 30 s: when the fault clears in about the last 2.5 s of it, or when the
-request arrives after the 2 s phase (the next try is up to 20 s later). The app then reports it as
-not confirmed, and the next send asks again with the same identifier, so that request is neither
-lost nor handed over twice. `HostFrame.java` and
-`Andarium/AndariumCore/Sources/AndariumCore/GuestSmsChannel.swift` own the
-frame. A message is a sender (a number or a short name), a text of limited
-length and an identifier the host chooses for it. `Message.java` and
-`Andarium/AndariumCore/Sources/AndariumCore/Adb/GuestSms.swift` own what is
-accepted and refused, each limit stated once.
-
-The target-files verifier holds that boundary. Only the reviewed types and the
-holder may create, bind or listen on a vsock socket; no domain but the holder
-and the service holds a permission on the holder's vsock sockets, the service
-only accept, read, write and shutdown, and the holder only the creation of its
-socket, none on the service's own. The waker holds no vsock socket, and neither it
-nor the holder holds a right in the network, capability or hardware service
-classes, however an attribute grants it. The holder has no rule of its own for
-binder, a service lookup or a file; the platform's grants to every domain still
-reach it (the binder device nodes, a binder call to `system_server` and the lookup
-of the binder statistics service), the verifier pins that set, and it can obtain
-no binder handle with it, as no rule gives it a call permission to the service
-manager. The waker's binder rights are call and transfer to the service manager and
-to `system_server` and no others, and neither daemon holds more than the platform's
-rights on the binder and hardware binder device nodes or any on the vendor's (a
-debuggable build adds the platform's call and transfer on the root shell). Init
-alone enters their domains and controls them: of the keys of the control properties
-that init checks for either service (`ctl.<service>`, which it checks first for
-start, stop and restart, and `ctl.<action>$<service>`), init alone may set every
-one but the key that starts the waker, which the holder sets too.
-The holder's start of the waker is denied on the legacy key, which init checks first
-and allows on the qualified one; the policy silences that denial, and the verifier
-requires it.
-The platform labels the directories of the user (`/data/data`, and `/data/user_de/<id>` from the
-second boot of a data image) with the user's categories, which the service's level lacks, so
-the service alone is an `mlstrustedsubject`, as every system application is: otherwise it could
-not search the path of its record, and every message after the first restart would be refused.
-Neither daemon is, and the verifier requires both. The compiled manifest of the
-service names SDK levels in a `uses-sdk` element, which the build adds, and no
-activity, receiver, provider, filter or permission request. The
-platform's own `getattr` for `dumpstate` stats a socket and carries no data. Of
-the data, only the platform's managers of application data reach it. For the
-services it may find, `system_app_data_file` and the vsock sockets of other types,
-the service holds only what every ordinary application domain holds through one
-platform rule, plus the activity, package and role services.
-
-The service hands Android the message as SMS-DELIVER PDUs, concatenated when
-the text needs more than one part: an `SMS_DELIVER` broadcast to the SMS role
-holder, then `SMS_RECEIVED` to the applications that may receive SMS, so
-Messaging stores and notifies and applications holding `RECEIVE_SMS` get it.
-With no SMS role holder and no Messaging installed, the message is stored in
-the inbox, and with no SMS provider either it goes only to the `SMS_RECEIVED`
-receivers. The broadcasts are sent, not awaited, so a handed-over answer says
-only that Android took the message. Each message carries an identifier the host
-chooses, and the host marks a repeated send of a message whose answer it did not
-get as a retry. The service records the message in its device-protected storage
-before handing it over, answers a retry from that record without handing
-anything over, and closes an identifier that a retry finds unrecorded, so no
-message is handed over twice. When the record cannot say whether a message was
-handed over, the answer is uncertain, and that identifier is never handed over
-afterwards.
-
-The product carries Messaging and TelephonyProvider and declares
-`android.hardware.telephony.messaging` and `config_sms_capable` (the SMS role
-needs both), but not `android.hardware.telephony`: there is no radio, SIM or
-SMS sending. Without TeleService, TelephonyProvider requests
-`MANAGE_APP_OPS_MODES` itself (route `p0034`), which its one-time-code check
-needs to reassert the SMS application's app-ops.
 
 ### Networking
 
@@ -833,17 +715,25 @@ outcomes are known and not defects of the image:
 ### Boot, memory and time
 
 - A first boot compiles nothing: `tools/precompile-first-boot-apps.py` compiles
-  the packages Soong leaves without artifacts, and `build-aosp.sh` verifies the
-  packaged tree.
+  the packages Soong leaves without artifacts (the applications inside APEXes)
+  with the filter Soong gives an application of the same name, and
+  `build-aosp.sh` verifies the packaged tree.
 - ART runs without its JIT (`dalvik.vm.usejit=false` among the vendor
   properties): code it made at run time could only run on the gadget engine,
   while the image's compiled code and ART's interpreter run as the release's AOT
-  artifact.
-  Everything is therefore compiled `speed`: the boot images, system server jars
-  and preopted packages at build time (`build-aosp.sh` verifies the dex2oat
-  flags in Soong's dexpreopt configuration), and every reason ART Service
-  compiles for on the device (`pm.dexopt.*`, which the target-files verifier
-  requires).
+  artifact. The boot images and the system server's jars and applications are
+  compiled `speed`, and so are the applications that run heavy code of their
+  own (TalkBack, MediaProvider, and the DuckDuckGo and microG applications that
+  iDroid's overlay preloads) and the ones whose odex the AOT artifact rewrites
+  (`tools/aot/libraries.txt`). Every other
+  application is compiled `verify`, as its launch runs mostly framework code,
+  and so are the jars outside the system server; one that ships a profile of
+  its own (CredentialManager, `org.apache.http.legacy`) is `speed-profile`.
+  `build-aosp.sh` verifies the filters in Soong's dexpreopt configuration and
+  the target-files verifier the filter each odex records. On the device, ART
+  Service compiles what a person installs `speed` and compiles `verify` at
+  first boot, after an update and in idle maintenance (`pm.dexopt.*`), which
+  never lowers an application's filter.
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.
@@ -865,8 +755,8 @@ outcomes are known and not defects of the image:
   host verifies the partitions it serves, decide without dm-verity.
 - The guest has one user and no profiles, and no notification assistant. Boot
   receivers that only schedule reminders and refreshes (PermissionController's
-  privacy checks and Safety Center, the keyboard's setup) are disabled by
-  default with the others in `config/kernarium_boot_components.xml`.
+  privacy checks and Safety Center) are disabled by default with the others in
+  `config/kernarium_boot_components.xml`.
 - The launcher sets `androidboot.hw_timeout_multiplier`, which scales the
   framework's ANR, watchdog and input timeouts, from the guest's vCPU count: 3 at
   six or more, 5 below, where the gadget engines are slower than a phone
@@ -886,13 +776,12 @@ outcomes are known and not defects of the image:
   `fstab.uml`), enabled at `sys.boot_completed`. PinnerService does not lock the
   home app's files, and `kernarium_reclaim_boot_apps.sh` kills only the cached
   processes of a reviewed list of apps that boot, or the first listing of the
-  launcher applications, starts (Messaging, the SMS provider's process and the
-  icon renderer among them) after boot completes. Each package is decided from a
+  launcher applications, starts (the SMS provider's process and the icon
+  renderer among them) after boot completes. Each package is decided from a
   listing taken for it, by its complete process name, for user 0, and every row of
   the process must be cached; a process that turns previous or service in the instant
   between its own listing and the kill can still be ended once, as a low-memory
-  kill would end it. The next use starts them again: a text message from the host
-  starts Messaging and then the provider.
+  kill would end it. The next use starts them again.
 - lmkd ends the cached app that holds the most host graphics memory while the
   kernel reports host GPU pressure in `/sys/class/drm/card0/gpu_memory_report`
   (route `p0027`; `ro.lmk.gpu_reclaim`, set by the product, turns it on). It does
@@ -1177,13 +1066,15 @@ Payload reduction is done through product configuration and regenerated AOSP
 patches, never by deleting files from a completed image.
 `KERNARIUM_REMOVED_PACKAGES` in `overlay/lineage_andarium.mk` lists what the
 product omits: HAL APEXes with no Darwin UML hardware, AVF guest payloads, OTA
-and DSU executables, Cuttlefish host-monitoring services, and the daemons for
-incident reports, Perfetto tracing, USB setup and identity credentials. The build and the
-verifier reject any excluded module that reappears. The CAS HAL APEX (CTS needs
-it) stays, as do DeviceLock, Virtualization and the modular
-framework containers, which the platform SDK classes link. EasterEgg stays
-too: Settings' Android version row opens the platform logo screen, which starts
-the egg, and the verifier requires its package.
+and DSU executables, Cuttlefish host-monitoring services, the daemons for
+incident reports, Perfetto tracing, USB setup and identity credentials, and the
+applications the host stands in for. The build and the verifier reject any
+excluded module that reappears. The CAS HAL APEX (CTS needs it) stays, as do
+DeviceLock, Virtualization and the modular framework containers, which the
+platform SDK classes link. Of the ringtones, notification and alarm sounds
+under `/product/media/audio` only the defaults stay (`ro.config.ringtone`,
+`ro.config.notification_sound` and `ro.config.alarm_alert`), with every UI
+sound; the verifier requires exactly those three.
 
 The privacy sandbox (AdServices and the SDK sandbox) and on-device
 personalization ship their APIs only. Routes `p0038` and `p0040` keep each

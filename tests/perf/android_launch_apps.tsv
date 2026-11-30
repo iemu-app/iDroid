@@ -6,3 +6,4 @@ files	com.android.documentsui/.files.FilesActivity	Displayed com\.android\.docum
 javabench	com.android.frameworks.andariumjavabench/.BenchActivity	Displayed com\.android\.frameworks\.andariumjavabench/	120
 materialfiles	me.zhanghai.android.files/.filelist.FileListActivity	Displayed me\.zhanghai\.android\.files/	60
 readyou	me.ash.reader/.infrastructure.android.MainActivity	Displayed me\.ash\.reader/	60
+duckduckgo	com.duckduckgo.mobile.android/com.duckduckgo.app.launch.Launcher	Displayed com\.duckduckgo\.mobile\.android/	60

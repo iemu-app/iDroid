@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Verify the pinned sources of TalkBack and eSpeak NG and optional checkouts.
+"""Verify the pinned source of TalkBack and an optional checkout.
 
-The image builds TalkBack and eSpeak NG (with libsonic) from source. Each is a
-pinned upstream commit; TalkBack and eSpeak NG also carry a maintained series
-under `dependencies/patches/`, each with its Soong build. The
-metadata beside this tool pins the commits, the trees they hold and where each
-source is materialized, and `dependencies/manifest.tsv` pins the same commits
-for the topic checkouts that maintain the series. The two must agree, and the
-tree a series records is the identity of the source the build sees.
+The image builds TalkBack from source: a pinned upstream commit with a
+maintained series under `dependencies/patches/`, which carries its Soong build.
+The metadata beside this tool pins the commit, the tree it holds and where the
+source is materialized, and `dependencies/manifest.tsv` pins the same commit
+for the topic checkout that maintains the series. The two must agree, and the
+tree the series records is the identity of the source the build sees.
 
-With --aosp-source the materialized checkouts are verified as well (--only
-limits that to one, while the others are being materialized): each on its
-pinned commit (libsonic detached) or, for a series, the maintained topic branch
-at exactly the series' tree, as a clean linear replay over the pinned commit.
+With --aosp-source the materialized checkout is verified as well: the
+maintained topic branch at exactly the series' tree, as a clean linear replay
+over the pinned commit.
 """
 
 from __future__ import annotations
@@ -42,24 +40,18 @@ class Source:
         prefix: str,
         manifest_name: str,
         destination: str,
-        series: str | None,
-        nested: tuple[str, ...] = (),
+        series: str,
     ) -> None:
         self.label = label
         self.prefix = prefix
         self.manifest_name = manifest_name
         self.destination = destination
         self.series = series
-        # A destination inside this checkout is another source's.
-        self.nested = nested
 
 
 SOURCES = (
     Source("TalkBack", "TALKBACK", "talkback", "external/talkback",
            "dependencies/patches/talkback"),
-    Source("eSpeak NG", "ESPEAK_NG", "espeak-ng", "external/espeak-ng",
-           "dependencies/patches/espeak-ng", nested=("sonic",)),
-    Source("libsonic", "SONIC", "sonic", "external/espeak-ng/sonic", None),
 )
 MANIFEST = "dependencies/manifest.tsv"
 MANIFEST_PRODUCT = "andarium-accessibility"
@@ -69,9 +61,7 @@ def required_metadata() -> set[str]:
     keys = {"ACCESSIBILITY_SOURCE_SCHEMA"}
     for source in SOURCES:
         fields = ["UPSTREAM_REPOSITORY", "UPSTREAM_RELEASE", "UPSTREAM_COMMIT",
-                  "UPSTREAM_TREE", "DESTINATION"]
-        if source.series is not None:
-            fields += ["SERIES", "PATCH_BRANCH"]
+                  "UPSTREAM_TREE", "DESTINATION", "SERIES", "PATCH_BRANCH"]
         keys |= {f"{source.prefix}_{field}" for field in fields}
     return keys
 
@@ -129,10 +119,6 @@ def validate_metadata(
             raise VerificationError(
                 f"the pinned {label} source differs from {MANIFEST}: pin one commit in both"
             )
-        if source.series is None:
-            if series_row != "-":
-                raise VerificationError(f"{label} is pinned unpatched but {MANIFEST} names a series")
-            continue
         if values[f"{prefix}_SERIES"] != source.series or series_row != (
             f"patches/{source.manifest_name}/series.tsv"
         ):
@@ -154,23 +140,13 @@ def verify_checkout(
     aosp_source: Path,
     values: dict[str, str],
     source: Source,
-    series: patch_series.Series | None,
+    series: patch_series.Series,
 ) -> None:
     label, prefix = source.label, source.prefix
-    checkout = pinned_source.open_checkout(
-        aosp_source, values, prefix, label, VerificationError, source.nested
-    )
+    checkout = pinned_source.open_checkout(aosp_source, values, prefix, label, VerificationError)
     commit = values[f"{prefix}_UPSTREAM_COMMIT"]
     tree = values[f"{prefix}_UPSTREAM_TREE"]
     branch = run("git", "branch", "--show-current", cwd=checkout)
-    if series is None:
-        if branch:
-            raise VerificationError(f"the materialized {label} checkout must be detached at its pin")
-        if run("git", "rev-parse", "HEAD", cwd=checkout) != commit:
-            raise VerificationError(f"the materialized {label} checkout is not at the pinned commit")
-        if run("git", "rev-parse", "HEAD^{tree}", cwd=checkout) != tree:
-            raise VerificationError(f"the pinned {label} tree differs")
-        return
     if branch != values[f"{prefix}_PATCH_BRANCH"]:
         raise VerificationError(
             f"the materialized {label} checkout is the maintained topic branch "
@@ -190,16 +166,9 @@ def verify_checkout(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Verify the pinned TalkBack, eSpeak NG and libsonic sources"
-    )
+    parser = argparse.ArgumentParser(description="Verify the pinned TalkBack source")
     parser.add_argument("--android-root", type=Path, required=True)
     parser.add_argument("--aosp-source", type=Path)
-    parser.add_argument(
-        "--only",
-        choices=[source.manifest_name for source in SOURCES],
-        help="verify the checkout of one source only (while the others are being materialized)",
-    )
     args = parser.parse_args()
 
     try:
@@ -211,17 +180,12 @@ def main() -> None:
         series = validate_metadata(values, root.parents[1])
         if args.aosp_source is not None:
             for source in SOURCES:
-                if args.only in (None, source.manifest_name):
-                    verify_checkout(
-                        args.aosp_source.resolve(), values, source, series.get(source.prefix)
-                    )
+                verify_checkout(args.aosp_source.resolve(), values, source, series[source.prefix])
     except (OSError, UnicodeError, VerificationError) as error:
         raise SystemExit(f"verify-accessibility-source.py: {error}") from error
 
-    suffix = ""
-    if args.aosp_source is not None:
-        suffix = " and materialized checkouts" if args.only is None else f" and the {args.only} checkout"
-    print(f"verified pinned accessibility sources{suffix}")
+    suffix = " and the materialized checkout" if args.aosp_source is not None else ""
+    print(f"verified the pinned accessibility source{suffix}")
 
 
 if __name__ == "__main__":

@@ -485,12 +485,13 @@ default and the person's choice, dimmed with its reason while the next start
 runs on JIT, and what a start states to the runtime; `TranslatedLibrariesTests`
 (`AndariumCoreTests`) the preference, the start decision and the start record
 the bug report carries.
-`GuestSmsTests`, `GuestSmsChannelTests` and `TextMessageNoticeTests` (`AndariumCoreTests`)
-read the golden bytes of the text message channel and its payload, which the guest
-service's tests read too, and run the exchange over socket pairs and a scripted
-system (deadline, cancellation); the hosted `TextMessageTests` play the bar over a
-fake driver: every state, the durable notice at each point where a session can end,
-and what VoiceOver has been told.
+`GuestSpeechTests` (`AndariumCoreTests`) check the host services' speech
+frames as both sides write them, Android's rate and pitch on the device's
+scales, the voice list and the voice a request gets, the pacing of an
+utterance's audio and the conversion of the synthesizer's buffers to the
+guest's format; `GuestLinkTests` check that Android's `sms:`, `mms:`, `tel:`
+and `mailto:` links, with their extras, become the links the device's Messages,
+Phone and Mail take.
 `RootAppStepTests` and `MagiskAppOpeningTests` (`AndariumCoreTests`) play the
 Magisk app step on a scripted guest: the install rule, and the opening of the app
 after it (the commands, the bounded wait for user 0's unlock, the retries, and an
@@ -1122,15 +1123,11 @@ storage layout (`android17-launcher-arguments`,
 where the Android CLI is built, runs the executable's own argument checks)
 ([storage](../android/lineage-24/README.md#static-disk-and-boot-contract),
 [block device](../darwin/device/block/README.md)).
-The target-files verifier also reads the compiled policy for the text message
-service ([README](../android/lineage-24/README.md#text-messages)): which types may
-create, bind or listen on vsock, who may reach the service's sockets and data, the
-services it finds, who may set adbd's listen address, and which seapp line selects
-its domain; the fixtures of `lineage24-target-files-fixtures` and
-`lineage24-builder-lane` each hold a policy that one of those checks must refuse.
-`lineage24-camera-app-contract` checks that the camera application's overlay,
-its patch series and the target-files verifier's constants name the same
-settings and values; what the application then does is the image's to show.
+The target-files verifier also reads the compiled policy for which types may
+create, bind or listen on vsock and who may set adbd's listen address, and the
+compiler filter each odex records; the fixtures of
+`lineage24-target-files-fixtures` and `lineage24-builder-lane` each hold a
+policy or an odex that one of those checks must refuse.
 `guest-android-disks` (integration) boots the Linux test guest on a release
 and a data disk the library created. `gnss-hal-nmea`, `gnss-hal-policy`,
 `gnss-hal-engine`, `gnss-hal-entry` and `gnss-hal-callbacks` (unit) compile the
@@ -1184,8 +1181,7 @@ anywhere is a blocker. The candidate must show:
   no sensor privacy reminder for the camera, `android-camera-restart`
   passes for the phone profile, and `android-camera-video-lost` passes on an
   image that carries the HAL topic that handles the host's end of a camera's
-  video and the camera application topic that ends a recording on the camera's
-  recoverable error; the VTS camera provider test
+  video; the VTS camera provider test
   (`VtsAidlHalCameraProvider_TargetTest`) passes against the lazy provider; and
   these CTS modules pass sharded, with the failures rerun alone and a result
   that differs from the accepted release's explained:
@@ -1205,9 +1201,10 @@ anywhere is a blocker. The candidate must show:
   verifier's check that
   `libgooglecamerahwl_impl.so` holds the names of route `p0030` is not
   vacuous: it runs on the candidate's built library (a source tree has none)
-  and is shown to fail on the stock one. The camera application shows a lens
-  button for each back lens and offers no pinch zoom, zoom slider or Zoom
-  action ([Camera](../android/lineage-24/README.md#camera)).
+  and is shown to fail on the stock one
+  ([Camera](../android/lineage-24/README.md#camera)). The runner drives
+  LineageOS's Aperture, which the image no longer carries, so its live steps
+  need that application installed on the guest.
 
 `android-oobe`, `android-adb-debugging`, `android-guest-proc` and
 `android-installation-identity` (integration) each register only when
@@ -1304,30 +1301,6 @@ provider and an isolated service, and nothing else).
 jarsigner) runs the probe packages (the bad icon and the caller that is an ordinary application), the strict
 parsers (the sampler's answer too), what the tool's process may hold and the domains the renderer's processes may run in,
 and every step against a scripted guest that differs one way at a time; the Android calls need a built image.
-`android17-sms-service` (tooling; skipped without a JDK) runs the text message
-service on a plain JVM: the PDUs it builds, read back with a parser of its own
-and the JDK's `UTF-16` decoder, the one Android applies to a UCS-2 message, which
-drops a leading byte order mark; the request's parser and the answers against the
-golden file the host's tests read too; the delivery record at each point where a
-request can end (a forced end, a failing file operation, a second process on its
-lock); and the host channel's server, frame and admission over stand-ins for the
-platform's socket classes, serving the descriptor it is given and ending when the
-port has been quiet for the idle window. The stand-ins make public only what the
-platform's public API has, and a row lists it, so that a call of a hidden member
-fails there as it does in the image build. `Delivery` and `HostService` (the
-broadcasts, the inbox, the handoff and the socket calls) need a built image.
-`android17-sms-holder` (tooling; skipped without `clang++`) compiles the holder
-daemon (`overlay/sms/listener/main.cpp`) as it is, with the flags of the image
-build, against stand-ins for the bionic pieces macOS lacks, and runs it on the
-host: the handoff socket as init makes it (bound and not listening, so the holder
-listens on it itself), the vsock port as a unix socket, the waker's property, the
-descriptor passed to the service alone (its user and domain checked), a second
-connection during a session, the next wake after the session ends, and the wait
-before it, which doubles from half a second to 2 s for the first seventeen sessions that end
-early with a connection still waiting, and to 20 s after them, and a fault that clears at
-17 s is answered inside the host's 30 s window (on a clock and poll timeouts the test runs
-twenty times faster). It first checks, on every host, that the holder's idle window is
-the service's.
 `android-vulkan-smoke` (integration) registers when `UML_ANDROID_VULKAN_SMOKE_RELEASE`
 names a release and runs the image's `kernarium_vk_ahb_import` in a guest: hardware
 buffers imported and read back, and the guest memory file descriptors
@@ -1458,52 +1431,15 @@ Android sees (devices, keys, axes), what comes back (rumble, lights, the
 drivers' feature requests), hot plug, the relay's recovery, and reports the
 guest's cost per report and the relay's memory. `android17-gamepad-runner`
 (tooling) runs its wire, controllers and parsers without a guest.
-`android-sms-channel` and `android-sms-record` (integration) register when
-`UML_ANDROID_SMS_RELEASE` names the release and `UML_ANDROID_SMS_PROBE_APK` and
-`UML_ANDROID_SMS_VSOCKPROBE_DEX` the output of
-[`sms/build-apk.sh`](../tests/integration/android/sms/README.md): the runner plays
-the host application over a launcher forward to the service's port and sends the
-contract's frames. The service runs only while messages are in flight, behind a
-holder that keeps the port from boot, so the rows judge both: at idle the service
-has no process and the holder runs (N1, first in the mode); a request is handed
-over and answered, and a delivery asked from adb (a forward to the port) is
-refused where adbd forwards to ports other than its own (`--adbd-vsock-forward`; neither
-image's does, and the rows are reported as not shown); adbd refuses an `adb reverse` onto a
-vsock port, with the service running and with it disabled and stopped; the holder's domain,
-user and group (judged from init's console lines, which keep its start from boot, and its
-status), the service's domain and that it is not persistent, every denial of the path, and
-every vsock process of an unreviewed domain; neither the shell nor an application can create
-a vsock socket, and the shell cannot connect to the handoff socket (N5). The record
-mode checks that no message is handed over twice across a crash, a clean power-off and
-restart on the same data image (where the service must still read the label of its record
-directory and be denied no directory), and fifty kills that each end a process (`am force-stop`),
-and each restart is the next request's. `--mode proof` (a userdebug build)
-writes a pending record and traces the order of the record's writes; the variants
-without Messaging or without an SMS provider, the adbd topic and the kernel
-configuration are options of the runner (`--list-rows` names each row and what it
-needs). `--mode delivery` is the smallest check of a built image and needs no
-probe, root or registration, but the SMS provider (it refuses `--variant
-no-provider`): after N1, D1 and then D2 send a plain message and messages with a
-one-time code, each handed over, answered and stored as exactly one new inbox row,
-and `com.android.phone`, waited for, keeps its pid; D3 reads the logs of the service
-and the holder: the port is held and served, nothing was refused, the platform
-warned of no hidden-API access and SELinux denied nothing of the path. N2 sends a
-first message with no session running and notes the wake latency; N3 waits for the
-process to end after the idle window and for the next request to start another
-beside the same holder; N4 sends requests from one second before to one second
-after the window's end and expects each handed over once; N6 does so with the
-screen off and no wake lock held. With `--proof-image` it boots an unsigned proof
-image (manifest schema 0), which no installed-release reader takes, on a fresh
-instance.
-`android17-sms-runner` (tooling) runs its wire, record file, parsers and
-judgements without a guest.
 `android-camera` (integration) registers when `UML_ANDROID_CAMERA_RELEASE`
 names the release: the runner boots it with the launcher's synthetic camera
 (`--camera=synthetic|blocked`, `--camera-profile=`) and a layout on the vendor
 SKU (`--layout auto` has the launcher compose it, as the iOS runtime does, with
 RAW once `--calibration-dir` holds colour data from an earlier session), and
 checks what Android lists (features, media profiles, camera IDs), one preview
-frame and one still of the camera application, photo-to-video switches
+frame and one still of the camera application (LineageOS's Aperture, built with
+route `p0031`; the image no longer carries it, so these steps need it installed
+on the guest), photo-to-video switches
 (`--switch-rounds`, four by default; each from a freshly started application
 with capture running and the window animations off, and each seen: the photo
 activity's pause, the video activity's resume and capture after them) that
@@ -1558,7 +1494,8 @@ it closed and reopened its video streams once for the loss. After each loss
 the camera service's log must hold no leaked stream, the line it prints at the
 close of a device whose requests the HAL ended without a request error. The
 release must carry the HAL topic that handles the host's end of a camera's
-video and the camera application topic that ends the recording.
+video, and the guest the camera application with its route `p0031` topic that
+ends the recording.
 `android-camera-video-leave` (`--mode video-leave`) plays the application's
 leaving the foreground to the test-only launcher `uml-darwin-android17-edge-test`
 (which no product has; it is built where a release is named) through its edge

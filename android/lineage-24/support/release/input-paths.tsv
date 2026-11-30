@@ -15,9 +15,9 @@
 # excluded. The kernel is a separate artifact (kernel/*/artifacts), the release
 # keeps its identity as provenance only, and no kernel path is listed.
 #
-# TalkBack and eSpeak NG are built by the image build from the sources that
-# third_party/accessibility pins and the series of dependencies/patches/talkback
-# and espeak-ng, listed below.
+# TalkBack is built by the image build from the source that
+# third_party/accessibility pins and the series of dependencies/patches/talkback,
+# listed below.
 #
 # kind	path	why
 input	android/lineage-24/build	the scripts that sync, build, assemble and publish
@@ -35,9 +35,9 @@ input	android/lineage-24/support/image/disk-policy.json	the partition layout and
 excluded	android/lineage-24/support/instance/update-decisions.json	vectors of the host's update rules; the image carries none
 excluded	android/lineage-24/support/release/input-paths.tsv	this list, compared path by path
 excluded	android/lineage-24/support/release/release-manifest.schema.json	describes the manifest and decides none of it
-input	android/lineage-24/third_party	the guest Mesa Venus port and its converter, whose tools/rootfs/vulkan series is pinned by tree here, and the pins of TalkBack, eSpeak NG and libsonic
+input	android/lineage-24/third_party	the guest Mesa Venus port and its converter, whose tools/rootfs/vulkan series is pinned by tree here, and the pin of TalkBack
 excluded	android/lineage-24/README.md	documentation
-input	dependencies/patches/espeak-ng	the series applied to eSpeak NG, with its Soong build
+input	dependencies/patches/espeak-ng	the eSpeak NG series, which the accepted release records as an input
 input	dependencies/patches/talkback	the series applied to TalkBack, with its Soong build
 input	android/lineage-24/tools/precompile-first-boot-apps.py	compiles the first-boot artifacts the image ships
 input	android/lineage-24/tools/android_image.py	the shared image reader, which selects the partition bytes the producer patches

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The licence metadata of the two accessibility applications.
+"""The licence metadata of the accessibility application.
 
-The image builds TalkBack and eSpeak NG from source, and their series carry
-the Soong build files with the licence modules the image's NOTICE reports.
-Each project names the kinds of what it builds, and every copyleft kind names
-the full text of its licence: a text the series adds, or one the pinned
-upstream tree holds.
+The image builds TalkBack from source, and its series carries the Soong build
+files with the licence modules the image's NOTICE reports. The project names
+the kinds of what it builds, and every copyleft kind names the full text of its
+licence: a text the series adds, or one the pinned upstream tree holds.
 """
 
 from __future__ import annotations
@@ -20,10 +19,9 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[3]
 PATCHES = REPOSITORY / "dependencies/patches"
 BUILD_PATCH = "Build-with-Soong.patch"
-# The licence texts the pinned upstream trees hold, as the build files name them.
+# The licence texts the pinned upstream tree holds, as the build files name them.
 UPSTREAM_TEXTS = {
     "talkback": {"LICENSE"},
-    "espeak-ng": {"COPYING", "COPYING.APACHE", "sonic/LICENSE"},
 }
 TEXTS = {
     "GPL-2.0-or-later": ("licenses/GPL-2.0.txt", "GNU GENERAL PUBLIC LICENSE", "Version 2, June 1991"),
@@ -66,7 +64,7 @@ def listed(body: str, field: str) -> list[str]:
 
 class AccessibilityLicenseTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.files = {name: added_files(name) for name in ("talkback", "espeak-ng")}
+        self.files = {name: added_files(name) for name in ("talkback",)}
         self.licenses = {name: blocks(files, "license") for name, files in self.files.items()}
 
     def kinds(self, project: str) -> set[str]:
@@ -76,10 +74,9 @@ class AccessibilityLicenseTests(unittest.TestCase):
             for kind in listed(body, "license_kinds")
         }
 
-    def test_each_application_is_built_and_its_package_names_its_licence(self) -> None:
+    def test_the_application_is_built_and_its_package_names_its_licence(self) -> None:
         for project, module, default in (
             ("talkback", "TalkBack", "external_talkback_license"),
-            ("espeak-ng", "eSpeakNG", "external_espeak_ng_license"),
         ):
             self.assertIn(module, blocks(self.files[project], "android_app"))
             self.assertIn(
@@ -89,11 +86,8 @@ class AccessibilityLicenseTests(unittest.TestCase):
 
     def test_the_kinds_are_what_each_project_builds(self) -> None:
         talkback = self.kinds("talkback")
-        espeak = self.kinds("espeak-ng")
         self.assertIn("Apache-2.0", talkback)
         self.assertIn("LGPL-2.1-or-later", talkback)  # BRLTTY and liblouis
-        self.assertIn("GPL-3.0-or-later", espeak)
-        self.assertIn("Apache-2.0", espeak)  # the Android parts and libsonic
         self.assertNotIn("GPL-3.0-or-later", talkback)
         for modules in self.licenses.values():
             for _, body in modules.values():
@@ -125,7 +119,7 @@ class AccessibilityLicenseTests(unittest.TestCase):
                             for needle in needles:
                                 self.assertIn(needle, shipped[:400], path)
 
-    def test_no_prebuilt_import_of_either_application_is_left(self) -> None:
+    def test_no_prebuilt_import_of_the_application_is_left(self) -> None:
         self.assertFalse((REPOSITORY / "android/lineage-24/overlay/accessibility").exists())
 
 

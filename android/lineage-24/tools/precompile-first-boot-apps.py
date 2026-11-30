@@ -3,11 +3,15 @@
 """Precompile, at build time, every application that first boot would compile.
 
 ART Service compiles every package that lacks a usable artifact on the first
-boot of a fresh /data (reason first-boot, which the product compiles speed).
-Soong dexpreopts the applications it installs itself, but it never preopts an
-application inside an APEX, and a presigned prebuilt can opt out. The build subcommand runs the host
-dex2oat for exactly those packages, with the flags and class loader context ART
-Service uses on the device, and writes the artifacts where ART looks first:
+boot of a fresh /data (reason first-boot). Soong dexpreopts the applications it
+installs itself, but it never preopts an application inside an APEX, and a
+presigned prebuilt can opt out. The build subcommand runs the host dex2oat for
+exactly those packages, with the flags and class loader context ART Service
+uses on the device and the compiler filter Soong would choose for an
+application of that name without a profile (speed for the product's speed
+applications and the system server's applications, the default filter
+otherwise, all read from Soong's generated dexpreopt configuration), and writes
+the artifacts where ART looks first:
 
 * an APK inside an APEX: /system/framework/oat/<isa>/apex@<apex>@<path>@classes.{odex,vdex}
   (OatFileAssistant::DexLocationToOdexFilename names this file for a dex
@@ -56,7 +60,6 @@ ISAS = ("arm64",)
 ABI_ISA = {"arm64-v8a": "arm64"}
 # 32-bit ABIs, whose libraries a package brought here could not use.
 THIRTY_TWO_BIT_ABIS = ("armeabi-v7a", "armeabi")
-FILTER = "speed"  # pm.dexopt.first-boot (lineage_andarium.mk)
 REASON = "prebuilt"
 PARTITIONS = ("system", "system_ext", "product", "vendor", "odm")
 COPY_OUT = {
@@ -257,6 +260,32 @@ class Tools:
              f"{self.aosp / self.out / 'soong' / '.intermediates'}; "
              f"build an application that Soong dexpreopts first")
         return []
+
+
+@dataclass(frozen=True)
+class FilterPolicy:
+    """Soong's compiler filter rule for an application without a profile of its own."""
+    speed: frozenset[str]
+    default: str
+
+    def filter(self, package: Package) -> str:
+        """The filter for a package, by its module name: the APK's file name without its extension."""
+        return "speed" if PurePosixPath(package.device_location).stem in self.speed else self.default
+
+
+def read_filter_policy(path: Path) -> FilterPolicy:
+    """The speed applications and the default filter of Soong's generated dexpreopt configuration."""
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        fail(f"cannot read the dexpreopt configuration {path}: {error}")
+    if any(flag.startswith("--compiler-filter=") for flag in config.get("PreoptFlags") or []):
+        fail(f"{path}: the default dex2oat flags name a compiler filter, which replaces Soong's choice")
+    default = config.get("DefaultCompilerFilter") or ""
+    if not default:
+        fail(f"{path} names no default compiler filter")
+    return FilterPolicy(
+        frozenset(config.get("SpeedApps") or []) | frozenset(config.get("SystemServerApps") or []), default)
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -488,10 +517,11 @@ def contexts(layout: Layout, libraries: dict[str, str], aosp: Path, package: Pac
 
 
 def compile_one(layout: Layout, tools: Tools, template: list[str], libraries: dict[str, str],
-                package: Package, isa: str, output: Path) -> dict:
+                policy: FilterPolicy, package: Package, isa: str, output: Path) -> dict:
     odex = output / package.partition / package.odex_relative(isa)
     odex.parent.mkdir(parents=True, exist_ok=True)
     host_clc, stored_clc = contexts(layout, libraries, tools.aosp, package)
+    compiler_filter = policy.filter(package)
     command = [
         token for token in template
         if not token.startswith(TEMPLATE_DROP_PREFIXES) and token not in TEMPLATE_DROP_FLAGS
@@ -503,7 +533,7 @@ def compile_one(layout: Layout, tools: Tools, template: list[str], libraries: di
         f"--oat-file={odex}",
         f"--class-loader-context={host_clc}",
         f"--stored-class-loader-context={stored_clc}",
-        f"--compiler-filter={FILTER}",
+        f"--compiler-filter={compiler_filter}",
         f"--compilation-reason={REASON}",
         "--runtime-arg", f"-Xtarget-sdk-version:{package.target_sdk}",
     ]
@@ -520,7 +550,7 @@ def compile_one(layout: Layout, tools: Tools, template: list[str], libraries: di
         "vdex": f"{package.partition}/{Path(relative).with_suffix('.vdex')}",
         "odex_sha256": sha256(odex),
         "vdex_sha256": sha256(vdex),
-        "filter": FILTER,
+        "filter": compiler_filter,
         "target_sdk": package.target_sdk,
         "class_loader_context": stored_clc,
         "dex_crc32": dex_crcs(package.host_apk),
@@ -564,6 +594,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     if args.output.exists():
         fail(f"output exists: {args.output}")
     libraries = shared_libraries(layout)
+    policy = read_filter_policy(args.dexpreopt_config)
     ours = previous_artifacts(args.previous)
     args.output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="first-boot-apps.") as scratch_name:
@@ -586,12 +617,12 @@ def cmd_build(args: argparse.Namespace) -> int:
             read_manifest(tools, package)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             entries = list(pool.map(
-                lambda item: compile_one(layout, tools, templates[item[1]], libraries,
+                lambda item: compile_one(layout, tools, templates[item[1]], libraries, policy,
                                          item[0], item[1], args.output), work))
     entries.sort(key=lambda entry: (entry["location"], ISAS.index(entry["isa"])))
     write_makefile(args.output, entries)
     (args.output / "manifest.json").write_text(
-        json.dumps({"filter": FILTER, "packages": entries}, indent=2, sort_keys=True) + "\n",
+        json.dumps({"packages": entries}, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     print(f"precompiled {len(entries)} artifact sets into {args.output}")
@@ -646,6 +677,8 @@ def main() -> int:
                        help="AOSP workspace root (also the working directory of dex2oat)")
     build.add_argument("--out-dir", default="out", help="build output directory name inside the workspace")
     build.add_argument("--product", default="andarium", help="device directory under out/target/product")
+    build.add_argument("--dexpreopt-config", type=Path, required=True,
+                       help="Soong's generated dexpreopt configuration (out/soong/dexpreopt-<product>.config)")
     build.add_argument("--output", type=Path, required=True, help="new directory for the artifacts")
     build.add_argument("--previous", type=Path, help="earlier output; its copies in the build tree count as ours")
     build.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
