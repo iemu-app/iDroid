@@ -403,6 +403,23 @@ def mops_functions() -> tuple[tuple[int, int], ...]:
                  for index in range(len(MOPS_ROWS)))
 
 
+# ---- SHA512 -----------------------------------------------------------------
+# The four FEAT_SHA512 instructions, which run as the host's own only for an
+# executor whose host profile has the feature, and RAX1 (FEAT_SHA3), which
+# steps.
+SHA512_AT = MOPS_AT + MOPS_STEP * len(MOPS_ROWS)
+SHA512_CODE = (0xce628020,       # sha512h q0, q1, v2.2d
+               0xce658483,       # sha512h2 q3, q4, v5.2d
+               0xcec080e6,       # sha512su0 v6.2d, v7.2d
+               0xce728a30,       # sha512su1 v16.2d, v17.2d, v18.2d
+               0xce628c20,       # rax1 v0.2d, v1.2d, v2.2d
+               RET)
+
+
+def sha512_functions() -> tuple[tuple[int, int], ...]:
+    return ((SHA512_AT, 4 * len(SHA512_CODE)),)
+
+
 # ---- Advanced SIMD structure loads and stores -----------------------------
 # One instruction per row (and a RET), the differential test starts cases at
 # every row: multiple and single structures, replicating loads, post-index
@@ -728,7 +745,7 @@ def eh_frame() -> bytes:
     out = bytearray(struct.pack("<I", len(cie_body)) + cie_body)
     for start, size in (FUNCTIONS + form_functions() + edge_functions() +
                         hammer_functions() + svc_functions() +
-                        mops_functions() +
+                        mops_functions() + sha512_functions() +
                         simd_functions() + pair_functions() +
                         reserved_functions()):
         position = len(out)
@@ -763,6 +780,10 @@ def build() -> bytes:
         struct.pack_into("<I", text, SVC_AT - TEXT + 4 * index, word)
     for address, word in mops_code().items():
         struct.pack_into("<I", text, address - TEXT, word)
+    if SHA512_AT + 4 * len(SHA512_CODE) > SIMD_AT:
+        raise ValueError("the SHA512 function runs into the SIMD rows")
+    for index, word in enumerate(SHA512_CODE):
+        struct.pack_into("<I", text, SHA512_AT - TEXT + 4 * index, word)
     for address, word in simd_code().items():
         struct.pack_into("<I", text, address - TEXT, word)
     if PAIRS_AT + len(pair_forms()) * PAIR_SIZE > DST_PAGE + PAGE:

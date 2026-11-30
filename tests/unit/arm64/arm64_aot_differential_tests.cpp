@@ -3553,6 +3553,51 @@ void misaligned_cas_follows_the_profile(const LibraryImage &image)
 	}
 }
 
+/* The FEAT_SHA512 instructions (tools/aot/fixture.py: SHA512_CODE, after
+ * them RAX1 of FEAT_SHA3) run as the host's own only for an executor whose
+ * host profile has the feature, as the engine's gadget selection runs them
+ * natively or in software: under the baseline profile each of the five
+ * steps, under the probed one only RAX1 does, and every run ends as the
+ * engine's under the same profile. */
+[[gnu::noinline]]
+void sha512_follows_the_profile(const LibraryImage &image)
+{
+	constexpr std::uint64_t sha512_at = 0x2be0;
+	constexpr std::size_t runs = 32;
+	const auto bias = Fixture::bias;
+	const auto probed = ::uml::platform::apple::probed_host_capabilities();
+	for (const bool native : {false, true}) {
+		if (native && !probed.has(::uml::cpu::ArmFeature::sha512))
+			continue;
+		const ::uml::cpu::HostCapabilitiesScope scope{
+			native ? probed : ::uml::cpu::baseline_host_capabilities()};
+		Fixture ref{4580 + (native ? 2UL : 0UL), image};
+		Fixture got{4581 + (native ? 2UL : 0UL), image};
+		SplitMix rng{97};
+		aot::reset_stats();
+		for (std::size_t run = 0; run < runs; ++run) {
+			auto c = make_case(rng, bias, sha512_at, false, true,
+				arena_base(bias));
+			enterable(c);
+			aot::set_enabled(false);
+			const auto want = drive(ref.env, ref.arena, c, max_blocks);
+			aot::set_enabled(true);
+			const auto have = drive(got.env, got.arena, c,
+				aot_max_blocks);
+			aot::set_enabled(false);
+			require(want.finished);
+			require(same(want, have, c));
+		}
+		const auto st = aot::stats();
+		std::fprintf(stderr, "sha512, native %d: %zu runs, enters %llu, "
+			"steps %llu\n", native ? 1 : 0, runs,
+			static_cast<unsigned long long>(st.enters),
+			static_cast<unsigned long long>(st.steps));
+		require(st.steps == (native ? 1 : 5) * runs);
+		require(st.poisoned == 0);
+	}
+}
+
 /* More instances than the binder holds: the library mapped at six more
  * biases than the binder has places (2054 in the product's 2048) is run copy by
  * copy, twice. The ones it dropped are bound again, and every run ends as
@@ -6408,6 +6453,7 @@ int main(int argc, char **argv)
 			atomics_are_shared_between_aot_and_engine(image);
 			cas_outcomes_and_permissions(image);
 			misaligned_cas_follows_the_profile(image);
+			sha512_follows_the_profile(image);
 			more_instances_than_the_binder_holds(image);
 			a_dropped_binder_gives_back_its_page_states(image);
 			code_change_history_overflows(image, functions);

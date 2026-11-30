@@ -196,6 +196,9 @@ private:
 		CpuState &cpu, ::uml::memory::StaticGuestMemory &memory,
 		unsigned long generation, std::uint64_t code_changes,
 		std::uint64_t mapping_changes, std::size_t &executed);
+	/* Make aot_, its binder told the host features of build_options_.
+	 * Defined only with UML_AOT. */
+	void make_aot_state();
 	/* run_aot's engine step: the one instruction rewritten code left to the
 	 * engine, as run_trap_enabled_instruction runs it, from a cached
 	 * one-instruction program. Defined only with UML_AOT. */

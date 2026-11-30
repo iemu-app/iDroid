@@ -191,6 +191,10 @@ struct CrossTable final {
 	 * anything the dispatcher stops for has moved). Null: always leave. */
 	std::uint64_t (*poll)(const CrossTable *table,
 		std::uint64_t used) noexcept;
+	/* The optional host features the executor's profile has, a bit each
+	 * (host_feature_*): rewritten code runs an instruction of one as the
+	 * host's own only when its bit is set, and steps it otherwise. */
+	std::uint64_t host_features{};
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
 	/* The lookups this set of entries answered, which rewritten code reads
@@ -233,12 +237,17 @@ struct CrossTable final {
 static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
 	offsetof(CrossTable, poll) == 24 &&
-	offsetof(CrossTable, version) == 2600 &&
+	offsetof(CrossTable, host_features) == 32 &&
+	offsetof(CrossTable, version) == 2608 &&
 	offsetof(CrossTable, remembered) == 2624 &&
 	sizeof(CrossTable::Remembered) == 32 &&
 	CrossTable::remembered_ways == 2,
 	"tools/aot/rewrite.py: XTAB_*, REMEMBERED_SLOT_BITS, "
 	"REMEMBERED_SET_BITS and REMEMBERED_FOLD");
+
+/* The bits of CrossTable::host_features (tools/aot/rewrite.py:
+ * HOST_FEATURE_*). */
+inline constexpr std::uint64_t host_feature_sha512 = std::uint64_t{1} << 0;
 
 /* The libraries an address space has mapped, identified by the digest of
  * their code pages. Each text page is hashed (SHA-256) and the hash compared
@@ -273,6 +282,12 @@ public:
 	 * it leaves then); it must outlive the entry. */
 	[[nodiscard]] const CrossTable &cross(unsigned long generation,
 		std::uint64_t code_changes, const Poll *poll = nullptr) noexcept;
+	/* The optional host features its executor's profile has
+	 * (host_feature_*), which every table it gives out carries. */
+	void set_host_features(std::uint64_t features) noexcept
+	{
+		host_features_ = features;
+	}
 	/* The library and offset a guest address belongs to, for reports. */
 	[[nodiscard]] bool locate(unsigned long generation, std::uint64_t address,
 		std::uint32_t &library, std::uint64_t &offset) const noexcept;
@@ -406,6 +421,7 @@ private:
 	static constexpr std::size_t cross_slots = 4;
 	std::array<CrossSlot, cross_slots> cross_{};
 	std::uint64_t cross_ticks_{};
+	std::uint64_t host_features_{};
 };
 
 /* Run rewritten code from `hit` until it leaves. `budget` bounds the

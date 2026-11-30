@@ -63,12 +63,21 @@ REFILL_FRAME = 0x2a0
 # The members of the host table that ENTER's last argument names (CrossTable
 # in aot_runtime.hpp) the generated thunks call through.
 XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS, XTAB_POLL = 0, 8, 16, 24
+# The optional host features the executor's profile has (CrossTable::
+# host_features), bit by bit: an instruction of one runs as the host's own
+# when its bit is set and steps otherwise, as the engine's gadget selection
+# runs it natively or in software.
+XTAB_FEATURES = 32
+HOST_FEATURE_SHA512 = 0
+# SHA512H, SHA512H2, SHA512SU0 and SHA512SU1; RAX1, in the same class, is
+# FEAT_SHA3's.
+SHA512_CLASSES = {"cryptosha512_2", "cryptosha512_3"}
 # The table's version and its remembered cross-library lookups: 2048 sets
 # of two 32-byte slots {key, native code, entry, the target page's state
 # byte}, the set chosen by bits 2-12 of the target XOR bits 15-25, and the
 # key the target XOR the version << 48. A slot whose native code is null
 # remembers that no instance of the table holds the target.
-XTAB_VERSION, XTAB_REMEMBERED = 2600, 2624
+XTAB_VERSION, XTAB_REMEMBERED = 2608, 2624
 REMEMBERED_SLOT_BITS = 5
 REMEMBERED_SET_BITS = 11
 REMEMBERED_FOLD = 13
@@ -89,7 +98,7 @@ ABSOLUTE = 0x100
 PAGE = 4096
 # The magic names the entry table's layout: 16-bit entries and an anchor per
 # text page (Library.fill_entry16).
-ENTRY_MAGIC = b"UMLAOT1G"
+ENTRY_MAGIC = b"UMLAOT1H"
 # A function this long or longer makes the page that holds its end a row of
 # branches in the entry table (Library.entry16_wide_pages).
 WIDE16_FUNCTION = 32768
@@ -960,10 +969,30 @@ class Library:
             return self._atomic(offset, word)
         if cls == "memcms" and feature == "FEAT_MOPS":
             return self._mops(offset, word)
+        if cls in SHA512_CLASSES and feature == "FEAT_SHA512":
+            return self._host_feature(offset, word, HOST_FEATURE_SHA512,
+                                      "sha512")
         fields = self._copy_fields(word, encoding)
         if fields is not None:
             return self._copy(offset, word, encoding, fields)
         return self._step(offset, f"{cls}:{mnemonic}:{feature}")
+
+    def _host_feature(self, offset: int, word: int, bit: int,
+                      kind: str) -> bool:
+        """An instruction of an optional host feature that names vector
+        registers only: the host's own when the executor's profile has the
+        feature (the bit of CrossTable::host_features), else a step, so the
+        engine runs it as its profile selects (natively or in software)."""
+        asm = self.asm
+        asm.word(A.ldr_x(T0, 31, SLOT_XTAB))
+        asm.word(A.ldr_x(T0, T0, XTAB_FEATURES))
+        asm.tbz(T0, bit, self.lab("ST", offset), nz=False)
+        if offset not in self.fn_st:
+            self.fn_st.append(offset)
+        asm.word(word)
+        self.stats.inlined += 1
+        self.stats.kinds[kind] += 1
+        return True
 
     def _hint(self, offset: int, word: int) -> bool:
         self._site_key = "hint"

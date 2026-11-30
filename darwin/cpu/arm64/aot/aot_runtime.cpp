@@ -60,7 +60,7 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'G'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'H'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
@@ -2517,6 +2517,7 @@ const CrossTable &Binder::cross(unsigned long generation,
 		slot->used = cross_ticks_;
 		slot->table.poll = poll_state != nullptr ? &poll : nullptr;
 		slot->table.poll_state = poll_state;
+		slot->table.host_features = host_features_;
 		return slot->table;
 	}
 #if UML_AOT_DIAGNOSTICS
@@ -2560,6 +2561,7 @@ const CrossTable &Binder::cross(unsigned long generation,
 	slot->built = true;
 	table.poll = poll_state != nullptr ? &poll : nullptr;
 	table.poll_state = poll_state;
+	table.host_features = host_features_;
 	return table;
 }
 

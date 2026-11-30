@@ -3468,11 +3468,21 @@ constexpr std::uint64_t aot_short_entry = 96;
 constexpr std::uint8_t aot_short_streak = 2;
 constexpr std::uint8_t aot_short_again = 64;
 
+void GadgetExecutor::make_aot_state()
+{
+	aot_ = std::make_unique<AotState>();
+	/* Rewritten code runs an optional feature's instruction natively only
+	 * where this executor's gadgets would. */
+	aot_->binder.set_host_features(
+		build_options_.host_capabilities.has(ArmFeature::sha512) ?
+			arm64::aot::host_feature_sha512 : 0);
+}
+
 void GadgetExecutor::begin_aot_run(const ::uml::cpu::InterruptToken &interrupt,
 	std::size_t instruction_budget) noexcept
 {
 	if (!aot_)
-		aot_ = std::make_unique<AotState>();
+		make_aot_state();
 	aot_->interrupt = interrupt;
 	aot_->run_budget = instruction_budget;
 	aot_->run_retired = 0;
@@ -3551,7 +3561,7 @@ std::optional<::uml::cpu::EngineEvent> GadgetExecutor::run_aot(
 	std::size_t &executed)
 {
 	if (!aot_)
-		aot_ = std::make_unique<AotState>();
+		make_aot_state();
 	if (aot_->learning_epoch != arm64::aot::learning_epoch()) {
 		aot_->learning_epoch = arm64::aot::learning_epoch();
 		aot_->retry_pc = 1;

@@ -850,7 +850,10 @@ through the executor's TLB and `StaticGuestMemory::fetch`.
   state.
 - Floating point and SIMD run under the guest FPCR/FPSR in the host registers
   the way gadget code does; the engine restores the host environment at the
-  dispatcher boundary.
+  dispatcher boundary. An instruction of an optional host feature (the four
+  of FEAT_SHA512) runs as the host's own only when the executor's host
+  profile has the feature (`CrossTable::host_features`), and steps otherwise,
+  so the engine runs it as its gadget selection does.
 - Diagnostics: the CMake option `UML_AOT_DIAGNOSTICS` (off) composes a second
   compilation of the runtime with counters, a report file written by a thread
   of its own, and the test switches, and links a second compilation of the

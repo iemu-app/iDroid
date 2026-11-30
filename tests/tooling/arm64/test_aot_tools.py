@@ -1204,7 +1204,7 @@ class EntryTableTests(unittest.TestCase):
         self.assertEqual(census["table"], unit["table_region"])
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE)
-        self.assertEqual(blob[:8], b"UMLAOT1G")
+        self.assertEqual(blob[:8], b"UMLAOT1H")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0],
                          rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
@@ -1417,6 +1417,7 @@ class RememberedLookupTests(unittest.TestCase):
                                ("lookup", rewrite.XTAB_LOOKUP),
                                ("mops", rewrite.XTAB_MOPS),
                                ("poll", rewrite.XTAB_POLL),
+                               ("host_features", rewrite.XTAB_FEATURES),
                                ("version", rewrite.XTAB_VERSION),
                                ("remembered", rewrite.XTAB_REMEMBERED)):
             with self.subTest(member):
@@ -1431,6 +1432,42 @@ class RememberedLookupTests(unittest.TestCase):
         self.assertEqual(magic, rewrite.ENTRY_MAGIC)
         import release_artifact
         self.assertEqual(release_artifact.BLOB_MAGIC, rewrite.ENTRY_MAGIC)
+
+
+class HostFeatureTests(unittest.TestCase):
+    """An instruction of an optional host feature runs as the host's own only
+    when the executor's host profile has the feature (a bit of
+    CrossTable::host_features), and steps otherwise, so the engine runs it as
+    its own gadget selection does. RAX1 (FEAT_SHA3) steps."""
+
+    def test_sha512_runs_natively_behind_the_profiles_bit(self) -> None:
+        T0 = rewrite.T0
+        for word in fixture.SHA512_CODE[:4]:
+            with self.subTest(hex(word)):
+                library = library_of([word, RET], [(0, 8)])
+                words = unit_words(library)
+                at = words.index(word)
+                self.assertEqual(words[at - 3],
+                                 rewrite.A.ldr_x(T0, 31, rewrite.SLOT_XTAB))
+                self.assertEqual(words[at - 2], rewrite.A.ldr_x(
+                    T0, T0, rewrite.XTAB_FEATURES))
+                test = words[at - 1]
+                self.assertEqual(test >> 24, 0x36)     # TBZ, a bit below 32
+                self.assertEqual((test >> 19) & 31,
+                                 rewrite.HOST_FEATURE_SHA512)
+                self.assertEqual(test & 31, T0)
+                self.assertEqual(library.step_list, [])
+
+    def test_rax1_steps(self) -> None:
+        library = library_of([fixture.SHA512_CODE[4], RET], [(0, 8)])
+        unit_words(library)
+        self.assertEqual(library.step_list,
+                         [(0x1000, "cryptosha512_3:RAX1:FEAT_SHA3")])
+
+    def test_the_runtime_names_the_same_bit(self) -> None:
+        header = (RememberedLookupTests.RUNTIME / "aot_runtime.hpp").read_text()
+        self.assertIn("host_feature_sha512 = std::uint64_t{1} << "
+                      f"{rewrite.HOST_FEATURE_SHA512};", header)
 
 
 class SameFileTwiceTests(unittest.TestCase):
