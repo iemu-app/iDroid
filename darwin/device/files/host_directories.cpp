@@ -3,6 +3,7 @@
 
 #include "descriptor_ceiling.hpp"
 #include "host_sockets/translation.hpp"
+#include "platform/host_wait.hpp"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -27,6 +28,11 @@ static_assert(sizeof(darwin_uml_hfs_volume) == 56);
 static_assert(sizeof(darwin_uml_hfs_dirent) == 24);
 
 namespace l = uml::network::host_sockets::linux_errno;
+
+/* A call that reaches the host's file system marks its thread as waiting
+ * on it: a lookup or read as a disk read, a change as a disk write. */
+using uml::platform::HostWait;
+using uml::platform::ScopedHostWait;
 
 constexpr std::uint8_t metadata_version = 1;
 /* Host permissions of what the guest creates: the guest's own live in its
@@ -462,6 +468,7 @@ int HostDirectories::unmount(int identifier) noexcept
 
 int HostDirectories::statfs(int identifier, struct darwin_uml_hfs_volume &out) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -482,6 +489,7 @@ int HostDirectories::statfs(int identifier, struct darwin_uml_hfs_volume &out) n
 int HostDirectories::getattr(int identifier, std::string_view path,
 			     darwin_uml_hfs_attributes &attributes) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -501,6 +509,7 @@ int HostDirectories::create(int identifier, std::string_view path,
 			    const void *target, std::size_t target_length,
 			    darwin_uml_hfs_attributes &attributes) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -560,6 +569,7 @@ int HostDirectories::create(int identifier, std::string_view path,
 int HostDirectories::change(int identifier, std::string_view path,
 			    const struct darwin_uml_hfs_change &change) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -610,6 +620,7 @@ int HostDirectories::change(int identifier, std::string_view path,
 int HostDirectories::unlink(int identifier, std::string_view path,
 			    bool directory) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -630,6 +641,7 @@ int HostDirectories::unlink(int identifier, std::string_view path,
 int HostDirectories::link(int identifier, std::string_view existing,
 			  std::string_view path) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -657,6 +669,7 @@ int HostDirectories::link(int identifier, std::string_view existing,
 int HostDirectories::rename(int identifier, std::string_view from_path,
 			    std::string_view to_path, unsigned int flags) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -694,6 +707,7 @@ int HostDirectories::rename(int identifier, std::string_view from_path,
 
 int HostDirectories::open(int identifier, std::string_view path) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -748,6 +762,7 @@ int HostDirectories::close(int identifier) noexcept
 long HostDirectories::read(int identifier, void *buffer, std::size_t length,
 			   std::uint64_t offset) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = file(identifier);
 	if (!found)
 		return -l::ebadf;
@@ -771,6 +786,7 @@ long HostDirectories::read(int identifier, void *buffer, std::size_t length,
 long HostDirectories::write(int identifier, const void *buffer,
 			    std::size_t length, std::uint64_t offset) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = file(identifier);
 	if (!found)
 		return -l::ebadf;
@@ -793,6 +809,7 @@ long HostDirectories::write(int identifier, const void *buffer,
 
 int HostDirectories::truncate(int identifier, std::uint64_t size) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = file(identifier);
 	if (!found || !found->writable)
 		return -l::ebadf;
@@ -802,6 +819,7 @@ int HostDirectories::truncate(int identifier, std::uint64_t size) noexcept
 
 int HostDirectories::sync(int identifier) noexcept
 {
+	const ScopedHostWait wait{HostWait::flush};
 	const auto found = file(identifier);
 	if (!found)
 		return -l::ebadf;
@@ -811,6 +829,7 @@ int HostDirectories::sync(int identifier) noexcept
 int HostDirectories::allocate(int identifier, unsigned int mode,
 			      std::uint64_t offset, std::uint64_t length) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = file(identifier);
 	if (!found || !found->writable)
 		return -l::ebadf;
@@ -853,6 +872,7 @@ int HostDirectories::allocate(int identifier, unsigned int mode,
 
 int HostDirectories::opendir(int identifier, std::string_view path) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -942,6 +962,7 @@ long HostDirectories::getxattr(int identifier, std::string_view path,
 			       std::string_view name, void *value,
 			       std::size_t size) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -966,6 +987,7 @@ int HostDirectories::setxattr(int identifier, std::string_view path,
 			      std::string_view name, const void *value,
 			      std::size_t size, unsigned int flags) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -997,6 +1019,7 @@ int HostDirectories::setxattr(int identifier, std::string_view path,
 long HostDirectories::listxattr(int identifier, std::string_view path,
 				char *list, std::size_t size) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_read};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;
@@ -1041,6 +1064,7 @@ long HostDirectories::listxattr(int identifier, std::string_view path,
 int HostDirectories::removexattr(int identifier, std::string_view path,
 				 std::string_view name) noexcept
 {
+	const ScopedHostWait wait{HostWait::disk_write};
 	const auto found = share(identifier);
 	if (!found)
 		return -l::einval;

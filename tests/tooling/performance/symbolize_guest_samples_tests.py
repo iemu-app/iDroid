@@ -291,6 +291,162 @@ class SymbolizeGuestSamplesTests(unittest.TestCase):
                              ["[kernel] first", "[kernel] second",
                               "[kernel] second"])
 
+    # Samples outside guest code: two idle waits in the kernel's kevent, a
+    # lock wait whose PC's frame repeats (its stale link register) and a
+    # disk read; frame 2 is kernel code, named by address and words. The
+    # tables follow the samples that use them.
+    OUTSIDE = (
+        "# guest code samples\tbucket_ms 100\tstart_unix_ns 7\tformat 2\t"
+        "hz 1000\tchain_frames 8\n"
+        "origin\t6\tkevent\t0x0\t0\t0\n"
+        "origin\t3\t_ulock_wait\t0x0\t0\t1\n"
+        "origin\t1\tpread\t0x0\t0\t2\n"
+        "outside\t5\tidle\t0\t0\n"
+        "outside\t1\tidle\t1\t0\n"
+        "outside\t3\tnone\t2\t1\n"
+        "outside\t1\tdisk_read\t3\t2\n"
+        "stack\t0\t0,1,2\n"
+        "stack\t1\t0,1,3\n"
+        "stack\t2\t4,4,5,6\n"
+        "stack\t3\t7,8\n"
+        "frame\t0\tkevent\n"
+        "frame\t1\tuml::runtime::(anonymous namespace)::kernel_kevent\n"
+        f"frame\t2\t0x7000/{words(FIRST[:8])}\n"
+        "frame\t3\t0x7100\n"
+        "frame\t4\t_ulock_wait\n"
+        "frame\t5\t_os_unfair_lock_lock_slow\n"
+        "frame\t6\tuml::Thing::lock\n"
+        "frame\t7\tpread\n"
+        "frame\t8\tuml::runtime::(anonymous namespace)::kernel_pread\n")
+
+    def run_main(self, *argv: str) -> str:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.object(
+                sys, "argv", ["symbolize", *argv]):
+            self.assertEqual(symbolize.main(), 0)
+        return output.getvalue()
+
+    def test_outside_samples_carry_their_wait_and_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            samples = root / "samples.tsv"
+            samples.write_text(self.OUTSIDE)
+            profile = symbolize.read_profile(samples)
+            self.assertEqual(profile.field("hz"), 1000)
+            self.assertIn(symbolize.Outside(
+                3, "none", ("_ulock_wait", "_ulock_wait",
+                            "_os_unfair_lock_lock_slow", "uml::Thing::lock"),
+                1), profile.outside)
+
+            report_json = root / "attributed.json"
+            report = self.run_main(str(samples), str(root), "--json",
+                                   str(report_json))
+            # The existing outside section is unchanged.
+            self.assertIn("60.00%  kevent\n", report)
+            self.assertIn("outside guest code by wait, 10 samples, "
+                          "0.01 carrier seconds:", report)
+            self.assertIn("60.00%      0.01 s  idle", report)
+            self.assertIn("30.00%      0.00 s  none", report)
+            self.assertIn("10.00%      0.00 s  disk_read", report)
+            self.assertIn("60.00%  kevent  [idle 100%]", report)
+            self.assertIn("50.00%  uml::runtime::(anonymous namespace)::"
+                          "kernel_kevent < 0x7000\n", report)
+            self.assertIn("10.00%  uml::runtime::(anonymous namespace)::"
+                          "kernel_kevent < 0x7100\n", report)
+            self.assertIn("30.00%  _ulock_wait  [none 100%]\n     30.00%  "
+                          "_os_unfair_lock_lock_slow < uml::Thing::lock\n",
+                          report)
+            attributed = symbolize.json.loads(report_json.read_text())
+            self.assertEqual(attributed["hz"], 1000)
+            self.assertEqual(attributed["waits"],
+                             {"idle": 6, "none": 3, "disk_read": 1})
+            self.assertIn(["none", ["_ulock_wait", "_os_unfair_lock_lock_slow",
+                                    "uml::Thing::lock"], 1, 3],
+                          attributed["chains"])
+            self.assertEqual(attributed["chain_fields"],
+                             ["wait", "frames", "bucket", "count"])
+
+            # --chain-of picks innermost functions, leading underscores
+            # aside; --chains bounds the chains shown for each.
+            report = self.run_main(str(samples), str(root), "--chain-of",
+                                   "__ulock_wait", "--chain-of", "kevent",
+                                   "--chains", "1")
+            chains = report.partition("by host call chain")[2]
+            self.assertIn("_ulock_wait  [none 100%]", chains)
+            self.assertIn("kernel_kevent < 0x7000", chains)
+            self.assertNotIn("0x7100", chains)
+            self.assertNotIn("pread", chains)
+
+            # A window applies to them; a thread or space leaves them out.
+            report = self.run_main(str(samples), str(root), "--window", "0.1:")
+            self.assertIn("outside guest code by wait, 4 samples", report)
+            self.assertIn("75.00%  _ulock_wait", report)
+            report = self.run_main(str(samples), str(root), "--space", "5")
+            self.assertNotIn("by wait", report)
+
+    def test_cxx_frames_are_shown_without_templates(self) -> None:
+        cases = {
+            "std::__1::result std::__1::poll_with_backoff[abi:ne1]<void "
+            "std::__1::wait<int>(int const&)::'lambda'(), int>":
+                "std::__1::poll_with_backoff",
+            "uml::runtime::(anonymous namespace)::kernel_kevent":
+                "uml::runtime::(anonymous namespace)::kernel_kevent",
+            "uml::Table<int>::operator<": "uml::Table::operator<",
+            "uml::Pool::operator new": "uml::Pool::operator new",
+            "uml::Bar<std::__1::vector<int>>::operator()":
+                "uml::Bar::operator()",
+            "[kernel] do_idle": "[kernel] do_idle",
+            "image (no symbol)": "image (no symbol)",
+        }
+        for name, shown in cases.items():
+            self.assertEqual(symbolize.short_function(name), shown)
+        # Instantiations of one template merge like any repeated frame.
+        self.assertEqual(symbolize.shown_chain(
+            ("_ulock_wait", "void uml::wait<int>", "uml::wait<long>",
+             f"0x10/{words(FIRST[:2])}")),
+            ("_ulock_wait", "uml::wait", "0x10"))
+
+    def test_baseline_subtracts_outside_samples(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            earlier = root / "earlier.tsv"
+            later = root / "later.tsv"
+            # The tables number frames and stacks per dump.
+            earlier.write_text("frame\t0\tkevent\nstack\t0\t0\n"
+                               "outside\t4\tidle\t0\t0\n")
+            later.write_text("frame\t0\tpoll\nframe\t1\tkevent\n"
+                             "stack\t0\t0\nstack\t1\t1\n"
+                             "outside\t6\tidle\t1\t0\n"
+                             "outside\t2\tanswer\t0\t0\n")
+            profile = symbolize.subtract(symbolize.read_profile(later),
+                                         symbolize.read_profile(earlier))
+            self.assertEqual(sorted((sample.wait, sample.frames, sample.count)
+                                    for sample in profile.outside),
+                             [("answer", ("poll",), 2),
+                              ("idle", ("kevent",), 2)])
+
+    def test_kernel_frames_of_chains_are_placed_by_their_words(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            kernel = root / "vmlinux"
+            kernel.write_bytes(build_elf())
+            alias = 0x6000_0000_0000 - TEXT_VADDR
+            first = f"{alias + TEXT_VADDR + 4:#x}/{words(FIRST[1:8])}"
+            second = f"{alias + TEXT_VADDR + 36:#x}/{words(SECOND[1:8])}"
+            samples = root / "samples.tsv"
+            samples.write_text(
+                "# guest code samples\tbucket_ms 100\tformat 2\n"
+                f"frame\t0\tpread\nframe\t1\t{first}\nframe\t2\t{second}\n"
+                "stack\t0\t0,1,2\noutside\t2\tdisk_read\t0\t0\n")
+            report = self.run_main(str(samples), str(root), "--kernel-elf",
+                                   str(kernel))
+            self.assertIn("100.00%  pread  [disk_read 100%]\n    100.00%  "
+                          "[kernel] first < [kernel] second\n", report)
+            # Without the kernel's ELF a frame shows its address alone.
+            report = self.run_main(str(samples), str(root))
+            self.assertIn(f"{first.partition('/')[0]} < "
+                          f"{second.partition('/')[0]}\n", report)
+
     def test_short_blocks_are_not_guessed(self) -> None:
         block = symbolize.Block(1, 0x1000, 2, tuple(FIRST[:2]))
         with tempfile.TemporaryDirectory() as directory:

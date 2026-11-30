@@ -26,6 +26,10 @@
  * guest thread pointer (TPIDR_EL0) and address space (the MMU's generation,
  * never reused) it worked for; outside guest code both are 0. The header
  * gives the start as Unix time, so a tool can cut a run at guest events.
+ * A sample outside guest code also carries what its carrier waits for
+ * (platform/host_wait.hpp) and its host call chain: the PC and the return
+ * addresses of up to eight callers, walked from the frame pointer with reads
+ * that fail rather than fault, named when the profile is written.
  *
  * Set DARWIN_UML_GUEST_SAMPLES to PATH or PATH:HZ (default 1000 passes per
  * second) to have the profile rewritten there periodically, when the last

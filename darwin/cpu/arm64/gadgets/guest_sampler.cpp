@@ -2,7 +2,9 @@
 #include "guest_sampler.hpp"
 
 #include "cpu/arm64/aot/aot_runtime.hpp"
+#include "platform/host_wait.hpp"
 
+#include <cxxabi.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -19,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -56,6 +59,10 @@ struct GuestSamplingSlot final {
 	 * executing thread under the sampler mutex; read by the sampler under it
 	 * and by the executing thread itself. */
 	thread_act_t thread{MACH_PORT_NULL};
+	/* That thread's wait cell (platform/host_wait.hpp), null for a thread
+	 * that has none. Written and read as thread is; the cells are never
+	 * freed. */
+	const ::uml::platform::WaitCell *wait{};
 	/* Set while the executor runs guest code on that thread. Only then may a
 	 * PC in the bank be resolved through this executor's cache. */
 	std::atomic_bool active{};
@@ -202,6 +209,185 @@ struct PlaceKeyHash final {
 	return image + " (no symbol)";
 }
 
+/* A demangled C++ name without its parameter list: the function, not the
+ * overload. A lambda's or block's body reads as its enclosing function. */
+[[nodiscard]] std::string without_parameters(std::string name)
+{
+	constexpr std::string_view operator_characters{"<>=!+-*/%&|^~[]"};
+	int angles = 0;
+	for (std::size_t at = 0; at < name.size(); ++at) {
+		if (name.compare(at, 8, "operator") == 0) {
+			/* The operator's own characters are not brackets. */
+			std::size_t end = at + 8;
+			if (name.compare(end, 2, "()") == 0)
+				end += 2;
+			else
+				while (end < name.size() &&
+				       operator_characters.find(name[end]) !=
+					       std::string_view::npos)
+					++end;
+			at = end - 1;
+		} else if (name[at] == '<') {
+			++angles;
+		} else if (name[at] == '>') {
+			angles -= angles > 0 ? 1 : 0;
+		} else if (name[at] == '(' && angles == 0) {
+			if (name.compare(at, 21, "(anonymous namespace)") == 0) {
+				at += 20;
+				continue;
+			}
+			name.resize(at);
+			break;
+		}
+	}
+	return name;
+}
+
+/* A host symbol as a call chain names it: a C++ name demangled, without its
+ * parameters. */
+[[nodiscard]] std::string chain_symbol(const std::string &symbol)
+{
+	/* host_symbol() drops the underscore every Darwin symbol starts with,
+	 * leaving _Z... as Z... and a block's ___Z..._block_invoke as __Z.... */
+	if (!symbol.starts_with('Z') && !symbol.starts_with("__Z"))
+		return symbol;
+	int status = -1;
+	char *demangled = abi::__cxa_demangle(("_" + symbol).c_str(), nullptr,
+		nullptr, &status);
+	std::string name = status == 0 && demangled != nullptr ?
+		without_parameters(demangled) : symbol;
+	std::free(demangled);
+	return name;
+}
+
+/* The host frames a sample outside guest code records above its PC. */
+constexpr std::size_t chain_frames = 8;
+
+/* A carrier's host call chain: its PC, then the return addresses of up to
+ * chain_frames callers, innermost first. */
+struct HostChain final {
+	std::array<std::uintptr_t, chain_frames + 1> frames{};
+	std::uint32_t count{};
+
+	bool operator==(const HostChain &) const noexcept = default;
+};
+
+struct HostChainHash final {
+	[[nodiscard]] std::size_t operator()(const HostChain &chain) const noexcept
+	{
+		std::uint64_t value = 0xcbf2'9ce4'8422'2325ULL;
+		for (std::uint32_t i = 0; i < chain.count; ++i) {
+			value ^= chain.frames[i];
+			value *= 0x100'0000'01b3ULL;
+		}
+		return static_cast<std::size_t>(value);
+	}
+};
+
+/* A code address without a pointer authentication code: XPACLRI, which
+ * leaves an unsigned address alone and is a no-op without FEAT_PAuth. */
+[[nodiscard]] std::uintptr_t strip_code_address(std::uintptr_t address) noexcept
+{
+	__asm__("mov x30, %0\n\thint #7\n\tmov %0, x30"
+		: "+r"(address) : : "x30");
+	return address;
+}
+
+/* Reads a suspended thread's stack through the kernel, so an address that
+ * is not mapped fails the read instead of faulting the sampler. A window is
+ * read at a time, up to the end of its page, and a frame record inside the
+ * window last read costs no system call. */
+class StackReader final {
+public:
+	/* The frame record at fp: the caller's frame pointer, then the return
+	 * address. */
+	[[nodiscard]] bool record(std::uintptr_t fp,
+		std::array<std::uintptr_t, 2> &out) noexcept
+	{
+		constexpr std::size_t size = sizeof(std::array<std::uintptr_t, 2>);
+		if (fp < base_ || fp - base_ + size > length_) {
+			const std::uintptr_t page_end = (fp | (vm_page_size - 1)) + 1;
+			const auto wanted = std::max<std::uintptr_t>(size,
+				std::min<std::uintptr_t>(sizeof(words_), page_end - fp));
+			mach_vm_size_t read = 0;
+			if (mach_vm_read_overwrite(mach_task_self(), fp, wanted,
+				    reinterpret_cast<mach_vm_address_t>(words_), &read) !=
+				    KERN_SUCCESS || read < size) {
+				length_ = 0;
+				return false;
+			}
+			base_ = fp;
+			length_ = static_cast<std::size_t>(read);
+		}
+		std::memcpy(out.data(),
+			reinterpret_cast<const char *>(words_) + (fp - base_), size);
+		return true;
+	}
+
+private:
+	std::uintptr_t words_[64];
+	std::uintptr_t base_{};
+	std::size_t length_{};
+};
+
+/* The furthest a caller's frame record may lie above its callee's. */
+constexpr std::uintptr_t frame_step_limit = std::uintptr_t{8} << 20;
+
+/* The return addresses of a suspended thread's callers, innermost first,
+ * walked from its frame pointer. A record is followed only to one above it
+ * and within frame_step_limit, so a frame pointer that is not one (x29 used
+ * as data, a switched stack) costs the chain its outer frames, never a
+ * fault. */
+[[nodiscard]] std::uint32_t walk_host_frames(const arm_thread_state64_t &state,
+	std::uintptr_t *out, std::size_t capacity) noexcept
+{
+	StackReader reader;
+	std::uint32_t count = 0;
+	auto fp = static_cast<std::uintptr_t>(arm_thread_state64_get_fp(state));
+	const auto lr = strip_code_address(
+		static_cast<std::uintptr_t>(arm_thread_state64_get_lr(state)));
+	std::array<std::uintptr_t, 2> record{};
+	bool have = fp != 0 && fp % 8 == 0 && reader.record(fp, record);
+	/* A function that has pushed no frame record, a system call's stub
+	 * among them, returns through lr; once the PC's function has pushed
+	 * one, lr is that record's return address or a stale one inside the
+	 * function itself, which a report merges into the PC's frame. */
+	if (lr != 0 && capacity > 0 &&
+	    (!have || strip_code_address(record[1]) != lr))
+		out[count++] = lr;
+	while (have && count < capacity) {
+		const auto return_address = strip_code_address(record[1]);
+		if (return_address == 0)
+			break;
+		out[count++] = return_address;
+		const auto caller = record[0];
+		if (caller <= fp || caller % 8 != 0 || caller - fp > frame_step_limit)
+			break;
+		fp = caller;
+		have = reader.record(fp, record);
+	}
+	return count;
+}
+
+/* Samples outside guest code by call chain, wait and interval. */
+struct OutsideKey final {
+	std::uint32_t chain{};
+	std::uint32_t bucket{};
+	::uml::platform::HostWait wait{};
+
+	bool operator==(const OutsideKey &) const noexcept = default;
+};
+
+struct OutsideKeyHash final {
+	[[nodiscard]] std::size_t operator()(const OutsideKey &key) const noexcept
+	{
+		return static_cast<std::size_t>(
+			std::uint64_t{key.chain} * 0x9e37'79b9'7f4a'7c15ULL ^
+			std::uint64_t{key.bucket} * 0x27d4'eb2f'1656'67c5ULL ^
+			static_cast<std::uint64_t>(key.wait));
+	}
+};
+
 class Sampler final {
 public:
 	Sampler(std::string path, unsigned hz) : path_{std::move(path)},
@@ -237,11 +423,15 @@ public:
 	{
 		slot.space.store(space, std::memory_order_relaxed);
 		const auto self = pthread_mach_thread_np(pthread_self());
-		if (slot.thread != self) {
+		const auto *const cell = ::uml::platform::current_wait_cell;
+		if (slot.thread != self || slot.wait != cell) {
 			const std::scoped_lock lock{mutex_};
-			if (slot.thread != MACH_PORT_NULL)
-				mach_port_deallocate(mach_task_self(), slot.thread);
-			slot.thread = mach_thread_self();
+			if (slot.thread != self) {
+				if (slot.thread != MACH_PORT_NULL)
+					mach_port_deallocate(mach_task_self(), slot.thread);
+				slot.thread = mach_thread_self();
+			}
+			slot.wait = cell;
 		}
 		slot.active.store(true, std::memory_order_release);
 	}
@@ -282,6 +472,7 @@ private:
 		thread_act_t thread{MACH_PORT_NULL};
 		std::array<const GuestSamplingSlot *, 4> slots{};
 		std::size_t slot_count{};
+		const ::uml::platform::WaitCell *wait{};
 	};
 
 	void run()
@@ -319,9 +510,11 @@ private:
 			if (target == targets_.end()) {
 				if (targets_.size() == targets_.capacity())
 					continue;
-				targets_.push_back({slot->thread, {}, 0});
+				targets_.push_back({slot->thread, {}, 0, slot->wait});
 				target = targets_.end() - 1;
 			}
+			if (target->wait == nullptr)
+				target->wait = slot->wait;
 			if (target->slot_count < target->slots.size())
 				target->slots[target->slot_count++] = slot.get();
 		}
@@ -364,6 +557,18 @@ private:
 				origin.thread = *thread_pointer;
 			origin.space = active->space.load(std::memory_order_relaxed);
 		}
+		/* Outside guest code, what the carrier waits for and who called
+		 * the code it is in. */
+		const bool outside = read && active == nullptr && !in_bank;
+		HostChain chain;
+		auto wait = ::uml::platform::HostWait::none;
+		if (outside) {
+			if (target.wait != nullptr)
+				wait = ::uml::platform::wait_kind(target.wait->word());
+			chain.frames[0] = pc;
+			chain.count = 1 + walk_host_frames(state, chain.frames.data() + 1,
+				chain_frames);
+		}
 		thread_resume(target.thread);
 
 		if (!read)
@@ -389,10 +594,69 @@ private:
 				 * wait, by interval alone. */
 				++host_[pc];
 				++origins_[{pc, origin}];
+				if (outside)
+					++outside_[{chain_id(chain), bucket, wait}];
 			}
 		} catch (...) {
 			++dropped_;
 		}
+	}
+
+	/* The chain's index in chains_, which keeps each chain once however
+	 * many intervals and waits it is sampled in. */
+	std::uint32_t chain_id(const HostChain &chain)
+	{
+		if (const auto found = chain_ids_.find(chain); found != chain_ids_.end())
+			return found->second;
+		const auto id = static_cast<std::uint32_t>(chains_.size());
+		chains_.push_back(chain);
+		try {
+			chain_ids_.emplace(chain, id);
+		} catch (...) {
+			chains_.pop_back();
+			throw;
+		}
+		return id;
+	}
+
+	/* A chain's frames as the profile names them. Return addresses are
+	 * named by their call instruction, which a call that ends a function
+	 * leaves in that function. Only dump() uses it, under dump_mutex_. */
+	std::uint32_t frame_id(std::uintptr_t address)
+	{
+		std::string name = chain_symbol(cached_host_symbol(address));
+		const auto [entry, inserted] = frame_ids_.try_emplace(name,
+			static_cast<std::uint32_t>(frame_names_.size()));
+		if (inserted) {
+			try {
+				frame_names_.push_back(std::move(name));
+			} catch (...) {
+				frame_ids_.erase(entry);
+				throw;
+			}
+		}
+		return entry->second;
+	}
+
+	std::uint32_t stack_id(const HostChain &chain)
+	{
+		std::string frames;
+		for (std::uint32_t i = 0; i < chain.count; ++i) {
+			const std::uint32_t frame = frame_id(
+				i == 0 ? chain.frames[i] : chain.frames[i] - 4);
+			frames += (i == 0 ? "" : ",") + std::to_string(frame);
+		}
+		const auto [entry, inserted] = stack_ids_.try_emplace(frames,
+			static_cast<std::uint32_t>(stack_frames_.size()));
+		if (inserted) {
+			try {
+				stack_frames_.push_back(std::move(frames));
+			} catch (...) {
+				stack_ids_.erase(entry);
+				throw;
+			}
+		}
+		return entry->second;
 	}
 
 	/* A host PC's symbol never changes, and dladdr walks the image's symbol
@@ -415,6 +679,8 @@ private:
 			std::vector<std::pair<std::uintptr_t, std::uint64_t>> gadgets;
 			std::vector<std::pair<PlaceKey, std::uint64_t>> aot;
 			std::vector<std::pair<PlaceKey, std::uint64_t>> origins;
+			std::vector<HostChain> new_chains;
+			std::vector<std::pair<OutsideKey, std::uint64_t>> outside;
 			std::uint64_t passes = 0;
 			std::uint64_t samples = 0;
 			std::uint64_t unresolved = 0;
@@ -428,11 +694,31 @@ private:
 				gadgets.assign(gadgets_.begin(), gadgets_.end());
 				aot.assign(aot_.begin(), aot_.end());
 				origins.assign(origins_.begin(), origins_.end());
+				/* Chains are only added, so the ones named by an
+				 * earlier dump keep their stacks. */
+				new_chains.assign(chains_.begin() +
+						static_cast<std::ptrdiff_t>(chain_stacks_.size()),
+					chains_.end());
+				outside.assign(outside_.begin(), outside_.end());
 				passes = passes_;
 				samples = samples_;
 				unresolved = unresolved_;
 				dropped = dropped_;
 			}
+			for (const auto &chain : new_chains)
+				chain_stacks_.push_back(stack_id(chain));
+			/* Chains that name the same functions are one stack; the
+			 * key's chain is the stack's id from here on. */
+			std::unordered_map<OutsideKey, std::uint64_t, OutsideKeyHash>
+				outside_stacks;
+			for (const auto &[key, count] : outside)
+				outside_stacks[{chain_stacks_[key.chain], key.bucket,
+					key.wait}] += count;
+			std::vector<std::pair<OutsideKey, std::uint64_t>> outside_ranked(
+				outside_stacks.begin(), outside_stacks.end());
+			std::ranges::sort(outside_ranked, [](const auto &a, const auto &b) {
+				return a.second > b.second;
+			});
 			std::unordered_map<std::string, std::uint64_t> symbols;
 			std::uint64_t host_total = 0;
 			for (const auto &[pc, count] : host) {
@@ -499,7 +785,8 @@ private:
 			std::fprintf(out,
 				"# guest code samples\tpasses %llu\tsamples %llu\t"
 				"guest %llu\tunresolved %llu\thost %llu\tdropped %llu\t"
-				"aot %llu\tbucket_ms %lld\tstart_unix_ns %lld\n",
+				"aot %llu\tbucket_ms %lld\tstart_unix_ns %lld\t"
+				"format 2\thz %llu\tchain_frames %zu\n",
 				static_cast<unsigned long long>(passes),
 				static_cast<unsigned long long>(samples),
 				static_cast<unsigned long long>(guest_total),
@@ -508,7 +795,10 @@ private:
 				static_cast<unsigned long long>(dropped),
 				static_cast<unsigned long long>(aot_total),
 				static_cast<long long>(bucket_width.count()),
-				static_cast<long long>(start_unix_.count()));
+				static_cast<long long>(start_unix_.count()),
+				static_cast<unsigned long long>(
+					std::chrono::seconds{1} / period_),
+				chain_frames);
 			std::fprintf(out, "# guest\tcount\taddress\tinstructions\twords\t"
 				"thread\tspace\tbucket\n");
 			for (const auto &entry : blocks) {
@@ -548,6 +838,23 @@ private:
 				std::fprintf(out, "gadget\t%llu\t%s\n",
 					static_cast<unsigned long long>(count),
 					name.c_str());
+			/* Samples outside guest code by the carrier's wait and its
+			 * stack: frame ids, innermost first, the PC's own frame
+			 * before its callers'. */
+			std::fprintf(out, "# frame\tid\tsymbol\n");
+			for (std::size_t id = 0; id < frame_names_.size(); ++id)
+				std::fprintf(out, "frame\t%zu\t%s\n", id,
+					frame_names_[id].c_str());
+			std::fprintf(out, "# stack\tid\tframes\n");
+			for (std::size_t id = 0; id < stack_frames_.size(); ++id)
+				std::fprintf(out, "stack\t%zu\t%s\n", id,
+					stack_frames_[id].c_str());
+			std::fprintf(out, "# outside\tcount\twait\tstack\tbucket\n");
+			for (const auto &[key, count] : outside_ranked)
+				std::fprintf(out, "outside\t%llu\t%s\t%u\t%u\n",
+					static_cast<unsigned long long>(count),
+					::uml::platform::wait_name(key.wait), key.chain,
+					key.bucket);
 			std::fclose(out);
 			std::rename(temporary.c_str(), path_.c_str());
 		} catch (...) {
@@ -562,6 +869,13 @@ private:
 	std::uintptr_t blob_end_{};
 	std::mutex dump_mutex_;
 	std::unordered_map<std::uintptr_t, std::string> host_symbols_;
+	/* The frame and stack tables of the profile, and each chain's stack;
+	 * dump() keeps them under dump_mutex_. */
+	std::unordered_map<std::string, std::uint32_t> frame_ids_;
+	std::vector<std::string> frame_names_;
+	std::unordered_map<std::string, std::uint32_t> stack_ids_;
+	std::vector<std::string> stack_frames_;
+	std::vector<std::uint32_t> chain_stacks_;
 	std::mutex mutex_;
 	std::vector<std::unique_ptr<GuestSamplingSlot>> slots_;
 	std::vector<Target> targets_;
@@ -570,6 +884,9 @@ private:
 	std::unordered_map<std::uintptr_t, std::uint64_t> gadgets_;
 	std::unordered_map<PlaceKey, std::uint64_t, PlaceKeyHash> aot_;
 	std::unordered_map<PlaceKey, std::uint64_t, PlaceKeyHash> origins_;
+	std::vector<HostChain> chains_;
+	std::unordered_map<HostChain, std::uint32_t, HostChainHash> chain_ids_;
+	std::unordered_map<OutsideKey, std::uint64_t, OutsideKeyHash> outside_;
 	std::uint64_t passes_{};
 	std::uint64_t samples_{};
 	std::uint64_t unresolved_{};

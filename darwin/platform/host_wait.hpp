@@ -29,6 +29,8 @@ enum class HostWait : std::uint8_t {
 	receive,
 	/* A write or send on a host descriptor. */
 	send,
+	/* A read or a change of a host file: a disk image's, or a shared
+	 * directory's (darwinfs), whose lookups are reads. */
 	disk_read,
 	disk_write,
 	flush,
@@ -36,6 +38,33 @@ enum class HostWait : std::uint8_t {
 	memory,
 	count,
 };
+
+/* The kind's name in diagnostics (the guest sampler's profile). */
+[[nodiscard]] constexpr const char *wait_name(HostWait kind) noexcept
+{
+	switch (kind) {
+	case HostWait::idle:
+		return "idle";
+	case HostWait::answer:
+		return "answer";
+	case HostWait::receive:
+		return "receive";
+	case HostWait::send:
+		return "send";
+	case HostWait::disk_read:
+		return "disk_read";
+	case HostWait::disk_write:
+		return "disk_write";
+	case HostWait::flush:
+		return "flush";
+	case HostWait::memory:
+		return "memory";
+	case HostWait::none:
+	case HostWait::count:
+		break;
+	}
+	return "none";
+}
 
 /* The word of a cell: the kind in the low byte and a count of the thread's
  * marks above it, so that two readings with the same count and a kind are one

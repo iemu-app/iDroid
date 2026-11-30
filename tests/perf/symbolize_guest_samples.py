@@ -27,9 +27,18 @@ and the 100 ms interval of the run they fell in. --space, --thread and
 attributed counts for further analysis. Profiles are cumulative: --baseline
 subtracts an earlier dump of the same run to isolate the interval between them.
 
+A sample outside guest code also carries what its carrier waited for (its
+platform/host_wait.hpp mark, "none" when unmarked) and its host call chain,
+innermost first, named by the sampler (kernel frames by address and words,
+which --kernel-elf names as it names kernel samples). The report gives those
+samples by wait and, for the most sampled innermost functions or those
+--chain-of names, their --chains most frequent callers; a frame repeated
+next to itself (a function's stale link register) is shown once.
+
 usage: symbolize_guest_samples.py SAMPLES ELF_OR_DIR... [--top N] [--min-words N]
        [--thread TPIDR] [--space N] [--window START:END] [--aot-blob BLOB]
        [--kernel-elf VMLINUX] [--baseline EARLIER] [--json OUT]
+       [--chain-of FUNCTION]... [--chains N]
 """
 
 from __future__ import annotations
@@ -44,6 +53,7 @@ import dataclasses
 import json
 import lzma
 import pathlib
+import re
 import struct
 import sys
 
@@ -72,12 +82,23 @@ class Placed:
 
 
 @dataclasses.dataclass
+class Outside:
+    """Samples outside guest code: the carrier's wait and its host call
+    chain, the sampled PC's frame first and then its callers'."""
+    count: int
+    wait: str
+    frames: tuple[str, ...]
+    bucket: int
+
+
+@dataclasses.dataclass
 class Profile:
     header: str
     blocks: list[Block]
     host: list[tuple[int, str]]
     aot: list[Placed] = dataclasses.field(default_factory=list)
     origins: list[Placed] = dataclasses.field(default_factory=list)
+    outside: list[Outside] = dataclasses.field(default_factory=list)
 
     def field(self, name: str, default: int = 0) -> int:
         """A number the header names (bucket_ms, start_unix_ns, ...)."""
@@ -94,6 +115,11 @@ def read_profile(path: pathlib.Path) -> Profile:
     host: list[tuple[int, str]] = []
     aot: list[Placed] = []
     origins: list[Placed] = []
+    # The frame and stack tables come in any order relative to the samples
+    # that name them.
+    frames: dict[int, str] = {}
+    stacks: dict[int, tuple[int, ...]] = {}
+    outside: list[tuple[int, str, int, int]] = []
     for line in path.read_text(errors="replace").splitlines():
         if line.startswith("# guest code samples"):
             header = line[2:]
@@ -115,7 +141,19 @@ def read_profile(path: pathlib.Path) -> Profile:
         elif fields[0] == "origin" and len(fields) >= 6:
             origins.append(Placed(int(fields[1]), fields[2], int(fields[3], 16),
                                  int(fields[4]), int(fields[5])))
-    return Profile(header, blocks, host, aot, origins)
+        elif fields[0] == "frame" and len(fields) >= 3:
+            frames[int(fields[1])] = fields[2]
+        elif fields[0] == "stack" and len(fields) >= 3:
+            stacks[int(fields[1])] = tuple(int(frame) for frame in
+                                           fields[2].split(",") if frame)
+        elif fields[0] == "outside" and len(fields) >= 5:
+            outside.append((int(fields[1]), fields[2], int(fields[3]),
+                            int(fields[4])))
+    chains = [Outside(count, wait,
+                      tuple(frames.get(frame, f"[frame {frame}]")
+                            for frame in stacks.get(stack, ())), bucket)
+              for count, wait, stack, bucket in outside]
+    return Profile(header, blocks, host, aot, origins, chains)
 
 
 def subtract(profile: Profile, baseline: Profile) -> Profile:
@@ -152,9 +190,20 @@ def subtract(profile: Profile, baseline: Profile) -> Profile:
                 for sample in samples
                 if sample.count > counts[placed_key(sample)]]
 
+    earlier_outside = collections.Counter()
+    for sample in baseline.outside:
+        earlier_outside[(sample.wait, sample.frames, sample.bucket)] += \
+            sample.count
+    outside = []
+    for sample in profile.outside:
+        count = sample.count - earlier_outside[(sample.wait, sample.frames,
+                                                sample.bucket)]
+        if count > 0:
+            outside.append(dataclasses.replace(sample, count=count))
+
     return Profile(profile.header, blocks, host,
                    later(profile.aot, baseline.aot),
-                   later(profile.origins, baseline.origins))
+                   later(profile.origins, baseline.origins), outside)
 
 
 @dataclasses.dataclass
@@ -481,6 +530,112 @@ def kernel_names(elf: Elf, places: set[str]) -> dict[str, str]:
     return names
 
 
+OPERATOR_CHARACTERS = "<>=!+-*/%&|^~[],"
+ABI_TAG = re.compile(r"\[abi:[^\]]*\]")
+
+
+def short_function(name: str) -> str:
+    """A demangled C++ function name (the sampler drops its parameters)
+    without its template arguments, ABI tags and return type."""
+    # C names, kernel frames ("[kernel] do_idle") and the like stay whole.
+    if name.startswith("[") or ("::" not in name and "<" not in name):
+        return name
+    kept: list[str] = []
+    depth = 0
+    at = 0
+    while at < len(name):
+        if name.startswith("operator", at):
+            # An operator's own characters are not brackets.
+            end = at + 8
+            if name.startswith("()", end):
+                end += 2
+            else:
+                while end < len(name) and name[end] in OPERATOR_CHARACTERS:
+                    end += 1
+            if depth == 0:
+                kept.append(name[at:end])
+            at = end
+            continue
+        if name[at] == "<":
+            depth += 1
+        elif name[at] == ">":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            kept.append(name[at])
+        at += 1
+    text = ABI_TAG.sub("", "".join(kept))
+    # The return type ends at the last space outside parentheses ("(anonymous
+    # namespace)") that does not follow "operator" ("operator new").
+    parentheses = 0
+    cut = 0
+    for at, character in enumerate(text):
+        if character == "(":
+            parentheses += 1
+        elif character == ")":
+            parentheses = max(0, parentheses - 1)
+        elif character == " " and parentheses == 0 and \
+                not text[:at].endswith("operator"):
+            cut = at + 1
+    return text[cut:] or name
+
+
+def shown_chain(frames: tuple[str, ...]) -> tuple[str, ...]:
+    """A call chain as the report shows it: an unnamed address without its
+    instruction words, a C++ name without templates and return type, and a
+    frame that repeats the one before it once."""
+    shown: list[str] = []
+    for frame in frames:
+        name = frame.partition("/")[0] if frame.startswith("0x") else \
+            short_function(frame)
+        if not shown or shown[-1] != name:
+            shown.append(name)
+    return tuple(shown)
+
+
+def bare_name(name: str) -> str:
+    return name.lstrip("_")
+
+
+def report_outside(samples: list[Outside], top: int, chains: int,
+                   chain_of: list[str], hz: int) -> None:
+    """Outside-guest samples by wait and by host call chain."""
+    total = sum(sample.count for sample in samples) or 1
+    seconds = f", {total / hz:.2f} carrier seconds" if hz else ""
+    by_wait: collections.Counter[str] = collections.Counter()
+    by_chain: collections.Counter[tuple[str, ...]] = collections.Counter()
+    waits_of: dict[str, collections.Counter[str]] = \
+        collections.defaultdict(collections.Counter)
+    for sample in samples:
+        by_wait[sample.wait] += sample.count
+        chain = shown_chain(sample.frames) or ("[no frames]",)
+        by_chain[chain] += sample.count
+        waits_of[chain[0]][sample.wait] += sample.count
+    print(f"\noutside guest code by wait, {total} samples{seconds}:")
+    for wait, count in by_wait.most_common():
+        time = f"  {count / hz:8.2f} s" if hz else ""
+        print(f"  {100 * count / total:6.2f}%{time}  {wait}")
+    by_innermost: collections.Counter[str] = collections.Counter()
+    for chain, count in by_chain.items():
+        by_innermost[chain[0]] += count
+    if chain_of:
+        wanted = {bare_name(name) for name in chain_of}
+        innermost = [name for name, _ in by_innermost.most_common()
+                     if bare_name(name) in wanted]
+    else:
+        innermost = [name for name, _ in by_innermost.most_common(top)]
+    print("\noutside guest code by host call chain (innermost first):")
+    for name in innermost:
+        mix = ", ".join(f"{wait} {100 * count / by_innermost[name]:.0f}%"
+                        for wait, count in waits_of[name].most_common())
+        print(f"  {100 * by_innermost[name] / total:6.2f}%  {name}  [{mix}]")
+        callers = collections.Counter({chain[1:]: count
+                                       for chain, count in by_chain.items()
+                                       if chain[0] == name})
+        for chain, count in callers.most_common(chains):
+            print(f"    {100 * count / total:6.2f}%  "
+                  f"{' < '.join(chain) or '[no callers]'}")
+
+
 def guest_path_index(arguments: list[pathlib.Path], elves: list[Elf]
                      ) -> dict[str, Elf]:
     """Each ELF by its path below the directory it was found in, as a guest
@@ -517,6 +672,13 @@ def main() -> int:
                         help="an earlier dump of the same run to subtract")
     parser.add_argument("--json", type=pathlib.Path,
                         help="write the attributed counts here")
+    parser.add_argument("--chain-of", action="append", default=[],
+                        metavar="FUNCTION",
+                        help="show the call chains of samples outside guest "
+                        "code whose innermost frame is FUNCTION (repeatable; "
+                        "default: the most sampled ones)")
+    parser.add_argument("--chains", type=int, default=5,
+                        help="call chains shown per innermost function")
     arguments = parser.parse_args()
 
     profile = read_profile(arguments.samples)
@@ -552,6 +714,9 @@ def main() -> int:
     outside_samples = [sample for sample in profile.origins
                        if not sample.space and arguments.thread is None and
                        arguments.space is None and wanted(0, 0, sample.bucket)]
+    chain_samples = [sample for sample in profile.outside
+                     if arguments.thread is None and arguments.space is None
+                     and wanted(0, 0, sample.bucket)]
     elves = [elf for elf in map(read_elf, elf_files(arguments.elves)) if elf]
     located = locate(profile.blocks, elves, arguments.min_words)
     if arguments.kernel_elf is not None:
@@ -560,10 +725,15 @@ def main() -> int:
             parser.error(f"{arguments.kernel_elf} is not a 64-bit ELF")
         raw = {sample.place for sample in profile.origins
                if str(sample.place).startswith("0x")}
+        raw |= {frame for sample in profile.outside for frame in sample.frames
+                if frame.startswith("0x")}
         names = kernel_names(kernel, raw)
         for sample in profile.origins:
             if sample.place in names:
                 sample.place = names[sample.place]
+        for sample in profile.outside:
+            sample.frames = tuple(names.get(frame, frame)
+                                  for frame in sample.frames)
 
     counts: collections.Counter[Attribution] = collections.Counter()
     for index, block in enumerate(profile.blocks):
@@ -657,7 +827,16 @@ def main() -> int:
         print(f"\nhost samples {host_total}:")
         for count, name in profile.host[:arguments.top]:
             print(f"  {100 * count / host_total:6.2f}%  {name}")
+    if chain_samples:
+        report_outside(chain_samples, min(arguments.top, 8), arguments.chains,
+                       arguments.chain_of, profile.field("hz"))
     if arguments.json is not None:
+        waits: collections.Counter[str] = collections.Counter()
+        chains: collections.Counter[tuple] = collections.Counter()
+        for sample in chain_samples:
+            waits[sample.wait] += sample.count
+            chains[(sample.wait, shown_chain(sample.frames),
+                    sample.bucket)] += sample.count
         arguments.json.write_text(json.dumps({
             "header": profile.header,
             "bucket_ms": bucket_ms,
@@ -667,6 +846,11 @@ def main() -> int:
             "rows": [[a.kind, a.library, a.function, a.thread, a.space,
                       a.bucket, count]
                      for a, count in (counts + outside).items()],
+            "hz": profile.field("hz"),
+            "waits": dict(waits.most_common()),
+            "chain_fields": ["wait", "frames", "bucket", "count"],
+            "chains": [[wait, list(frames), bucket, count]
+                       for (wait, frames, bucket), count in chains.items()],
         }) + "\n")
     return 0
 
