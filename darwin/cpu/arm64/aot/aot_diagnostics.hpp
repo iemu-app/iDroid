@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "cpu/arm64/aot/aot_runtime.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -15,10 +17,6 @@
  * none of this. The counters are fixed atomics bumped by the vCPU thread; the
  * report is written by a thread of its own to DARWIN_UML_AOT_REPORT
  * (a few times a second), so no vCPU thread does file I/O or allocates. */
-namespace uml::cpu::arm64::aot {
-class Binder;
-} // namespace uml::cpu::arm64::aot
-
 namespace uml::cpu::arm64::aot::diagnostics {
 
 /* The number of library instances a binder (one per executor thread) holds
@@ -136,6 +134,40 @@ enum class EngineReason : unsigned {
 	no_progress,
 	count,
 };
+
+/* How an entry ended: the generator's reason and, for a branch, what the
+ * cross table the entry ran with says of the target. */
+enum class ExitKind : unsigned {
+	budget,
+	step,
+	/* A verified page of an instance the table holds, at a word with an
+	 * entry: rewritten code could have gone on there (an indirect branch
+	 * does; a direct branch to another library leaves). */
+	resumable,
+	/* An instance the table holds, on a page not verified yet. */
+	unverified,
+	/* An instance the table holds, at a word without an entry (a method a
+	 * partial library leaves out, or a word no function covers). */
+	no_entry,
+	/* No instance the table holds: code the blob does not have, or a
+	 * library instance the address space has not bound yet. */
+	outside,
+	count,
+};
+
+/* The entry that just ended, with the table it ran with: counted by kind and
+ * by whether the target is the guest's link register (a return), and a
+ * branch's target kept with its words for the exit sample file
+ * (DARWIN_UML_AOT_REPORT_EXITS, the guest sampler's format with the kind in
+ * the bucket field and the return flag in the thread field). */
+void note_exit(const CrossTable &table, const CpuState &cpu, Reason reason,
+	::uml::memory::StaticGuestMemory &memory,
+	unsigned long generation) noexcept;
+/* The executor's first lookup after an exit: whether it entered rewritten
+ * code again at once or left the PC to the engine. */
+void note_after_exit(bool entered) noexcept;
+/* The instruction word the engine ran for rewritten code (a step). */
+void note_step_word(std::uint32_t word) noexcept;
 
 /* The dispatch that starts at `pc` ends with the engine running the block
  * there, for `reason`; the guest instructions it runs are counted by

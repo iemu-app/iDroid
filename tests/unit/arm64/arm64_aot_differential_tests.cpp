@@ -45,6 +45,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <pthread.h>
 #include <thread>
 #include <utility>
@@ -3120,8 +3121,10 @@ void edge_into_another_instance(const LibraryImage &image)
  * (tools/aot/fixture.py, build_oat): a second instance of the file is mapped
  * 0x10000 bytes lower, and each kind of direct branch of the first reaches
  * its callee there (the offset from the first instance is negative). The
- * rewritten code leaves by the absolute exit and the result is the engine's:
- * the callee adds 100, whether the lower instance was bound before or not. */
+ * branch goes through the cross-library lookup and the result is the
+ * engine's: the callee adds 100, whether the lower instance was bound before
+ * or not. Once the callee's page has been verified as well, the branch, the
+ * callee and the return run in the one entry. */
 [[gnu::noinline]]
 void direct_branches_below_the_library(const LibraryImage &image)
 {
@@ -3132,7 +3135,10 @@ void direct_branches_below_the_library(const LibraryImage &image)
 		{"b", 0x1100}, {"bl", 0x1120}, {"bcond", 0x1140}, {"cbz", 0x1160},
 		{"tbz", 0x1180}};
 	unsigned long generation = 5901;
-	for (const bool bound : {false, true}) {
+	enum class Lower { unbound, bound, callee_verified };
+	for (const auto lower : {Lower::unbound, Lower::bound,
+		     Lower::callee_verified}) {
+		const bool bound = lower != Lower::unbound;
 		for (const auto &kind : kinds) {
 			Environment ref{generation, bias, image};
 			Environment got{generation + 1, bias, image};
@@ -3144,9 +3150,12 @@ void direct_branches_below_the_library(const LibraryImage &image)
 			aot::reset_stats();
 			if (bound) {
 				/* The lower instance is bound first, by running its
-				 * plain method. */
-				const PageEdge plain{"plain", 0x1000};
-				auto w = edge_case(plain, 101, lower_bias);
+				 * plain method, or its callee, whose page that
+				 * verifies. */
+				const PageEdge plain{"plain", 0x1000},
+					callee{"callee", 0x2200};
+				auto w = edge_case(lower == Lower::bound ? plain :
+					callee, 101, lower_bias);
 				aot::set_enabled(true);
 				(void)drive_on(got.executor, got.memory, got.generation,
 					lower_bias, got_arena, w, aot_max_blocks);
@@ -3172,10 +3181,17 @@ void direct_branches_below_the_library(const LibraryImage &image)
 			const auto st = aot::stats();
 			std::fprintf(stderr, "%s below the library (lower instance %s): "
 				"x0 %llu, enters %llu\n", kind.name,
-				bound ? "bound" : "not bound",
+				lower == Lower::unbound ? "not bound" :
+				lower == Lower::bound ? "bound" : "callee verified",
 				static_cast<unsigned long long>(have.cpu.registers[0]),
 				static_cast<unsigned long long>(st.enters - before));
 			require(st.enters > before);
+			/* TBZ reaches 32 KiB, so its word reaches the callee of its
+			 * own instance (fixture.py wraps the offset), on a page the
+			 * entry has not verified: it leaves there once. */
+			if (lower == Lower::callee_verified &&
+			    std::string_view{kind.name} != "tbz")
+				require(st.enters - before == 1);
 			require(st.poisoned == 0);
 		}
 	}

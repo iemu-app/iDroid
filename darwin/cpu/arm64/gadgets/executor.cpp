@@ -3468,6 +3468,9 @@ constexpr std::uint8_t aot_short_again = 64;
 	if (!memory.fetch(cpu.pc,
 		    std::as_writable_bytes(std::span{&instruction, 1})))
 		return fetch_fault(tlb_, memory);
+#if UML_AOT_DIAGNOSTICS
+	arm64::aot::diagnostics::note_step_word(instruction);
+#endif
 	/* A transaction (guest trap enables) and the illegal encodings are
 	 * the cold path's. */
 	if (arm64::detail::needs_floating_exception_transaction(
@@ -3589,6 +3592,9 @@ std::optional<::uml::cpu::EngineEvent> GadgetExecutor::run_aot(
 #endif
 		const auto hit = aot_->binder.find(memory, execution_context_,
 			generation, code_changes, cpu.pc);
+#if UML_AOT_DIAGNOSTICS
+		diag::note_after_exit(hit.native != nullptr);
+#endif
 		if (hit.native == nullptr) {
 #if UML_AOT_DIAGNOSTICS
 			give_up = diag::find_reason();
@@ -3602,9 +3608,12 @@ std::optional<::uml::cpu::EngineEvent> GadgetExecutor::run_aot(
 		/* Rewritten code reads and writes the vector registers in place. */
 		cpu.access_fp_state();
 		cpu.gadget_indirect_miss = nullptr;
+		const auto &table = aot_->binder.cross(generation, code_changes);
 		const auto result = arm64::aot::enter(cpu, tlb_, hit,
-			aot_entry_budget - total,
-			aot_->binder.cross(generation, code_changes));
+			aot_entry_budget - total, table);
+#if UML_AOT_DIAGNOSTICS
+		diag::note_exit(table, cpu, result.reason, memory, generation);
+#endif
 		total += static_cast<std::size_t>(result.retired);
 		if (shorty.pc != start) {
 			shorty.pc = start;

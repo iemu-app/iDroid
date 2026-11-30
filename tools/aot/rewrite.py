@@ -63,11 +63,12 @@ REFILL_FRAME = 0x2a0
 # The members of the host table that ENTER's last argument names (CrossTable
 # in aot_runtime.hpp) the generated thunks call through.
 XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS = 0, 8, 16
-# The table's version and its remembered cross-library lookups: 256 slots of
-# {key, native code, entry, the target page's state byte}, the slot chosen by
-# bits 2-9 of the target, and the key the target XOR the version << 48.
+# The table's version and its remembered cross-library lookups: 2048 slots
+# of {key, native code, entry, the target page's state byte}, the slot chosen
+# by bits 2-12 of the target, and the key the target XOR the version << 48.
 XTAB_VERSION, XTAB_REMEMBERED = 2592, 2600
 REMEMBERED_SLOT_BITS = 5
+REMEMBERED_INDEX_BITS = 11
 COND_LO, COND_MI = 3, 4
 # The kinds the host's MOPS epilogue routine takes.
 MOPS_KIND = {"cpyf": 0, "cpy": 1, "set": 2}
@@ -85,7 +86,7 @@ ABSOLUTE = 0x100
 PAGE = 4096
 # The magic names the entry table's layout: 16-bit entries and an anchor per
 # text page (Library.fill_entry16).
-ENTRY_MAGIC = b"UMLAOT1C"
+ENTRY_MAGIC = b"UMLAOT1D"
 # A function this long or longer makes the page that holds its end a row of
 # branches in the entry table (Library.entry16_wide_pages).
 WIDE16_FUNCTION = 32768
@@ -95,7 +96,8 @@ ENTRY16_REACH = 4 * 65535
 # 2 adds the count of libraries the rewriter left to the engine, 3 the
 # digests of the release's manifest and system partition beside its ID, which
 # bind the blob to the system a launch boots, 4 the code's own reading of the
-# host's remembered cross-library lookups (the magic moved with it).
+# host's remembered cross-library lookups (the magic moved with it, and again
+# when there were eight times as many of them).
 BLOB_VERSION = 4
 HEADER_SIZE = 256
 LIB_RECORD_SIZE = 256
@@ -437,7 +439,7 @@ CENSUS = ("other", "insn", "spill", "branch", "pcrel", "step", "hint",
           "atomic", "mops.site", "mem.ea", "mem.probe", "mem.access",
           "mem.wb", "charge", "gate", "stub.mm", "stub.st", "stub.xu",
           "stub.ma", "stub.xb", "exits", "mops.thunk", "table", "src",
-          "stub.refill", "count")
+          "stub.refill", "count", "stub.xl")
 CENSUS_CODE = {name: code for code, name in enumerate(CENSUS)}
 CENSUS_OUTER = {"branch_imm": "branch", "condbranch": "branch",
                 "compbranch": "branch", "testbranch": "branch",
@@ -530,6 +532,10 @@ class Library:
         # word the stub starts at). A later function branches to one within
         # reach instead of emitting its own.
         self.xb_emitted: dict[int, tuple[str, int]] = {}
+        # The same for the stubs that take a direct branch out of the
+        # library's text through the cross-library lookup (xl_ref).
+        self.fn_xl: set[int] = set()
+        self.xl_emitted: dict[int, tuple[str, int]] = {}
         # The refill routines the cold miss stubs enter: (kind, bytes,
         # chunk of the entry table, whether the probe left the address of
         # the first byte rather than the last).
@@ -634,6 +640,8 @@ class Library:
                 self.fn_pg.add(target)
                 return self.pg_label(target)
             return self.direct_label(target)
+        if not self.table_base <= target < self.table_end:
+            return self.xl_ref(target)
         return self.xb_ref(target)
 
     def direct_label(self, target: int) -> str:
@@ -680,6 +688,24 @@ class Library:
         self.fn_xb.add(target)
         return self.xb_label(target)
 
+    def xl_label(self, target: int) -> str:
+        return f"L{self.index}XL{self.fn_start:x}_{target & ((1 << 64) - 1):x}"
+
+    def xl_ref(self, target: int) -> str:
+        """The label to branch to for a direct branch to `target`, outside
+        the library's text: a stub that charges the budget as an indirect
+        branch does and goes on through the cross-library lookup (XLIB), so a
+        target in another library this address space has verified (the next
+        OAT file of a boot image, which its neighbours call directly) runs on
+        in rewritten code, and any other leaves by the absolute branch exit.
+        Shared within reach like the branch-exit stubs."""
+        emitted = self.xl_emitted.get(target)
+        if emitted is not None and \
+                len(self.asm._w) - emitted[1] < XB_SHARE_WORDS:
+            return emitted[0]
+        self.fn_xl.add(target)
+        return self.xl_label(target)
+
     # emission -------------------------------------------------------------
     def build(self, digests: list[int], source: bytes = b"") -> dict:
         """Emit the whole library as one self-contained unit.
@@ -693,6 +719,7 @@ class Library:
         """
         asm = self.asm = A.Assembler()
         self.xb_emitted = {}
+        self.xl_emitted = {}
         self.refill_used = set()
         asm.label("UNIT")
         emit_exits(asm, self)
@@ -817,6 +844,7 @@ class Library:
         self.fn_mm = []
         self.fn_xu = set()
         self.fn_xb = set()
+        self.fn_xl = set()
         self.fn_pg = set()
         self.fn_ma = []
         self.fn_st = []
@@ -1788,6 +1816,19 @@ class Library:
             self.xb_emitted[target] = (self.xb_label(target), len(asm._w))
             self._exit_to(target, "EXIT_BRANCH")
         self.tag("stub.xb", before)
+        before = len(asm._w)
+        for target in sorted(self.fn_xl):
+            # The branch has been taken (a BL wrote x30 before it came
+            # here): the stub forms the target's address, pays the run an
+            # indirect branch pays for, and leaves at the target when the
+            # budget is spent.
+            asm.label(self.xl_label(target))
+            self.xl_emitted[target] = (self.xl_label(target), len(asm._w))
+            self._materialize(T0, target)
+            asm.word(A.add_imm(BUD, BUD, RUN_LIMIT + 1, sub=True))
+            asm.tbz(BUD, 63, "EXIT_BRANCH_ABS", nz=True)
+            asm.b("XLIB")
+        self.tag("stub.xl", before)
 
 
 # ---- the entry and exit routines -----------------------------------------
@@ -2071,7 +2112,7 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     # waits in the frame's link slot; a miss takes it back for the host.
     asm.word(A.str_x(T0, 31, SLOT_LR))
     asm.word(A.ldr_x(T1, 31, SLOT_XTAB))
-    asm.word(A.ubfx(T2, T0, 2, 8))
+    asm.word(A.ubfx(T2, T0, 2, REMEMBERED_INDEX_BITS))
     asm.word(A.add_reg(T2, T1, T2, amount=REMEMBERED_SLOT_BITS))
     asm.word(A.add_imm(T2, T2, XTAB_REMEMBERED))
     asm.word(A.ldr_x(T1, T1, XTAB_VERSION))

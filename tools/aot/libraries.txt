@@ -101,6 +101,26 @@ library /system/bin/vdc
 library /system/bin/netd
 library /apex/com.android.art/bin/art_boot
 library /apex/com.android.os.statsd/bin/statsd
+# The libraries a boot's rewritten code called into or returned to most
+# often, each call leaving rewritten code for the engine and coming back (the
+# exit targets of a diagnostics boot, DARWIN_UML_AOT_REPORT_EXITS): ART's
+# trace palette and the framework's Perfetto category check, libcore's and
+# the ART module's natives, the CFI slow path, the daemons' socket listener
+# and logd's io_uring helper, process groups, installd, and the XML parser
+# libvintf reads the manifests with. The media codec services' libraries
+# stay out: they start beside the boot, not on its path.
+library /system/lib64/libartpalette-system.so
+library /system/lib64/libperfetto_framework_jni.so
+library /apex/com.android.art/lib64/libandroidio.so
+library /apex/com.android.art/lib64/libopenjdk.so
+library /apex/com.android.art/lib64/libnativehelper.so
+library /apex/com.android.art/lib64/libnativeloader.so
+library /apex/com.android.runtime/lib64/bionic/libdl.so
+library /system/lib64/libsysutils.so
+library /system/lib64/liburingutils.so
+library /system/lib64/libprocessgroup.so
+library /system/bin/installd
+library /system/lib64/libtinyxml2.so
 
 # The compiled Java of the system server, the system UI and the framework's
 # boot image, rewritten for the methods a boot ran in the engine only

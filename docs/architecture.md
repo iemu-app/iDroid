@@ -848,9 +848,13 @@ through the executor's TLB and `StaticGuestMemory::fetch`.
   rewritten code (the engine's dispatches by refusal or find result, with the
   instructions it ran on covered pages), why a memory probe refilled the TLB
   (an empty slot, another page of the same slot, a page access of the other
-  kind, a page-crossing access), and how many lookups a dispatch made; the
-  executor's counters exist only in a diagnostics tree. A per-site refill
-  histogram goes to a second file when the environment names one.
+  kind, a page-crossing access), how many lookups a dispatch made, how each
+  entry ended (its reason, and for a branch whether rewritten code holds the
+  target, whether it is a return, and whether the executor entered again at
+  once), why a cross-library lookup asked the host, and why a cross table was
+  built; the executor's counters exist only in a diagnostics tree. A per-site
+  refill histogram, and the targets of branch exits in the guest sampler's
+  format, go to files of their own when the environment names them.
 
 Build and tests: `tools/aot/README.md`.
 

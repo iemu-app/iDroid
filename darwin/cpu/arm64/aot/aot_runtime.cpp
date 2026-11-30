@@ -60,7 +60,7 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'C'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'D'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
@@ -412,7 +412,90 @@ std::atomic<std::uint64_t> stack_kind_at_min{0};
  * (the stack the runtime adds to the engine's). */
 std::atomic<std::uint64_t> stack_engine_free{~std::uint64_t{0}};
 std::atomic<std::uint64_t> stack_max_growth{0};
+/* How entries ended (diagnostics::ExitKind), by whether the target was the
+ * guest's link register, and what the executor's first lookup after each
+ * did: entered again (1) or left the PC to the engine (0). */
+constexpr std::size_t exit_kind_count =
+	static_cast<std::size_t>(diagnostics::ExitKind::count);
+std::array<std::array<std::atomic<std::uint64_t>, 2>, exit_kind_count>
+	exit_kinds{}, exit_next{};
+/* Steps by the class of their instruction (step_class_of). */
+constexpr std::size_t step_class_count = 12;
+std::array<std::atomic<std::uint64_t>, step_class_count> step_classes{};
+/* The targets of branch exits: a slot is taken by the first exit of its key
+ * (the target, its kind, its return flag and the address space), which
+ * stores the target's first words and publishes them with `ready`. */
+struct ExitSlot final {
+	std::atomic<std::uint64_t> key;
+	std::atomic<std::uint64_t> count;
+	std::atomic<std::uint32_t> ready;
+	std::uint32_t kind;
+	std::uint64_t pc;
+	std::uint64_t space;
+	std::uint32_t word_count;
+	std::array<std::uint32_t, 16> words;
+};
+constexpr std::size_t exit_slots = 262144;
+std::array<ExitSlot, exit_slots> exit_targets{};
+/* Cross tables built: for an address space that had none, for one whose
+ * instances changed, and for one whose code changed; and the lookups of a
+ * table for another address space than the thread's previous one. */
+std::array<std::atomic<std::uint64_t>, 3> cross_builds{};
+std::atomic<std::uint64_t> cross_switches{0};
+/* Host lookups by what the target's remembered slot held: nothing, the same
+ * target under an older version, the same key (its page state was clear),
+ * another target. */
+std::array<std::atomic<std::uint64_t>, 4> remembered_misses{};
 } // namespace counters
+
+/* The kind of the last exit of this thread whose next lookup is still to be
+ * counted (count: none). */
+thread_local diagnostics::ExitKind t_last_exit = diagnostics::ExitKind::count;
+
+[[nodiscard]] const char *exit_kind_name(std::size_t kind) noexcept
+{
+	constexpr const char *names[] = {"budget", "step", "resumable",
+		"unverified", "no_entry", "outside"};
+	return names[kind];
+}
+
+/* The class of a stepped instruction word. */
+[[nodiscard]] std::size_t step_class_of(std::uint32_t word) noexcept
+{
+	if ((word & 0xffe0001fU) == 0xd4000001U)
+		return 0; /* SVC */
+	if ((word & 0x3f800000U) == 0x08000000U)
+		return 1; /* load or store exclusive, single or pair */
+	if ((word & 0xfffff0ffU) == 0xd503305fU)
+		return 2; /* CLREX */
+	if ((word & 0xfff00000U) == 0xd5300000U)
+		return 3; /* MRS */
+	if ((word & 0xfff00000U) == 0xd5100000U ||
+	    (word & 0xfff8f01fU) == 0xd500401fU)
+		return 4; /* MSR */
+	if ((word & 0xfff80000U) == 0xd5080000U)
+		return 5; /* SYS: DC, IC, AT, TLBI */
+	if ((word & 0xfffff000U) == 0xd5033000U ||
+	    (word & 0xfffff01fU) == 0xd503201fU)
+		return 6; /* barriers and hints */
+	if ((word & 0xffe00000U) == 0xd4200000U || (word >> 16) == 0)
+		return 7; /* BRK, UDF */
+	if ((word & 0x0a000000U) == 0x08000000U)
+		return 8; /* other loads and stores */
+	if ((word & 0x0e000000U) == 0x0e000000U)
+		return 9; /* other SIMD and floating point */
+	if ((word & 0x1c000000U) == 0x14000000U)
+		return 10; /* other branches and system */
+	return 11;
+}
+
+[[nodiscard]] const char *step_class_name(std::size_t kind) noexcept
+{
+	constexpr const char *names[] = {"svc", "exclusive", "clrex", "mrs",
+		"msr", "sys", "barrier_hint", "brk_udf", "memory", "simd_fp",
+		"branch_system", "other"};
+	return names[kind];
+}
 
 /* A Linux task stack, in guest memory (never a host stack), aligned to its
  * size like every page-order allocation: the size the kernel configuration
@@ -861,6 +944,27 @@ void write_report() noexcept
 				get(counters::refill_causes[cause][1]));
 		std::fprintf(file, "refill_kind read %llu write %llu\n",
 			get(counters::refill_kinds[0]), get(counters::refill_kinds[1]));
+		for (std::size_t kind = 0; kind < counters::exit_kind_count; ++kind)
+			std::fprintf(file, "exit %s other %llu returns %llu engine %llu "
+				"entered %llu\n", exit_kind_name(kind),
+				get(counters::exit_kinds[kind][0]),
+				get(counters::exit_kinds[kind][1]),
+				get(counters::exit_next[kind][0]),
+				get(counters::exit_next[kind][1]));
+		std::fprintf(file, "cross_builds new %llu instances %llu code %llu "
+			"switches %llu remembered_miss empty %llu older %llu state %llu "
+			"other %llu\n",
+			get(counters::cross_builds[0]), get(counters::cross_builds[1]),
+			get(counters::cross_builds[2]), get(counters::cross_switches),
+			get(counters::remembered_misses[0]),
+			get(counters::remembered_misses[1]),
+			get(counters::remembered_misses[2]),
+			get(counters::remembered_misses[3]));
+		std::fprintf(file, "step_class");
+		for (std::size_t kind = 0; kind < counters::step_class_count; ++kind)
+			std::fprintf(file, " %s %llu", step_class_name(kind),
+				get(counters::step_classes[kind]));
+		std::fprintf(file, "\n");
 	}
 	for (std::size_t library = 0; library < 64; ++library) {
 		const auto enters = get(counters::library_enters[library]);
@@ -954,6 +1058,41 @@ void write_refill_sites() noexcept
 		(void)std::remove(part.c_str());
 }
 
+/* The targets of branch exits, to the file DARWIN_UML_AOT_REPORT_EXITS names
+ * (when it is set), made beside it and renamed over it like the report, in
+ * the guest sampler's format (tests/perf/symbolize_guest_samples.py reads
+ * it): the exit's kind (diagnostics::ExitKind) in the bucket field and 1 in
+ * the thread field for a target that was the link register. */
+void write_exit_targets() noexcept
+{
+	const char *path = std::getenv("DARWIN_UML_AOT_REPORT_EXITS");
+	if (path == nullptr)
+		return;
+	const std::string part = std::string{path} + ".part";
+	std::FILE *file = std::fopen(part.c_str(), "w");
+	if (file == nullptr)
+		return;
+	std::fprintf(file, "# guest code samples\tpasses 0\tsamples 0\tguest 0\t"
+		"unresolved 0\thost 0\tdropped 0\taot 0\tbucket_ms 1\t"
+		"start_unix_ns 0\n");
+	std::fprintf(file, "# guest\tcount\taddress\tinstructions\twords\t"
+		"thread\tspace\tbucket\n");
+	for (auto &slot : counters::exit_targets) {
+		if (slot.ready.load(std::memory_order_acquire) == 0)
+			continue;
+		std::fprintf(file, "guest\t%llu\t%#llx\t%u\t",
+			static_cast<unsigned long long>(
+				slot.count.load(std::memory_order_relaxed)),
+			static_cast<unsigned long long>(slot.pc), slot.word_count);
+		for (std::uint32_t i = 0; i < slot.word_count; ++i)
+			std::fprintf(file, "%s%08x", i == 0 ? "" : ",", slot.words[i]);
+		std::fprintf(file, "\t%#x\t%llu\t%u\n", slot.kind & 1U,
+			static_cast<unsigned long long>(slot.space), slot.kind >> 1);
+	}
+	if (std::fclose(file) != 0 || std::rename(part.c_str(), path) != 0)
+		(void)std::remove(part.c_str());
+}
+
 void start_reporter() noexcept
 {
 	if (std::getenv("DARWIN_UML_AOT_REPORT") == nullptr ||
@@ -968,8 +1107,10 @@ void start_reporter() noexcept
 				if (tick % 4 == 0)
 					run_count_audit();
 				write_report();
-				if (tick % 8 == 7)
+				if (tick % 8 == 7) {
 					write_refill_sites();
+					write_exit_targets();
+				}
 			}
 		}).detach();
 	} catch (...) {
@@ -1174,6 +1315,19 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 {
 	/* Rewritten code reads the remembered lookups itself and asks only on a
 	 * miss; the answer below fills the target's slot. */
+#if UML_AOT_DIAGNOSTICS
+	{
+		const auto held = table->remembered[(address >> 2) %
+			CrossTable::remembered_slots].key;
+		const auto key = address ^
+			(table->version << CrossTable::version_shift);
+		constexpr auto low = (std::uint64_t{1} << CrossTable::version_shift) - 1;
+		const std::size_t cause = held == 0 ? 0 : held == key ? 2 :
+			((held ^ address) & low) == 0 ? 1 : 3;
+		counters::remembered_misses[cause].fetch_add(1,
+			std::memory_order_relaxed);
+	}
+#endif
 	for (std::uint64_t index = 0; index < table->count; ++index) {
 		const auto &entry = table->entries[index];
 		if (address < entry.low || address >= entry.high)
@@ -1483,6 +1637,89 @@ void note_dispatch(unsigned finds, unsigned enters) noexcept
 	counters::dispatch_finds[bucket].fetch_add(1, std::memory_order_relaxed);
 }
 
+void note_exit(const CrossTable &table, const CpuState &cpu, Reason reason,
+	::uml::memory::StaticGuestMemory &memory,
+	unsigned long generation) noexcept
+{
+	auto kind = reason == Reason::budget ? ExitKind::budget :
+		reason == Reason::step ? ExitKind::step : ExitKind::outside;
+	const auto pc = cpu.pc;
+	if (reason == Reason::branch) {
+		for (std::uint64_t index = 0; index < table.count; ++index) {
+			const auto &entry = table.entries[index];
+			if (pc < entry.low || pc >= entry.high)
+				continue;
+			const auto library = directory().library(entry.library);
+			const auto offset = pc - entry.bias - library.table_base;
+			if ((pc & 3U) != 0 ||
+			    native_entry(library, offset / 4) == 0)
+				kind = ExitKind::no_entry;
+			else if (entry.pages[offset / page_size] == 0)
+				kind = ExitKind::unverified;
+			else
+				kind = ExitKind::resumable;
+			break;
+		}
+	}
+	const bool returned = pc == cpu.registers[30];
+	counters::exit_kinds[static_cast<std::size_t>(kind)][returned].fetch_add(
+		1, std::memory_order_relaxed);
+	t_last_exit = kind;
+	if (kind == ExitKind::budget || kind == ExitKind::step)
+		return;
+	const std::uint64_t code = static_cast<std::uint64_t>(kind) << 1 |
+		(returned ? 1U : 0U);
+	std::uint64_t key = pc ^ (code << 56) ^
+		(static_cast<std::uint64_t>(generation) << 40);
+	key = (key ^ (key >> 29)) * 0xbf58476d1ce4e5b9ULL;
+	key = (key ^ (key >> 32)) | 1;
+	std::size_t slot = (key >> 17) % counters::exit_slots;
+	for (std::size_t probe = 0; probe < 32; ++probe) {
+		auto &at = counters::exit_targets[(slot + probe) %
+			counters::exit_slots];
+		auto seen = at.key.load(std::memory_order_relaxed);
+		if (seen == key) {
+			at.count.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		if (seen != 0 || !at.key.compare_exchange_strong(seen, key,
+			    std::memory_order_relaxed)) {
+			if (seen == key) {
+				at.count.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			continue;
+		}
+		at.pc = pc;
+		at.space = generation;
+		at.kind = static_cast<std::uint32_t>(code);
+		std::uint32_t count = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+			at.words.size(), (page_size - (pc & (page_size - 1))) / 4));
+		if ((pc & 3U) != 0 || !memory.fetch(pc, std::as_writable_bytes(
+			    std::span{at.words.data(), count})))
+			count = 0;
+		at.word_count = count;
+		at.count.fetch_add(1, std::memory_order_relaxed);
+		at.ready.store(1, std::memory_order_release);
+		return;
+	}
+}
+
+void note_after_exit(bool entered) noexcept
+{
+	if (t_last_exit == ExitKind::count)
+		return;
+	counters::exit_next[static_cast<std::size_t>(t_last_exit)][entered]
+		.fetch_add(1, std::memory_order_relaxed);
+	t_last_exit = ExitKind::count;
+}
+
+void note_step_word(std::uint32_t word) noexcept
+{
+	counters::step_classes[step_class_of(word)].fetch_add(1,
+		std::memory_order_relaxed);
+}
+
 std::size_t instance_capacity() noexcept
 {
 	return max_instances;
@@ -1597,13 +1834,15 @@ void reset_stats() noexcept
 
 Binder::Binder() noexcept
 {
+	for (auto &slot : cross_) {
 #if UML_AOT_DIAGNOSTICS
-	cross_.refill = &uml_aot_refill_diag;
+		slot.table.refill = &uml_aot_refill_diag;
 #else
-	cross_.refill = &refill;
+		slot.table.refill = &refill;
 #endif
-	cross_.lookup = &lookup;
-	cross_.mops = &mops;
+		slot.table.lookup = &lookup;
+		slot.table.mops = &mops;
+	}
 	const auto whole = [](std::size_t bytes) {
 		return (bytes + host_page - 1) & ~(host_page - 1);
 	};
@@ -1975,6 +2214,7 @@ std::int32_t Binder::resolve(::uml::memory::StaticGuestMemory &memory,
 			instances_[victim].used, instances_[victim].page_count,
 			library.pages);
 		if (instances_[victim].used) {
+			stale_cross(instances_[victim].generation);
 			unlink_instance(victim);
 			/* No page slot may name the instance that takes this place;
 			 * a place that never held one is named by none. */
@@ -2000,7 +2240,7 @@ std::int32_t Binder::resolve(::uml::memory::StaticGuestMemory &memory,
 		found->page_count = library.pages;
 		found->state_changes = code_changes;
 		link_instance(victim);
-		++epoch_;
+		stale_cross(generation);
 	}
 	return found->poisoned ? none :
 		static_cast<std::int32_t>(found - instances_);
@@ -2119,7 +2359,7 @@ Hit Binder::find(::uml::memory::StaticGuestMemory &memory, void *context,
 		case Verdict::mismatch:
 			instance.poisoned = true;
 			UML_AOT_COUNT(poisoned, 1);
-			++epoch_;
+			stale_cross(instance.generation);
 			note_find(FindResult::poisoned, instance.library);
 			return {};
 		}
@@ -2150,24 +2390,54 @@ Hit Binder::entry(std::uint32_t instance_index,
 		instance_index, instance.library, instance.pages};
 }
 
+void Binder::stale_cross(unsigned long generation) noexcept
+{
+	for (auto &slot : cross_)
+		if (slot.generation == generation)
+			slot.built = false;
+}
+
 const CrossTable &Binder::cross(unsigned long generation,
 	std::uint64_t code_changes) noexcept
 {
 #if UML_AOT_DIAGNOSTICS
+	if (g_cross_owner != this || g_cross_generation != generation)
+		counters::cross_switches.fetch_add(1, std::memory_order_relaxed);
 	g_cross_owner = this;
 	g_cross_generation = generation;
 #endif
-	if (cross_generation_ == generation && cross_epoch_ == epoch_ &&
-	    cross_changes_ == code_changes)
-		return cross_;
-	cross_.count = 0;
+	++cross_ticks_;
+	/* The address space's own table, or else the least recently used one
+	 * (one never built first). */
+	CrossSlot *slot = nullptr;
+	CrossSlot *oldest = &cross_[0];
+	for (auto &candidate : cross_) {
+		if (candidate.used != 0 && candidate.generation == generation) {
+			slot = &candidate;
+			break;
+		}
+		if (candidate.used < oldest->used)
+			oldest = &candidate;
+	}
+	if (slot != nullptr && slot->built && slot->changes == code_changes) {
+		slot->used = cross_ticks_;
+		return slot->table;
+	}
+#if UML_AOT_DIAGNOSTICS
+	counters::cross_builds[slot == nullptr ? 0 : !slot->built ? 1 : 2]
+		.fetch_add(1, std::memory_order_relaxed);
+#endif
+	if (slot == nullptr)
+		slot = oldest;
+	auto &table = slot->table;
+	table.count = 0;
 	/* A remembered lookup holds for the entries it was filled under: a new
 	 * version leaves every slot's key behind. A key keeps the version's low
 	 * 16 bits, so the slots are cleared before those bits come round again
 	 * (a cleared key, 0, is no branch target). */
-	if ((++cross_.version & CrossTable::version_mask) == 0) {
-		cross_.remembered.fill({});
-		++cross_.version;
+	if ((++table.version & CrossTable::version_mask) == 0) {
+		table.remembered.fill({});
+		++table.version;
 	}
 	for (std::size_t at = 0; at < used_; ++at) {
 		const auto &instance = instances_[at];
@@ -2175,26 +2445,24 @@ const CrossTable &Binder::cross(unsigned long generation,
 		    instance.generation != generation ||
 		    instance.state_changes != code_changes)
 			continue;
-		/* The table holds the instances of one address space; one it has
-		 * no room for is left to the engine, never written past its
-		 * entries. */
-		if (cross_.count >= CrossTable::capacity)
+		if (table.count >= CrossTable::capacity)
 			break;
 		const auto library = directory().library(instance.library);
-		cross_.entries[cross_.count++] = {
+		table.entries[table.count++] = {
 			instance.bias + library.table_base,
 			instance.bias + library.table_end, instance.bias,
 			instance.pages, instance.library, 0};
 	}
-	std::sort(cross_.entries.begin(), cross_.entries.begin() +
-		static_cast<std::ptrdiff_t>(cross_.count),
+	std::sort(table.entries.begin(), table.entries.begin() +
+		static_cast<std::ptrdiff_t>(table.count),
 		[](const CrossTable::Entry &a, const CrossTable::Entry &b) {
 			return a.low < b.low;
 		});
-	cross_generation_ = generation;
-	cross_epoch_ = epoch_;
-	cross_changes_ = code_changes;
-	return cross_;
+	slot->generation = generation;
+	slot->changes = code_changes;
+	slot->used = cross_ticks_;
+	slot->built = true;
+	return table;
 }
 
 bool Binder::locate(unsigned long generation, std::uint64_t address,

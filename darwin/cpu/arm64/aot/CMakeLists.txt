@@ -226,7 +226,15 @@ if(UML_AOT_SOURCE STREQUAL "image")
     endif()
 
 
-    # Rewrite the libraries into one position-independent blob.
+    # Rewrite the libraries into one position-independent blob. A worker
+    # holds one library's whole rewrite, several GiB for the largest, so a
+    # host with less memory than that per worker names fewer than
+    # rewrite.py's default (0: about half the CPUs).
+    set(UML_AOT_REWRITE_JOBS 0 CACHE STRING
+        "Worker processes of the AOT rewrite (0: rewrite.py's default)")
+    if(NOT UML_AOT_REWRITE_JOBS MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "UML_AOT_REWRITE_JOBS must be a whole number")
+    endif()
     add_custom_command(
         OUTPUT ${_uml_aot_blob} ${_uml_aot_manifest}
             ${_uml_aot_dir}/functions.txt ${_uml_aot_dir}/libraries.txt
@@ -240,6 +248,7 @@ if(UML_AOT_SOURCE STREQUAL "image")
             --release-id "${_uml_aot_release_id}"
             --release-manifest-sha256 "${_uml_aot_release_manifest_sha256}"
             --system-partition-sha256 "${_uml_aot_system_sha256}"
+            --jobs ${UML_AOT_REWRITE_JOBS}
             --out ${_uml_aot_dir}
         DEPENDS ${_uml_aot_trees} ${_uml_aot_tool_sources}
             ${_uml_aot_generated_files}

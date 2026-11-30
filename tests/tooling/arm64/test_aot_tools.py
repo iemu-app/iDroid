@@ -309,11 +309,14 @@ class PcRelativeWidthTests(unittest.TestCase):
 
 
 class ExitBelowTheLibraryTests(unittest.TestCase):
-    """A direct branch to code outside the library leaves by the branch exit.
-    Its target may lie below the library's first byte (another library mapped
+    """A direct branch to code outside the library's text goes on through the
+    cross-library lookup, as an indirect branch to another library does: its
+    target may lie below the library's first byte (another library mapped
     lower: a method of boot-framework.oat calling into boot.oat) or beyond
-    4 GiB: it is then formed as a full address and leaves by the absolute
-    exit, never as a wrapped 32-bit offset."""
+    4 GiB, so it is formed as a full address, never as a wrapped 32-bit
+    offset, and a target no verified library holds leaves by the absolute
+    exit. A target inside the text that no function covers leaves by the
+    branch exit."""
 
     @staticmethod
     def library(target: int, base: int = 0x1000) -> "rewrite.Library":
@@ -341,24 +344,51 @@ class ExitBelowTheLibraryTests(unittest.TestCase):
                 found += 4 * (index + delta) == target
         return found
 
-    def test_a_target_below_the_library_leaves_by_the_absolute_exit(self
-                                                                    ) -> None:
+    def test_a_target_below_the_library_goes_through_the_lookup(self
+                                                                ) -> None:
         library = self.library(-0x2000)
-        self.assertEqual(self.jumps_to(library, "EXIT_BRANCH_ABS"), 1)
+        self.assertEqual(self.jumps_to(library, "XLIB"), 1)
+        self.assertEqual(self.jumps_to(library, "EXIT_BRANCH_ABS"), 0)
 
-    def test_a_target_beyond_4_gib_leaves_by_the_absolute_exit(self) -> None:
+    def test_the_lookup_stub_pays_an_indirect_branchs_run(self) -> None:
+        # The stub charges what an indirect branch charges (the lookup lands
+        # on any instruction of another library) and, when that spends the
+        # budget, leaves at the target the branch has reached.
+        library = self.library(-0x2000)
+        words = unit_words(library)
+        stub = library.asm.label_address(library.xl_label(-0x2000)) // 4
+        charge = rewrite.A.add_imm(rewrite.BUD, rewrite.BUD,
+                                   rewrite.RUN_LIMIT + 1, sub=True)
+        at = words.index(charge, stub)
+        test = words[at + 1]
+        self.assertEqual(test >> 24, 0xb7)     # TBNZ, bit 63 (b5 = 1)
+        self.assertEqual((test >> 19) & 31, 31)
+        self.assertEqual(test & 31, rewrite.BUD)
+        delta = ((test >> 5) & 0x3fff ^ 0x2000) - 0x2000
+        self.assertEqual(4 * (at + 1 + delta),
+                         library.asm.label_address("EXIT_BRANCH_ABS"))
+
+    def test_a_target_beyond_4_gib_keeps_all_its_bits(self) -> None:
         library = self.library(0x100000100, base=0xfffff000)
         built = PcRelativeWidthTests.constants(unit_words(library))
         self.assertIn(0x100000100, built)
+        self.assertEqual(self.jumps_to(library, "XLIB"), 1)
 
-    def test_a_target_inside_the_library_still_leaves_by_an_offset(self
-                                                                   ) -> None:
-        # Out of the covered code but a small positive offset: the exit
-        # routine adds the bias to it, as for every library until now.
+    def test_a_target_above_the_text_goes_through_the_lookup(self) -> None:
         library = self.library(0x3000)
+        self.assertEqual(self.jumps_to(library, "XLIB"), 1)
+        self.assertEqual(self.jumps_to(library, "EXIT_BRANCH"), 0)
+
+    def test_a_target_inside_the_text_still_leaves_by_an_offset(self
+                                                               ) -> None:
+        # Out of the covered code but inside the text (a method a partial
+        # library leaves out): nothing else can run it, so it leaves by the
+        # branch exit, which adds the bias to the small positive offset.
+        library = self.library(0x1800)
         built = PcRelativeWidthTests.constants(unit_words(library))
-        self.assertIn(0x3000, built)
+        self.assertIn(0x1800, built)
         self.assertEqual(self.jumps_to(library, "EXIT_BRANCH_ABS"), 0)
+        self.assertEqual(self.jumps_to(library, "XLIB"), 0)
         self.assertEqual(self.jumps_to(library, "EXIT_BRANCH"), 1)
 
 
@@ -570,7 +600,7 @@ class OatFileTests(unittest.TestCase):
                 a64decode.Decoder(a64decode.DEFAULT_TABLE),
                 rewrite.read_layout(rewrite.LAYOUT_HEADER), keep=set())
 
-    def test_every_direct_branch_below_the_library_leaves_by_the_absolute_exit(
+    def test_every_direct_branch_below_the_library_goes_through_the_lookup(
             self) -> None:
         library = rewrite.Library(
             0, "/aot-test/boot-fixture.oat", self.elf,
@@ -584,7 +614,9 @@ class OatFileTests(unittest.TestCase):
         self.assertNotIn(fixture.OAT_BELOW & 0xffffffff, built)
         # The five branch kinds share the one stub the first emitted.
         self.assertEqual(ExitBelowTheLibraryTests.jumps_to(
-            library, "EXIT_BRANCH_ABS"), 1)
+            library, "XLIB"), 1)
+        self.assertEqual(ExitBelowTheLibraryTests.jumps_to(
+            library, "EXIT_BRANCH_ABS"), 0)
 
 
 class LibraryPatternTests(unittest.TestCase):
@@ -1154,7 +1186,7 @@ class EntryTableTests(unittest.TestCase):
         self.assertEqual(census["table"], unit["table_region"])
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE)
-        self.assertEqual(blob[:8], b"UMLAOT1C")
+        self.assertEqual(blob[:8], b"UMLAOT1D")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0],
                          rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
@@ -1333,6 +1365,36 @@ class CountingLayoutTests(unittest.TestCase):
         self.assertEqual(int(match.group(1)), rewrite.RUN_LIMIT)
         # The charge point's own word and the entry's last instruction.
         self.assertGreaterEqual(int(match.group(2)), 2)
+
+
+class RememberedLookupTests(unittest.TestCase):
+    """The cross-library thunk indexes the host's table of remembered
+    lookups itself: the runtime's table holds exactly the slots the index the
+    thunk forms can name, and the blob's magic is the one the runtime and the
+    artifact tool accept."""
+
+    RUNTIME = pathlib.Path(__file__).resolve().parents[3] / "darwin" / \
+        "cpu" / "arm64" / "aot"
+
+    def test_the_table_holds_every_slot_the_thunk_names(self) -> None:
+        header = (self.RUNTIME / "aot_runtime.hpp").read_text()
+        match = re.search(
+            r"remembered_slots = (\d+);", header)
+        self.assertIsNotNone(match)
+        self.assertEqual(int(match.group(1)),
+                         1 << rewrite.REMEMBERED_INDEX_BITS)
+        words = unit_words(library_of([NOP, RET], [(0, 8)]))
+        self.assertIn(rewrite.A.ubfx(rewrite.T2, rewrite.T0, 2,
+                                     rewrite.REMEMBERED_INDEX_BITS), words)
+
+    def test_the_runtime_accepts_the_magic(self) -> None:
+        source = (self.RUNTIME / "aot_runtime.cpp").read_text()
+        match = re.search(r"blob_magic\[8\] = \{([^}]*)\}", source)
+        self.assertIsNotNone(match)
+        magic = bytes(ord(c) for c in re.findall(r"'(.)'", match.group(1)))
+        self.assertEqual(magic, rewrite.ENTRY_MAGIC)
+        import release_artifact
+        self.assertEqual(release_artifact.BLOB_MAGIC, rewrite.ENTRY_MAGIC)
 
 
 class SameFileTwiceTests(unittest.TestCase):

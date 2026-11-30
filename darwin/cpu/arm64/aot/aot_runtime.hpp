@@ -170,7 +170,7 @@ struct CrossTable final {
 	std::array<Entry, capacity> entries{};
 	/* The lookups this set of entries answered, which rewritten code reads
 	 * itself before it asks (tools/aot/rewrite.py: XTAB_VERSION,
-	 * XTAB_REMEMBERED): the slot of a target is bits 2 to 9 of it, and the
+	 * XTAB_REMEMBERED): the slot of a target is bits 2 to 12 of it, and the
 	 * key is the target XOR the version << 48, so a slot holds for the
 	 * version it was filled under. The binder starts a new version whenever
 	 * it changes the entries. A hit still tests the target page's state, as
@@ -181,7 +181,7 @@ struct CrossTable final {
 		const CrossEntry *entry;
 		const std::uint8_t *state;
 	};
-	static constexpr std::size_t remembered_slots = 256;
+	static constexpr std::size_t remembered_slots = 2048;
 	static constexpr unsigned version_shift = 48;
 	static constexpr std::uint64_t version_mask = 0xFFFF;
 	std::uint64_t version{1};
@@ -192,7 +192,8 @@ static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, version) == 2592 &&
 	offsetof(CrossTable, remembered) == 2600 &&
 	sizeof(CrossTable::Remembered) == 32,
-	"tools/aot/rewrite.py: XTAB_* and REMEMBERED_SLOT_BITS");
+	"tools/aot/rewrite.py: XTAB_*, REMEMBERED_SLOT_BITS and "
+	"REMEMBERED_INDEX_BITS");
 
 /* The libraries an address space has mapped, identified by the digest of
  * their code pages. Each text page is hashed (SHA-256) and the hash compared
@@ -221,7 +222,8 @@ public:
 		std::uint64_t pc) const noexcept;
 	/* The instances rewritten code may branch to: those usable in
 	 * `generation`, current as of the sequence find() was given (call it
-	 * after find()). */
+	 * after find()). The table stays the same object, with the lookups it
+	 * remembers, until the address space's instances or code change. */
 	[[nodiscard]] const CrossTable &cross(unsigned long generation,
 		std::uint64_t code_changes) noexcept;
 	/* The library and offset a guest address belongs to, for reports. */
@@ -288,6 +290,9 @@ private:
 		::uml::memory::StaticGuestMemory &memory, void *context,
 		unsigned long generation, std::uint64_t code_changes,
 		std::uint64_t page) noexcept;
+	/* The instances of `generation` changed (one was made, replaced or
+	 * poisoned): its cross table is built again before it is used. */
+	void stale_cross(unsigned long generation) noexcept;
 	/* Bring the page states of every instance of `generation` up to
 	 * `code_changes`: pages the code-change history names since an
 	 * instance's last sequence are cleared. */
@@ -334,15 +339,26 @@ private:
 	 * counts how often it moves). The layout is the same in both
 	 * compilations of the runtime, which share the executor's object. */
 	[[maybe_unused]] std::uint64_t last_changes_{};
-	/* Moves whenever the set of usable instances changes. */
-	std::uint64_t epoch_{1};
-	/* The instances of one address space (at most a library each, a few more
-	 * where a library is mapped twice): one the table has no room for is
-	 * left to the engine, never written past it. */
-	CrossTable cross_{};
-	unsigned long cross_generation_{};
-	std::uint64_t cross_epoch_{};
-	std::uint64_t cross_changes_{};
+	/* The cross tables of the address spaces this thread ran last, one each
+	 * (the least recently used is built again for another), so that a
+	 * switch between address spaces keeps each table's remembered lookups.
+	 * A table holds the instances of one address space (at most a library
+	 * each, a few more where a library is mapped twice): one it has no room
+	 * for is left to the engine, never written past its entries. It is
+	 * current while `built` holds (stale_cross clears it when the address
+	 * space's instances change) and the code-change sequence is the one it
+	 * was built at; building it starts a new version of its remembered
+	 * lookups. */
+	struct CrossSlot final {
+		CrossTable table{};
+		unsigned long generation{};
+		std::uint64_t changes{};
+		std::uint64_t used{};
+		bool built{};
+	};
+	static constexpr std::size_t cross_slots = 4;
+	std::array<CrossSlot, cross_slots> cross_{};
+	std::uint64_t cross_ticks_{};
 };
 
 /* Run rewritten code from `hit` until it leaves. `budget` bounds the
