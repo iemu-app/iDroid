@@ -2,6 +2,7 @@
 #include "executor.hpp"
 #if UML_AOT
 #include "cpu/arm64/aot/aot_runtime.hpp"
+#include "cpu/arm64/memory_transfer.hpp"
 #if UML_AOT_DIAGNOSTICS
 #include "cpu/arm64/aot/aot_diagnostics.hpp"
 #endif
@@ -3476,6 +3477,9 @@ void GadgetExecutor::make_aot_state()
 	aot_->binder.set_host_features(
 		build_options_.host_capabilities.has(ArmFeature::sha512) ?
 			arm64::aot::host_feature_sha512 : 0);
+	/* A crossing site moves its bytes as the engine's crossing access
+	 * does. */
+	aot_->binder.set_transfer(&uml_arm64_memory_transfer);
 }
 
 void GadgetExecutor::begin_aot_run(const ::uml::cpu::InterruptToken &interrupt,

@@ -34,6 +34,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import a64decode  # noqa: E402
 import asm as A  # noqa: E402
 import coverage  # noqa: E402
+import crossing  # noqa: E402
 import elf64  # noqa: E402
 import licences  # noqa: E402
 
@@ -42,7 +43,7 @@ import licences  # noqa: E402
 BUD, TLB, T0, T1, T2 = 24, 25, 26, 27, 28
 SCRATCH = (T0, T1, T2)
 
-FRAME = 0x110
+FRAME = 0x130
 SLOT_CPU, SLOT_BIAS, SLOT_BUD0, SLOT_SP = 0xA0, 0xA8, 0xB0, 0xB8
 SLOT_XTAB = 0xF0
 # Instructions started in this entry (a diagnostics build counts them).
@@ -51,10 +52,12 @@ SLOT_COUNT = 0xF8
 # 1 once text page p matched its stored hash (the binder writes them
 # between entries; the code only reads them).
 SLOT_PSTATE = 0x100
-# The frame's link slot, the last 8 bytes of the 0x110-byte frame: the guest
-# keeps no link register in it at an indirect branch, so the lookup of the
-# branch's target waits there.
+# The frame's link slot: the guest keeps no link register in it at an
+# indirect branch, so the lookup of the branch's target waits there.
 SLOT_LR = 0x108
+# The bytes of an access a crossing site moves through the engine's transfer
+# (crossing.py): at most a pair of 16-byte registers.
+SLOT_BOUNCE = 0x110
 # CrossTable::Entry (aot_runtime.hpp): the offsets the cross-library thunk
 # reads from the entry the host answers with.
 CROSS_BIAS, CROSS_PAGES = 16, 24
@@ -68,6 +71,10 @@ XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS, XTAB_POLL = 0, 8, 16, 24
 # when its bit is set and steps otherwise, as the engine's gadget selection
 # runs it natively or in software.
 XTAB_FEATURES = 32
+# The engine's transfer of an access's bytes between a buffer and the guest
+# pages it spans (uml_arm64_memory_transfer: every page translated before a
+# byte moves), which a crossing site calls.
+XTAB_TRANSFER = 40
 HOST_FEATURE_SHA512 = 0
 # SHA512H, SHA512H2, SHA512SU0 and SHA512SU1; RAX1, in the same class, is
 # FEAT_SHA3's.
@@ -77,7 +84,7 @@ SHA512_CLASSES = {"cryptosha512_2", "cryptosha512_3"}
 # byte}, the set chosen by bits 2-12 of the target XOR bits 15-25, and the
 # key the target XOR the version << 48. A slot whose native code is null
 # remembers that no instance of the table holds the target.
-XTAB_VERSION, XTAB_REMEMBERED = 2608, 2624
+XTAB_VERSION, XTAB_REMEMBERED = 2616, 2624
 REMEMBERED_SLOT_BITS = 5
 REMEMBERED_SET_BITS = 11
 REMEMBERED_FOLD = 13
@@ -98,7 +105,7 @@ ABSOLUTE = 0x100
 PAGE = 4096
 # The magic names the entry table's layout: 16-bit entries and an anchor per
 # text page (Library.fill_entry16).
-ENTRY_MAGIC = b"UMLAOT1H"
+ENTRY_MAGIC = b"UMLAOT1I"
 # A function this long or longer makes the page that holds its end a row of
 # branches in the entry table (Library.entry16_wide_pages).
 WIDE16_FUNCTION = 32768
@@ -453,7 +460,7 @@ CENSUS = ("other", "insn", "spill", "branch", "pcrel", "step", "hint",
           "atomic", "mops.site", "mem.ea", "mem.probe", "mem.access",
           "mem.wb", "charge", "gate", "stub.mm", "stub.st", "stub.xu",
           "stub.ma", "stub.xb", "exits", "mops.thunk", "table", "src",
-          "stub.refill", "count", "stub.xl")
+          "stub.refill", "count", "stub.xl", "mem.split")
 CENSUS_CODE = {name: code for code, name in enumerate(CENSUS)}
 CENSUS_OUTER = {"branch_imm": "branch", "condbranch": "branch",
                 "compbranch": "branch", "testbranch": "branch",
@@ -490,8 +497,11 @@ class Library:
     def __init__(self, index: int, name: str, elf: elf64.Elf,
                  decoder: a64decode.Decoder, layout: dict[str, int],
                  count_retired: bool = False,
-                 keep: set[str] | None = None) -> None:
+                 keep: set[str] | None = None,
+                 crossing_sites: dict[int, int] | None = None) -> None:
         self.count_retired = count_retired
+        # The sites a boot saw cross a page, by offset, with their words.
+        self.crossing = crossing_sites or {}
         self.index = index
         self.name = name
         self.elf = elf
@@ -1373,7 +1383,12 @@ class Library:
                  total > 1 and
                  (0 if wb_mode == "post" else imm) % 16 + total <= 16)
         # ---- the effective address, in a host register
+        # A site a boot saw cross a page (crossing.py) gets a split path
+        # after the access, which the probe's miss enters.
+        split = (literal is None and regoff is None and total > 1 and
+                 not short and self.crossing.get(offset) == word)
         census_start = len(asm._w)
+        ea_start = census_start
         if literal is not None:
             self._materialize(T0, literal)
             ea = T0
@@ -1417,6 +1432,7 @@ class Library:
         # after the host fills the entry, or steps it when the host cannot.
         self.tag("mem.ea", census_start)
         census_start = len(asm._w)
+        ea_end = census_start
         if literal is None and base_g != "sp":
             asm.word(A.ubfx(T0, ea, 0, 56))
         entry = 0 if load else 16
@@ -1444,9 +1460,11 @@ class Library:
         elif short and pair:
             asm.word(A.add_reg(T2, T2, T0))
         asm.word(A.eor_reg(T1, T1, T0, shift=1, amount=12))
-        asm.cbz(T1, self.lab("MM", offset), sf=1, nz=True)
+        asm.cbz(T1, self.lab("MS" if split else "MM", offset), sf=1,
+                nz=True)
         self.tag("mem.probe", census_start)
         census_start = len(asm._w)
+        access_start = census_start
         # ---- the access, through the entry's host delta
         if pair:
             keep = word & ((3 << 30) | (1 << 26) | (1 << 22))
@@ -1488,6 +1506,7 @@ class Library:
                 self._store_guest(T1, guest_rt)
         self.tag("mem.access", census_start)
         census_start = len(asm._w)
+        access_end = census_start
         # ---- writeback of the base register, after the access succeeded
         if wb_mode != "none":
             if base_virtual:
@@ -1500,9 +1519,98 @@ class Library:
             else:
                 self._add_immediate(base, base, imm)
         self.tag("mem.wb", census_start)
+        if split:
+            self._split_path(offset, load, pair, total, first, base_g != "sp",
+                             ea, (ea_start, ea_end), (access_start, access_end),
+                             (access_end, len(asm._w)))
         self.stats.inlined += 1
         self.stats.kinds["pair" if pair else "mem"] += 1
         return True
+
+    def _split_path(self, offset: int, load: bool, pair: bool, total: int,
+                    first: bool, untag: bool, ea: int, ea_words: tuple,
+                    access_words: tuple, wb_words: tuple) -> None:
+        """The path a crossing site's probe miss enters, after the access
+        (the main path branches over it). It forms the address again; an
+        access that does not cross a page goes to the site's refill stub.
+        One that does moves its bytes through the frame's buffer with the
+        engine's transfer (CrossTable::transfer), which translates every page
+        before it moves a byte, as the engine's own crossing access does: a
+        load fills the buffer and then runs the site's access on it, a store
+        runs the access on the buffer and then writes it out. The access and
+        the writeback are the main path's own words; nothing of the
+        instruction is changed before the transfer succeeds, and a transfer
+        that fails steps the instruction, so the engine takes the fault."""
+        asm = self.asm
+        words = asm._w
+        ranges = (ea_words, access_words, wb_words)
+        if any(position in asm._sp for begin, end in ranges
+               for position in range(begin, end)):
+            # A section with a branch of its own cannot be copied.
+            asm.b(self.lab("MS_NEXT", offset))
+            asm.label(self.lab("MS", offset))
+            asm.b(self.lab("MM", offset))
+            asm.label(self.lab("MS_NEXT", offset))
+            return
+        before = len(words)
+        copy = {name: list(words[begin:end]) for name, (begin, end) in
+                zip(("ea", "access", "wb"), ranges)}
+        asm.b(self.lab("MS_NEXT", offset))
+        asm.label(self.lab("MS", offset))
+
+        def address() -> None:
+            asm.words(copy["ea"])
+            if untag:
+                asm.word(A.ubfx(T0, ea, 0, 56))
+            elif ea != T0:
+                asm.word(A.mov_reg(T0, ea))
+
+        def transfer(write: bool) -> None:
+            rf = REFILL_FRAME
+            emit_save_state(asm)
+            asm.word(A.mov_reg(0, TLB))
+            asm.word(A.mov_reg(1, T0))
+            asm.word(A.add_imm(2, 31, rf + SLOT_BOUNCE))
+            asm.word(A.movz(3, total))
+            asm.word(A.movz(4, int(write)))
+            asm.word(A.ldr_x(9, 31, rf + SLOT_XTAB))
+            asm.word(A.ldr_x(9, 9, XTAB_TRANSFER))
+            asm.word(A.blr(9))
+            asm.word(A.mov_reg(T2, 0))
+            emit_restore_state(asm)
+            asm.cbz(T2, self.lab("ST", offset), sf=0, nz=False)
+            if offset not in self.fn_st:
+                self.fn_st.append(offset)
+
+        def buffer() -> None:
+            # The pair's access takes the host address of its first byte,
+            # the scalar's the delta from the guest address in T0.
+            asm.word(A.add_imm(T2, 31, SLOT_BOUNCE))
+            if not pair:
+                asm.word(A.add_reg(T2, T2, T0, sub=True))
+
+        address()
+        asm.word(A.add_imm(T1, T0, total - 1))
+        asm.word(A.eor_reg(T2, T1, T0))
+        asm.word(A.lsr_imm(T2, T2, 12))
+        asm.cbz(T2, self.lab("MS_CROSS", offset), sf=1, nz=True)
+        if not first:
+            asm.word(A.mov_reg(T0, T1))
+        asm.b(self.lab("MM", offset))
+        asm.label(self.lab("MS_CROSS", offset))
+        if load:
+            transfer(False)
+            buffer()
+            asm.words(copy["access"])
+        else:
+            buffer()
+            asm.words(copy["access"])
+            address()
+            transfer(True)
+        asm.words(copy["wb"])
+        asm.label(self.lab("MS_NEXT", offset))
+        self.tag("mem.split", before)
+        self.stats.kinds["crossing"] += 1
 
     def _simd_struct(self, offset: int, word: int, cls: str) -> bool:
         """LDn, STn, LDnR and the lane forms: the host executes the same
@@ -2672,11 +2780,13 @@ def build_unit(job: tuple) -> dict:
     """One library to its self-contained unit (runs in a worker process)."""
     index, name, file_path, count_retired = job[:4]
     keep = job[4] if len(job) > 4 else None
+    sites = job[5] if len(job) > 5 else None
     decoder = a64decode.Decoder(a64decode.DEFAULT_TABLE)
     layout = read_layout(LAYOUT_HEADER)
     data = pathlib.Path(file_path).read_bytes()
     elf = elf64.Elf(data)
-    library = Library(index, name, elf, decoder, layout, count_retired, keep)
+    library = Library(index, name, elf, decoder, layout, count_retired, keep,
+                      sites)
     segment = library.segment
     digests = []
     pages = []
@@ -2891,6 +3001,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="a library generated for the tests (tools/aot/"
                         "fixture.py), not part of the release; it has no "
                         "licence notice; repeatable")
+    parser.add_argument("--crossing", action="append", default=None,
+                        type=pathlib.Path,
+                        help="a list of page-crossing sites (crossing.py); "
+                        "repeatable; tools/aot/crossing.txt when none is "
+                        "named")
     parser.add_argument("--release-id", required=True)
     parser.add_argument("--release-manifest-sha256", required=True,
                         help="the SHA-256 of the release's manifest (hex)")
@@ -2931,12 +3046,16 @@ def main(argv: list[str] | None = None) -> int:
             arguments.library.remove(guest)
         keep[guest] = coverage.read_coverage(listed)
         arguments.library.append(guest)
+    sites: dict[str, dict[int, int]] = {}
+    for listed in arguments.crossing or [crossing.CROSSING_FILE]:
+        for guest, found in crossing.read_crossing(listed).items():
+            sites.setdefault(guest, {}).update(found)
     jobs = [(index, path, str(resolve_library(arguments.root, mounts, path)),
-             count, keep.get(path))
+             count, keep.get(path), sites.get(path))
             for index, path in enumerate(arguments.library)]
     for item in arguments.generated:
         guest, _, host = item.partition("=")
-        jobs.append((len(jobs), guest, host, count))
+        jobs.append((len(jobs), guest, host, count, None, sites.get(guest)))
     workers = arguments.jobs or max(1, (os.cpu_count() or 2) // 2)
     order = sorted(jobs, key=lambda job: -pathlib.Path(job[2]).stat().st_size)
     if workers == 1 or len(jobs) == 1:

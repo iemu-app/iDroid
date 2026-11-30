@@ -839,8 +839,12 @@ through the executor's TLB and `StaticGuestMemory::fetch`.
   instruction on the page's write translation and keeps the engine's
   software monitor in `CpuState`, so the engine completes a pair the entry
   left open (an entry is not made while a monitor is open, and a spent
-  budget leaves while one is). A page-crossing access, an unaligned address,
-  an SP base, a pair and an exclusive pair are the engine's. The epilogue of
+  budget leaves while one is). A page-crossing access is the engine's, except
+  at a site `tools/aot/crossing.txt` lists, where rewritten code moves its
+  bytes through a buffer in its frame with the engine's own transfer (every
+  page translated before a byte moves; a failed transfer steps). An
+  unaligned address, an SP base, a pair and an exclusive pair are the
+  engine's. The epilogue of
   CPY, CPYF and SET (the engine's option B,
   `darwin/cpu/arm64/detail/memory_copy_set.hpp`) runs in rewritten code for a
   small forward copy or set inside mapped pages; every other case calls the

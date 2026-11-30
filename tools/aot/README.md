@@ -46,6 +46,16 @@ blob and the framework are generated and never committed.
   symbol name, so a release that recompiles a file keeps its list; the
   rewriter emits only those methods, and a branch to any other leaves for
   the engine. Make them again when the code a boot runs changes.
+- `crossing.py` lists the load and store sites a boot stepped most, nearly all
+  of them accesses that cross a page: `crossing.py REPORT LIBRARIES_TXT...`
+  reads the `step` lines of diagnostics boots' reports
+  (`DARWIN_UML_AOT_REPORT`), each with the `libraries.txt` its build wrote
+  beside the blob, and writes `crossing.txt` (guest path, address and
+  instruction word a site). At each listed site whose word is the library's,
+  the rewriter adds a path that moves the access's bytes through a buffer in
+  the frame with the engine's transfer, so a crossing completes in rewritten
+  code; a site whose word differs is ignored, so the list never names a wrong
+  instruction. Make it again from a diagnostics boot of each new release.
 - `extract_image.py` unpacks the partitions and APEX payloads the libraries
   come from (an APEX by the name it is mounted under, from the system
   partition or else the vendor partition); `licences.py` records, per library, the notice the image itself
@@ -93,14 +103,16 @@ accepts any version at or above the one it was built for. The header names the
 release the blob was made from: its ID (offset 0x30), the SHA-256 of its
 release manifest (0x90) and the SHA-256 of its system partition (0xB0), which
 the runtime compares with the release it boots (version 3); `verify` holds all
-three to `artifact.json`. Version 4, with the magic `UMLAOT1H`, is code that
+three to `artifact.json`. Version 4, with the magic `UMLAOT1I`, is code that
 reads the host's remembered cross-library lookups itself (below), 4,096 of
 them a table, asks the host whether to go on before it leaves at a spent
 budget (`CrossTable::poll`), runs single-register exclusive loads and
 stores on the engine's software monitor (`exclusive_key`, `exclusive_value`),
 and runs SHA512H, SHA512H2, SHA512SU0 and SHA512SU1 as the host's own
 instruction when the executor's host profile has FEAT_SHA512
-(`CrossTable::host_features`) and steps them otherwise.
+(`CrossTable::host_features`) and steps them otherwise; the sites
+`crossing.txt` lists call the engine's transfer (`CrossTable::transfer`)
+from a 32-byte buffer in the entry's frame.
 
 The entry table holds 16 bits per source word (the offset of the word's native
 code, in words, from its page's anchor) and one signed 32-bit anchor per text

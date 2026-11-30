@@ -162,6 +162,13 @@ struct Poll final {
 	std::uint64_t allowance;
 };
 
+/* Move `size` bytes between `data` and the guest pages at `address` in the
+ * direction `access` (0 read, 1 write), every page translated first: 1, or 0
+ * when one cannot be (nothing moved). */
+using Transfer = std::uint32_t (*)(::uml::memory::Tlb *tlb,
+	std::uint64_t address, void *data, std::size_t size,
+	std::uint32_t access) noexcept;
+
 /* What rewritten code asks the host for, and the libraries it may branch to
  * without leaving: the instances of the entered address space. The first
  * four members are called by the generated refill, lookup, MOPS and budget
@@ -195,6 +202,10 @@ struct CrossTable final {
 	 * (host_feature_*): rewritten code runs an instruction of one as the
 	 * host's own only when its bit is set, and steps it otherwise. */
 	std::uint64_t host_features{};
+	/* The engine's transfer of a crossing access's bytes
+	 * (uml_arm64_memory_transfer, which the executor names): a crossing
+	 * site of tools/aot/crossing.py moves its bytes through it. */
+	Transfer transfer{};
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
 	/* The lookups this set of entries answered, which rewritten code reads
@@ -238,7 +249,8 @@ static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
 	offsetof(CrossTable, poll) == 24 &&
 	offsetof(CrossTable, host_features) == 32 &&
-	offsetof(CrossTable, version) == 2608 &&
+	offsetof(CrossTable, transfer) == 40 &&
+	offsetof(CrossTable, version) == 2616 &&
 	offsetof(CrossTable, remembered) == 2624 &&
 	sizeof(CrossTable::Remembered) == 32 &&
 	CrossTable::remembered_ways == 2,
@@ -288,6 +300,10 @@ public:
 	{
 		host_features_ = features;
 	}
+	/* The transfer every table it gives out carries (CrossTable::transfer);
+	 * until one is named, a crossing site's transfer fails and the site
+	 * steps. */
+	void set_transfer(Transfer transfer) noexcept;
 	/* The library and offset a guest address belongs to, for reports. */
 	[[nodiscard]] bool locate(unsigned long generation, std::uint64_t address,
 		std::uint32_t &library, std::uint64_t &offset) const noexcept;
@@ -422,6 +438,7 @@ private:
 	std::array<CrossSlot, cross_slots> cross_{};
 	std::uint64_t cross_ticks_{};
 	std::uint64_t host_features_{};
+	Transfer transfer_{};
 };
 
 /* Run rewritten code from `hit` until it leaves. `budget` bounds the

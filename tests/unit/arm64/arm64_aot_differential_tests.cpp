@@ -3598,6 +3598,67 @@ void sha512_follows_the_profile(const LibraryImage &image)
 	}
 }
 
+/* The fixture's crossing rows (tools/aot/fixture.py: CROSSING_ROWS), whose
+ * sites the rewriter is given as crossing ones (crossing.py), started with
+ * the access a few bytes below a page boundary of the arena. With both pages
+ * writable each access completes in rewritten code, its bytes moved through
+ * the frame's buffer by the engine's transfer; with the second page unmapped
+ * or read-only the transfer fails, the access steps and the engine takes
+ * the fault. Every run ends as the engine's does. */
+[[gnu::noinline]]
+void crossing_sites_complete_in_rewritten_code(const LibraryImage &image)
+{
+	constexpr std::uint64_t crossing_at = 0x2f40, crossing_step = 8;
+	/* Per row: the base register and the offset of the access from it. */
+	constexpr std::array<std::pair<unsigned, std::int64_t>, 12> rows{{
+		{1, 0}, {1, 0}, {1, 0}, {1, 16}, {1, 0}, {1, 0}, {1, 2}, {1, 0},
+		{1, 0}, {18, 8}, {1, -32}, {1, -1}}};
+	constexpr std::size_t page = 5;
+	const auto bias = Fixture::bias;
+	const auto boundary = arena_base(bias) + page * page_bytes;
+	Fixture ref{4600, image}, got{4601, image};
+	SplitMix rng{113};
+	std::size_t compared = 0, crossed = 0;
+	aot::reset_stats();
+	for (std::size_t row = 0; row < rows.size(); ++row)
+		for (const std::uint8_t second : {2, 0, 1})
+			for (const std::uint64_t below : {1, 4, 8, 12, 15}) {
+				auto c = make_case(rng, bias,
+					crossing_at + row * crossing_step, false, true,
+					arena_base(bias));
+				enterable(c);
+				c.kinds.assign(arena_pages, 2);
+				c.kinds[page] = second;
+				c.cpu.registers[rows[row].first] = boundary - below -
+					static_cast<std::uint64_t>(rows[row].second);
+				aot::set_enabled(false);
+				const auto want = drive(ref.env, ref.arena, c, max_blocks);
+				const auto before = aot::stats().steps;
+				aot::set_enabled(true);
+				const auto have = drive(got.env, got.arena, c,
+					aot_max_blocks);
+				aot::set_enabled(false);
+				require(want.done());
+				if (!same(want, have, c)) {
+					describe("a crossing site ends elsewhere", c);
+					require(false);
+				}
+				++compared;
+				if (second == 2) {
+					/* No fault: the access never steps. */
+					require(aot::stats().steps == before);
+					++crossed;
+				}
+			}
+	const auto st = aot::stats();
+	std::fprintf(stderr, "crossing sites: %zu cases compared, %zu with "
+		"both pages writable; enters %llu steps %llu\n", compared, crossed,
+		static_cast<unsigned long long>(st.enters),
+		static_cast<unsigned long long>(st.steps));
+	require(st.steps > 0);
+	require(st.poisoned == 0);
+}
+
 /* More instances than the binder holds: the library mapped at six more
  * biases than the binder has places (2054 in the product's 2048) is run copy by
  * copy, twice. The ones it dropped are bound again, and every run ends as
@@ -6454,6 +6515,7 @@ int main(int argc, char **argv)
 			cas_outcomes_and_permissions(image);
 			misaligned_cas_follows_the_profile(image);
 			sha512_follows_the_profile(image);
+			crossing_sites_complete_in_rewritten_code(image);
 			more_instances_than_the_binder_holds(image);
 			a_dropped_binder_gives_back_its_page_states(image);
 			code_change_history_overflows(image, functions);

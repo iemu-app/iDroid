@@ -565,6 +565,51 @@ def simd_functions() -> tuple[tuple[int, int], ...]:
         for index in range(len(simd_warm_rows())))
 
 
+# ---- accesses that cross a page --------------------------------------------
+# One load or store a row (and a RET), which the differential test starts
+# with the base a few bytes below a page boundary of the arena: scalars,
+# pairs and vectors, writeback, and virtual data and base registers. Their
+# sites are listed for the rewriter (crossing_list, crossing.py's format), so
+# each gets the path that moves its bytes through the frame's buffer.
+CROSSING_AT = TEXT + 0x1f40
+CROSSING_STEP = 8
+CROSSING_ROWS = (
+    ("ldr", 0xf9400020),             # ldr x0, [x1]
+    ("str", 0xf9000022),             # str x2, [x1]
+    ("ldp", 0xa9401023),             # ldp x3, x4, [x1]
+    ("stp_pre", 0xa9811825),         # stp x5, x6, [x1, #16]!
+    ("ldr_q_post", 0x3cc10420),      # ldr q0, [x1], #16
+    ("str_q", 0x3d800021),           # str q1, [x1]
+    ("ldursw", 0xb8802027),          # ldursw x7, [x1, #2]
+    ("ldp_virtual", 0xa9406438),     # ldp x24, x25, [x1]
+    ("stp_virtual", 0xa9006c3a),     # stp x26, x27, [x1]
+    ("ldr_x18", 0xf9400640),         # ldr x0, [x18, #8]
+    ("stp_q_pre", 0xadbf0c22),       # stp q2, q3, [x1, #-32]!
+    ("sturh", 0x781ff029),           # sturh w9, [x1, #-1]
+)
+
+
+def crossing_code() -> dict[int, int]:
+    code: dict[int, int] = {}
+    for index, (_, word) in enumerate(CROSSING_ROWS):
+        base = CROSSING_AT + index * CROSSING_STEP
+        code[base] = word
+        code[base + 4] = RET
+    return code
+
+
+def crossing_functions() -> tuple[tuple[int, int], ...]:
+    return tuple((CROSSING_AT + index * CROSSING_STEP, CROSSING_STEP)
+                 for index in range(len(CROSSING_ROWS)))
+
+
+def crossing_list(guest: str) -> str:
+    """The rows' sites, in crossing.py's list format."""
+    return "".join(f"{guest} {CROSSING_AT + index * CROSSING_STEP:#x} "
+                   f"{word:08x}\n"
+                   for index, (_, word) in enumerate(CROSSING_ROWS))
+
+
 # ---- load and store pairs -------------------------------------------------
 # LDP and STP in every addressing mode, with virtual (x18, x24 to x28), plain
 # and zero registers as the base and as the data, the stack pointer as the
@@ -746,7 +791,8 @@ def eh_frame() -> bytes:
     for start, size in (FUNCTIONS + form_functions() + edge_functions() +
                         hammer_functions() + svc_functions() +
                         mops_functions() + sha512_functions() +
-                        simd_functions() + pair_functions() +
+                        simd_functions() + crossing_functions() +
+                        pair_functions() +
                         reserved_functions()):
         position = len(out)
         field = EH_FRAME + position + 8
@@ -785,6 +831,12 @@ def build() -> bytes:
     for index, word in enumerate(SHA512_CODE):
         struct.pack_into("<I", text, SHA512_AT - TEXT + 4 * index, word)
     for address, word in simd_code().items():
+        struct.pack_into("<I", text, address - TEXT, word)
+    simd_end = max(simd_code()) + 4
+    if CROSSING_AT < simd_end or \
+            CROSSING_AT + CROSSING_STEP * len(CROSSING_ROWS) > SRC_PAGE:
+        raise ValueError("the crossing rows do not fit after the SIMD rows")
+    for address, word in crossing_code().items():
         struct.pack_into("<I", text, address - TEXT, word)
     if PAIRS_AT + len(pair_forms()) * PAIR_SIZE > DST_PAGE + PAGE:
         raise ValueError("the pair forms run out of their page")
@@ -988,9 +1040,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--oat-out", type=pathlib.Path,
                         help="also write the OAT-like file")
+    parser.add_argument("--crossing-out", type=pathlib.Path,
+                        help="also write the list of its crossing sites "
+                        "(crossing.py) under the guest path "
+                        "--crossing-guest names")
+    parser.add_argument("--crossing-guest", default="/aot-test/libaotfixture.so")
     arguments = parser.parse_args(argv)
     arguments.out.parent.mkdir(parents=True, exist_ok=True)
     arguments.out.write_bytes(build())
+    if arguments.crossing_out is not None:
+        arguments.crossing_out.parent.mkdir(parents=True, exist_ok=True)
+        arguments.crossing_out.write_text(
+            crossing_list(arguments.crossing_guest))
     if arguments.oat_out is not None:
         arguments.oat_out.parent.mkdir(parents=True, exist_ok=True)
         arguments.oat_out.write_bytes(build_oat())

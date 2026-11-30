@@ -76,6 +76,8 @@ set(_uml_aot_tool_sources
     ${_uml_aot_tools}/a64decode.py
     ${_uml_aot_tools}/asm.py
     ${_uml_aot_tools}/coverage.py
+    ${_uml_aot_tools}/crossing.py
+    ${_uml_aot_tools}/crossing.txt
     ${_uml_aot_tools}/elf64.py
     ${_uml_aot_tools}/rewrite.py
     ${_uml_aot_coverage_lists})
@@ -211,18 +213,24 @@ if(UML_AOT_SOURCE STREQUAL "image")
         endif()
         set(_uml_aot_fixture ${_uml_aot_dir}/fixture/libaotfixture.so)
         set(_uml_aot_oat_fixture ${_uml_aot_dir}/fixture/boot-fixture.oat)
+        set(_uml_aot_fixture_crossing ${_uml_aot_dir}/fixture/crossing.txt)
         add_custom_command(
             OUTPUT ${_uml_aot_fixture} ${_uml_aot_oat_fixture}
+                ${_uml_aot_fixture_crossing}
             COMMAND ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/fixture.py
                 --out ${_uml_aot_fixture} --oat-out ${_uml_aot_oat_fixture}
+                --crossing-out ${_uml_aot_fixture_crossing}
             DEPENDS ${_uml_aot_tools}/fixture.py
             COMMENT "Generating the AOT test libraries"
             VERBATIM)
+        # The release's crossing sites and the fixture's own.
         list(APPEND _uml_aot_generated_args
             --generated "/aot-test/libaotfixture.so=${_uml_aot_fixture}"
-            --generated "/aot-test/boot-fixture.oat=${_uml_aot_oat_fixture}")
+            --generated "/aot-test/boot-fixture.oat=${_uml_aot_oat_fixture}"
+            --crossing ${_uml_aot_tools}/crossing.txt
+            --crossing ${_uml_aot_fixture_crossing})
         list(APPEND _uml_aot_generated_files ${_uml_aot_fixture}
-            ${_uml_aot_oat_fixture})
+            ${_uml_aot_oat_fixture} ${_uml_aot_fixture_crossing})
     endif()
 
 

@@ -60,7 +60,7 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'H'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'I'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
@@ -1410,6 +1410,14 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 	return {};
 }
 
+/* The transfer of a binder no executor named one for: a crossing site's
+ * transfer fails, and the site steps. */
+std::uint32_t no_transfer(::uml::memory::Tlb *, std::uint64_t, void *,
+	std::size_t, std::uint32_t) noexcept
+{
+	return 0;
+}
+
 /* The units a spent budget is refilled with: the budget of an entry, so the
  * stop conditions are looked at no less often than when every entry left at
  * its budget. */
@@ -2518,6 +2526,7 @@ const CrossTable &Binder::cross(unsigned long generation,
 		slot->table.poll = poll_state != nullptr ? &poll : nullptr;
 		slot->table.poll_state = poll_state;
 		slot->table.host_features = host_features_;
+		slot->table.transfer = transfer_ != nullptr ? transfer_ : no_transfer;
 		return slot->table;
 	}
 #if UML_AOT_DIAGNOSTICS
@@ -2562,7 +2571,13 @@ const CrossTable &Binder::cross(unsigned long generation,
 	table.poll = poll_state != nullptr ? &poll : nullptr;
 	table.poll_state = poll_state;
 	table.host_features = host_features_;
+	table.transfer = transfer_ != nullptr ? transfer_ : no_transfer;
 	return table;
+}
+
+void Binder::set_transfer(Transfer transfer) noexcept
+{
+	transfer_ = transfer;
 }
 
 bool Binder::locate(unsigned long generation, std::uint64_t address,

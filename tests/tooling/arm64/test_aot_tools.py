@@ -1204,7 +1204,7 @@ class EntryTableTests(unittest.TestCase):
         self.assertEqual(census["table"], unit["table_region"])
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE)
-        self.assertEqual(blob[:8], b"UMLAOT1H")
+        self.assertEqual(blob[:8], b"UMLAOT1I")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0],
                          rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
@@ -1418,6 +1418,7 @@ class RememberedLookupTests(unittest.TestCase):
                                ("mops", rewrite.XTAB_MOPS),
                                ("poll", rewrite.XTAB_POLL),
                                ("host_features", rewrite.XTAB_FEATURES),
+                               ("transfer", rewrite.XTAB_TRANSFER),
                                ("version", rewrite.XTAB_VERSION),
                                ("remembered", rewrite.XTAB_REMEMBERED)):
             with self.subTest(member):
@@ -1468,6 +1469,87 @@ class HostFeatureTests(unittest.TestCase):
         header = (RememberedLookupTests.RUNTIME / "aot_runtime.hpp").read_text()
         self.assertIn("host_feature_sha512 = std::uint64_t{1} << "
                       f"{rewrite.HOST_FEATURE_SHA512};", header)
+
+
+class CrossingSiteTests(unittest.TestCase):
+    """A site crossing.py lists gets a path that moves its bytes through the
+    frame's buffer with the engine's transfer (CrossTable::transfer); a site
+    whose word is not the listed one, and every other site, keeps the plain
+    probe."""
+
+    LOAD = 0xf9400020                          # ldr x0, [x1]
+    STORE_PAIR = 0xa9811825                    # stp x5, x6, [x1, #16]!
+
+    def built(self, word: int, listed: dict[int, int]) -> list[int]:
+        return unit_words(library_of([word, RET], [(0, 8)],
+                                     crossing_sites=listed))
+
+    def transfer_call(self) -> int:
+        return rewrite.A.ldr_x(9, 9, rewrite.XTAB_TRANSFER)
+
+    def test_a_listed_load_reads_through_the_buffer(self) -> None:
+        words = self.built(self.LOAD, {0x1000: self.LOAD})
+        self.assertEqual(words.count(self.transfer_call()), 1)
+        self.assertIn(rewrite.A.add_imm(
+            2, 31, rewrite.REFILL_FRAME + rewrite.SLOT_BOUNCE), words)
+        self.assertIn(rewrite.A.movz(4, 0), words)
+        # The access runs twice: on the probed page and on the buffer.
+        access = [w for w in words if w & 0xffe0fc00 == 0xf8606800]
+        self.assertEqual(len(access), 2)
+
+    def test_a_listed_store_writes_the_buffer_out(self) -> None:
+        words = self.built(self.STORE_PAIR, {0x1000: self.STORE_PAIR})
+        self.assertEqual(words.count(self.transfer_call()), 1)
+        self.assertIn(rewrite.A.movz(4, 1), words)
+
+    def test_an_unlisted_or_changed_site_keeps_the_probe(self) -> None:
+        for listed in ({}, {0x1000: self.LOAD ^ 1}, {0x1004: self.LOAD}):
+            with self.subTest(listed):
+                words = self.built(self.LOAD, listed)
+                self.assertNotIn(self.transfer_call(), words)
+
+    def test_the_list_round_trips_and_refuses_a_bad_line(self) -> None:
+        import tempfile
+        import crossing
+        sites = {"/system/lib64/libx.so": {0x480c0: 0xa917a3e9,
+                                           0x47e90: 0x3c8ff100}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "crossing.txt"
+            path.write_text(crossing.format_crossing(sites))
+            self.assertEqual(crossing.read_crossing(path), sites)
+            self.assertEqual(crossing.read_crossing(
+                pathlib.Path(directory) / "none.txt"), {})
+            path.write_text("libx.so 0x10 d503201f\n")
+            with self.assertRaises(ValueError):
+                crossing.read_crossing(path)
+
+    def test_a_report_lists_the_stepped_loads_and_stores_only(self) -> None:
+        import tempfile
+        import crossing
+        load = fixture.HAMMER_CAS                  # ldr x5, [x2]
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "libx.so"
+            path.write_bytes(fixture.build())
+            libraries = {3: ("/system/lib64/libx.so", str(path)),
+                         4: ("/aot-test/libaotfixture.so", str(path))}
+            report = "\n".join([
+                f"step 3 {load:x} 5000",
+                f"step 3 {fixture.SVC_AT + 4:x} 9000",          # svc
+                f"step 3 {fixture.HAMMER_ADD + 4:x} 9000",      # ldadd
+                f"step 3 {load + 8:x} 999",
+                f"step 4 {load:x} 5000",
+                f"steps 3 {load:x} 1"])
+            sites = crossing.stepped_sites(report, libraries, 1000)
+        self.assertEqual(sites, {"/system/lib64/libx.so": {load: 0xf9400045}})
+
+    def test_the_tracked_list_names_only_listed_words(self) -> None:
+        import crossing
+        for guest, found in crossing.read_crossing(
+                crossing.CROSSING_FILE).items():
+            with self.subTest(guest):
+                self.assertTrue(guest.startswith("/"))
+                self.assertFalse(guest.startswith("/aot-test/"))
+                self.assertTrue(found)
 
 
 class SameFileTwiceTests(unittest.TestCase):
