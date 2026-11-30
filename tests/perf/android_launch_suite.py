@@ -564,6 +564,13 @@ def run(arguments: argparse.Namespace) -> int:
     # The source may be read-only to stay unchanged; the guest writes its clone.
     staging.chmod(staging.stat().st_mode | 0o200)
     staging.replace(work / "data.img")
+    # A source that keeps /data in its directory (boot_android.py --host-data)
+    # is cloned file by file with its extended attributes, which hold the
+    # guest's metadata; boot_android.py then mounts the clone the same way.
+    shutil.rmtree(work / "data", ignore_errors=True)
+    if (arguments.source_instance / "data").is_dir():
+        subprocess.run(["cp", "-c", "-R", "-p", str(arguments.source_instance / "data"),
+                        str(work / "data")], check=True, stdin=subprocess.DEVNULL)
     shutil.copyfile(arguments.source_instance / "instance.json",
                     work / "instance.json")
 
@@ -640,8 +647,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--emulator", type=pathlib.Path)
     parser.add_argument("--release", type=pathlib.Path)
     parser.add_argument("--source-instance", type=pathlib.Path,
-                        help="a prepared instance directory (data.img and "
-                             "instance.json) that is never written")
+                        help="a prepared instance directory (data.img, "
+                             "instance.json and, for one that keeps /data on "
+                             "the host, its data folder) that is never written")
     parser.add_argument("--work-instance", type=pathlib.Path,
                         help="the instance directory this run boots, "
                              "recreated from the source")
