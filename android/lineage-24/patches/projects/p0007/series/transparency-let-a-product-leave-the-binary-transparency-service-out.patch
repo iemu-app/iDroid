@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:07:58 +0800
+Subject: [PATCH] transparency: let a product leave the binary transparency
+ service out
+
+The binary transparency service reports measurements of the system's
+binaries to statsd: when the boot completes it hashes the SELinux
+policy and collects the biometric sensors' properties, and it schedules
+a job, again after each package update, that hashes every APEX and
+preloaded app while the device idles on its charger. With the new
+config_enableBinaryTransparency off, the system server does not start
+it. Its manager is hidden API, and only the service itself schedules
+its job, which is not persisted.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/res/res/values/config.xml                     | 6 ++++++
+ core/res/res/values/symbols.xml                    | 1 +
+ services/java/com/android/server/SystemServer.java | 8 +++++---
+ 3 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index bb9bbfe7ea5f21032556070b1c93c7478d13065c..c2d5b029e7913c4d9a717fc6a8cef784996ad203 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -205,6 +205,12 @@
+     <!-- Enable or disable android.companion.virtual.VirtualDeviceManager. Enabled by default. -->
+     <bool name="config_enableVirtualDeviceManager">true</bool>
+ 
++    <!-- Whether the system server starts the binary transparency service, which reports
++         measurements of the system's binaries to statsd: at every boot it hashes the SELinux
++         policy and collects the biometric sensors' properties, and it schedules a job that
++         hashes every APEX and preloaded APK. When false the service is left out. -->
++    <bool name="config_enableBinaryTransparency">true</bool>
++
+     <!-- Whether dialogs should close automatically when the user touches outside
+          of them.  This should not normally be modified. -->
+     <bool name="config_closeDialogWhenTouchOutside">true</bool>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index a91919aeb335387a88cd244b2955500788e6800d..a528bc4f736c22fa9315926c33b895f60257aaca 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -461,6 +461,7 @@
+   <java-symbol type="bool" name="config_ignoreUdfpsVote" />
+   <java-symbol type="bool" name="config_enableProximityService" />
+   <java-symbol type="bool" name="config_enableVirtualDeviceManager" />
++  <java-symbol type="bool" name="config_enableBinaryTransparency" />
+   <java-symbol type="array" name="config_localPrivateDisplayPorts" />
+   <java-symbol type="array" name="config_localNotStealTopFocusDisplayPorts" />
+   <java-symbol type="integer" name="config_defaultDisplayDefaultColorMode" />
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index 360c3715c672bf6af5e384b9fd4db1fd96539419..c1c911edbc8d0f5bf28dbfeb40dc9309ab1c5d22 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -1613,9 +1613,11 @@ public final class SystemServer implements Dumpable {
+             mSystemServiceManager.startService(KeyChainSystemService.class);
+             t.traceEnd();
+ 
+-            t.traceBegin("StartBinaryTransparencyService");
+-            mSystemServiceManager.startService(BinaryTransparencyService.class);
+-            t.traceEnd();
++            if (context.getResources().getBoolean(R.bool.config_enableBinaryTransparency)) {
++                t.traceBegin("StartBinaryTransparencyService");
++                mSystemServiceManager.startService(BinaryTransparencyService.class);
++                t.traceEnd();
++            }
+ 
+             t.traceBegin("StartSchedulingPolicyService");
+             ServiceManager.addService("scheduling_policy", new SchedulingPolicyService());

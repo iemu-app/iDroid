@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:07:58 +0800
+Subject: [PATCH] watchlist: let a product leave the network watchlist service
+ out
+
+The network watchlist service checks every DNS lookup and connection
+against a watchlist that a configuration update installs, and once a
+day hashes every installed APK for a report it leaves in the DropBox
+for upload. With the new config_enableNetworkWatchlist off, the system
+server does not start it, as when the platform finds
+Settings.Global.NETWORK_WATCHLIST_ENABLED at 0: its manager is hidden
+API, its report job is not persisted, and the configuration update
+receiver already tolerates the missing service.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/res/res/values/config.xml                     | 6 ++++++
+ core/res/res/values/symbols.xml                    | 1 +
+ services/java/com/android/server/SystemServer.java | 8 +++++---
+ 3 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index c96dc1882cd12473d7409f9ab6ad45c65b03573e..bb9bbfe7ea5f21032556070b1c93c7478d13065c 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -7752,6 +7752,12 @@
+     <!--TODO(b/343733988): Remove this allowlisting when GMS is ready with the allowlisting mechanism.-->
+     <string-array name="config_defaultAllowlistLaunchOnPrivateDisplayPackages"></string-array>
+ 
++    <!-- Whether the system server starts the network watchlist service. It checks every DNS
++         lookup and connection against the watchlist and, once a day, hashes every installed
++         APK for its report. When false the service is left out, as when
++         Settings.Global.NETWORK_WATCHLIST_ENABLED is 0. -->
++    <bool name="config_enableNetworkWatchlist">true</bool>
++
+     <!-- Whether to use file hashes cache in watchlist-->
+     <bool name="config_watchlistUseFileHashesCache">false</bool>
+ 
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index c912a3206234d048e00c06fcf41fe09f3e3ed22f..a91919aeb335387a88cd244b2955500788e6800d 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -6260,6 +6260,7 @@
+   <java-symbol type="string" name="config_pluginsProviderJarPath" />
+   <java-symbol type="bool" name="config_displayBrightnessAsyncSensorReadingEnabled" />
+ 
++  <java-symbol type="bool" name="config_enableNetworkWatchlist" />
+   <java-symbol type="bool" name="config_watchlistUseFileHashesCache" />
+   <java-symbol type="string" name="config_defaultContextualSearchPackageName" />
+   <java-symbol type="string" name="config_defaultContextualSearchKey" />
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index 4d6f1c05ed07a43fe854fbe6b0c7e63aa2ad34e4..360c3715c672bf6af5e384b9fd4db1fd96539419 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -1811,9 +1811,11 @@ public final class SystemServer implements Dumpable {
+             mSystemServiceManager.startService(IpConnectivityMetrics.class);
+             t.traceEnd();
+ 
+-            t.traceBegin("NetworkWatchlistService");
+-            mSystemServiceManager.startService(NetworkWatchlistService.Lifecycle.class);
+-            t.traceEnd();
++            if (context.getResources().getBoolean(R.bool.config_enableNetworkWatchlist)) {
++                t.traceBegin("NetworkWatchlistService");
++                mSystemServiceManager.startService(NetworkWatchlistService.Lifecycle.class);
++                t.traceEnd();
++            }
+ 
+             t.traceBegin("PinnerService");
+             mSystemServiceManager.startService(PinnerService.class);

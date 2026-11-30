@@ -42,6 +42,12 @@
          rank notifications: the device shows them itself. -->
     <string name="config_defaultAssistantAccessComponent" translatable="false"></string>
 
+    <!-- The system server leaves out the network watchlist and the binary transparency
+         services (route p0007): they only measure the device for reports nothing here collects,
+         the watchlist checking every DNS lookup and hashing every installed APK once a day. -->
+    <bool name="config_enableNetworkWatchlist">false</bool>
+    <bool name="config_enableBinaryTransparency">false</bool>
+
     <!-- The camera has a hardware switch: a guest that starts with Camera off (or with the host's
          camera access refused) reports SW_CAMERA_LENS_COVER as 1 for the whole boot, on the side-key
          device (1af4:0002), the one input device that is always registered. The input manager

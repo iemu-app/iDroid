@@ -752,7 +752,10 @@ outcomes are known and not defects of the image:
   file rather than through a loop device: route `p0046` lets
   `apexd.config.erofs_file_backed_mount`, which the product sets because the
   host verifies the partitions it serves, decide without dm-verity.
-- The guest has one user and no profiles, and no notification assistant. Boot
+- The guest has one user and no profiles, and no notification assistant. The
+  system server leaves out the network watchlist and binary transparency
+  services (`config_enableNetworkWatchlist`, `config_enableBinaryTransparency`,
+  route `p0007`), which only measure the device for reports. Boot
   receivers that only schedule reminders and refreshes (PermissionController's
   privacy checks and Safety Center) are disabled by default with the others in
   `config/kernarium_boot_components.xml`.

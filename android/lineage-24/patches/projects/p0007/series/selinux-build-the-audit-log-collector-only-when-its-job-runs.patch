@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:07:58 +0800
+Subject: [PATCH] selinux: build the audit log collector only when its job runs
+
+The system server asks SelinuxAuditLogsService to schedule its job at
+every boot, and loading the class built the job's collector first:
+looking up the auditd tag parses the whole event log tags file, and the
+collector compiles its patterns. The job runs only where the security
+DeviceConfig flag selinux_audit_job_enabled is on, off by default, so
+the boot did that work to return at once. The tag, the collector, its
+executor and its quota now initialise with the first enabled schedule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../server/selinux/SelinuxAuditLogsJob.java   |  2 +-
+ .../selinux/SelinuxAuditLogsService.java      | 38 ++++++++++++-------
+ 2 files changed, 26 insertions(+), 14 deletions(-)
+
+diff --git a/services/core/java/com/android/server/selinux/SelinuxAuditLogsJob.java b/services/core/java/com/android/server/selinux/SelinuxAuditLogsJob.java
+index e55e5900f26596618a4874947be0bbd9f508c9b0..4e9c92c1d29fc734d3d404cbc1dad3bbae4f738e 100644
+--- a/services/core/java/com/android/server/selinux/SelinuxAuditLogsJob.java
++++ b/services/core/java/com/android/server/selinux/SelinuxAuditLogsJob.java
+@@ -52,7 +52,7 @@ final class SelinuxAuditLogsJob {
+         }
+         mIsRunning.set(true);
+         try {
+-            boolean done = mAuditLogsCollector.collect(SelinuxAuditLogsService.AUDITD_TAG_CODE);
++            boolean done = mAuditLogsCollector.collect(SelinuxAuditLogsService.auditdTagCode());
+             if (done) {
+                 jobService.jobFinished(params, /* wantsReschedule= */ false);
+             }
+diff --git a/services/core/java/com/android/server/selinux/SelinuxAuditLogsService.java b/services/core/java/com/android/server/selinux/SelinuxAuditLogsService.java
+index 61fe0fd0ae0b137362a776c63c400fe94e901a4c..37353fb2e2fd8dd0783a7573e7903809b0658545 100644
+--- a/services/core/java/com/android/server/selinux/SelinuxAuditLogsService.java
++++ b/services/core/java/com/android/server/selinux/SelinuxAuditLogsService.java
+@@ -41,8 +41,6 @@ public class SelinuxAuditLogsService extends JobService {
+     private static final String TAG = "SelinuxAuditLogs";
+     private static final String SELINUX_AUDIT_NAMESPACE = "SelinuxAuditLogsNamespace";
+ 
+-    static final int AUDITD_TAG_CODE = EventLog.getTagCode("auditd");
+-
+     private static final String DEVICE_CONFIG_SECURITY_NAMESPACE = "security";
+     private static final String CONFIG_SECURITY_SELINUX_AUDIT_JOB_ENABLED =
+             "selinux_audit_job_enabled";
+@@ -52,19 +50,32 @@ public class SelinuxAuditLogsService extends JobService {
+     private static final ComponentName SELINUX_AUDIT_JOB_COMPONENT =
+             new ComponentName("android", SelinuxAuditLogsService.class.getName());
+ 
+-    private static final ExecutorService EXECUTOR_SERVICE = Executors.newSingleThreadExecutor();
+-
+     // Audit logging is subject to both rate and quota limiting. A {@link RateLimiter} makes sure
+     // that we push no more than one atom every 10 milliseconds. A {@link QuotaLimiter} caps the
+     // number of atoms pushed per day to MAX_PERMITS_CAP_DEFAULT. The quota limiter is static
+     // because new job executions happen in a new instance of this class. Making the quota limiter
+     // an instance reference would reset the quota limitations between jobs executions.
+     private static final Duration RATE_LIMITER_WINDOW = Duration.ofMillis(10);
+-    private static final QuotaLimiter QUOTA_LIMITER = new QuotaLimiter(MAX_PERMITS_CAP_DEFAULT);
+-    private static final SelinuxAuditLogsJob LOGS_COLLECTOR_JOB =
+-            new SelinuxAuditLogsJob(
+-                    new SelinuxAuditLogsCollector(
+-                            new RateLimiter(RATE_LIMITER_WINDOW), QUOTA_LIMITER));
++
++    /**
++     * What only an enabled service uses. Looking up the auditd tag parses the whole event log
++     * tags file and the collector compiles its patterns, so the system server, which asks
++     * {@link #schedule} at every boot, builds them only once the job is enabled.
++     */
++    private static final class JobResources {
++        static final int AUDITD_TAG_CODE = EventLog.getTagCode("auditd");
++        static final ExecutorService EXECUTOR_SERVICE = Executors.newSingleThreadExecutor();
++        static final QuotaLimiter QUOTA_LIMITER = new QuotaLimiter(MAX_PERMITS_CAP_DEFAULT);
++        static final SelinuxAuditLogsJob LOGS_COLLECTOR_JOB =
++                new SelinuxAuditLogsJob(
++                        new SelinuxAuditLogsCollector(
++                                new RateLimiter(RATE_LIMITER_WINDOW), QUOTA_LIMITER));
++    }
++
++    /** The event log tag code of auditd's records, or -1 where the system has no such tag. */
++    static int auditdTagCode() {
++        return JobResources.AUDITD_TAG_CODE;
++    }
+ 
+     /** Schedule jobs with the {@link JobScheduler}. */
+     public static void schedule(Context context) {
+@@ -73,7 +84,7 @@ public class SelinuxAuditLogsService extends JobService {
+             return;
+         }
+ 
+-        if (AUDITD_TAG_CODE == -1) {
++        if (auditdTagCode() == -1) {
+             Slog.e(TAG, "auditd is not a registered tag on this system");
+             return;
+         }
+@@ -100,7 +111,8 @@ public class SelinuxAuditLogsService extends JobService {
+             return false;
+         }
+ 
+-        EXECUTOR_SERVICE.execute(() -> LOGS_COLLECTOR_JOB.start(this, params));
++        JobResources.EXECUTOR_SERVICE.execute(
++                () -> JobResources.LOGS_COLLECTOR_JOB.start(this, params));
+         return true; // the job is running
+     }
+ 
+@@ -110,8 +122,8 @@ public class SelinuxAuditLogsService extends JobService {
+             return false;
+         }
+ 
+-        if (LOGS_COLLECTOR_JOB.isRunning()) {
+-            LOGS_COLLECTOR_JOB.requestStop();
++        if (JobResources.LOGS_COLLECTOR_JOB.isRunning()) {
++            JobResources.LOGS_COLLECTOR_JOB.requestStop();
+             return true;
+         }
+         return false;

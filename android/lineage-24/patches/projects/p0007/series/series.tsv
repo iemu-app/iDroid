@@ -28,3 +28,6 @@ patch	SystemUI-ask-for-the-host-s-biometrics-on-a-sensor-the-HAL-owns.patch
 patch	idmap2-keep-the-file-of-an-overlay-registered-again-unchanged.patch
 patch	wm-let-the-boot-leave-the-system-s-decor-windows-undrawn.patch
 patch	zygote-optionally-preload-while-the-system-server-starts.patch
+patch	selinux-build-the-audit-log-collector-only-when-its-job-runs.patch
+patch	watchlist-let-a-product-leave-the-network-watchlist-service-out.patch
+patch	transparency-let-a-product-leave-the-binary-transparency-service-out.patch
