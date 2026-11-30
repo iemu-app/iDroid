@@ -1208,6 +1208,22 @@ void testLcdDensity(const fs::path &directory)
 		std::vector<std::string>{"quiet", "androidboot.hardware=kernarium",
 					 std::string{android::bootDevicesArgument}});
 
+	/* The display cutout is the launch's alone, in the value's alphabet. */
+	constexpr std::array<std::string_view, 1> cutoutPrefixes{
+		android::displayCutoutPrefix};
+	writeText(path, "quiet androidboot.kernarium.display_cutout=10x10/C1,1,1,1" + devices);
+	requireThrows([&] { (void)android::readKernelCommandLine(path, cutoutPrefixes); });
+	require(android::validDisplayCutoutValue(
+		"1206x2622/T460,0,746,186/B0,2520,1206,2622/H461,42,745,152,55/C186,186,186,186;10x20"));
+	for (const std::string_view bad :
+	     {"", "1206x2622 quiet", "1206x2622/T=1", "1206x2622\n", "10x10/Z1",
+	      "10x10/c1,1,1,1"})
+		require(!android::validDisplayCutoutValue(bad));
+	require(!android::validDisplayCutoutValue(
+		std::string(android::maximumDisplayCutoutLength + 1, '1')));
+	require(android::validDisplayCutoutValue(
+		std::string(android::maximumDisplayCutoutLength, '1')));
+
 	/* A launch that keeps /data in a host directory sets the fstab suffix in
 	 * place of the release's, which it drops rather than refuses. */
 	constexpr std::array<std::string_view, 1> replaced{android::fstabSuffixPrefix};

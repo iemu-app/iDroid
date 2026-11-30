@@ -119,7 +119,7 @@ struct PreferenceKeeperTests {
             first.chosenScale = DisplayOptionsStore.load(from: defaults).chosenScale
             first.memoryLimitBytes = 8 << 30
             first.screenNativeScale = 3
-            #expect(first.chosenScale == nil && first.resolution == .factor(2))
+            #expect(first.chosenScale == nil && first.resolution == .native)
             let keeper = PreferenceKeeper(model: first, defaults: defaults)
             keeper.start()
 
@@ -128,25 +128,25 @@ struct PreferenceKeeperTests {
             try await written(by: keeper)
             #expect(DisplayOptionsStore.load(from: defaults) == DisplayOptions())
 
-            first.chooseResolution(.factor(2.5))
+            first.chooseResolution(.factor(0.75))
             try await written(by: keeper)
             let stored = try #require(defaults.data(forKey: DisplayOptions.storageKey))
-            #expect(String(decoding: stored, as: UTF8.self) == #"{"scale":2.5}"#)
+            #expect(String(decoding: stored, as: UTF8.self) == #"{"scale":0.75}"#)
 
             // The next launch, on a device whose limit changed the default.
             let second = model()
             second.chosenScale = DisplayOptionsStore.load(from: defaults).chosenScale
             second.memoryLimitBytes = 2 << 30
             second.screenNativeScale = 3
-            #expect(second.chosenScale == .factor(2.5))
-            #expect(second.resolution == .factor(2.5))
-            // Native, and one pixel to a point, are kept as the choice too.
+            #expect(second.chosenScale == .factor(0.75))
+            #expect(second.resolution == .factor(0.75))
+            // Native, and half of it, are kept as the choice too.
             first.chooseResolution(.native)
             try await written(by: keeper)
             #expect(DisplayOptionsStore.load(from: defaults) == DisplayOptions(chosenScale: .native))
-            first.chooseResolution(.points)
+            first.chooseResolution(.factor(1.5))
             try await written(by: keeper)
-            #expect(DisplayOptionsStore.load(from: defaults) == DisplayOptions(chosenScale: .points))
+            #expect(DisplayOptionsStore.load(from: defaults) == DisplayOptions(chosenScale: .factor(1.5)))
         }
     }
 

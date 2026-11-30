@@ -366,7 +366,8 @@ std::vector<std::string> boot_command_line(
 		compass_prefix,
 		high_refresh_prefix,
 		uml::android::lcdDensityPrefix,
-		uml::android::hwTimeoutMultiplierPrefix};
+		uml::android::hwTimeoutMultiplierPrefix,
+		uml::android::displayCutoutPrefix};
 	/* A host argument naming the fstab (a /data in a host directory) stands
 	 * in place of the release's. */
 	std::vector<std::string_view> replaced;

@@ -212,7 +212,11 @@ and joins no user network, so the Android runtime links no SLiRP and the
 identity's eth0 address has no device to go to. The request also chooses
 whether an Android guest's shared storage is a host directory
 (`android_host_media_path`, through darwinfs) and whether its /data is
-(`android_host_data_path`).
+(`android_host_data_path`). Since API 48 it may state the shape of the host's
+screens under a display that covers one (`android_display_cutout`), which the
+runtime passes as `androidboot.kernarium.display_cutout` and Android applies
+while its display has one of their sizes
+([Andarium](../Andarium/README.md#runtime)); Kernarium sends none.
 
 ## Devices and display
 

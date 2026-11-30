@@ -110,16 +110,21 @@ reports no hinge keeps every layout it has. Only the inner display bent at the
 fold is placed around the hinge (`FoldPose.spreads`): flat, upright or turned,
 every screen is laid out as on an iPad of the same size and shape.
 
-- **Cover.** The guest keeps an iPhone's shape beside the strip the camera
-  keeps, which holds the side keys as an always-open column and the statistics.
-- **Inner display, upright.** The guest is one display across both halves, so
-  moving the hinge never resizes Android, and the side keys stay on its edge.
+- **Cover.** A normal session's guest covers the whole cover, with the side
+  keys on its edge, and Android keeps clear of the camera's strip
+  ([Screen shape](#runtime)). In Recovery the guest keeps an iPhone's shape
+  beside the strip the camera keeps, which holds the side keys as an
+  always-open column and the statistics.
+- **Inner display, upright.** The guest is one display across both halves, the
+  whole screen in a normal session, so moving the hinge never resizes Android,
+  and the side keys stay on its edge.
   Bent, the statistics and notices hang from the trailing half and Andarium's
   own pieces never sit on the fold; flat, they hang from the top of the display.
 - **Inner display, turned.** Flat, the guest fills the display, with the keys
-  on its edge and the statistics and notices at its top. Bent, the device
-  stands like a laptop: the guest is the upper half and the lower half is a
-  deck with the keys in one row and the statistics and notices above them.
+  on its edge and the statistics and notices at the top of the safe area.
+  Bent, the device stands like a laptop: the guest is the upper half and the
+  lower half is a deck with the keys in one row and the statistics and
+  notices above them.
 - **Other screens.** Bent, Home is one page each side of the fold; flat it is
   Home as on an iPad, one scrolling list with Start at the foot of the screen.
   Flat, Welcome, the boot, the busy, low-space and end cards, and the cards
@@ -141,8 +146,8 @@ resize. Telling Android where the crease is is not done.
 
 While the guest's display is shown (the boot and the run) everything behind it
 is black, in the light appearance too: the scene's root view and its window
-carry it, so the area outside the safe area stays black through a rotation or
-a window resize. Home and sheets follow the system appearance
+carry it, so the area the guest does not cover stays black through a rotation
+or a window resize. Home and sheets follow the system appearance
 (`AndariumHostingController`).
 
 ## Build
@@ -843,23 +848,47 @@ address space holds, so this is a fallback.
 - **Resolution.** Home's Guest system section has a Resolution row: the pixels
   the guest's display will have, and the end's name where the choice is an
   end (Native, Fastest), with Change opening the list of every choice with its
-  pixels and density. The choices (`ResolutionChoices`) are 1.0, every 0.5 step
-  that is at least a quarter below the screen's native scale, then native. The
-  guest's pixels are the display's points times the choice, rounded down, and
-  its density is 160 dpi a point of choice (`GuestDisplayLayout`), so
-  Android's interface keeps its size at every choice. The row states what the
-  next start gives: the display is the window less the session's safe area
-  (`SessionDisplayArea`, read by `DisplayAreaProbe`), and follows a window as it
-  resizes. A choice applies at the next start. Native is stored as the symbol
-  and follows the screen, and a stored number that is no choice of this screen
-  goes to the nearest one. A person who never chose gets the choice nearest 1.5
-  (240 dpi) where the system holds the application to 4 GiB of memory or less,
-  else the choice nearest 2.0 (320 dpi), which is native only where native is
-  that near (`DisplayOptions`). The Retina mode an earlier version stored is no
-  choice, so everyone coming from it gets this default; a choice made on Home
-  is stored as a scale and stays. Native's host allocations count against the
+  pixels and density. The choices (`ResolutionChoices`) are native (the
+  screen's own pixels), half of it and a quarter of it, each side divided
+  linearly. The guest's pixels are the display's points times the choice,
+  rounded down, and its density is 160 dpi a point of choice
+  (`GuestDisplayLayout`), so one Android dp is one point and Android's
+  interface keeps iOS's size at every choice (480 dpi at native on a 3x
+  iPhone). The row states what the next start gives: the scene where it covers
+  its screen, else the window less the session's safe area
+  (`SessionDisplayArea`, read by `DisplayAreaProbe`), and follows a window as
+  it resizes. A choice applies at the next start. Native is stored as the
+  symbol and follows the screen, and a stored number that is no choice of this
+  screen (an earlier version's 0.5 steps among them) is read as the nearest
+  one. A person who never chose gets half of native where the system holds
+  the application to 4 GiB of memory or less, else native
+  (`DisplayOptions`). The Retina mode an earlier version stored is no choice,
+  so everyone coming from it gets this default; a choice made on Home is
+  stored as a scale and stays. Native's host allocations count against the
   same iOS process limit as guest RAM; neither the graphics-memory estimate
   nor the memory default counts the display's pixels.
+- **Screen shape.** A normal start in a scene that covers its screen draws the
+  guest over the whole screen, the sensor housing and the home indicator
+  included, with the status bar hidden and the home indicator shown
+  (`GuestLayer`, `SessionFill`); Recovery and a window keep the guest inside
+  the safe area. Android keeps clear of them itself: the boot request's
+  `android_display_cutout` (runtime API 48) tells it, for each display size
+  that covers a screen the scene can be on, the cutout's bounding rectangles,
+  the housing and the corner radii (`GuestDisplayCutout`), which Android
+  applies while its display has that size and drops at any other
+  ([the Android product](../android/lineage-24/README.md#graphics)). The
+  housing reaches from its edge to the safe area's inset there, so Android's
+  status bar is as tall as iOS's safe area and its icons keep to either side
+  of the island, and the home indicator's inset is a cutout along the bottom.
+  iOS gives no housing's frame, so `DeviceScreens` keeps one for each iPhone
+  with a notch or a Dynamic Island and for the folding iPhone's two displays,
+  by hardware model identifier (`uname`'s machine, the Simulator's played
+  model in the Simulator); another device's comes from its safe area, a centred
+  island or notch on a phone, and its corners from UIKit's container-concentric
+  radius where the scene covers the screen. An iPhone's display has one shape,
+  upright, which Android turns with its own rotation; a display whose interface
+  turns (an iPad's, the folding iPhone's inner one) has one for each of its
+  shapes, with no housing. A Mac passes none.
 - **JIT.** A build on a device has a JIT row in Home's Performance section,
   off until the person turns it on and kept for the install
   (`JitPreference`). An iOS
@@ -1401,7 +1430,7 @@ they mean in Kernarium; the automation Android runtime
 additionally reads `KERNARIUM_ANDROID_ADB_AUTH`
 ([`Kernarium/README.md`](../Kernarium/README.md#automation-runs)).
 `KERNARIUM_DISPLAY_SCALE` (`native` or a number of guest pixels to a point)
-states the resolution; the earlier `KERNARIUM_RETINA_MODE` (`1` native, `0`
+states the resolution, as the choice nearest it; the earlier `KERNARIUM_RETINA_MODE` (`1` native, `0`
 one pixel to a point) is read where it is not stated.
 `ANDARIUM_THERMAL_STATE` (`nominal`, `fair`, `serious` or `critical`) stands
 for iOS's thermal state in the Simulator and in automation; only `critical`

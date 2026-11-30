@@ -258,6 +258,36 @@ std::string lcdDensityArgument(std::uint32_t dotsPerInch);
  * number with no other character. Throws std::invalid_argument otherwise. */
 std::uint32_t parseDotsPerInch(std::string_view text);
 
+/* The kernel argument that gives the guest the shape of the host's screens
+ * under a display that covers one: the cutout, the sensor housing and the
+ * corners for each such display size, in pixels (the p0007 display topic of
+ * android/lineage-24 reads it as ro.boot.kernarium.display_cutout). Only an
+ * application that knows its screens passes it, so a release's command line
+ * may not. */
+inline constexpr std::string_view displayCutoutPrefix{
+	"androidboot.kernarium.display_cutout="};
+
+/* The longest display cutout value a launch passes. */
+inline constexpr std::size_t maximumDisplayCutoutLength = 512;
+
+/* Whether `value` may follow displayCutoutPrefix: at most
+ * maximumDisplayCutoutLength characters of the value's alphabet (digits, the
+ * field letters T, B, L, R, H and C, an x and the , / ; separators), so it
+ * stays one argument with no `=` that Android's init would drop. */
+[[nodiscard]] constexpr bool validDisplayCutoutValue(
+	std::string_view value) noexcept
+{
+	if (value.empty() || value.size() > maximumDisplayCutoutLength)
+		return false;
+	for (const char character : value) {
+		const bool digit = character >= '0' && character <= '9';
+		if (!digit && std::string_view{"TBLRHCx,/;"}.find(character) ==
+				      std::string_view::npos)
+			return false;
+	}
+	return true;
+}
+
 /* The kernel argument that scales the framework's ANR, watchdog and input
  * timeouts. Android init imports it as ro.boot.hw_timeout_multiplier and the
  * product's vendor init copies it to ro.hw_timeout_multiplier, so every

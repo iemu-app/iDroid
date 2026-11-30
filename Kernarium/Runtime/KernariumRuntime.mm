@@ -1298,7 +1298,8 @@ void appendKernelCommandLine(
     std::string_view timeZone,
     std::uint32_t hostFeatures,
     std::string_view cameraLayout,
-    const std::optional<std::string>& serial)
+    const std::optional<std::string>& serial,
+    std::string_view displayCutout)
 {
     const auto path = storage.release() / uml::android::releaseCommandLine;
     constexpr std::string_view adbAuthorizationPrefix {
@@ -1310,7 +1311,8 @@ void appendKernelCommandLine(
         kernarium::adb::keyPrefix,
         kernarium::adb::tcpPrefix,
         kernarium::timezone::prefix,
-        uml::camera::layoutArgumentPrefix};
+        uml::camera::layoutArgumentPrefix,
+        uml::android::displayCutoutPrefix};
     /* A run that has the installation's serial number drops the release's
      * fixed one; a run that has none leaves the release's command line as it
      * is. */
@@ -1404,6 +1406,13 @@ void appendKernelCommandLine(
     /* Android init imports this as ro.boot.serialno and ro.serialno. */
     if (serial)
         arguments.emplace_back(uml::android::serialArgument(*serial));
+    /* The shape of the host's screens under a display that covers one, which
+     * the guest's display service reads as ro.boot.kernarium.display_cutout. */
+    if (!displayCutout.empty()) {
+        arguments.emplace_back(
+            std::string {uml::android::displayCutoutPrefix} +
+            std::string {displayCutout});
+    }
 }
 
 #endif
@@ -1557,6 +1566,9 @@ struct GuestRequest final {
     /* The host directory that holds Android's /data, empty for the data
      * disk's userdata partition. */
     std::string hostDataPath;
+    /* The shape of the host's screens (android_display_cutout), empty for
+     * none. */
+    std::string displayCutout;
     /* The guest's two disks: the release's system disk and the instance's
      * data disk. */
     std::optional<uml::android::Storage> androidStorage;
@@ -2190,7 +2202,8 @@ private:
             request_.timeZone,
             request_.hostFeatures,
             cameras_.layout,
-            request_.identity.serial);
+            request_.identity.serial,
+            request_.displayCutout);
 #else
         /* A sealed ext4 derivative is attached read-only; the per-run /init
          * mounts either kind of image beneath the overlay. */
@@ -2413,6 +2426,14 @@ constexpr std::size_t bootSizeWithHostData =
     sizeof(kernarium_runtime_boot::android_host_data_path);
 #endif
 
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* What a request states with the display cutout (runtime API 48). Only an
+ * Android guest reads it. */
+constexpr std::size_t bootSizeWithDisplayCutout =
+    offsetof(kernarium_runtime_boot, android_display_cutout) +
+    sizeof(kernarium_runtime_boot::android_display_cutout);
+#endif
+
 /* What a request states with the host video layers (runtime API 47). */
 constexpr std::size_t bootSizeWithHostVideoLayers =
     offsetof(kernarium_runtime_boot, host_video_layers) +
@@ -2607,6 +2628,19 @@ int runtimeRun(
                 return -UML_EMULATOR_INVALID_ARGUMENT;
             }
             request.hostDataPath.assign(boot->android_host_data_path, length);
+        }
+        /* A shape the guest could not read, or one that would make more than
+         * one argument, is dropped: the guest then has no cutout. */
+        if (boot->struct_size >= bootSizeWithDisplayCutout &&
+            boot->android_display_cutout != nullptr) {
+            const std::size_t length = ::strnlen(boot->android_display_cutout,
+                uml::android::maximumDisplayCutoutLength + 1U);
+            const std::string_view value {boot->android_display_cutout, length};
+            if (uml::android::validDisplayCutoutValue(value))
+                request.displayCutout.assign(value);
+            else
+                std::fputs("Kernarium: ignoring an invalid display cutout\n",
+                    stderr);
         }
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST

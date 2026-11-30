@@ -3,27 +3,19 @@
 import CoreGraphics
 import Foundation
 
-/// The resolutions of the guest's display a screen offers: 1.0 (one guest
-/// pixel to a point), every 0.5 step that is at least a quarter below the
-/// screen's native scale, then native (one guest pixel to each pixel of the
-/// screen). Native 3.0 gives 1.0, 1.5, 2.0, 2.5 and 3.0; native 2.61 gives
-/// 1.0, 1.5, 2.0 and 2.61, the 2.5 a step too near it being dropped; native 1.0
-/// gives the one. A screen below 1.0 offers native alone, and one above it
-/// always offers 1.0.
+/// The resolutions of the guest's display a screen offers: native (one guest
+/// pixel to each pixel of the screen), half of it and a quarter of it, each
+/// side's pixels divided linearly. Native 3.0 gives 0.75, 1.5 and 3.0; native
+/// 2.0 gives 0.5, 1.0 and 2.0. The density is 160 dpi a point of scale
+/// (`GuestDisplayLayout`), so one Android dp is one point at every choice.
 ///
 /// A choice is `.native` for the last of them and a factor for the rest, so
 /// what is stored follows the screen the application runs on.
 public struct ResolutionChoices: Equatable, Sendable {
-    /// The step between the choices below native.
-    public static let step = 0.5
-    /// A step this close to native, or closer, is left out.
-    public static let nearestToNative = 0.25
-    /// The scale a person who never chose gets on a low-memory device (240
-    /// dpi), or the choice nearest it.
-    public static let lowMemoryDefault = 1.5
-    /// The scale a person who never chose gets elsewhere (320 dpi), or the
-    /// choice nearest it.
-    public static let highMemoryDefault = 2.0
+    /// Each choice's share of native, the least first.
+    public static let fractions = [0.25, 0.5, 1.0]
+    /// The index of half of native, the default of a low-memory device.
+    public static let halfIndex = 1
 
     /// The screen's native scale, as `UIScreen.nativeScale` says it.
     public let nativeScale: Double
@@ -33,26 +25,10 @@ public struct ResolutionChoices: Equatable, Sendable {
     public init(nativeScale: Double) {
         let native = nativeScale.isFinite && nativeScale > 0 ? nativeScale : 1
         self.nativeScale = native
-        // A tolerance of a millionth keeps 2.0 on a 2.25 screen whichever way
-        // the quarter rounds.
-        let tolerance = 1e-6
-        guard native > 1 + tolerance else {
-            scales = [native]
-            return
-        }
-        var scales = [1.0]
-        var next = 1 + Self.step
-        while next <= native - Self.nearestToNative + tolerance {
-            scales.append(next)
-            next += Self.step
-        }
-        scales.append(native)
-        self.scales = scales
+        scales = Self.fractions.map { native * $0 }
     }
 
     public var count: Int { scales.count }
-    /// Whether there is anything to choose between.
-    public var hasChoice: Bool { scales.count > 1 }
     public var nativeIndex: Int { scales.count - 1 }
 
     /// The choice at `index`: `.native` for the last, else its factor.
@@ -78,34 +54,54 @@ public struct ResolutionChoices: Equatable, Sendable {
     }
 
     /// What a choice is named for, when it is an end of the list: the end of
-    /// native is "Native" and the other is "Fastest". A single choice is
-    /// neither.
+    /// native is "Native" and the other is "Fastest".
     public enum End: Equatable, Sendable {
         case native, fastest
     }
 
     public func end(at index: Int) -> End? {
-        guard hasChoice else { return nil }
         if index == nativeIndex { return .native }
         return index == 0 ? .fastest : nil
     }
 }
 
 /// The size of the guest's display in points for the session that has not
-/// begun, which Home states the resolution of. A session is in the same window
-/// as Home, but hides the status bar, so the top of its safe area is not
-/// Home's: an iPad's status bar takes 24 points that the session gives to the
-/// display, and an iPhone's sensor housing keeps what it takes.
+/// begun, which Home states the resolution of. A normal session in a scene that
+/// covers its screen draws the guest over the whole screen, so the display is
+/// the scene: Android keeps its own content clear of the sensor housing and
+/// the home indicator (`GuestDisplayCutout`). In a window the guest stays in
+/// the window's safe area, and the session hides the status bar, so an iPad's
+/// status bar row goes to the display.
 public enum SessionDisplayArea {
-    /// `home` is the size Home lays a view out in, safe area excluded and
-    /// the window controls' corner offset taken, as `GuestLayer` takes it;
-    /// `topInset` and `bottomInset` are the safe area's, as Home sees it. A
-    /// phone with a home indicator (`bottomInset` above zero) has a sensor
-    /// housing, which is its top inset and stays when the bar hides; a phone
-    /// with a home button has only the bar's.
-    public static func size(home: CGSize, topInset: CGFloat, bottomInset: CGFloat, isPhone: Bool) -> CGSize {
+    /// `scene` is the scene's size; `coversScreen`, whether it fills its
+    /// screen (`SceneCoverage`). `home` is the size Home lays a view out in,
+    /// safe area excluded and the window controls' corner offset taken, as
+    /// `GuestLayer` takes it in a window; `topInset` and `bottomInset` are the
+    /// safe area's, as Home sees it. In a window, a phone with a home indicator
+    /// (`bottomInset` above zero) has a sensor housing, which is its top inset
+    /// and stays when the bar hides; a phone with a home button has only the
+    /// bar's.
+    public static func size(
+        scene: CGSize, coversScreen: Bool, home: CGSize, topInset: CGFloat, bottomInset: CGFloat, isPhone: Bool
+    ) -> CGSize {
+        if coversScreen { return scene }
         let keepsTopInset = isPhone && bottomInset > 0
         let top = max(topInset, 0)
         return CGSize(width: home.width, height: home.height + (keepsTopInset ? 0 : top))
+    }
+}
+
+/// Whether the guest's display covers the whole scene: in a scene that covers
+/// its screen, for a normal start and run. Recovery draws no cutout of its own,
+/// so its display stays inside the safe area, and Home states what a normal
+/// start gives.
+public enum SessionFill {
+    public static func coversScene(phase: Phase, coversScreen: Bool) -> Bool {
+        guard coversScreen else { return false }
+        switch phase {
+        case .booting(let kind): return kind != .recovery
+        case .running(let mode): return mode == .normal
+        case .home, .failed: return true
+        }
     }
 }

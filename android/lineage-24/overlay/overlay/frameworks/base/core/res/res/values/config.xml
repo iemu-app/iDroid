@@ -91,4 +91,9 @@
         <item>telephony</item>
         <item>external</item>
     </string-array>
+
+    <!-- A guest display that covers the host's screen has the screen's rounded corners (the
+         display topic of route p0007): the status bar's content keeps this far from the
+         display's edges, clear of an iPhone's corners beside its island. -->
+    <dimen name="rounded_corner_content_padding">16dp</dimen>
 </resources>

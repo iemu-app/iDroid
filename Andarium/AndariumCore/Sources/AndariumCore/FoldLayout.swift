@@ -72,9 +72,9 @@ public struct FoldReading: Equatable, Sendable {
     /// The safe area a session has. The session hides the status bar, and the
     /// inner display's status bar and the safe area it takes go with it; the
     /// home indicator stays. The cover keeps the strip beside its camera
-    /// whatever the application asks. It is the safe area the guest's display
-    /// is laid out in, whichever screen the reading was made on, so Home can
-    /// state the display the next start gives.
+    /// whatever the application asks. It is the safe area Andarium's own pieces
+    /// keep to in a session, and Recovery's guest display too, whichever screen
+    /// the reading was made on.
     public var sessionSafeArea: CGRect {
         guard pose.isInner else { return safeArea }
         var area = window
@@ -134,17 +134,23 @@ public enum FoldPose: Equatable, Sendable {
 }
 
 /// The session on a display that folds: where the guest, the side keys and the
-/// statistics go, each as a rectangle in window coordinates.
+/// statistics go, each as a rectangle in window coordinates. A normal session
+/// draws the guest over the whole screen it is on, and Android keeps clear of
+/// the camera and the home indicator itself (`GuestDisplayCutout`); Recovery
+/// keeps the guest inside the session's safe area.
 ///
-/// - Cover: the guest is today's phone, 382 points wide. The strip the camera
-///   keeps beside it holds the side keys, always open in one column, and the
-///   statistics above them. Notices hang from the guest's top.
-/// - Inner, upright, bent or flat: the guest fills the safe area across both
+/// - Cover: a normal session's guest is the whole cover, with the keys on its
+///   edge, closed until tapped, and the statistics and notices hanging from
+///   the top of the safe area, beside the camera's strip. In Recovery the guest
+///   is a phone 382 points wide; the strip the camera keeps beside it holds
+///   the side keys, always open in one column, and the statistics above them,
+///   and the notices hang from the guest's top.
+/// - Inner, upright, bent or flat: the guest fills the display across both
 ///   halves, so the hinge never resizes Android. The keys stay on its edge,
 ///   closed until tapped. Bent, the statistics and the notices hang from the
 ///   top of the trailing half; flat, from the top of the display, as on an
 ///   iPad.
-/// - Inner, turned, flat: the guest fills the safe area, with the keys on its
+/// - Inner, turned, flat: the guest fills the display, with the keys on its
 ///   edge and the statistics and notices at its top, as on an iPad.
 /// - Inner, turned, bent (standing like a laptop): the guest takes the upper
 ///   half; the lower half, on the table, is a deck with the keys in one row
@@ -175,30 +181,33 @@ public struct SessionPlan: Equatable, Sendable {
     public static let sheetClearance: CGFloat = 12
 
     /// Nil where the display does not fold: the session is then laid out as
-    /// it always was.
-    public init?(_ reading: FoldReading) {
+    /// it always was. `coversScreen` is whether the guest covers the whole
+    /// screen (`SessionFill`): a normal start's, as against Recovery's.
+    public init?(_ reading: FoldReading, coversScreen: Bool = true) {
         let pose = reading.pose
         guard pose.folds else { return nil }
         let safe = reading.sessionSafeArea
+        let area = coversScreen ? reading.window : safe
         switch pose {
         case .plain:
             return nil
         case .cover:
-            guest = safe
+            guest = area
             hud = safe
             keys = .edge
-            if let rail = Self.rail(reading, safe: safe) { keys = .rail(rail) }
+            if !coversScreen, let rail = Self.rail(reading, safe: safe) { keys = .rail(rail) }
         case .upright:
-            guest = safe
+            guest = area
             keys = .edge
             hud = pose.spreads ? Self.halves(of: safe, reading: reading)?.second ?? safe : safe
         case .turned:
-            if pose.spreads, let halves = Self.halves(of: safe, reading: reading) {
-                guest = halves.first
+            if pose.spreads, let halves = Self.halves(of: safe, reading: reading),
+               let guestHalf = Self.halves(of: area, reading: reading)?.first {
+                guest = guestHalf
                 keys = .deck(halves.second)
                 hud = halves.second
             } else {
-                guest = safe
+                guest = area
                 keys = .edge
                 hud = safe
             }

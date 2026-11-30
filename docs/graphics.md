@@ -237,6 +237,11 @@ point and Retina geometry is in
 - Only the CPU path keeps host copies of a mode's pixels; they are allocated on
   first use, released on a mode change or clear, and an allocation failure
   reaches the flush that needed it as an out-of-memory response.
+- An Android guest's display cutout and rounded corners follow the mode: the
+  iOS host states, at boot, the shape of each display size that covers one of
+  its screens, and Android applies a shape while the applied mode has its size
+  and none at any other
+  ([Android product](../android/lineage-24/README.md#graphics)).
 - Rendering and input share one centred aspect-fit rectangle, and iOS keeps
   the last frame aspect-fit in its view, in black bars, while the view
   resizes. A pointer or touch in a letterbox bar reaches the guest only as

@@ -77,13 +77,14 @@ struct FoldSessionHostingTests {
             }
         }
 
-        /// The guest's rectangle in the window, from the design's table.
+        /// The guest's rectangle in the window, from the design's table: a
+        /// normal session covers the screen, or its upper half while standing.
         var guest: CGRect {
             switch self {
-            case .cover: rect(0, 0, 382, 644)
-            case .uprightBook, .uprightFlat: rect(0, 0, 951, 635)
+            case .cover: rect(0, 0, 466, 678)
+            case .uprightBook, .uprightFlat: rect(0, 0, 951, 669)
             case .turnedBook: rect(0, 0, 669, 455.5)
-            case .turnedFlat: rect(0, 0, 669, 917)
+            case .turnedFlat: rect(0, 0, 669, 951)
             }
         }
 
@@ -547,9 +548,9 @@ struct FoldSessionHostingTests {
         // The sizes the guest took, one for each change of its shape, to the
         // pixel grid (the display lays out on the screen's pixels).
         let expected = [
-            CGSize(width: 382, height: 644), CGSize(width: 951, height: 635), CGSize(width: 669, height: 917),
-            CGSize(width: 669, height: 455.5), CGSize(width: 669, height: 917), CGSize(width: 951, height: 635),
-            CGSize(width: 382, height: 644),
+            CGSize(width: 466, height: 678), CGSize(width: 951, height: 669), CGSize(width: 669, height: 951),
+            CGSize(width: 669, height: 455.5), CGSize(width: 669, height: 951), CGSize(width: 951, height: 669),
+            CGSize(width: 466, height: 678),
         ]
         #expect(sizes.count == expected.count)
         for (got, want) in zip(sizes, expected) {

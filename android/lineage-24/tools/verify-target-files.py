@@ -2731,7 +2731,14 @@ def check_payload_regular_file(payload: bytes, path: str, apex_name: str, what: 
 # The SensorPrivacyService topic withholds the reminder (dialog and notification) of a camera that the
 # hardware toggle blocks; without it a session started with Camera off would offer, in SystemUI's
 # "Unblock device camera?" dialog, an Unblock that cannot lift the hardware toggle.
+# The display topic gives the built-in display the cutout and rounded corners the launch states for its
+# size (DISPLAY_CUTOUT_PROPERTY); without it a guest that covers the host's screen would draw under the
+# sensor housing and the home indicator.
 SERVICES_JAR = "SYSTEM/framework/services.jar"
+# Only the launch states the shape of the host's screens (androidboot.kernarium.display_cutout): no
+# build.prop or init script of the image sets it, since a value of the image's would be the wrong
+# screen's.
+DISPLAY_CUTOUT_PROPERTY = "ro.boot.kernarium.display_cutout"
 SERVICES_JAR_MARKERS = (
     (b"kernarium: USB debugging is now ", "the AdbService topics"),
     (
@@ -2746,6 +2753,10 @@ SERVICES_JAR_MARKERS = (
     (
         b"kernarium: no reminder for a camera that the hardware toggle blocks",
         "the SensorPrivacyService topic that withholds the reminder of a camera under the hardware toggle",
+    ),
+    (
+        DISPLAY_CUTOUT_PROPERTY.encode(),
+        "the display topic that takes the built-in display's cutout and corners from the launch",
     ),
 )
 SERVICES_JAR_LIMIT = 48 << 20
@@ -3219,9 +3230,10 @@ def init_commands(text: str) -> list[list[str]]:
 
 
 def check_motion_properties_in_init(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The launch alone states what the host feeds: no init script of the image sets the properties the
-    sensors' list and the compass feature follow (build.prop is checked with every property file). A command
-    is read as init reads it, so a quoted word or a continued line is the command it is."""
+    """The launch alone states what the host feeds and what its screens are: no init script of the image
+    sets the properties the sensors' list, the compass feature and the display's cutout follow (build.prop
+    is checked with every property file). A command is read as init reads it, so a quoted word or a
+    continued line is the command it is."""
     for name in sorted(infos):
         if infos[name].is_dir() or not name.endswith(".rc"):
             continue
@@ -3232,6 +3244,8 @@ def check_motion_properties_in_init(archive: zipfile.ZipFile, infos: dict[str, z
                     f"{name} sets {command[1]}: the launch alone states whether the host feeds the "
                     "device-orientation sensor and has a magnetometer"
                 )
+            if len(command) >= 2 and command[0] == "setprop" and command[1] == DISPLAY_CUTOUT_PROPERTY:
+                fail(f"{name} sets {command[1]}: the launch alone states the shape of the host's screens")
 
 
 # The vibrator HAL exists only on a device with haptics. The host passes the "haptics" ODM SKU for
@@ -5965,6 +5979,8 @@ def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None
                 f"{info.filename} sets {key}={value}: the launch alone states whether the host has a "
                 "magnetometer, which lists the sensor and declares the compass feature"
             )
+        if key == DISPLAY_CUTOUT_PROPERTY:
+            fail(f"{info.filename} sets {key}: the launch alone states the shape of the host's screens")
         if key == "persist.sys.usb.config":
             fail(
                 f"{info.filename} sets {key}={value}: USB debugging is off on a fresh data "

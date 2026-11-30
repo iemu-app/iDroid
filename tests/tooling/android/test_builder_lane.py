@@ -3568,6 +3568,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                else b"kernarium_compass\x00")
                             + (b"" if services_jar_variant == "no-sensor-reminder-marker"
                                else b"kernarium: no reminder for a camera that the hardware toggle blocks (\x00")
+                            + (b"" if services_jar_variant == "no-display-cutout-marker"
+                               else b"ro.boot.kernarium.display_cutout\x00")
                         )
                     archive.writestr("SYSTEM/framework/services.jar", services_jar.getvalue())
                 # libinputflinger.so holds the p0022 pointer capture LED topic's dump line.
@@ -6621,6 +6623,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "continued.rc sets ro.boot.kernarium.compass"),
             ("services-jar-without-the-compass-property", {"services_jar_variant": "no-compass-marker"},
              "lacks the SystemConfig topic that reads the compass feature for a host with a magnetometer"),
+            # The display's cutout and corners are the launch's to state, and the display topic reads them.
+            ("services-jar-without-the-display-cutout-topic", {"services_jar_variant": "no-display-cutout-marker"},
+             "lacks the display topic that takes the built-in display's cutout and corners from the launch"),
+            ("image-sets-the-display-cutout-property", {"entries": {
+                "ODM/etc/build.prop": b"ro.boot.kernarium.display_cutout=1206x2622/C186,186,186,186\n"}},
+             "ODM/etc/build.prop sets ro.boot.kernarium.display_cutout: the launch alone states the shape"),
+            ("init-sets-the-display-cutout-property", {"entries": {
+                "SYSTEM/etc/init/cutout.rc":
+                    b"on early-init\n    setprop ro.boot.kernarium.display_cutout 1206x2622/C186,186,186,186\n"}},
+             "cutout.rc sets ro.boot.kernarium.display_cutout: the launch alone states the shape"),
             ("services-jar-without-the-compass-directory", {"services_jar_variant": "no-compass-directory-marker"},
              "lacks the directory that SystemConfig topic reads"),
             ("camera-toggle-off", {"camera_variant": "toggle-off"},

@@ -70,7 +70,7 @@ enum ResolutionWords {
 
 /// The resolution, as a row of Guest system in the shape of its others: the
 /// resolution the guest will get, with Change opening the list of every
-/// choice. With one choice there is nothing to change, and the capsule dims.
+/// choice.
 struct ResolutionRow: View {
     static let symbol = "squareshape.split.3x3"
 
@@ -86,7 +86,7 @@ struct ResolutionRow: View {
             spoken: ResolutionWords.spokenSummary(layout: layout, end: end),
             button: SystemRowButton(
                 title: ResolutionWords.change, identifier: "home-resolution-change",
-                accessibilityName: ResolutionWords.changeAccessibility, isEnabled: choices.hasChoice,
+                accessibilityName: ResolutionWords.changeAccessibility,
                 action: { model.sheet = .resolution }
             )
         )
@@ -182,14 +182,15 @@ struct ResolutionSheet: View {
 }
 
 /// Reads the display the next start gives the guest, so Home can state its
-/// resolution. It is the size the guest's display has in `GuestLayer`, in the
-/// same place with the same corner offset for an iPad window's controls
-/// (`cornerEdges`, which a scene that covers its screen has none of), and the
-/// window's safe area
-/// gives the part the status bar takes, which the session hides
-/// (`SessionDisplayArea`). The screen's native scale is read from the window's
-/// screen. It follows the window's size as it changes. On a display that folds
-/// the size is the session plan's guest (`SessionPlan`).
+/// resolution. Where the scene covers its screen it is the scene
+/// (`SessionDisplayArea`); in a window it is the size the guest's display has
+/// in `GuestLayer`, in the same place with the same corner offset for an iPad
+/// window's controls (`cornerEdges`), and the window's safe area gives the part
+/// the status bar takes, which the session hides. The screen's native scale is
+/// read from the window's screen. It follows the window's size as it changes.
+/// On a display that folds the size is the session plan's guest
+/// (`SessionPlan`). It also hands the model what the window says of its screen
+/// (`ScreenReading`), for the shape Android is told of.
 struct DisplayAreaProbe: View {
     @Environment(AppModel.self) private var model
     let cornerEdges: Edge.Set
@@ -220,6 +221,7 @@ struct DisplayAreaProbe: View {
         // Until the window has said what its safe area is, the size is not the
         // session's.
         guard size.width > 0, size.height > 0, let window else { return }
+        if model.screenReading != window.screen { model.screenReading = window.screen }
         // A folding display has a layout of its own (`SessionPlan`), which
         // knows the session's safe area whichever screen this is, and where
         // the device stands the upper half.
@@ -229,7 +231,9 @@ struct DisplayAreaProbe: View {
         }
         model.displayPointsDidChange(
             SessionDisplayArea.size(
-                home: size, topInset: window.topInset, bottomInset: window.bottomInset, isPhone: window.isPhone))
+                scene: window.sceneSize, coversScreen: window.screen.coversScreen, home: size,
+                topInset: window.screen.topInset, bottomInset: window.screen.bottomInset,
+                isPhone: window.screen.isPhone))
     }
 }
 
@@ -238,9 +242,11 @@ struct WindowReading: Equatable {
     var nativeScale = 1.0
     /// The most frames a second the window's screen shows.
     var maximumFramesPerSecond = 60
-    var topInset: CGFloat = 0
-    var bottomInset: CGFloat = 0
-    var isPhone = false
+    /// The scene's size in points.
+    var sceneSize = CGSize.zero
+    /// The screen, its safe area and its corners as the window reads them.
+    var screen = ScreenReading(
+        screenSize: .zero, coversScreen: false, topInset: 0, bottomInset: 0, cornerRadius: 0, isPhone: false)
 }
 
 private struct WindowReader: UIViewRepresentable {
@@ -261,9 +267,21 @@ private struct WindowReader: UIViewRepresentable {
 private final class WindowReadingView: UIView {
     var report: (@MainActor (WindowReading) -> Void)?
     private var reported: WindowReading?
+    /// A view the size of the window whose corners are concentric with the
+    /// scene's container: its radius is the screen's where the scene covers
+    /// the screen.
+    private let corners = UIView()
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if let window, corners.superview !== window {
+            corners.removeFromSuperview()
+            // Clear and under the window's content: it draws nothing.
+            corners.isUserInteractionEnabled = false
+            corners.backgroundColor = nil
+            corners.cornerConfiguration = .corners(radius: .containerConcentric())
+            window.insertSubview(corners, at: 0)
+        }
         update()
     }
 
@@ -279,11 +297,17 @@ private final class WindowReadingView: UIView {
 
     private func update() {
         guard let window, let scene = window.windowScene else { return }
+        corners.frame = window.bounds
+        let insets = window.safeAreaInsets
         let reading = WindowReading(
             nativeScale: Double(scene.screen.nativeScale),
             maximumFramesPerSecond: scene.screen.maximumFramesPerSecond,
-            topInset: window.safeAreaInsets.top, bottomInset: window.safeAreaInsets.bottom,
-            isPhone: UIDevice.current.userInterfaceIdiom == .phone)
+            sceneSize: scene.effectiveGeometry.coordinateSpace.bounds.size,
+            screen: ScreenReading(
+                screenSize: scene.screen.bounds.size, coversScreen: SceneCoverage.covers(scene),
+                topInset: insets.top, bottomInset: insets.bottom,
+                cornerRadius: corners.effectiveRadius(corner: .topLeft),
+                isPhone: UIDevice.current.userInterfaceIdiom == .phone))
         guard reading != reported else { return }
         reported = reading
         // SwiftUI state is not written from inside its own layout pass.

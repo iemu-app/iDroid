@@ -32,3 +32,4 @@ patch	selinux-build-the-audit-log-collector-only-when-its-job-runs.patch
 patch	watchlist-let-a-product-leave-the-network-watchlist-service-out.patch
 patch	transparency-let-a-product-leave-the-binary-transparency-service-out.patch
 patch	SystemServer-let-a-product-report-missing-services-as-warnings.patch
+patch	display-take-the-built-in-display-s-cutout-and-corners-from-the-host.patch

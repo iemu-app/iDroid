@@ -12,7 +12,8 @@ struct ResolutionModelTests {
     private let host = HostDevice(
         name: "iPad", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
     )
-    private let phone = CGSize(width: 402, height: 778)
+    /// An iPhone 18 Pro's screen, which a normal session's guest covers.
+    private let phone = CGSize(width: 402, height: 874)
 
     private func model(native: Double = 3, limit: UInt64 = 0) -> AppModel {
         let system = SystemInfo(
@@ -39,68 +40,68 @@ struct ResolutionModelTests {
 
     @Test func aChoiceOnHomeIsKeptWhateverItIs() {
         let model = model()
-        model.chooseResolution(.points)
-        #expect(model.resolution == .factor(1))
-        #expect(model.displayOptions == DisplayOptions(chosenScale: .points))
+        model.chooseResolution(.factor(0.75))
+        #expect(model.resolution == .factor(0.75))
+        #expect(model.displayOptions == DisplayOptions(chosenScale: .factor(0.75)))
         model.chooseResolution(.native)
         #expect(model.resolution == .native)
         #expect(model.displayOptions == DisplayOptions(chosenScale: .native))
-        model.chooseResolution(.factor(2.5))
-        #expect(model.displayOptions == DisplayOptions(chosenScale: .factor(2.5)))
+        model.chooseResolution(.factor(1.5))
+        #expect(model.displayOptions == DisplayOptions(chosenScale: .factor(1.5)))
     }
 
     @Test func aKeptChoiceBeatsTheDefaultOnTheNextLaunch() {
-        // A Mac (no limit) has 2.0 by default, and a kept 1.0 still wins.
+        // A Mac (no limit) has native by default, and a kept half still wins.
         let kept = model(limit: 0)
-        kept.chosenScale = .points
-        #expect(kept.resolution == .factor(1))
+        kept.chosenScale = .factor(1.5)
+        #expect(kept.resolution == .factor(1.5))
         let small = model(limit: 2867 << 20)
         small.chosenScale = .native
         #expect(small.resolution == .native)
     }
 
     @Test func aPersonWhoNeverChoseGetsTheDeviceDefault() {
-        // 320 dpi where the limit is above 4 GiB or there is none.
-        #expect(model(native: 3, limit: 8 << 30).resolution == .factor(2))
-        #expect(model(native: 3, limit: 0).resolution == .factor(2))
-        #expect(model(native: 3, limit: (4 << 30) + 1).resolution == .factor(2))
-        // 240 dpi at 4 GiB and under: an iPad mini 6, 2.0 native, held to 2,867 MiB.
-        #expect(model(native: 2, limit: 2867 << 20).resolution == .factor(1.5))
+        // Native where the limit is above 4 GiB or there is none.
+        #expect(model(native: 3, limit: 8 << 30).resolution == .native)
+        #expect(model(native: 3, limit: 0).resolution == .native)
+        #expect(model(native: 3, limit: (4 << 30) + 1).resolution == .native)
+        // Half of native at 4 GiB and under: an iPad mini 6, 2.0 native, held to 2,867 MiB.
+        #expect(model(native: 2, limit: 2867 << 20).resolution == .factor(1))
         #expect(model(native: 3, limit: 4 << 30).resolution == .factor(1.5))
-        // Native is the 2.0 of a 2.0 screen.
-        #expect(model(native: 2, limit: 0).resolution == .native)
     }
 
     @Test func theDefaultStatesTheDensityItIsNamedFor() throws {
         let high = model(native: 3, limit: 8 << 30)
         high.displayPointsDidChange(phone)
-        let wide = try #require(high.resolutionLayout)
-        #expect((wide.width, wide.height, wide.dotsPerInch) == (804, 1556, 320))
+        let native = try #require(high.resolutionLayout)
+        #expect((native.width, native.height, native.dotsPerInch) == (1206, 2622, 480))
         let low = model(native: 3, limit: 2867 << 20)
         low.displayPointsDidChange(phone)
-        let narrow = try #require(low.resolutionLayout)
-        #expect((narrow.width, narrow.height, narrow.dotsPerInch) == (603, 1167, 240))
+        let half = try #require(low.resolutionLayout)
+        #expect((half.width, half.height, half.dotsPerInch) == (603, 1311, 240))
     }
 
     @Test func theLaunchStatesTheResolutionWithoutKeepingIt() {
         let model = model(native: 3, limit: 8 << 30)
-        model.chosenScale = .factor(2)
-        model.launchScale = .points
-        #expect(model.resolution == .factor(1))
+        model.chosenScale = .factor(1.5)
+        model.launchScale = .factor(0.75)
+        #expect(model.resolution == .factor(0.75))
         #expect(model.displayOptionsToKeep == nil)
         // What the person chose stays what is stored.
-        #expect(model.displayOptions == DisplayOptions(chosenScale: .factor(2)))
+        #expect(model.displayOptions == DisplayOptions(chosenScale: .factor(1.5)))
         model.launchScale = nil
-        #expect(model.resolution == .factor(2))
-        #expect(model.displayOptionsToKeep == DisplayOptions(chosenScale: .factor(2)))
+        #expect(model.resolution == .factor(1.5))
+        #expect(model.displayOptionsToKeep == DisplayOptions(chosenScale: .factor(1.5)))
     }
 
     @Test func aNumberThatIsNoChoiceOfThisScreenGoesToTheNearestChoice() {
+        // An earlier version's 2.5 on a 2.0 screen is native, its 1.5 there
+        // the lower of the two choices as near (half).
         let model = model(native: 2)
         model.chosenScale = .factor(2.5)
         #expect(model.resolution == .native)
-        model.launchScale = .factor(1.4)
-        #expect(model.resolution == .factor(1.5))
+        model.launchScale = .factor(1.5)
+        #expect(model.resolution == .factor(1))
         // The stored number stays as it was chosen.
         #expect(model.displayOptions == DisplayOptions(chosenScale: .factor(2.5)))
     }
@@ -111,32 +112,38 @@ struct ResolutionModelTests {
         model.displayPointsDidChange(phone)
         model.chosenScale = .native
         let native = try #require(model.resolutionLayout)
-        #expect((native.width, native.height, native.dotsPerInch) == (1206, 2334, 480))
+        #expect((native.width, native.height, native.dotsPerInch) == (1206, 2622, 480))
         model.chooseResolution(.factor(1.5))
-        let middle = try #require(model.resolutionLayout)
-        #expect((middle.width, middle.height, middle.dotsPerInch) == (603, 1167, 240))
+        let half = try #require(model.resolutionLayout)
+        #expect((half.width, half.height, half.dotsPerInch) == (603, 1311, 240))
         // Each choice's own layout.
         let all = (0..<model.resolutionChoices.count).compactMap { model.resolutionLayout(at: $0)?.width }
-        #expect(all == [402, 603, 804, 1005, 1206])
+        #expect(all == [301, 603, 1206])
+        #expect(model.resolutionLayout(at: 0)?.dotsPerInch == 120)
     }
 
     @Test func theStatedResolutionFollowsTheWindowAsItResizes() throws {
         let model = model(native: 2)
         model.chosenScale = .native
-        model.displayPointsDidChange(CGSize(width: 834, height: 1190))
+        model.displayPointsDidChange(CGSize(width: 834, height: 1210))
         #expect(try #require(model.resolutionLayout).width == 1668)
         model.displayPointsDidChange(CGSize(width: 600, height: 800))
         let window = try #require(model.resolutionLayout)
         #expect((window.width, window.height) == (1200, 1600))
     }
 
-    @Test func aScreenWithOneChoiceStatesItAlone() throws {
-        let model = model(native: 1)
-        model.displayPointsDidChange(phone)
-        #expect(!model.resolutionChoices.hasChoice)
-        #expect(model.resolution == .native)
-        let only = try #require(model.resolutionLayout)
-        #expect((only.width, only.dotsPerInch) == (402, 160))
+    @Test func theShapeAndroidIsToldOfFollowsTheTableAndTheChoice() {
+        let model = model(native: 3)
+        model.hardwareModel = "iPhone19,2"
+        model.chosenScale = .native
+        #expect(model.displayCutoutArgument(isMac: false)?.hasPrefix("1206x2622/T") == true)
+        model.chosenScale = .factor(1.5)
+        #expect(model.displayCutoutArgument(isMac: false)?.hasPrefix("603x1311/T") == true)
+        // A Mac's window has none.
+        #expect(model.displayCutoutArgument(isMac: true) == nil)
+        // Nor has a device the table does not know before the window is read.
+        model.hardwareModel = "iPad99,1"
+        #expect(model.displayCutoutArgument(isMac: false) == nil)
     }
 
     @Test func thePreviewStatesAScreenAndADisplayTheWindowDoesNotOverride() {

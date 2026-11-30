@@ -156,12 +156,13 @@ final class AppModel {
     var planAfterRestore: StartPlan?
 
     // App-wide display option, set on the home screen: how densely the guest
-    // draws, from one guest pixel to a point to one to each pixel of the
-    // screen. The guest's display always follows the window.
+    // draws, native or a half or a quarter of it. The guest's display always
+    // follows the window.
     /// What the person chose for the resolution; nil until they do. Until
-    /// then it follows the device (`DisplayOptions.defaultScale`: 240 dpi on a
-    /// low-memory one, else 320), and once they have the default never
-    /// replaces it. A Retina mode an earlier version stored is no choice.
+    /// then it follows the device (`DisplayOptions.defaultScale`: half of
+    /// native on a low-memory one, else native), and once they have chosen the
+    /// default never replaces it. A Retina mode an earlier version stored is
+    /// no choice.
     var chosenScale: GuestDisplayScale?
     /// The resolution the launch states (automation): that run's alone, so it
     /// is not kept and what the person chose stays stored.
@@ -173,9 +174,21 @@ final class AppModel {
     /// The native scale of the screen the window is on, as last read.
     var screenNativeScale = 1.0
     /// The size of the display the next start gives the guest, in points: the
-    /// window less the session's safe area (`SessionDisplayArea`). Nil until
-    /// Home has laid out and read it.
+    /// scene where it covers its screen, else the window less the session's
+    /// safe area (`SessionDisplayArea`). Nil until Home has laid out and read
+    /// it.
     var displayPoints: CGSize?
+    /// Whether the scene fills its screen (`SceneCoverage`), as last read.
+    var sceneCoversScreen = false
+    /// Whether the guest's display covers the whole scene in this phase
+    /// (`SessionFill`): a normal start's and run's in a scene that fills its
+    /// screen, and Home's statement of the next start.
+    var sessionCoversScreen: Bool { SessionFill.coversScene(phase: phase, coversScreen: sceneCoversScreen) }
+    /// What the scene last read of its screen, for the shape Android is told of
+    /// on a device the table does not know (`DeviceScreens.fallback`).
+    var screenReading: ScreenReading?
+    /// The device's hardware model identifier (`DeviceScreens`), read once.
+    var hardwareModel = ""
     /// What this screen offers.
     var resolutionChoices: ResolutionChoices { ResolutionChoices(nativeScale: screenNativeScale) }
     /// The resolution the guest draws at: the launch's, else the person's
@@ -245,8 +258,19 @@ final class AppModel {
     var fold: FoldReading?
     /// Where the scene is: `.plain` unless the display folds.
     var foldPose: FoldPose { fold?.pose ?? .plain }
-    /// The session's layout on a folding display; nil elsewhere.
-    var sessionPlan: SessionPlan? { fold.flatMap(SessionPlan.init) }
+    /// The session's layout on a folding display; nil elsewhere. A folding
+    /// iPhone's scene always fills its screen.
+    var sessionPlan: SessionPlan? {
+        fold.flatMap { SessionPlan($0, coversScreen: SessionFill.coversScene(phase: phase, coversScreen: true)) }
+    }
+    /// The value of the boot argument that tells Android the shape of each
+    /// screen its display can cover at `resolution` (`GuestDisplayCutout`), or
+    /// nil where there is none: on a Mac, Android's display is a window's.
+    func displayCutoutArgument(isMac: Bool) -> String? {
+        guard !isMac, let factor = resolution.resolved(nativeScale: screenNativeScale) else { return nil }
+        let screens = DeviceScreens.screens(model: hardwareModel, reading: screenReading)
+        return GuestDisplayCutout.argument(GuestDisplayCutout.shapes(of: screens, scale: factor))
+    }
 
     var sessionPreset = SessionPreset()
     var session = SessionState() {

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 47U
+#define KERNARIUM_RUNTIME_API_VERSION 48U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -246,7 +246,17 @@ enum {
  * hardware-decoded video to the host, and the application shows each one, with
  * the decoder's own picture, through set_video_layers_callback. A launch that
  * sets it must set that callback before the guest runs, or the video is not
- * shown. The runtime reads it only from a request whose struct_size covers it. */
+ * shown. The runtime reads it only from a request whose struct_size covers it.
+ *
+ * android_display_cutout (runtime API 48) is the shape of the host's screens
+ * under an Android guest display that covers one, which the guest's display
+ * service applies while the display has one of their sizes: the value of
+ * androidboot.kernarium.display_cutout, at most 512 characters of digits, the
+ * letters T, B, L, R, H, C and x, and , / ; (the format is the guest's,
+ * android/lineage-24 route p0007). Null passes none, and the guest's display
+ * has no cutout. A value outside that alphabet or length is dropped with a
+ * console line, since a shape never fails a boot. A Linux guest ignores it,
+ * and the runtime reads it only from a request whose struct_size covers it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
@@ -285,6 +295,7 @@ typedef struct kernarium_runtime_boot {
     uint32_t host_video_layers;
     const char* android_host_media_path;
     const char* android_host_data_path;
+    const char* android_display_cutout;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for

@@ -1,0 +1,368 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:58:06 +0800
+Subject: [PATCH] display: take the built-in display's cutout and corners from
+ the host
+
+The built-in display of a guest whose host shows it on a phone or a
+tablet covers the host's whole screen: the camera housing, the screen's
+rounded corners and the home indicator lie over Android's content. The
+host knows their shape and the display's size, which follows the host's
+window and changes while Android runs, so no resource can state it.
+
+Read the shape from ro.boot.kernarium.display_cutout, which the host
+passes on the kernel command line: for each display size that covers a
+whole screen of the host, the cutout's bounding rectangle on each edge,
+the housing the cutout's path is drawn from, and the radii of the four
+corners, in pixels. While the first built-in display has one of those
+sizes, LocalDisplayAdapter gives it that cutout and those rounded
+corners; at any other size, a window that does not fill the host's
+screen, it gives it none. The device info is rebuilt at every mode
+change, so the shape follows the display as the host resizes it. A
+launch that passes no value keeps the resources' cutout and corners.
+
+The status bar's height is at least the cutout's top inset and SystemUI
+keeps its icons on either side of a centred top cutout, so the host's
+rectangles reach from the screen's edge to the inset it keeps there.
+A value that does not read as the format says gives no shape.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../server/display/HostDisplayShape.java      | 305 ++++++++++++++++++
+ .../server/display/LocalDisplayAdapter.java   |  11 +-
+ 2 files changed, 315 insertions(+), 1 deletion(-)
+ create mode 100644 services/core/java/com/android/server/display/HostDisplayShape.java
+
+diff --git a/services/core/java/com/android/server/display/HostDisplayShape.java b/services/core/java/com/android/server/display/HostDisplayShape.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..53dd12d7792c83b53f36135103d9ec252acc2caa
+--- /dev/null
++++ b/services/core/java/com/android/server/display/HostDisplayShape.java
+@@ -0,0 +1,305 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.display;
++
++import static android.view.RoundedCorner.POSITION_BOTTOM_LEFT;
++import static android.view.RoundedCorner.POSITION_BOTTOM_RIGHT;
++import static android.view.RoundedCorner.POSITION_TOP_LEFT;
++import static android.view.RoundedCorner.POSITION_TOP_RIGHT;
++
++import android.annotation.Nullable;
++import android.graphics.Insets;
++import android.graphics.Rect;
++import android.os.SystemProperties;
++import android.util.DisplayMetrics;
++import android.util.Slog;
++import android.view.DisplayCutout;
++import android.view.RoundedCorner;
++import android.view.RoundedCorners;
++import android.view.Surface;
++
++import com.android.internal.annotations.VisibleForTesting;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * The shape of the screen under the built-in display, as the host states it at boot in
++ * {@code ro.boot.kernarium.display_cutout}: for each display size that covers a whole screen of
++ * the host, the display cutout's bounding rectangles, the sensor housing the cutout's path is
++ * drawn from, and the screen's corner radii, all in pixels. The shape of a size applies while the
++ * display has exactly that size; at any other size (a window that does not fill the host's
++ * screen) the display has no cutout and no rounded corners.
++ *
++ * <p>The value is one entry per size, separated by {@code ;}: {@code <width>x<height>}, then
++ * {@code /T}, {@code /B}, {@code /L} and {@code /R} with the bounding rectangle on the top, bottom,
++ * left and right edge ({@code left,top,right,bottom}), {@code /H} with the housing's rectangle and
++ * the radius of its corners that touch no edge, and {@code /C} with the radii of the top left, top
++ * right, bottom right and bottom left corners. A value that does not read so gives no shape.
++ */
++final class HostDisplayShape {
++    private static final String TAG = "HostDisplayShape";
++
++    @VisibleForTesting
++    static final String PROPERTY = "ro.boot.kernarium.display_cutout";
++
++    /** The longest value the host passes. */
++    private static final int MAXIMUM_LENGTH = 512;
++
++    /** One display size's shape. */
++    @VisibleForTesting
++    static final class Entry {
++        final int width;
++        final int height;
++        final Rect left = new Rect();
++        final Rect top = new Rect();
++        final Rect right = new Rect();
++        final Rect bottom = new Rect();
++        final Rect housing = new Rect();
++        int housingRadius;
++        final int[] corners = new int[4];
++
++        Entry(int width, int height) {
++            this.width = width;
++            this.height = height;
++        }
++
++        /** The display cutout this entry gives, at {@code density} pixels a dp. */
++        DisplayCutout cutout(float density) {
++            if (left.isEmpty() && top.isEmpty() && right.isEmpty() && bottom.isEmpty()) {
++                return DisplayCutout.NO_CUTOUT;
++            }
++            final Insets safe = Insets.of(
++                    left.isEmpty() ? 0 : left.right,
++                    top.isEmpty() ? 0 : top.bottom,
++                    right.isEmpty() ? 0 : width - right.left,
++                    bottom.isEmpty() ? 0 : height - bottom.top);
++            final String path = pathSpec();
++            final DisplayCutout.CutoutPathParserInfo info = path == null ? null
++                    : new DisplayCutout.CutoutPathParserInfo(width, height, width, height, density,
++                            path, Surface.ROTATION_0, 1f /* scale */,
++                            1f /* physicalPixelDisplaySizeRatio */);
++            return new DisplayCutout(safe, nonEmpty(left), nonEmpty(top), nonEmpty(right),
++                    nonEmpty(bottom), Insets.NONE, info);
++        }
++
++        /** The rounded corners this entry gives, or null where every corner is square. */
++        @Nullable
++        RoundedCorners roundedCorners() {
++            if (corners[0] == 0 && corners[1] == 0 && corners[2] == 0 && corners[3] == 0) {
++                return null;
++            }
++            return new RoundedCorners(
++                    corner(POSITION_TOP_LEFT, corners[0], corners[0], corners[0]),
++                    corner(POSITION_TOP_RIGHT, corners[1], width - corners[1], corners[1]),
++                    corner(POSITION_BOTTOM_RIGHT, corners[2], width - corners[2],
++                            height - corners[2]),
++                    corner(POSITION_BOTTOM_LEFT, corners[3], corners[3], height - corners[3]));
++        }
++
++        /**
++         * The housing as a cutout specification in pixels from the display's top left corner:
++         * a rectangle whose corners are rounded where they touch no edge of the display, so an
++         * island or a camera is a pill or a circle and a notch keeps square corners at the top.
++         */
++        @VisibleForTesting
++        @Nullable
++        String pathSpec() {
++            if (housing.isEmpty()) {
++                return null;
++            }
++            final Rect h = housing;
++            final int r = Math.min(housingRadius, Math.min(h.width(), h.height()) / 2);
++            final int topLeft = h.top > 0 && h.left > 0 ? r : 0;
++            final int topRight = h.top > 0 && h.right < width ? r : 0;
++            final int bottomRight = h.bottom < height && h.right < width ? r : 0;
++            final int bottomLeft = h.bottom < height && h.left > 0 ? r : 0;
++            final StringBuilder spec = new StringBuilder();
++            spec.append('M').append(h.left + topLeft).append(',').append(h.top);
++            spec.append('H').append(h.right - topRight);
++            arc(spec, topRight, h.right, h.top + topRight);
++            spec.append('V').append(h.bottom - bottomRight);
++            arc(spec, bottomRight, h.right - bottomRight, h.bottom);
++            spec.append('H').append(h.left + bottomLeft);
++            arc(spec, bottomLeft, h.left, h.bottom - bottomLeft);
++            spec.append('V').append(h.top + topLeft);
++            arc(spec, topLeft, h.left + topLeft, h.top);
++            // Anchored at the left edge, so the coordinates are the display's own.
++            return spec.append("Z@left").toString();
++        }
++
++        private static void arc(StringBuilder spec, int radius, int x, int y) {
++            if (radius > 0) {
++                spec.append('A').append(radius).append(',').append(radius).append(",0,0,1,")
++                        .append(x).append(',').append(y);
++            }
++        }
++
++        private static RoundedCorner corner(int position, int radius, int centerX, int centerY) {
++            return radius > 0 ? new RoundedCorner(position, radius, centerX, centerY)
++                    : new RoundedCorner(position);
++        }
++
++        @Nullable
++        private static Rect nonEmpty(Rect rect) {
++            return rect.isEmpty() ? null : new Rect(rect);
++        }
++    }
++
++    private static List<Entry> sEntries;
++    private static boolean sStated;
++    private static int sLastWidth;
++    private static int sLastHeight;
++
++    private HostDisplayShape() {
++    }
++
++    /** Whether the host states the shape: a launch that does owns the built-in display's. */
++    static synchronized boolean isStated() {
++        load();
++        return sStated;
++    }
++
++    /** The shape of a built-in display of {@code width} by {@code height}, or null for none. */
++    @Nullable
++    static synchronized Entry forSize(int width, int height) {
++        load();
++        Entry found = null;
++        for (Entry entry : sEntries) {
++            if (entry.width == width && entry.height == height) {
++                found = entry;
++                break;
++            }
++        }
++        if (width != sLastWidth || height != sLastHeight) {
++            sLastWidth = width;
++            sLastHeight = height;
++            Slog.i(TAG, "kernarium: the host's shape for a " + width + "x" + height + " display: "
++                    + (found == null ? "none" : "cutout and corners"));
++        }
++        return found;
++    }
++
++    private static void load() {
++        if (sEntries != null) {
++            return;
++        }
++        final String value = SystemProperties.get(PROPERTY, "");
++        sStated = !value.isEmpty();
++        sEntries = parse(value);
++        if (sStated) {
++            Slog.i(TAG, "kernarium: " + sEntries.size() + " display shapes from " + PROPERTY);
++        }
++    }
++
++    /** The entries {@code value} states, or none where it does not read as the format says. */
++    @VisibleForTesting
++    static List<Entry> parse(String value) {
++        if (value == null || value.isEmpty() || value.length() > MAXIMUM_LENGTH) {
++            return Collections.emptyList();
++        }
++        final List<Entry> entries = new ArrayList<>();
++        try {
++            for (String text : value.split(";", -1)) {
++                final String[] fields = text.split("/", -1);
++                final String[] size = fields[0].split("x", -1);
++                if (size.length != 2) {
++                    throw new IllegalArgumentException("size");
++                }
++                final Entry entry = new Entry(number(size[0]), number(size[1]));
++                if (entry.width <= 0 || entry.height <= 0) {
++                    throw new IllegalArgumentException("size");
++                }
++                for (int index = 1; index < fields.length; index++) {
++                    final String field = fields[index];
++                    if (field.isEmpty()) {
++                        throw new IllegalArgumentException("field");
++                    }
++                    final int[] numbers = numbers(field.substring(1));
++                    switch (field.charAt(0)) {
++                        case 'T' -> rect(entry, entry.top, numbers, 4);
++                        case 'B' -> rect(entry, entry.bottom, numbers, 4);
++                        case 'L' -> rect(entry, entry.left, numbers, 4);
++                        case 'R' -> rect(entry, entry.right, numbers, 4);
++                        case 'H' -> {
++                            rect(entry, entry.housing, numbers, 5);
++                            entry.housingRadius = numbers[4];
++                        }
++                        case 'C' -> {
++                            if (numbers.length != 4) {
++                                throw new IllegalArgumentException("corners");
++                            }
++                            for (int corner = 0; corner < 4; corner++) {
++                                if (numbers[corner] * 2 > Math.min(entry.width, entry.height)) {
++                                    throw new IllegalArgumentException("corner");
++                                }
++                                entry.corners[corner] = numbers[corner];
++                            }
++                        }
++                        default -> throw new IllegalArgumentException("field " + field.charAt(0));
++                    }
++                }
++                entries.add(entry);
++            }
++        } catch (IllegalArgumentException e) {
++            Slog.w(TAG, "kernarium: ignoring " + PROPERTY + ": " + e.getMessage());
++            return Collections.emptyList();
++        }
++        return entries;
++    }
++
++    private static void rect(Entry entry, Rect rect, int[] numbers, int count) {
++        if (numbers.length != count) {
++            throw new IllegalArgumentException("rectangle");
++        }
++        rect.set(numbers[0], numbers[1], numbers[2], numbers[3]);
++        if (rect.isEmpty() || rect.right > entry.width || rect.bottom > entry.height) {
++            throw new IllegalArgumentException("rectangle outside the display");
++        }
++    }
++
++    private static int[] numbers(String text) {
++        final String[] parts = text.split(",", -1);
++        final int[] numbers = new int[parts.length];
++        for (int index = 0; index < parts.length; index++) {
++            numbers[index] = number(parts[index]);
++        }
++        return numbers;
++    }
++
++    /** A decimal number of at most five digits, without a sign. */
++    private static int number(String text) {
++        if (text.isEmpty() || text.length() > 5) {
++            throw new IllegalArgumentException("number");
++        }
++        int value = 0;
++        for (int index = 0; index < text.length(); index++) {
++            final char digit = text.charAt(index);
++            if (digit < '0' || digit > '9') {
++                throw new IllegalArgumentException("number");
++            }
++            value = value * 10 + (digit - '0');
++        }
++        return value;
++    }
++
++    /** The density at which a cutout's path is read: the device's own, in pixels a dp. */
++    static float density() {
++        return DisplayMetrics.DENSITY_DEVICE_STABLE / (float) DisplayMetrics.DENSITY_DEFAULT;
++    }
++}
+diff --git a/services/core/java/com/android/server/display/LocalDisplayAdapter.java b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
+index 1bd9a31fde3e5aead7a34e217a3c2a065c3e4e10..12139091b8f53c2a8afba66d352ade3fee9daf89 100644
+--- a/services/core/java/com/android/server/display/LocalDisplayAdapter.java
++++ b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
+@@ -867,7 +867,16 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+                         maxDisplayMode == null ? mInfo.height : maxDisplayMode.getPhysicalHeight();
+ 
+                 // We cannot determine cutouts and rounded corners of external displays.
+-                if (mStaticDisplayInfo.isInternal) {
++                if (mStaticDisplayInfo.isInternal && mIsFirstDisplay
++                        && HostDisplayShape.isStated()) {
++                    // The host states the shape of each of its screens the display can cover,
++                    // by display size; at any other size the display has none.
++                    final HostDisplayShape.Entry shape =
++                            HostDisplayShape.forSize(mInfo.width, mInfo.height);
++                    mInfo.displayCutout =
++                            shape == null ? null : shape.cutout(HostDisplayShape.density());
++                    mInfo.roundedCorners = shape == null ? null : shape.roundedCorners();
++                } else if (mStaticDisplayInfo.isInternal) {
+                     mInfo.displayCutout = DisplayCutout.fromResourcesRectApproximation(res,
+                             mInfo.uniqueId, maxWidth, maxHeight, mInfo.width, mInfo.height);
+                     mInfo.roundedCorners = RoundedCorners.fromResources(

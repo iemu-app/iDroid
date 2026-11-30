@@ -938,6 +938,21 @@ density stays at its launch value, and the touchscreen's absolute range is fixed
 at 0 through 32767 so touch stays exact at every size. The iOS host's
 touchscreen supports ten contacts; VNC remains a single pointer.
 
+The built-in display's cutout and rounded corners are the launch's too: the
+iOS host passes `androidboot.kernarium.display_cutout`, for each display size
+that covers one of its screens the cutout's bounding rectangle on each edge,
+the sensor housing its path is drawn from and the four corner radii, in
+pixels. Route `p0007`'s display topic gives the display that cutout and those
+corners while it has one of those sizes, as the host resizes it, and none at
+any other size; a launch that passes nothing (the macOS launcher) keeps the
+resources' cutout, which is none. The status bar is at least as tall as the
+cutout's top inset, which reaches the host's safe area, and SystemUI keeps its
+icons on either side of a centred cutout. The launchers refuse the argument in
+a release's command line, and the verifier refuses an image whose build
+properties or init scripts set the property or whose `services.jar` lacks the
+topic. Status bar content keeps `rounded_corner_content_padding` from the
+screen's edges (`overlay/overlay`).
+
 `third_party/mesa-venus/` pins the source as three independent inputs: the
 upstream Mesa revision, the guest Vulkan series under
 [`../../tools/rootfs/vulkan/`](../../tools/rootfs/vulkan/README.md), and the

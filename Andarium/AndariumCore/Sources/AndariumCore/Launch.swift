@@ -127,12 +127,13 @@ public struct LaunchOverrides: Equatable, Sendable {
 /// version stored for it is ignored.
 ///
 /// The resolution (`ResolutionChoices`) follows the device until the person
-/// sets it: the choice nearest 1.5 (240 dpi) where the system holds the
-/// application's memory to `lowMemoryAtMostBytes` or less, and the choice
-/// nearest 2.0 (320 dpi) elsewhere, native where that is the nearest. A choice
-/// made on Home is kept as made and the default never replaces it. Native is
-/// stored as the symbol and not as the screen's number, which differs between
-/// devices and display zooms.
+/// sets it: half of native where the system holds the application's memory to
+/// `lowMemoryAtMostBytes` or less, and native elsewhere. A choice made on Home
+/// is kept as made and the default never replaces it. Native is stored as the
+/// symbol and not as the screen's number, which differs between devices and
+/// display zooms; another choice is stored as its factor, and a stored factor
+/// that is no choice of the screen (an earlier version's 1.0 to 2.5 steps, or
+/// another screen's) is read as the choice nearest it.
 public struct DisplayOptions: Codable, Equatable, Sendable {
     /// The stored form's key in the defaults database.
     public static let storageKey = "andarium.display"
@@ -155,14 +156,10 @@ public struct DisplayOptions: Codable, Equatable, Sendable {
         memoryLimitBytes != 0 && memoryLimitBytes <= lowMemoryAtMostBytes
     }
 
-    /// The default for `memoryLimitBytes`: the choice nearest 1.5 on a
-    /// low-memory device and the one nearest 2.0 elsewhere. It is `.native`
-    /// where that is the choice nearest: a screen whose native scale is 2.0, or
-    /// one with no choice that near.
+    /// The default for `memoryLimitBytes`: half of native on a low-memory
+    /// device and native elsewhere.
     public static func defaultScale(memoryLimitBytes: UInt64, choices: ResolutionChoices) -> GuestDisplayScale {
-        let wanted = isLowMemory(memoryLimitBytes)
-            ? ResolutionChoices.lowMemoryDefault : ResolutionChoices.highMemoryDefault
-        return choices.scale(at: choices.index(nearest: .factor(wanted)))
+        isLowMemory(memoryLimitBytes) ? choices.scale(at: ResolutionChoices.halfIndex) : .native
     }
 
     /// The resolution as the guest draws: the person's choice, else the

@@ -89,8 +89,10 @@ struct FoldPoseTests {
             let read = reading(pose, statusBarHidden: false)
             #expect(HomePages(read, frame: read.safeArea) == nil, "\(pose)")
             #expect(FoldSheet.detentHeight(read) == nil, "\(pose)")
-            let plan = try #require(SessionPlan(reading(pose)))
-            #expect(plan.keys == .edge && plan.hud == plan.guest, "\(pose)")
+            let session = reading(pose)
+            let plan = try #require(SessionPlan(session))
+            #expect(plan.keys == .edge && plan.guest == session.window, "\(pose)")
+            #expect(plan.hud == session.sessionSafeArea, "\(pose)")
             #expect(FoldHalves(read) == nil, "\(pose)")
         }
         // Bent, the same asks answer with the fold.
@@ -150,14 +152,24 @@ struct FoldPoseTests {
 }
 
 struct SessionPlanTests {
-    private func plan(_ pose: Pose, statusBarHidden: Bool = true) throws -> SessionPlan {
-        try #require(SessionPlan(reading(pose, statusBarHidden: statusBarHidden)))
+    /// A normal session's plan, or with `coversScreen` false Recovery's.
+    private func plan(_ pose: Pose, statusBarHidden: Bool = true, coversScreen: Bool = true) throws -> SessionPlan {
+        try #require(SessionPlan(reading(pose, statusBarHidden: statusBarHidden), coversScreen: coversScreen))
     }
 
     // MARK: Cover
 
-    @Test func theCoverKeepsTodaysPhoneAndPutsTheKeysInTheStrip() throws {
+    @Test func aNormalSessionCoversTheWholeCoverWithTheKeysOnItsEdge() throws {
         let plan = try plan(.cover)
+        #expect(plan.guest == rect(0, 0, 466, 678))
+        #expect(plan.keys == .edge)
+        // The statistics and the notices keep beside the camera's strip.
+        #expect(plan.hud == rect(0, 0, 382, 644))
+        #expect(try self.plan(.coverLeadingStrip).guest == rect(0, 0, 678, 466))
+    }
+
+    @Test func recoveryOnTheCoverKeepsAPhoneAndPutsTheKeysInTheStrip() throws {
+        let plan = try plan(.cover, coversScreen: false)
         #expect(plan.guest == rect(0, 0, 382, 644))
         // The strip below the system's block at its top, to the home
         // indicator's edge: 84 x 558 points, as the design draws it.
@@ -168,13 +180,13 @@ struct SessionPlanTests {
 
     @Test func theRailStartsBelowWhateverTheSystemKeepsAtTheStripsTop() throws {
         // With the status bar shown the system's block is 174 points tall.
-        let plan = try plan(.cover, statusBarHidden: false)
+        let plan = try plan(.cover, statusBarHidden: false, coversScreen: false)
         #expect(plan.keys == .rail(rect(382, 178, 84, 466)))
         #expect(plan.guest == rect(0, 0, 382, 644))
     }
 
     @Test func aStripOnTheLeadingSideHoldsTheRailThere() throws {
-        let plan = try plan(.coverLeadingStrip)
+        let plan = try plan(.coverLeadingStrip, coversScreen: false)
         #expect(plan.guest == rect(84, 0, 594, 432))
         #expect(plan.keys == .rail(rect(0, 86, 84, 346)))
     }
@@ -183,7 +195,7 @@ struct SessionPlanTests {
         var bare = reading(.cover)
         bare.safeArea = bare.window
         bare.occlusions = []
-        let plan = try #require(SessionPlan(bare))
+        let plan = try #require(SessionPlan(bare, coversScreen: false))
         #expect(plan.guest == bare.window)
         #expect(plan.keys == .edge)
     }
@@ -193,8 +205,10 @@ struct SessionPlanTests {
     @Test(arguments: [true, false])
     func heldUprightTheGuestSpansBothHalvesBentOrFlat(bent: Bool) throws {
         let plan = try plan(.upright(bent: bent))
-        #expect(plan.guest == rect(0, 0, 951, 635))
+        #expect(plan.guest == rect(0, 0, 951, 669))
         #expect(plan.keys == .edge)
+        // Recovery keeps above the home indicator.
+        #expect(try self.plan(.upright(bent: bent), coversScreen: false).guest == rect(0, 0, 951, 635))
     }
 
     @Test func heldUprightTheStatisticsHangFromTheTrailingHalfWhileBentAndFromTheTopWhenFlat() throws {
@@ -217,9 +231,9 @@ struct SessionPlanTests {
 
     @Test func turnedAndFlatTheSessionIsLaidOutAsOnAnIPad() throws {
         let plan = try plan(.turned(bent: false))
-        #expect(plan.guest == rect(0, 0, 669, 917))
+        #expect(plan.guest == rect(0, 0, 669, 951))
         #expect(plan.keys == .edge)
-        #expect(plan.hud == plan.guest)
+        #expect(plan.hud == rect(0, 0, 669, 917))
     }
 
     @Test func standingTheGuestIsTheUpperHalfAndTheLowerHalfIsTheDeck() throws {
@@ -227,6 +241,7 @@ struct SessionPlanTests {
         #expect(plan.guest == rect(0, 0, 669, 455.5))
         #expect(plan.keys == .deck(rect(0, 495.5, 669, 421.5)))
         #expect(plan.hud == rect(0, 495.5, 669, 421.5))
+        #expect(try self.plan(.turned(bent: true), coversScreen: false) == plan)
     }
 
     // MARK: What stays clear of the fold
@@ -248,9 +263,11 @@ struct SessionPlanTests {
 
     @Test func flatNothingOfTheSessionIsPlacedByTheFoldAsOnAnIPad() throws {
         for pose in [Pose.upright(bent: false), .turned(bent: false)] {
-            let plan = try #require(SessionPlan(reading(pose)))
+            let reading = reading(pose)
+            let plan = try #require(SessionPlan(reading))
             #expect(plan.keys == .edge, "\(pose)")
-            #expect(plan.hud == plan.guest, "\(pose)")
+            #expect(plan.guest == reading.window, "\(pose)")
+            #expect(plan.hud == reading.sessionSafeArea, "\(pose)")
         }
     }
 
@@ -285,10 +302,11 @@ struct SessionPlanTests {
     }
 
     @Test func theGuestsSizeInEachPoseIsWhatAndroidIsToldAt160DotsAPoint() throws {
-        // Android sees sw382, sw951 (635 tall) and sw669 (917 or 455.5 tall).
-        #expect(try plan(.cover).guest.size == CGSize(width: 382, height: 644))
-        #expect(try plan(.upright(bent: true)).guest.size == CGSize(width: 951, height: 635))
-        #expect(try plan(.turned(bent: false)).guest.size == CGSize(width: 669, height: 917))
+        // Android sees the whole cover (466 x 678), and the inner display
+        // whole, 951 x 669 or 669 x 951, or its upper half while standing.
+        #expect(try plan(.cover).guest.size == CGSize(width: 466, height: 678))
+        #expect(try plan(.upright(bent: true)).guest.size == CGSize(width: 951, height: 669))
+        #expect(try plan(.turned(bent: false)).guest.size == CGSize(width: 669, height: 951))
         #expect(try plan(.turned(bent: true)).guest.size == CGSize(width: 669, height: 455.5))
     }
 }

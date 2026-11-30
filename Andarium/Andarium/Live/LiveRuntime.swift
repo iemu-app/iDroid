@@ -750,6 +750,11 @@ final class LiveRuntime: RuntimeDriver {
         runMemoryMiB = run.guest.memoryMiB
         let processorCount = UInt32(run.guest.cores)
         let dotsPerInch = geometry.dotsPerInch
+        // The shape of each screen the guest's display can cover, which Android
+        // applies while its display has that screen's size: in a window it
+        // has none (`GuestDisplayCutout`).
+        let displayCutout = model?.displayCutoutArgument(isMac: ProcessInfo.processInfo.isiOSAppOnMac)
+        print("Andarium: display cutout \(displayCutout ?? "none")")
         let adbKeyLine = adbIdentity?.publicKeyLine
         // The zone the host is in now, read at every start: the guest follows
         // it while its own automatic time zone is on.
@@ -781,7 +786,7 @@ final class LiveRuntime: RuntimeDriver {
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
                 sessionRecordPath: sessionRecordPath, hostFeatures: hostFeatures, cameraMode: cameraMode,
                 cameraPath: cameraPath, extras: extras, rootBoot: rootBoot,
-                sharedStoragePath: sharedStoragePath, dataFolderPath: dataFolderPath
+                sharedStoragePath: sharedStoragePath, dataFolderPath: dataFolderPath, displayCutout: displayCutout
             )
             stop.end()
             Task { @MainActor in self.finished(result: result) }
@@ -795,7 +800,7 @@ final class LiveRuntime: RuntimeDriver {
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
         hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBoot: Bool,
-        sharedStoragePath: String?, dataFolderPath: String?
+        sharedStoragePath: String?, dataFolderPath: String?, displayCutout: String?
     ) -> Int32 {
         dataDiskPath.withCString { dataDisk in
             releasePath.withCString { release in
@@ -804,6 +809,7 @@ final class LiveRuntime: RuntimeDriver {
                         withOptionalCString(sessionRecordPath) { record in
                         withOptionalCString(sharedStoragePath) { shared in
                         withOptionalCString(dataFolderPath) { dataFolder in
+                        withOptionalCString(displayCutout) { cutout in
                             withOptionalCString(cameraPath) { calibration in
                                 var request = kernarium_runtime_boot()
                                 request.struct_size = UInt32(MemoryLayout<kernarium_runtime_boot>.size)
@@ -856,8 +862,11 @@ final class LiveRuntime: RuntimeDriver {
                                 request.android_host_media_path = shared
                                 // Android's /data in a folder, for a guest that keeps it there.
                                 request.android_host_data_path = dataFolder
+                                // The shape of the screens the display can cover.
+                                request.android_display_cutout = cutout
                                 return withUnsafePointer(to: &request) { kernarium_runtime_loader_run(view, $0) }
                             }
+                        }
                         }
                         }
                         }

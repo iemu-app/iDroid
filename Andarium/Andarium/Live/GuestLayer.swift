@@ -6,15 +6,19 @@ import UIKit
 
 /// The guest's display, kept under the boot and the run so it is one view
 /// from the first frame to the last. The runtime draws into it; the boot
-/// screen covers it until the guest has something to show.
+/// screen covers it until the guest has something to show. A normal start in
+/// a scene that fills its screen draws it over the whole screen, under the
+/// sensor housing and the home indicator, which Android keeps clear of itself
+/// (`GuestDisplayCutout`); Recovery and a window keep it inside the safe area.
 struct GuestLayer: View {
     @Environment(AppModel.self) private var model
-    /// Whether the window scene fills the screen. Until the view is in a
-    /// scene, it is taken to be a window, which is the system's own default.
-    @State private var coversScreen = false
 
     var body: some View {
         let plan = model.sessionPlan
+        // Until the view is in a scene, the scene is taken to be a window,
+        // which is the system's own default.
+        let coversScreen = model.sceneCoversScreen
+        let fills = plan != nil || model.sessionCoversScreen
         ZStack {
             // Home states the resolution the guest will get, which is this
             // display's size at the choice, so the display's size is read
@@ -22,10 +26,11 @@ struct GuestLayer: View {
             DisplayAreaProbe(cornerEdges: SceneCoverage.cornerOffsetEdges(coversScreen: coversScreen))
             if showsGuest {
                 // On a display that folds the plan places the guest in window
-                // coordinates: the whole safe area, or the upper half while the
-                // device stands. The view keeps its place in the tree whatever
-                // the display, so a reading that arrives late never replaces
-                // it; on any other display the frame and the offset are none.
+                // coordinates: the whole screen, the safe area in Recovery, or
+                // the upper half while the device stands. The view keeps its
+                // place in the tree whatever the display, so a reading that
+                // arrives late never replaces it; on any other display the
+                // frame and the offset are none.
                 GeometryReader { geo in
                     let centre = CGPoint(x: geo.frame(in: .global).midX, y: geo.frame(in: .global).midY)
                     ZStack {
@@ -41,11 +46,11 @@ struct GuestLayer: View {
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .ignoresSafeArea(plan == nil ? [] : .all)
+                .ignoresSafeArea(fills ? .all : [])
             }
         }
         .background {
-            SceneCoverageReader { coversScreen = $0 }
+            SceneCoverageReader { model.sceneCoversScreen = $0 }
         }
     }
 

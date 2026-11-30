@@ -140,6 +140,10 @@ struct AppEntry {
         // may state it for another device.
         model.followsDeviceOrientation = launch.followsDeviceOrientation
             ?? (UIDevice.current.userInterfaceIdiom == .phone)
+        // Which screens the guest's display can cover, for the shape Android is
+        // told of (`DeviceScreens`).
+        model.hardwareModel = DeviceScreens.modelIdentifier(
+            machine: Self.hardwareMachine(), environment: ProcessInfo.processInfo.environment)
         #if !targetEnvironment(simulator)
         // A build on a device, Debug or Release, can run the guest on the JIT
         // engine when a debugger prepares its memory.
@@ -434,6 +438,16 @@ struct AppEntry {
         (try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
         )) ?? FileManager.default.temporaryDirectory
+    }
+
+    /// `uname`'s machine: the hardware model identifier, a model code such as
+    /// iPhone19,2.
+    nonisolated static func hardwareMachine() -> String {
+        var name = utsname()
+        guard uname(&name) == 0 else { return "" }
+        return withUnsafeBytes(of: &name.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
     }
 
     @MainActor
