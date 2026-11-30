@@ -941,16 +941,35 @@ public:
 		auto state = state_for(generation);
 		UML_MEMORY_ALLOCATION_CHECKPOINT(
 			testing::AllocationSite::immediate_change);
+		{
+			/* Linux invalidates after it changes a PTE and before it frees
+			 * the page.  A walker which sampled the old PTE may not have
+			 * published it yet, so the range can be absent here and the
+			 * snapshot still stale: reject every batch that began before
+			 * this point, whether or not a mapping is removed.
+			 *
+			 * A range the generation publishes no page in needs nothing
+			 * else: Linux flushes pages the host was never given, such as
+			 * the page of a fault that a walk had not published yet.  No
+			 * vCPU can hold a translation of a page that is absent: the
+			 * change that removed it quiesced them, and each reconciles its
+			 * TLB with that change before it runs again.  So the range is
+			 * looked at under the lock first, and execution is stopped only
+			 * for a range that holds a page. */
+			std::lock_guard lock{state->mappings_mutex};
+			/* Retired by a destroy() since the state was taken: see map(). */
+			if (state->retired.load(std::memory_order_acquire))
+				return 0;
+			if (!publishes_page(*state, address, length)) {
+				state->invalidation_epoch.fetch_add(
+					1, std::memory_order_release);
+				return 0;
+			}
+		}
 		ExecutionQuiesce quiesce{state, generation};
 		std::lock_guard lock{state->mappings_mutex};
-		/* Retired by a destroy() since the state was taken: see map(). */
 		if (state->retired.load(std::memory_order_acquire))
 			return 0;
-		/* Linux invalidates after it changes a PTE and before it frees the
-		 * page.  A walker which sampled the old PTE may not have published it
-		 * yet, so the range can be absent here and the snapshot still stale:
-		 * reject every batch that began before this point, whether or not a
-		 * mapping was removed. */
 		(void)unmap_locked(*state, address, length);
 		state->invalidation_epoch.fetch_add(1, std::memory_order_release);
 		return 0;
@@ -959,12 +978,22 @@ public:
 	int flush_generation(std::uint64_t generation)
 	{
 		auto state = state_for(generation);
+		{
+			/* A batch which started before this flush must not publish an
+			 * old page-table snapshot after the flush returns, even when no
+			 * mapping had reached the host cache yet. A generation that maps
+			 * nothing holds no translation (see unmap()), so that is all
+			 * its flush does. */
+			std::lock_guard lock{state->mappings_mutex};
+			if (state->mapped_pages == 0) {
+				state->invalidation_epoch.fetch_add(
+					1, std::memory_order_release);
+				return 0;
+			}
+		}
 		ExecutionQuiesce quiesce{state, generation};
 		std::lock_guard lock{state->mappings_mutex};
 		if (state->mapped_pages == 0) {
-			/* A batch which started before this flush must not publish an old
-			 * page-table snapshot after the flush returns, even when no mapping
-			 * had reached the host cache yet. */
 			state->invalidation_epoch.fetch_add(
 				1, std::memory_order_release);
 			return 0;
@@ -1972,15 +2001,18 @@ public:
 			    state->invalidation_epoch.load(std::memory_order_acquire) !=
 			    batch.invalidation_epoch) {
 				result = -EAGAIN;
-			} else if (!batch_changes_published_mapping(
+			} else if (!batch_revokes_published_mapping(
 					   *state, batch.operations)) {
 				/*
 				 * Publishing a page which was previously absent cannot
 				 * invalidate a running vCPU's positive-only TLB.  Its
 				 * mapping miss either finishes before this lock is acquired
 				 * or observes the new entry after the lock is released.
+				 * Nor can publishing more rights to a page's frame: a vCPU
+				 * that still holds the old entry holds a subset of what the
+				 * page grants, at the same bytes, and misses on the rest.
 				 * Avoid stopping every sibling vCPU for ordinary first-touch
-				 * demand paging.
+				 * demand paging and for a page that becomes writable.
 				 */
 				apply_batch_locked(*state, batch.operations);
 			} else {
@@ -2546,12 +2578,17 @@ private:
 		pending.commit();
 	}
 
-	[[nodiscard]] static bool batch_changes_published_mapping(
+	/* Whether some page the generation publishes leaves it, or changes in a
+	 * way other than gaining a right: another frame, another descriptor or
+	 * guest fact, or a protection without one it had. Each operation is
+	 * judged against the published page, so a batch whose operations all
+	 * keep or add to it leaves the page kept or added to. */
+	[[nodiscard]] static bool batch_revokes_published_mapping(
 		const GenerationState &state,
 		std::span<const MappingOperation> operations)
 	{
 		for (const auto &operation : operations) {
-			const auto differs = [&](std::uint64_t address,
+			const auto revokes = [&](std::uint64_t address,
 						 std::uintptr_t word) {
 				if (!operation.map)
 					return true;
@@ -2562,7 +2599,8 @@ private:
 				return mapping->backing != operation.mapping.backing.get() ||
 					mapping->fd != operation.mapping.fd ||
 					mapping->offset != operation.mapping.offset + position ||
-					mapping->protection != operation.mapping.protection ||
+					(mapping->protection &
+					 ~operation.mapping.protection) != 0 ||
 					mapping->guest_code != operation.mapping.guest_code ||
 					mapping->guest_writable !=
 						operation.mapping.guest_writable ||
@@ -2570,10 +2608,19 @@ private:
 						operation.mapping.guest_immutable;
 			};
 			if (state.fill_index.scan(operation.address,
-				    operation.address + operation.length, differs))
+				    operation.address + operation.length, revokes))
 				return true;
 		}
 		return false;
+	}
+
+	/* Whether the generation publishes a page in [address, address +
+	 * length). For a holder of its lock. */
+	[[nodiscard]] static bool publishes_page(const GenerationState &state,
+		std::uint64_t address, std::uint64_t length)
+	{
+		return state.fill_index.scan(address, address + length,
+			[](std::uint64_t, std::uintptr_t word) { return word != 0; });
 	}
 
 	[[nodiscard]] bool unmap_locked(GenerationState &state,

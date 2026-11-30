@@ -69,6 +69,12 @@ public:
 	}
 };
 
+/* The native window's range, [start, end). */
+struct NativeAddressWindow final {
+	std::uint64_t start;
+	std::uint64_t end;
+};
+
 class ConfiguredAddressLayout final {
 public:
 	[[nodiscard]] static AddressDomain classify(
@@ -76,6 +82,7 @@ public:
 	[[nodiscard]] static bool is_guest(std::uint64_t address) noexcept;
 	[[nodiscard]] static bool is_native_window(
 		std::uint64_t address, std::uint64_t length) noexcept;
+	[[nodiscard]] static NativeAddressWindow native_window() noexcept;
 };
 
 /* Kernel admission serializes process-wide native mappings. Every Apple

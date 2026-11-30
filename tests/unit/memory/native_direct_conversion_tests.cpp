@@ -254,6 +254,60 @@ void aShadowEndsTheDirectRangeItCovers()
 		host_page()) == 0, "unmapping the converted slot failed");
 }
 
+/* Kernel uaccess asks whether a page of a direct slot needs a refresh, and a
+ * slot the space maps directly answers without the space's lock. The answer
+ * follows the slot: a slot converted to shadows answers that a shadow holds
+ * it, one unmapped and taken by another space answers that it is that
+ * space's, and a retired space answers nothing. */
+void theUnlockedAnswerFollowsTheSlot()
+{
+	ScratchBacking backing{backing_name, 4 * guest_page_size};
+	WindowSlot slot;
+	const auto base = slot.address();
+	uml::memory::NativeAddressSpace first;
+	uml::memory::NativeAddressSpace second;
+	const auto sync = [](uml::memory::NativeAddressSpace &space,
+				  std::uintptr_t page) {
+		errno = 0;
+		return space.sync_direct_unless_shadow(page, guest_page_size);
+	};
+	require(first.map_direct(base, backing.descriptor(), 0, host_page(),
+		PROT_READ | PROT_WRITE) == 0, "direct map failed");
+	for (std::size_t quarter = 0; quarter < 4; ++quarter)
+		require(sync(first, base + quarter * guest_page_size) == 0,
+			"a direct slot did not answer as direct");
+	errno = 0;
+	require(first.sync_direct_unless_shadow(base + guest_page_size,
+		2 * guest_page_size) == 0,
+		"a range inside a direct slot did not answer as direct");
+
+	/* A quarter of another offset makes the slot four shadows. */
+	require(first.map(base + guest_page_size, backing.descriptor(),
+		3 * guest_page_size, guest_page_size,
+		PROT_READ | PROT_WRITE) == 0, "the shadow map failed");
+	require(first.direct_mapping_count_for_testing() == 0,
+		"the shadow map did not convert the slot");
+	require(sync(first, base + 2 * guest_page_size) == 1,
+		"a converted slot still answered as direct");
+	require(first.unmap(base, host_page()) == 0,
+		"unmapping the shadows failed");
+
+	require(first.map_direct(base, backing.descriptor(), 0, host_page(),
+		PROT_READ | PROT_WRITE) == 0 && sync(first, base) == 0,
+		"a slot mapped directly again did not answer as direct");
+	require(first.unmap_direct(base, host_page()) == 0,
+		"the direct unmap failed");
+	require(second.map_direct(base, backing.descriptor(), 0, host_page(),
+		PROT_READ | PROT_WRITE) == 0, "another space's direct map failed");
+	require(sync(first, base) == -1 && errno == EBUSY,
+		"an unmapped slot still answered as the space's own");
+	require(sync(second, base) == 0,
+		"the slot's new owner did not answer as direct");
+	second.retire();
+	require(sync(second, base) == -1 && errno == ESHUTDOWN,
+		"a retired space answered for a slot");
+}
+
 } // namespace
 
 int main()
@@ -264,6 +318,7 @@ int main()
 		aStoreDuringTheConversionIsKept();
 		aFailedConversionKeepsTheSlotWritable();
 		aShadowEndsTheDirectRangeItCovers();
+		theUnlockedAnswerFollowsTheSlot();
 	} catch (const std::exception &error) {
 		std::fprintf(stderr, "FAIL: %s\n", error.what());
 		return EXIT_FAILURE;

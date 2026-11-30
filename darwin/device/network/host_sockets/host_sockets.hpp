@@ -2,6 +2,7 @@
 #pragma once
 
 #include "uml_darwin_network.h"
+#include "memory/mmu/word_shared_mutex.hpp"
 #include "platform/descriptor.hpp"
 
 #include <array>
@@ -168,7 +169,9 @@ private:
 
 	HostSocketPolicy policy_;
 	std::unique_ptr<HostResolver> resolver_;
-	mutable std::mutex table_mutex_;
+	/* Every call on a socket looks it up here, from whichever vCPU makes it,
+	 * and only open and close change the table: lookups share the lock. */
+	mutable uml::memory::WordSharedMutex table_mutex_;
 	std::unordered_map<int, std::shared_ptr<Entry>> table_;
 	int next_identifier_{1};
 	std::unordered_set<std::uint16_t> echo_identifiers_;

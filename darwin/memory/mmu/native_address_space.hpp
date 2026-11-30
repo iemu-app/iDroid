@@ -44,7 +44,9 @@ public:
 	int flush_direct(std::uintptr_t address, std::uint64_t length);
 	int sync_direct(std::uintptr_t address, std::uint64_t length);
 	/* sync_direct() for a range no shadow holds, all under one hold of the
-	 * lock; 1, with nothing done, when a shadow holds part of it. */
+	 * lock, or with no lock for a range inside one slot the space maps
+	 * directly (direct_bits_); 1, with nothing done, when a shadow holds part
+	 * of it. */
 	int sync_direct_unless_shadow(
 		std::uintptr_t address, std::uint64_t length);
 	int retry_direct(std::uintptr_t address, bool execute, bool write);
@@ -223,6 +225,33 @@ private:
 	PageAddressSet direct_slots_{DomainAllocator<char>{&heap_}};
 	std::uint64_t ownership_id_{};
 	std::atomic_bool retired_{};
+
+	/* Kernel uaccess asks sync_direct_unless_shadow() about every page it
+	 * touches, from every vCPU at once, and nearly every page lies in a slot
+	 * the space maps directly and no shadow holds, where the answer is that
+	 * nothing needs doing.  One bit per host slot of the native window gives
+	 * that answer without mutex_.  A bit is set, under mutex_, only once
+	 * map_direct() has made its slot direct and while no shadow holds it, and
+	 * cleared, under mutex_, before anything unmaps the slot or begins to
+	 * turn it into a shadow; whatever else changes the slot's state starts
+	 * from a clear bit.  So a set bit read without the lock is the answer the
+	 * lock gave at that moment, and a clear one sends the caller the locked
+	 * way.  The bits are an anonymous mapping made at the first direct map
+	 * while the window is configured, which nothing frees before the space is
+	 * destroyed: a caller still holds the space after retire(). */
+	static constexpr std::size_t direct_bits_limit = std::size_t{16} << 20;
+	std::atomic<std::uint64_t *> direct_bits_{};
+	std::uintptr_t direct_bits_base_{};
+	std::uintptr_t direct_bits_end_{};
+	std::size_t direct_bits_bytes_{};
+	bool direct_bits_refused_{};
+	[[nodiscard]] bool direct_without_shadow(
+		std::uintptr_t address, std::uint64_t length) const noexcept;
+	void prepare_direct_bits_locked() noexcept;
+	/* Sets the bit of each slot in [first, end) that is direct and no shadow,
+	 * or clears every one. */
+	void mark_direct_bits_locked(std::uintptr_t first, std::uintptr_t end,
+		bool direct) noexcept;
 };
 
 [[nodiscard]] std::shared_ptr<NativeAddressSpace>

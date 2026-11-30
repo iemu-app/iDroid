@@ -15,6 +15,7 @@
 #include <poll.h>
 
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cerrno>
 #include <chrono>
@@ -22,6 +23,7 @@
 #include <cstring>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -435,6 +437,54 @@ void datagramsReportTheirWholeLength()
 	require(sockets.open_sockets() == 0, "stop closes every socket");
 }
 
+/* Carriers look sockets up at once while another opens and closes its own:
+ * each lookup finds its live socket, and a closed one is gone. */
+void carriersShareTheTable()
+{
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	constexpr int carriers = 4;
+	constexpr int rounds = 2000;
+	std::array<int, carriers> live{};
+	for (auto &socket : live) {
+		socket = sockets.open(DARWIN_UML_HSOCK_INET, DARWIN_UML_HSOCK_DGRAM);
+		require(socket > 0 && sockets.bind(socket, loopback4()) == 0,
+			"a carrier's socket");
+	}
+	std::atomic<bool> churning{true};
+	std::atomic<int> failures{0};
+	std::thread churn{[&] {
+		for (int round = 0; round < rounds; ++round) {
+			const int socket = sockets.open(DARWIN_UML_HSOCK_INET,
+							DARWIN_UML_HSOCK_DGRAM);
+			if (socket <= 0 || sockets.close(socket) != 0 ||
+			    sockets.pending(socket) != -l::ebadf)
+				++failures;
+		}
+		churning.store(false);
+	}};
+	std::vector<std::thread> lookups;
+	for (int carrier = 0; carrier < carriers; ++carrier) {
+		lookups.emplace_back([&, carrier] {
+			const int socket = live[static_cast<std::size_t>(carrier)];
+			/* At least one pass, however the threads are scheduled. */
+			do {
+				darwin_uml_hsock_address name{};
+				if (sockets.pending(socket) != 0 ||
+				    sockets.name(socket, false, name) != 0 ||
+				    name.port == 0)
+					++failures;
+			} while (churning.load());
+		});
+	}
+	churn.join();
+	for (auto &thread : lookups)
+		thread.join();
+	require(failures.load() == 0, "a lookup beside open and close failed");
+	require(sockets.open_sockets() == live.size(),
+		"open and close left the table changed");
+	sockets.stop();
+}
 
 void udpRouteChecksConnectToPortZero()
 {
@@ -751,6 +801,7 @@ int main()
 	narrowedListenersRefuseTheNetwork();
 	networkPolicyListensOnTheWildcard();
 	datagramsReportTheirWholeLength();
+	carriersShareTheTable();
 	udpRouteChecksConnectToPortZero();
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET);
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET6);

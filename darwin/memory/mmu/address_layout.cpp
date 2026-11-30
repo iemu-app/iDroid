@@ -107,6 +107,12 @@ bool ConfiguredAddressLayout::is_native_window(
 		last >= window.start && last < window.end;
 }
 
+NativeAddressWindow ConfiguredAddressLayout::native_window() noexcept
+{
+	const auto window = snapshot_window();
+	return {window.start, window.end};
+}
+
 bool configure_native_address_window(
 	std::uint64_t start, std::uint64_t end) noexcept
 {

@@ -624,6 +624,15 @@ often a fast path is taken before assuming its cost is the thing to reduce.
 | Attempt | Disposition and lesson |
 | --- | --- |
 | Repair a stale uaccess mapping with one bridge call | Accepted with bridge ABI 14. A uaccess page asked whether the host mapping matched, then made a second call that also published 4 KiB shadows; `darwin_uml_vm_discard_if_stale()` replaces both and publishes nothing. |
+| Answer `darwin_uml_vm_sync_from_backing()` for a slot the native address space maps directly without its lock: one bit per host slot of the native window, set after a direct map and cleared before an unmap or a conversion to shadows | Accepted. Every kernel copy to or from user memory asked under the space's `std::mutex`, once per page from every vCPU; in sampled r68 boots on a loaded host that wait was 0.8 to 1.2% of the carriers' time outside guest code and is now gone. A per-page bridge question whose common answer is "nothing to do" wants an answer that takes no lock, not a cheaper lock. |
+
+## Host-side lock waits
+
+| Attempt | Disposition and lesson |
+| --- | --- |
+| Sleep on `WordSharedMutex`'s word (`os_sync_wait_on_address`) after its 64 spins, woken by the release that can let the sleeper in, instead of yielding up to 4,096 times and then sleeping 100 µs at a time | Accepted. In sampled r68 boots on a loaded host (6 vCPUs) the yields (`swtch_pri`) under the mappings, state and lifecycle locks were 4.4 to 5.9% of the carriers' time outside guest code, and the sleeps that replace them 0.2%. With the rest of this section and the unlocked uaccess answer, five ABBA rounds of r68 boots (macOS launcher, other host work at load 5 to 270) put boot completion at 0.69 of the baseline's by median at 6 vCPUs, earlier in every round, and at 0.95 at 4 vCPUs, earlier in three of five; the launcher retired 0.95 and 0.98 of the baseline's instructions in the 45 s after launch. A yield loop costs most when the host is busiest, because the holder it waits for is the thread that is not running. |
+| Stop no execution for an invalidation of a range the generation publishes nothing in, for a flush of a generation that maps nothing, or for a walk that only gives a published page's frame more rights | Accepted, exact by the positive-only TLB: no vCPU holds an entry for an absent page, and one holding a page's old entry holds a subset of its rights at the same frame. Waits for a quiesce, and readers held at a closed gate, fell by about half in the same boots. Most of what remains is the kernel invalidating a published page whose access flags it set (`ptep_set_access_flags()` reaches `flush_tlb_page()`), which the host cannot tell from a revocation; copy-on-write and range flushes revoke and still stop execution. |
+| Share the host sockets' table lock among lookups (`WordSharedMutex`) | Accepted. Every socket call found its entry under one `std::mutex`; only open and close change the table. Not measured in a boot, which makes few socket calls. |
 
 ## Kernarium startup display
 

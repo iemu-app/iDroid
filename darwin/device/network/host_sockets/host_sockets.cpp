@@ -17,6 +17,7 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <shared_mutex>
 #include <span>
 #include <utility>
 
@@ -356,7 +357,7 @@ int HostSockets::events(darwin_uml_hsock_event *events,
 
 std::shared_ptr<HostSockets::Entry> HostSockets::find(int socket) const noexcept
 {
-	const std::lock_guard lock{table_mutex_};
+	const std::shared_lock lock{table_mutex_};
 	const auto found = table_.find(socket);
 	return found == table_.end() ? nullptr : found->second;
 }
@@ -384,7 +385,7 @@ int HostSockets::insert(std::shared_ptr<Entry> entry) noexcept
 
 std::size_t HostSockets::open_sockets() const noexcept
 {
-	const std::lock_guard lock{table_mutex_};
+	const std::shared_lock lock{table_mutex_};
 	return table_.size();
 }
 

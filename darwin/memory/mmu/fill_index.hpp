@@ -45,11 +45,14 @@ namespace uml::memory {
  * mapping. The fill reads the address and the first three bits only.
  *
  * Only an entered context reads without a lock, which is what makes the
- * missing lock sound: everything that removes a page or changes one quiesces
- * execution first, so it can never run beside such a reader, and a mapping
- * added beside one only fills a word nobody can have read as present. A word
- * is absent, never stale. Every other reader holds the generation's mapping
- * lock shared and every writer holds it exclusive.
+ * missing lock sound: everything that removes a page, or changes one other
+ * than by giving its frame more rights, quiesces execution first, so it can
+ * never run beside such a reader. A mapping added beside one only fills a
+ * word nobody can have read as present, and a page given more rights keeps
+ * its frame: a reader that read the old word holds less than the page grants
+ * and asks under the lock for the rest. A word is absent or short of rights,
+ * never stale about its frame. Every other reader holds the generation's
+ * mapping lock shared and every writer holds it exclusive.
  *
  * Absence is authoritative, so a writer reserves before it commits. reserve()
  * creates the nodes a page's word will live in, the only step that allocates

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "native_address_space.hpp"
+#include "address_layout.hpp"
 #include "allocation_fault.hpp"
 #include "domain_registry_testing.hpp"
 #include "word_shared_mutex.hpp"
@@ -767,6 +768,7 @@ int NativeAddressSpace::map_direct(
 	auto *registry = registry_or_enomem(host_ownership_registry());
 	if (registry == nullptr)
 		return -1;
+	prepare_direct_bits_locked();
 	/* The call's own lists live in the thread's scratch and go with the
 	 * call. */
 	ScratchScope scratch;
@@ -830,6 +832,8 @@ int NativeAddressSpace::map_direct(
 			for (const auto rollback : inserted)
 				direct_slots_.erase(rollback);
 			rollback_direct_metadata();
+		} else {
+			mark_direct_bits_locked(first, end, true);
 		}
 		return result;
 	} catch (...) {
@@ -878,6 +882,8 @@ int NativeAddressSpace::unmap_direct(
 		errno = ENOMEM;
 		return -1;
 	}
+	/* Whatever the unmap leaves of the range answers through the lock. */
+	mark_direct_bits_locked(first, end, false);
 	const auto reconcile = [&]() noexcept {
 		for (auto page = first; page < end; page += host_page_size())
 			if (!registry->owns_direct(ownership_id_, page)) {
@@ -925,6 +931,11 @@ int NativeAddressSpace::sync_direct(
 int NativeAddressSpace::sync_direct_unless_shadow(
 	std::uintptr_t address, std::uint64_t length)
 {
+	/* A retirement after the load below is one this answer precedes: the
+	 * slot was direct, with no shadow, before it. */
+	if (!retired_.load(std::memory_order_acquire) &&
+	    direct_without_shadow(address, length))
+		return 0;
 	std::lock_guard lock{mutex_};
 	if (refuse_retired_locked())
 		return -1;
@@ -985,6 +996,75 @@ int NativeAddressSpace::retry_direct(
 	}
 	return status == HostOwnershipRegistry::DirectRetryStatus::permitted ?
 		1 : 0;
+}
+
+bool NativeAddressSpace::direct_without_shadow(
+	std::uintptr_t address, std::uint64_t length) const noexcept
+{
+	auto *const bits = direct_bits_.load(std::memory_order_acquire);
+	/* One slot, inside the bits' range. */
+	if (bits == nullptr || length == 0 || address < direct_bits_base_ ||
+	    address >= direct_bits_end_ ||
+	    length > host_page_size() - (address & (host_page_size() - 1)))
+		return false;
+	const auto index = (address - direct_bits_base_) / host_page_size();
+	const auto word = std::atomic_ref<std::uint64_t>{bits[index / 64]}.load(
+		std::memory_order_acquire);
+	return (word & (std::uint64_t{1} << (index % 64))) != 0;
+}
+
+void NativeAddressSpace::prepare_direct_bits_locked() noexcept
+{
+	if (direct_bits_refused_ ||
+	    direct_bits_.load(std::memory_order_relaxed) != nullptr)
+		return;
+	/* The bits cover the window configured at the first direct map, which
+	 * holds the kernel's linear map of guest RAM; a slot elsewhere always
+	 * answers through the lock. */
+	direct_bits_refused_ = true;
+	const auto window = ConfiguredAddressLayout::native_window();
+	const auto mask = host_page_size() - 1;
+	const auto base = static_cast<std::uintptr_t>(window.start) & ~mask;
+	const auto end = (static_cast<std::uintptr_t>(window.end) + mask) & ~mask;
+	if (end <= base)
+		return;
+	const auto words = ((end - base) / host_page_size() + 63) / 64;
+	if (words > direct_bits_limit / sizeof(std::uint64_t))
+		return;
+	const auto bytes = (words * sizeof(std::uint64_t) + mask) & ~mask;
+	void *const bits = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+		MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (bits == MAP_FAILED)
+		return;
+	direct_bits_base_ = base;
+	direct_bits_end_ = end;
+	direct_bits_bytes_ = bytes;
+	direct_bits_refused_ = false;
+	/* Publishes the range with the bits. */
+	direct_bits_.store(static_cast<std::uint64_t *>(bits),
+		std::memory_order_release);
+}
+
+void NativeAddressSpace::mark_direct_bits_locked(
+	std::uintptr_t first, std::uintptr_t end, bool direct) noexcept
+{
+	auto *const bits = direct_bits_.load(std::memory_order_relaxed);
+	if (bits == nullptr)
+		return;
+	for (auto slot = slot_for(first); slot < end; slot += host_page_size()) {
+		if (slot < direct_bits_base_ || slot >= direct_bits_end_)
+			continue;
+		const auto index = (slot - direct_bits_base_) / host_page_size();
+		const auto bit = std::uint64_t{1} << (index % 64);
+		std::atomic_ref<std::uint64_t> word{bits[index / 64]};
+		/* A clear is ordered before every change the caller makes to the
+		 * slot next; a set after every change that made the slot direct. */
+		if (!direct)
+			(void)word.fetch_and(~bit, std::memory_order_seq_cst);
+		else if (direct_slots_.contains(slot) &&
+			 !materialized_slots_.contains(slot))
+			(void)word.fetch_or(bit, std::memory_order_release);
+	}
 }
 
 bool NativeAddressSpace::needs_shadow(
@@ -1088,6 +1168,9 @@ int NativeAddressSpace::convert_direct_slot_to_shadow_locked(
 	auto *registry = registry_or_enomem(host_ownership_registry());
 	if (registry == nullptr)
 		return -1;
+	/* Before the slot first changes: a caller that finds the bit clear waits
+	 * for the conversion on mutex_ and sees the shadow it makes. */
+	mark_direct_bits_locked(slot, slot + host_page_size(), false);
 
 	/* A temporary, fully populated host page lets vm_remap replace the
 	 * direct slot atomically.  No CPU can observe the zero-filled interval
@@ -2443,6 +2526,9 @@ bool NativeAddressSpace::mapping_clears_its_page_copy_for_testing() noexcept
 NativeAddressSpace::~NativeAddressSpace()
 {
 	retire();
+	if (auto *const bits = direct_bits_.load(std::memory_order_acquire);
+	    bits != nullptr)
+		(void)munmap(bits, direct_bits_bytes_);
 }
 
 void NativeAddressSpace::retire() noexcept

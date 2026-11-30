@@ -156,6 +156,124 @@ void test_replacing_batch_still_quiesces_execution()
 	require(darwin_uml_static_vm_destroy(generation) == 0);
 }
 
+/* Runs `change` on another thread while this one holds an execution of the
+ * generation. With `stops` false the change must finish while the execution
+ * holds, without interrupting it; with `stops` true it must interrupt the
+ * execution and wait for it to end. */
+template<typename Change>
+void change_beside_execution(unsigned long generation, unsigned long guest_pc,
+	bool stops, Change &&change)
+{
+	void *context =
+		darwin_uml_static_vm_execution_context_create(generation);
+	require(context != nullptr);
+	require(darwin_uml_static_vm_execution_context_begin(
+		context, guest_pc) == 0);
+	std::atomic_bool complete{};
+	std::thread changer{[&] {
+		change();
+		complete.store(true, std::memory_order_release);
+	}};
+	if (stops) {
+		require(uml::testing::waitUntil([&] {
+			return darwin_uml_static_vm_execution_context_sequences(
+				context).execution_interrupt != 0;
+		}, 10s), "a revoking change did not interrupt the execution");
+		std::this_thread::sleep_for(20ms);
+		require(!complete.load(std::memory_order_acquire),
+			"a revoking change ran beside an execution");
+	} else {
+		const bool finished = uml::testing::waitUntil(
+			[&] { return complete.load(std::memory_order_acquire); },
+			10s);
+		require(darwin_uml_static_vm_execution_context_sequences(
+			context).execution_interrupt == 0,
+			"a change that revokes nothing interrupted the execution");
+		require(finished,
+			"a change that revokes nothing waited for an execution");
+	}
+	require(darwin_uml_static_vm_execution_context_end(context) == 0);
+	darwin_uml_static_vm_execution_context_destroy(context);
+	changer.join();
+	require(complete.load(std::memory_order_acquire));
+}
+
+/* A walk that publishes more rights to a page's frame leaves every vCPU's
+ * entry for it a subset of the page's rights: no stop. Fewer rights, or
+ * another frame, still stop execution. */
+void test_widening_batch_does_not_stop_execution()
+{
+	constexpr unsigned long generation = 203;
+	constexpr unsigned long base = 0x6'0000;
+	ScratchBacking backing{backing_name, 2 * DARWIN_UML_GUEST_PAGE_SIZE};
+	const auto walk = [&](int protection, unsigned long long offset) {
+		require(darwin_uml_static_vm_batch_begin(generation) == 0);
+		require(darwin_uml_static_vm_map_generation(
+			generation, reinterpret_cast<void *>(base),
+			backing.descriptor(), offset, DARWIN_UML_GUEST_PAGE_SIZE,
+			protection, 0, 1) == 0);
+		require(darwin_uml_static_vm_batch_end() == 0);
+	};
+	walk(PROT_READ, 0);
+	void *translated = nullptr;
+	require(darwin_uml_static_vm_translate(generation, base,
+		DARWIN_UML_STATIC_WRITE, &translated) ==
+		DARWIN_UML_STATIC_PERMISSION);
+	change_beside_execution(generation, base, false,
+		[&] { walk(PROT_READ | PROT_WRITE, 0); });
+	translated = nullptr;
+	require(darwin_uml_static_vm_translate(generation, base,
+		DARWIN_UML_STATIC_WRITE, &translated) ==
+		DARWIN_UML_STATIC_TRANSLATED && translated != nullptr,
+		"the widened page is not writable");
+	void *read = nullptr;
+	require(darwin_uml_static_vm_translate(generation, base,
+		DARWIN_UML_STATIC_READ, &read) == DARWIN_UML_STATIC_TRANSLATED &&
+		read == translated, "the widened page changed its frame");
+	change_beside_execution(generation, base, true,
+		[&] { walk(PROT_READ, 0); });
+	change_beside_execution(generation, base, true,
+		[&] { walk(PROT_READ | PROT_WRITE, DARWIN_UML_GUEST_PAGE_SIZE); });
+	require(darwin_uml_static_vm_destroy(generation) == 0);
+}
+
+/* An invalidation of a range the generation publishes nothing in, and a
+ * flush of a generation that maps nothing, stop no execution; one that
+ * removes a page does. */
+void test_invalidating_nothing_does_not_stop_execution()
+{
+	constexpr unsigned long generation = 204;
+	constexpr unsigned long base = 0x7'0000;
+	constexpr unsigned long absent = base + 4 * DARWIN_UML_GUEST_PAGE_SIZE;
+	ScratchBacking backing{backing_name, DARWIN_UML_GUEST_PAGE_SIZE};
+	change_beside_execution(generation, base, false, [&] {
+		require(darwin_uml_static_vm_flush_generation(generation) == 0);
+	});
+	require(darwin_uml_static_vm_map_generation(
+		generation, reinterpret_cast<void *>(base), backing.descriptor(), 0,
+		DARWIN_UML_GUEST_PAGE_SIZE, PROT_READ | PROT_WRITE, 0, 1) == 0);
+	change_beside_execution(generation, base, false, [&] {
+		require(darwin_uml_static_vm_unmap_generation(generation,
+			reinterpret_cast<void *>(absent),
+			DARWIN_UML_GUEST_PAGE_SIZE) == 0);
+	});
+	void *translated = nullptr;
+	require(darwin_uml_static_vm_translate(generation, base,
+		DARWIN_UML_STATIC_READ, &translated) ==
+		DARWIN_UML_STATIC_TRANSLATED,
+		"an invalidation beside the page removed it");
+	change_beside_execution(generation, base, true, [&] {
+		require(darwin_uml_static_vm_unmap_generation(generation,
+			reinterpret_cast<void *>(base),
+			2 * DARWIN_UML_GUEST_PAGE_SIZE) == 0);
+	});
+	translated = nullptr;
+	require(darwin_uml_static_vm_translate(generation, base,
+		DARWIN_UML_STATIC_READ, &translated) ==
+		DARWIN_UML_STATIC_UNMAPPED, "the removed page is still mapped");
+	require(darwin_uml_static_vm_destroy(generation) == 0);
+}
+
 void test_cross_thread_destroy_recreate_replaces_stale_activation()
 {
 	constexpr unsigned long generation = 203;
@@ -1190,6 +1308,8 @@ int main()
 {
 	test_additive_batch_does_not_stop_execution();
 	test_replacing_batch_still_quiesces_execution();
+	test_widening_batch_does_not_stop_execution();
+	test_invalidating_nothing_does_not_stop_execution();
 	test_cross_thread_destroy_recreate_replaces_stale_activation();
 	test_unaligned_unmap_covers_the_complete_range();
 	test_ranges_cannot_cross_generation_boundary_or_wrap();
