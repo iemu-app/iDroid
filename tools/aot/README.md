@@ -93,10 +93,11 @@ accepts any version at or above the one it was built for. The header names the
 release the blob was made from: its ID (offset 0x30), the SHA-256 of its
 release manifest (0x90) and the SHA-256 of its system partition (0xB0), which
 the runtime compares with the release it boots (version 3); `verify` holds all
-three to `artifact.json`. Version 4, with the magic `UMLAOT1E`, is code that
+three to `artifact.json`. Version 4, with the magic `UMLAOT1F`, is code that
 reads the host's remembered cross-library lookups itself (below), 2,048 of
-them a table, and asks the host whether to go on before it leaves at a spent
-budget (`CrossTable::poll`).
+them a table, asks the host whether to go on before it leaves at a spent
+budget (`CrossTable::poll`), and runs single-register exclusive loads and
+stores on the engine's software monitor (`exclusive_key`, `exclusive_value`).
 
 The entry table holds 16 bits per source word (the offset of the word's native
 code, in words, from its page's anchor) and one signed 32-bit anchor per text

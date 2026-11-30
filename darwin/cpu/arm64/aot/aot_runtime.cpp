@@ -60,7 +60,7 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'E'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'F'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
@@ -1150,7 +1150,11 @@ constexpr std::uint32_t no_library = 0xffffffffU;
 
 /* Rewritten code asks for the TLB entry of a page it missed (see the refill
  * thunk in tools/aot/rewrite.py): fill it as the engine does and say whether
- * the entry now holds the page. A fault is not recorded for the guest here;
+ * the entry now holds the page. An exclusive load (code 3) probes the write
+ * entry and fills as the engine's does (Tlb::translate_exclusive_load): the
+ * read, and the write entry when the page is writable now; it is answered
+ * only when the write entry then holds the page, so a page that cannot be
+ * written is the engine's. A fault is not recorded for the guest here;
  * the instruction steps and the engine takes it. An access that crosses a
  * page also steps: the probe found it as a miss. This is noexcept although
  * Tlb::translate is not: the thunk that calls it has no unwind information,
@@ -1162,7 +1166,8 @@ std::uint64_t refill(void *tlb_pointer, std::uint64_t address,
 	UML_AOT_COUNT(refills, 1);
 	UML_AOT_SAMPLE_STACK();
 	auto &tlb = *static_cast<::uml::memory::Tlb *>(tlb_pointer);
-	const auto kind = (code & 0xff) == 1 ? ::uml::memory::Access::write :
+	const auto access = code & 0xff;
+	const auto kind = access == 1 ? ::uml::memory::Access::write :
 		::uml::memory::Access::read;
 	const auto bytes = code >> 8;
 	if (bytes > 1)
@@ -1171,20 +1176,22 @@ std::uint64_t refill(void *tlb_pointer, std::uint64_t address,
 		UML_AOT_COUNT(refill_failures, 1);
 		return 0;
 	}
-	if (tlb.translate(address, kind) == nullptr) {
+	if ((access == 3 ? tlb.translate_exclusive_load(address) :
+		tlb.translate(address, kind)) == nullptr) {
 		UML_AOT_COUNT(refill_failures, 1);
 		return 0;
 	}
 	const auto page = address >> DARWIN_UML_GUEST_PAGE_SHIFT;
 	const auto &entry = tlb.entries[page & (::uml::memory::tlb_entry_count - 1)];
-	const bool filled = (kind == ::uml::memory::Access::write ?
-		entry.write_page : entry.read_page) == page;
+	const bool filled = (access == 0 ? entry.read_page : entry.write_page) ==
+		page;
 #if UML_AOT_DIAGNOSTICS
 	if (filled && g_refill_stress.load(std::memory_order_relaxed)) {
 		/* Leave only this access's entry in the TLB. */
 		for (auto &other : tlb.entries)
 			other = ::uml::memory::TlbEntry{};
-		if (tlb.translate(address, kind) == nullptr)
+		if ((access == 3 ? tlb.translate_exclusive_load(address) :
+			tlb.translate(address, kind)) == nullptr)
 			return 0;
 		scramble_registers();
 	}
@@ -1261,8 +1268,8 @@ void note_refill(const void *tlb_pointer, std::uint64_t address,
 		const auto page = address >> DARWIN_UML_GUEST_PAGE_SHIFT;
 		const auto &entry =
 			tlb.entries[page & (::uml::memory::tlb_entry_count - 1)];
-		const auto same = kind == 1 ? entry.write_page : entry.read_page;
-		const auto other = kind == 1 ? entry.read_page : entry.write_page;
+		const auto same = kind != 0 ? entry.write_page : entry.read_page;
+		const auto other = kind != 0 ? entry.read_page : entry.write_page;
 		constexpr auto empty = ::uml::memory::tlb_empty_key;
 		if (same == page)
 			cause = 4;

@@ -3369,10 +3369,9 @@ void atomics_are_shared_between_aot_and_engine(const LibraryImage &image)
 		require(a.cpu.registers[0] == 0 && b.cpu.registers[0] == 0);
 		require(st.enters > 0);
 		require(st.poisoned <= 1);
-		/* The exclusive pair is the engine's even in rewritten code. */
-		if (pair.first == hammer_llsc ||
-		    (!pair.second_changed && pair.second == hammer_llsc))
-			require(st.steps > 0);
+		/* The exclusive pair runs in rewritten code, on the engine's
+		 * software monitor: no instruction of the loops steps. */
+		require(st.steps == 0);
 	}
 	aot::set_enabled(false);
 }
@@ -3597,7 +3596,7 @@ void a_dropped_binder_gives_back_its_page_states(const LibraryImage &image)
 void a_shootdown_reaches_a_native_loop(const LibraryImage &image)
 {
 	constexpr unsigned long generation = 4560;
-	constexpr std::uint64_t iterations = 20'000'000;
+	constexpr std::uint64_t iterations = 200'000'000;
 	const auto bias = Fixture::bias;
 	Fixture got{generation, image};
 	JitBacking spare{1};
@@ -3622,6 +3621,13 @@ void a_shootdown_reaches_a_native_loop(const LibraryImage &image)
 			std::this_thread::yield();
 		}
 	}};
+	/* Rewritten code runs the loop in about a tenth of a second; it starts
+	 * once the writer has, which may take as long on a loaded host. */
+	const auto deadline = std::chrono::steady_clock::now() +
+		std::chrono::seconds{10};
+	while (shootdowns.load() == 0 &&
+	       std::chrono::steady_clock::now() < deadline)
+		std::this_thread::yield();
 	std::size_t interrupts = 0;
 	const auto began = std::chrono::steady_clock::now();
 	std::size_t blocks = run_until_stub(got.env.executor, got.env.memory,
@@ -5501,13 +5507,13 @@ void a_stop_takes_effect_within_one_run_block(
 [[gnu::noinline]]
 void spent_budgets_go_on_until_the_token_moves(const LibraryImage &image)
 {
-	constexpr std::uint64_t iterations = 2'000'000;
+	constexpr std::uint64_t iterations = 20'000'000;
 	const auto bias = Fixture::bias;
 	unsigned long generation = 6800;
 	const auto c = flip_case(FlipLoop::alu, bias, iterations);
 	aot::set_enabled(false);
 	Fixture ref{++generation, image};
-	const auto want = drive(ref.env, ref.arena, c, 40'000'000);
+	const auto want = drive(ref.env, ref.arena, c, 400'000'000);
 	require(want.finished);
 	const auto want_end = snapshot_of(want.cpu, hash_bytes(want.memory));
 	FlipState unused;
@@ -5576,6 +5582,13 @@ void spent_budgets_go_on_until_the_token_moves(const LibraryImage &image)
 		unsigned int sequence = 0;
 		const auto [first, st, stopped] = through_the_engine(&sequence,
 			false, [&sequence, delay_us] {
+				/* The delay counts from the run's first entry, however
+				 * long a loaded host takes to start this thread. */
+				const auto deadline = std::chrono::steady_clock::now() +
+					std::chrono::seconds{10};
+				while (aot::stats().enters == 0 &&
+				       std::chrono::steady_clock::now() < deadline)
+					std::this_thread::yield();
 				std::this_thread::sleep_for(
 					std::chrono::microseconds{delay_us});
 				__atomic_add_fetch(&sequence, 1U, __ATOMIC_RELEASE);

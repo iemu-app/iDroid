@@ -86,7 +86,7 @@ ABSOLUTE = 0x100
 PAGE = 4096
 # The magic names the entry table's layout: 16-bit entries and an anchor per
 # text page (Library.fill_entry16).
-ENTRY_MAGIC = b"UMLAOT1E"
+ENTRY_MAGIC = b"UMLAOT1F"
 # A function this long or longer makes the page that holds its end a row of
 # branches in the entry table (Library.entry16_wide_pages).
 WIDE16_FUNCTION = 32768
@@ -98,7 +98,8 @@ ENTRY16_REACH = 4 * 65535
 # bind the blob to the system a launch boots, 4 the code's own reading of the
 # host's remembered cross-library lookups (the magic moved with it, again
 # when there were eight times as many of them, and again when a spent budget
-# came to ask the host whether to go on).
+# came to ask the host whether to go on, and again when an exclusive load
+# came to refill its translation as the engine's does).
 BLOB_VERSION = 4
 HEADER_SIZE = 256
 LIB_RECORD_SIZE = 256
@@ -941,6 +942,10 @@ class Library:
         if cls == "systemmove" and (word & 0xffffffe0) in (
                 0xd53b4200, 0xd51b4200):
             return self._copy(offset, word, encoding, [(0, False)])
+        if cls == "ldstexclr" and feature == "baseline":
+            return self._exclusive(offset, word)
+        if cls == "barriers" and mnemonic == "CLREX":
+            return self._clear_exclusive(offset, word)
         if cls == "barriers" and mnemonic == "DMB":
             self.asm.word(word)
             self.stats.inlined += 1
@@ -1563,12 +1568,13 @@ class Library:
 
     # --- ordered accesses, atomics and FEAT_MOPS -------------------------------
     def _atomic_probe(self, offset: int, base_g, base_field: int, n: int,
-                      write: bool) -> None:
+                      write: bool, refill: str | None = None) -> None:
         """Probe the page of a naturally aligned access of n bytes at the
         base register's address (a plain base, no offset). An unaligned
         address steps (the engine decides between the LSE2 completion and the
-        alignment fault); a missing translation refills and restarts. On
-        return T2 is the host address."""
+        alignment fault); a missing translation refills by the `refill` kind
+        (LOAD or STORE by `write` when None; "STEP" steps instead) and
+        restarts. On return T2 is the host address."""
         asm = self.asm
         if base_g in VIRTUAL:
             self._load_guest(T0, base_g)
@@ -1587,8 +1593,91 @@ class Library:
         if n > 1:
             asm.word(A.add_imm(T0, T0, n - 1))
         asm.word(A.eor_reg(T1, T1, T0, shift=1, amount=12))
+        if refill == "STEP":
+            asm.cbz(T1, self.lab("ST", offset), sf=1, nz=True)
+            if offset not in self.fn_st:
+                self.fn_st.append(offset)
+            return
         asm.cbz(T1, self.lab("MM", offset), sf=1, nz=True)
-        self.fn_mm.append((offset, "STORE" if write else "LOAD", n, False))
+        self.fn_mm.append((offset, refill or ("STORE" if write else "LOAD"),
+                           n, False))
+
+    def _exclusive(self, offset: int, word: int) -> bool:
+        """LDXR, LDAXR, STXR and STLXR of one register, by width, with the
+        engine's software monitor (gadgets/engine/exclusive.inc). A load
+        probes the write translation of its address (a miss refills it as
+        the engine's exclusive load does, and a page that cannot be written
+        then steps), runs as the host's own instruction and records the host
+        address and the value it loaded in CpuState. A store probes the same
+        translation (a miss steps: the engine completes it from the record),
+        runs as the host's own instruction, clears the record and writes the
+        status; the host's monitor is the guest's, and a host call between
+        the two loses it as it does in the engine. Entries are refused while
+        a record is live and a spent budget leaves while one is
+        (GadgetExecutor::run_aot, EXIT_BUDGET), so no record rewritten code
+        sees carries the engine's mark of a reentry. The pairs (LDXP, STXP)
+        are another class and step."""
+        n = 1 << (word >> 30)
+        load = bool((word >> 22) & 1)
+        rs, rt2 = (word >> 16) & 31, (word >> 10) & 31
+        rn, rt = (word >> 5) & 31, word & 31
+        if rt2 != 31 or (load and rs != 31):
+            return self._step(offset, "exclusive-reserved")
+        base_g = self._resolve(rn, True)
+        if base_g == "sp":
+            return self._step(offset, "exclusive-sp")
+        if not load and (rs == rt or rs == rn):
+            return self._step(offset, "exclusive-overlap")
+        asm = self.asm
+        key = self.layout["UML_GADGET_CPU_EXCLUSIVE_KEY"]
+        rt_g = self._resolve(rt, False)
+        if load:
+            self._atomic_probe(offset, base_g, rn, n, write=True,
+                               refill="XLOAD")
+            host_t = T1 if rt_g in VIRTUAL or rt_g == "zr" else rt
+            asm.word((word & ~0x3ff) | (T2 << 5) | host_t)
+            asm.word(A.ldr_x(T0, 31, SLOT_CPU))
+            asm.word(A.add_imm(T0, T0, key))
+            asm.word(A.stp_x(T2, host_t, T0, 0))
+            if rt_g in VIRTUAL:
+                self._store_guest(T1, rt_g)
+        else:
+            rs_g = self._resolve(rs, False)
+            self._atomic_probe(offset, base_g, rn, n, write=True,
+                               refill="STEP")
+            host_t = rt
+            if rt_g in VIRTUAL:
+                self._load_guest(T1, rt_g)
+                host_t = T1
+            elif rt_g == "zr":
+                host_t = 31
+            asm.word((word & ~((31 << 16) | 0x3ff)) | (T0 << 16) |
+                     (T2 << 5) | host_t)
+            asm.word(A.ldr_x(T2, 31, SLOT_CPU))
+            asm.word(A.str_x(31, T2, key))
+            if rs_g in VIRTUAL:
+                self._store_guest(T0, rs_g)
+            elif rs_g != "zr":
+                asm.word(A.mov_reg(rs, T0))
+        self.stats.inlined += 1
+        self.stats.kinds["exclusive"] += 1
+        return True
+
+    def _clear_exclusive(self, offset: int, word: int) -> bool:
+        """CLREX: the host's own, and the engine's clearing of the software
+        monitor (its address, key, values, version and size)."""
+        asm = self.asm
+        asm.word(word)
+        asm.word(A.ldr_x(T0, 31, SLOT_CPU))
+        asm.word(A.add_imm(T0, T0,
+                           self.layout["UML_GADGET_CPU_EXCLUSIVE_ADDRESS"]))
+        asm.word(0x92800000 | T1)                     # movn T1, #0
+        asm.word(A.stp_x(T1, 31, T0, 0))
+        asm.word(A.stp_x(31, 31, T0, 16))
+        asm.word(A.stp_x(31, 31, T0, 32))
+        self.stats.inlined += 1
+        self.stats.kinds["clrex"] += 1
+        return True
 
     def _ordered(self, offset: int, word: int) -> bool:
         """LDAR and STLR of a byte, halfword, word or doubleword."""
@@ -2159,6 +2248,11 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     asm.word(A.ldr_x(T1, 31, SLOT_XTAB))
     asm.word(A.ldr_x(T2, T1, XTAB_POLL))
     asm.cbz(T2, "EXIT_BUDGET_LEAVE", sf=1, nz=False)
+    # A live exclusive record (an exclusive load ran in this entry): the
+    # engine completes the pair, as when the entry left at every budget.
+    asm.word(A.ldr_x(T1, 31, SLOT_CPU))
+    asm.word(A.ldr_x(T1, T1, library.layout["UML_GADGET_CPU_EXCLUSIVE_KEY"]))
+    asm.cbz(T1, "EXIT_BUDGET_LEAVE", sf=1, nz=True)
     save()
     asm.word(A.ldr_x(0, 31, rf + SLOT_XTAB))
     asm.word(A.ldr_x(1, 31, rf + SLOT_BUD0))
@@ -2195,7 +2289,7 @@ def emit_refill_stubs(asm: A.Assembler, library: "Library") -> None:
     the probe), and when it cannot, or the access crosses a page, the
     instruction steps. Only the routines a stub of this library enters
     exist."""
-    for kind, access in (("LOAD", 0), ("STORE", 1)):
+    for kind, access in (("LOAD", 0), ("STORE", 1), ("XLOAD", 3)):
         for total in REFILL_TOTALS:
             chunks = {first: sorted(chunk for used_kind, used_total, chunk,
                                     used_first in library.refill_used

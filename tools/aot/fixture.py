@@ -283,6 +283,15 @@ def forms() -> list[tuple[str, list[int]]]:
     # An ISB, which the engine runs, then a MOV: the code-change scenario
     # rewrites the MOV while the ISB's function is being entered.
     out.append(("isb_mov", [0xd5033fdf, 0xd2800020]))
+    # Load and store exclusive by width and ordering, with virtual and zero
+    # registers, a store with no load before it, and a CLREX between.
+    out.append(("xpair_x", [0xc85f7c43, 0xc8047c43]))      # ldxr/stxr x3
+    out.append(("xpair_wal", [0x885ffc43, 0x8804fc43]))    # ldaxr/stlxr w3
+    out.append(("xpair_b", [0x085f7c43, 0x08047c43]))      # ldxrb/stxrb w3
+    out.append(("xpair_hv", [0x485f7f38, 0x481a7f38]))     # w24, [x25], w26
+    out.append(("xstore", [0xc8047c43]))                   # stxr alone
+    out.append(("xclrex", [0xc85f7c43, 0xd503305f, 0xc8047c43]))
+    out.append(("xpair_z", [0xc85f7c5f, 0xc804fc5f]))      # xzr, stlxr
     return out
 
 
@@ -306,10 +315,10 @@ def form_functions() -> tuple[tuple[int, int], ...]:
 # ---- shared-memory loops --------------------------------------------------
 # Three loops that add one to the 64-bit cell at [x2], x0 times, each by a
 # different instruction family: LDADD (inlined as a native atomic), a CAS
-# retry loop (inlined) and LDXR/STXR (left to the engine, which opens and
-# closes the exclusive monitor between entries of rewritten code). The
-# differential test runs one in rewritten code and another in the engine
-# on the same cell, so a lost update shows as a final count that is short.
+# retry loop (inlined) and LDXR/STXR (inlined with the engine's software
+# monitor). The differential test runs one in rewritten code and another in
+# the engine on the same cell, so a lost update shows as a final count that
+# is short.
 HAMMER_AT = TEXT + 0x1a00
 HAMMER_ADD = HAMMER_AT
 HAMMER_CAS = HAMMER_AT + 0x40

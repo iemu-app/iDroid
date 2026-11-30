@@ -831,14 +831,19 @@ through the executor's TLB and `StaticGuestMemory::fetch`.
   addresses. Advanced SIMD structure loads and stores (LD1 to LD4, ST1 to
   ST4, the lane forms and LDnR) run as the host's own instruction on the
   host address of the guest bytes when both ends are in pages the probe
-  holds. A page-crossing access, an unaligned address, an SP base, a pair
-  and an exclusive are the engine's. The epilogue of CPY, CPYF and SET (the
-  engine's option B, `darwin/cpu/arm64/detail/memory_copy_set.hpp`) runs in
-  rewritten code for a small forward copy or set inside mapped pages; every
-  other case calls the engine's own routine on the same registers. A fault,
-  or registers the prologue cannot have produced, steps the instruction with
-  the registers committed at that region, so the engine takes the fault with
-  its own state.
+  holds. A load or store exclusive of one register runs as the host's own
+  instruction on the page's write translation and keeps the engine's
+  software monitor in `CpuState`, so the engine completes a pair the entry
+  left open (an entry is not made while a monitor is open, and a spent
+  budget leaves while one is). A page-crossing access, an unaligned address,
+  an SP base, a pair and an exclusive pair are the engine's. The epilogue of
+  CPY, CPYF and SET (the engine's option B,
+  `darwin/cpu/arm64/detail/memory_copy_set.hpp`) runs in rewritten code for a
+  small forward copy or set inside mapped pages; every other case calls the
+  engine's own routine on the same registers. A fault, or registers the
+  prologue cannot have produced, steps the instruction with the registers
+  committed at that region, so the engine takes the fault with its own
+  state.
 - Floating point and SIMD run under the guest FPCR/FPSR in the host registers
   the way gadget code does; the engine restores the host environment at the
   dispatcher boundary.

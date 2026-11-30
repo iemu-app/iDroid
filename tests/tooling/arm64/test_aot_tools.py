@@ -1202,7 +1202,7 @@ class EntryTableTests(unittest.TestCase):
         self.assertEqual(census["table"], unit["table_region"])
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE)
-        self.assertEqual(blob[:8], b"UMLAOT1E")
+        self.assertEqual(blob[:8], b"UMLAOT1F")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0],
                          rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
@@ -1842,7 +1842,7 @@ class WideningTests(unittest.TestCase):
             fixture.FORMS_AT + len(names) * fixture.FORM_SIZE,
             fixture.HAMMER_AT)
 
-    def test_only_the_exclusive_loop_leaves_rewritten_code(self) -> None:
+    def test_the_shared_memory_loops_stay_in_rewritten_code(self) -> None:
         elf = elf64.Elf(fixture.build())
         library = rewrite.Library(
             0, "/aot-test/libaotfixture.so", elf,
@@ -1852,8 +1852,34 @@ class WideningTests(unittest.TestCase):
         stepped = sorted(offset for offset, _ in library.step_list
                          if fixture.HAMMER_AT <= offset < fixture.HAMMER_AT
                          + 0x100)
-        self.assertEqual(stepped, [fixture.HAMMER_LLSC,
-                                   fixture.HAMMER_LLSC + 8])
+        self.assertEqual(stepped, [])
+
+    def test_exclusives_keep_the_engines_monitor(self) -> None:
+        # ldxr x3, [x2]; stxr w4, x3, [x2]: the load records the host
+        # address and the value in CpuState and refills by the exclusive
+        # kind; the store's miss steps and its success clears the record.
+        library = library_of([0xc85f7c43, 0xc8047c43, RET], [(0, 12)])
+        words = unit_words(library)
+        key = rewrite.read_layout(rewrite.LAYOUT_HEADER)[
+            "UML_GADGET_CPU_EXCLUSIVE_KEY"]
+        self.assertIn(0xc85f7c00 | (rewrite.T2 << 5) | 3, words)
+        self.assertIn(rewrite.A.stp_x(rewrite.T2, 3, rewrite.T0, 0), words)
+        self.assertIn(0xc8007c00 | (rewrite.T0 << 16) | (rewrite.T2 << 5) | 3,
+                      words)
+        self.assertIn(rewrite.A.str_x(31, rewrite.T2, key), words)
+        self.assertIn(rewrite.A.mov_reg(4, rewrite.T0), words)
+        self.assertEqual(library.step_list, [])
+        self.assertIn(("XLOAD", 8, 0, False), library.refill_used)
+        self.assertNotIn(("STORE", 8, 0, False), library.refill_used)
+
+    def test_an_exclusive_pair_or_stack_base_steps(self) -> None:
+        for word, cause in ((0xc87f0c43, "ldstexclp:LDXP:baseline"),
+                            (0xc85f7fe3, "exclusive-sp"),       # [sp]
+                            (0xc8037c43, "exclusive-overlap")):  # stxr w3,x3
+            with self.subTest(cause):
+                library = library_of([word, RET], [(0, 8)])
+                unit_words(library)
+                self.assertEqual(library.step_list, [(0x1000, cause)])
 
     def test_what_steps_is_what_the_engine_must_run(self) -> None:
         elf = elf64.Elf(fixture.build())
