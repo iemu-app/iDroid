@@ -19,9 +19,11 @@ private nonisolated struct HostServicesConnector: GuestStreamOpener {
 /// either side reaches the other's clipboard, Android takes the device's
 /// appearance, languages and text size, "Share via iOS" in Android's share
 /// sheet opens this one, http(s) links Android opens show in Safari or sign
-/// in with `ASWebAuthenticationSession`, and the device's keyboard types into Android's
-/// editors (`GuestTextInputView`), whose window Android keeps as tall as the
-/// part of its screen the keyboard covers.
+/// in with `ASWebAuthenticationSession`, its sms:, tel: and mailto: links open
+/// in the device's Messages, Phone and Mail, the device's voices are Android's
+/// text-to-speech engine (`SpeechBridge`), and the device's keyboard types
+/// into Android's editors (`GuestTextInputView`), whose window Android keeps
+/// as tall as the part of its screen the keyboard covers.
 ///
 /// The connection exists while a normal boot runs past sys.boot_completed. A
 /// system image without the service refuses it, and the stream tries again
@@ -75,6 +77,7 @@ final class HostServices {
     let nowPlaying = GuestNowPlaying()
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var geocoder = GeocodeBridge(send: { [weak self] message in self?.stream?.send(message) })
+    private lazy var speech = SpeechBridge(send: { [weak self] message in self?.stream?.send(message) })
     private var networkPath: NetworkPathWatcher?
     private var sentMetered: Bool?
     private lazy var preview = PreviewBridge(
@@ -158,6 +161,9 @@ final class HostServices {
             if capabilities.contains("nowplaying") {
                 nowPlaying.connect { [weak self] message in self?.stream?.send(message) }
             }
+            if capabilities.contains("speech") {
+                speech.connect { [weak self] in self?.stream?.send(.speechChanged) }
+            }
             GuestWebViews.shared.send = capabilities.contains("webview")
                 ? { [weak self] message in self?.stream?.send(.webView(message)) } : nil
             synchronize()
@@ -176,6 +182,7 @@ final class HostServices {
             geocoder.stop()
             notifications.disconnect()
             nowPlaying.disconnect()
+            speech.disconnect()
             networkPath?.stop()
             networkPath = nil
             GuestWebViews.shared.send = nil
@@ -250,6 +257,16 @@ final class HostServices {
             GuestWebViews.shared.handle(message)
         case let .message(.open(url, callbackScheme)):
             open(url, callbackScheme: callbackScheme)
+        case let .message(.link(link)):
+            open(link)
+        case let .message(.speechVoices(request)):
+            speech.answerVoices(request)
+        case let .message(.speechSpeak(request)):
+            speech.speak(request)
+        case let .message(.speechAck(id, bytes)):
+            speech.taken(id, bytes: bytes)
+        case let .message(.speechStop(id)):
+            speech.stop(id)
         case .message:
             break
         }
@@ -298,6 +315,24 @@ final class HostServices {
         }
         guard let top = BugReportSharing.topViewController() else { return }
         top.present(SFSafariViewController(url: url), animated: true)
+    }
+
+    /// A text message, call or email of Android's in the device's Messages,
+    /// Phone or Mail; iOS asks before it places a call. A device that cannot
+    /// open it (the Simulator has none of them) leaves it, as does Andarium in
+    /// the background.
+    private func open(_ link: GuestLink) {
+        guard let url = link.deviceURL(), let scheme = url.scheme else {
+            print("Andarium: an Android link has no form the device opens")
+            return
+        }
+        guard active else {
+            print("Andarium: an Android \(scheme): link came while Andarium was in the background")
+            return
+        }
+        UIApplication.shared.open(url) { opened in
+            if !opened { print("Andarium: the device cannot open an Android \(scheme): link") }
+        }
     }
 
     /// What the Files app changes in shared storage goes to Android's media

@@ -122,6 +122,32 @@ public enum HostServicesMessage: Equatable, Sendable {
     case shareReceive(ShareReceive)
     /// An Android WebView the device shows with one of its own.
     case webView(WebViewMessage)
+    /// Android's text-to-speech engine asks for the device's voices; answered
+    /// with `speechVoicesReply`.
+    case speechVoices(request: Int)
+    /// The device's voices, in the order the guest takes them
+    /// (`GuestSpeech.listed`).
+    case speechVoicesReply(request: Int, voices: [SpeechVoice])
+    /// The device's voices changed: the guest asks for them again.
+    case speechChanged
+    /// Text for the device to speak, whose audio comes back as `speechData`
+    /// and then `speechDone`.
+    case speechSpeak(SpeechRequest)
+    /// A piece of an utterance's audio: 16-bit little-endian mono PCM at
+    /// `sampleRate` Hz.
+    case speechData(id: Int, sampleRate: Int, data: Data)
+    /// All of the utterance's audio has gone, or the device could not speak
+    /// it (`error`).
+    case speechDone(id: Int, error: String?)
+    /// The guest has taken `bytes` of the utterance's audio in all; the host
+    /// keeps no more than `GuestSpeech.window` bytes beyond that on the way.
+    case speechAck(id: Int, bytes: Int)
+    /// Android stopped the utterance: the device ends it and sends nothing more
+    /// of it.
+    case speechStop(id: Int)
+    /// A text message, call or email an Android application asked for, for
+    /// the device's Messages, Phone or Mail.
+    case link(GuestLink)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -665,6 +691,37 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "photos.dismiss", "req": request]
         case let .webView(message):
             (header, body) = message.encoded()
+        case let .speechVoices(request):
+            header = ["t": "speech.voices", "req": request]
+        case let .speechVoicesReply(request, voices):
+            header = ["t": "speech.reply", "req": request,
+                      "voices": voices.map {
+                          ["id": $0.identifier, "name": $0.name, "lang": $0.language, "quality": $0.quality.android]
+                      }]
+        case .speechChanged:
+            header = ["t": "speech.changed"]
+        case let .speechSpeak(request):
+            header = ["t": "speech.speak", "id": request.id, "rate": request.rate, "pitch": request.pitch]
+            if let voice = request.voice { header["voice"] = voice }
+            if let language = request.language { header["lang"] = language }
+            body = Data(request.text.utf8)
+        case let .speechData(id, sampleRate, data):
+            header = ["t": "speech.data", "id": id, "hz": sampleRate]
+            body = data
+        case let .speechDone(id, error):
+            header = ["t": "speech.done", "id": id]
+            if let error { header["error"] = error }
+        case let .speechAck(id, bytes):
+            header = ["t": "speech.ack", "id": id, "bytes": bytes]
+        case let .speechStop(id):
+            header = ["t": "speech.stop", "id": id]
+        case let .link(link):
+            header = ["t": "link", "url": link.url]
+            if let body = link.body { header["body"] = body }
+            if let subject = link.subject { header["subject"] = subject }
+            if !link.to.isEmpty { header["to"] = link.to }
+            if !link.cc.isEmpty { header["cc"] = link.cc }
+            if !link.bcc.isEmpty { header["bcc"] = link.bcc }
         case let .unknown(type):
             header = ["t": type]
         }
@@ -907,6 +964,47 @@ public enum HostServicesMessage: Equatable, Sendable {
             case "share.cancel": return .shareCancel(session: session)
             default: return .shareDismiss(session: session)
             }
+        case "speech.voices":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            return .speechVoices(request: request)
+        case "speech.reply":
+            guard let request = fields["req"] as? Int else { throw Failure.malformed }
+            let voices = try (fields["voices"] as? [[String: Any]] ?? []).map { entry in
+                guard let id = entry["id"] as? String, let language = entry["lang"] as? String else {
+                    throw Failure.malformed
+                }
+                return SpeechVoice(identifier: id, name: entry["name"] as? String ?? id, language: language,
+                                   quality: .init(android: entry["quality"] as? Int ?? 0))
+            }
+            return .speechVoicesReply(request: request, voices: voices)
+        case "speech.changed":
+            return .speechChanged
+        case "speech.speak":
+            guard let id = fields["id"] as? Int, let text = String(data: body, encoding: .utf8) else {
+                throw Failure.malformed
+            }
+            return .speechSpeak(SpeechRequest(
+                id: id, text: text, voice: fields["voice"] as? String, language: fields["lang"] as? String,
+                rate: fields["rate"] as? Int ?? 100, pitch: fields["pitch"] as? Int ?? 100))
+        case "speech.data":
+            guard let id = fields["id"] as? Int, let rate = fields["hz"] as? Int, rate > 0, body.count % 2 == 0 else {
+                throw Failure.malformed
+            }
+            return .speechData(id: id, sampleRate: rate, data: body)
+        case "speech.done":
+            guard let id = fields["id"] as? Int else { throw Failure.malformed }
+            return .speechDone(id: id, error: fields["error"] as? String)
+        case "speech.ack":
+            guard let id = fields["id"] as? Int, let bytes = fields["bytes"] as? Int else { throw Failure.malformed }
+            return .speechAck(id: id, bytes: max(0, bytes))
+        case "speech.stop":
+            guard let id = fields["id"] as? Int else { throw Failure.malformed }
+            return .speechStop(id: id)
+        case "link":
+            guard let url = fields["url"] as? String else { throw Failure.malformed }
+            return .link(GuestLink(url: url, body: fields["body"] as? String, subject: fields["subject"] as? String,
+                                   to: fields["to"] as? [String] ?? [], cc: fields["cc"] as? [String] ?? [],
+                                   bcc: fields["bcc"] as? [String] ?? []))
         default:
             if type.hasPrefix("webview."), let message = try WebViewMessage.decode(type, fields, body) {
                 return .webView(message)
@@ -1161,6 +1259,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
+        "speech", "link",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

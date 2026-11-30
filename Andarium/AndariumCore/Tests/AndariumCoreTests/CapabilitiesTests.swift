@@ -14,13 +14,6 @@ struct CapabilitiesTests {
         #expect(device.screenReader)
     }
 
-    /// The device and the preview both offer a text message: the device sends
-    /// it over vsock to the service of the running image.
-    @Test func theDeviceAndThePreviewOfferTextMessages() {
-        #expect(Capabilities.device.textMessages)
-        #expect(Capabilities.preview.textMessages)
-    }
-
     @Test func installApkIsOfferedInANormalSessionOfARuntimeThatInstalls() {
         let installs = Capabilities.device
         #expect(installs.offersApkInstall(in: .normal))
@@ -33,7 +26,7 @@ struct CapabilitiesTests {
 
     @Test func thePreviewPretendsToDoEverything() {
         let preview = Capabilities.preview
-        #expect(preview.bugReport && preview.apkInstall && preview.adbOverNetwork && preview.guestFiles && preview.textMessages)
+        #expect(preview.bugReport && preview.apkInstall && preview.adbOverNetwork && preview.guestFiles)
         #expect(preview.statistics)
         #expect(preview.screenReader)
     }

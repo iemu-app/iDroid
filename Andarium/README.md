@@ -429,10 +429,8 @@ control out.
   `data.img` first, and /data's folder of a guest that keeps /data in one (the
   update's copy, until the updated Android has booted), and Erase virtual
   machine deletes everything the guest has stored, its snapshots, the adb key,
-  its installation identity, the sender of the last text message sent to it,
-  the notice of a text message whose outcome was not yet shown and the shared
-  storage folder's contents of a guest that kept its shared storage there
-  included.
+  its installation identity and the shared storage folder's contents of a
+  guest that kept its shared storage there included.
 - **Backup.** The guest, its shared storage folder included, is left out of
   iCloud and computer backups unless the user turns on Include in backups. Its
   snapshots are never backed up.
@@ -998,8 +996,17 @@ address space holds, so this is a fallback.
   handles; a device without a camera, a Mac's, answers with an error. A file an Android application views (images, video, audio, PDF, documents) opens in the device's Quick Look (`PreviewBridge`): one in shared storage in place, where the person may mark it up, and any other from a temporary copy the guest sends in pieces. The device's location serves Android's "gps" and "network" providers (`LocationBridge`), running only while one of them wants fixes and asking the person the first time, and MapKit's geocoding answers Android's geocoder (`GeocodeBridge`), one request at a time; the guest's network is metered while the device's path is expensive or constrained (`NetworkPathWatcher`). Android's notifications show in the device's Notification Center with their application's name and icon (`GuestNotifications`), only listed while Andarium is in front, where Android shows its own; opening or clearing one there does the same in Android, and they leave when the guest goes away. The guest's playing media session shows in the device's Now Playing, in Control Center, on the lock screen and on accessories (`GuestNowPlaying`), with its title, artist and artwork, and its play, pause, seek and skip controls go to the session. As Andarium leaves the foreground while that session plays, the largest video layer the device shows goes into picture in picture (`GuestPictureInPicture`), whose controls are the session's; the guest keeps running with its display held, its composer sending the video layers on vsock, until the window closes or Andarium returns. Other applications share into Android through "Android" in the device's share sheet (the `AndariumShare` extension): it lists the Android activities that take what is shared, by the MIME types each one's filters take as the guest last reported them to the App Group container (`ShareInbox`), keeps what is shared there, and opens Andarium (`andarium-share://share/<folder>`), which sends it to the guest in pieces at the guest's pace (`ShareReceiver`, `HostServicesStream.sendWhenRoom`) once a guest is connected. An Android WebView shows as a web view of the device (`GuestWebViews`): the guest's WebView provider names the display-layer region its view leaves, the web view fills that region and takes its touches, the page's navigation, title, progress and script results go back to the Android application, the scripts and message listeners an application adds through AndroidX WebKit go into the frames their origin rules allow (`WebViewInjection`), and each Android application's pages keep a data store of their own. The image has no browser: an http(s) link Android opens shows in
   Safari over Andarium (`SFSafariViewController`), and an OAuth request whose
   redirect an Android application takes signs in with
-  `ASWebAuthenticationSession`, whose redirect goes back to Android. The
-  service is also Android's input method: an editor's focus brings
+  `ASWebAuthenticationSession`, whose redirect goes back to Android. Nor has
+  it a messaging, phone or mail application: an sms:, mms:, tel: or mailto:
+  link Android opens, with the text, subject and recipients its intent adds,
+  opens the device's Messages, Phone or Mail (`GuestLink`), which asks before
+  it places a call, and a device without them, such as the Simulator, leaves
+  it. The service is Android's only text-to-speech engine: it lists the
+  device's voices, each language's first being the one the device picks for it
+  (`GuestSpeech`), and each utterance is written with `AVSpeechSynthesizer`
+  into PCM that goes back to Android at the guest's pace (`SpeechBridge`,
+  `SpeechPacer`), so Android plays it through its own audio or writes it to a
+  file. The service is also Android's input method: an editor's focus brings
   up the device's keyboard over the guest's screen (`GuestTextInputView`),
   whose composition, autocorrection and dictation edit a mirror of the
   editor's text (`GuestTextMirror`) that Android's reports keep current;
@@ -1007,34 +1014,6 @@ address space holds, so this is a fallback.
   Android keeps its keyboard window as tall as the part of its screen the
   device's keyboard covers. An image without the service refuses the
   connection, which is tried again at most every 30 s.
-- **Text messages.** The Developer section of Settings has Send text
-  message… under ADB over network, in every build configuration, while Android
-  runs in a normal start (`Capabilities.device`). Pressed, the row closes
-  Settings and a bar rises over the running Android, above the keyboard, which
-  does not move Android. The bar has a
-  title (the row's symbol, "Text message" as the heading VoiceOver starts on,
-  and a line saying Android receives it as an incoming text) with Close, a
-  sender (the last one used, else Andarium; it is cleaned before it is judged),
-  a message box, which alone asks iOS for a one-time code, and Send. While a
-  message is being sent the fields refuse edits and keep the keyboard. The
-  session owns the bar (`TextMessageState`): a send that is under way ends
-  with the run, and its late answer is dropped. Send waits while Android is
-  paused for lack of space, and the keyboard goes while it is, so the pause
-  card does not cover the bar's title. The words say only what is known: that
-  Android took the message, already had it, did not receive it, did not confirm
-  it, or cannot tell, and VoiceOver hears them. Sending again, within the run, a
-  message that Android did not confirm asks about the first send instead of
-  handing it over again (`GuestSms.Retries`); "not sent" is said only of a first
-  send. When a message may have arrived, the bar says so, also the next time it
-  opens after a session that ended before a send's result was shown, and sending
-  it again is then a new message (`TextMessageNotice`). Sixteen messages waiting
-  for Android to confirm them refuse a new draft until Android restarts. Each
-  message goes to the guest over vsock port 5560 (`GuestSmsChannel`), not over
-  adb. The sender and text rules and the limits are `GuestSms`'s; the system
-  image must include the
-  [SMS service](../android/lineage-24/README.md#text-messages). The row does
-  not check for it: a running image without the service leaves the connection
-  unanswered, and the bar says the message was not sent after about 5 s.
 - **Free space.** Free space is the space a write can use (`HostStorage`,
   `statfs(2)`), the one figure the watch, the start and transfer checks and
   every screen use; it leaves out the purgeable space iOS Settings counts, so
@@ -1176,8 +1155,9 @@ is on. `AndariumCore/Adb` speaks the protocol.
   that finds it on already while something covers the display; where the
   display takes VoiceOver's focus its own words carry it, and its hint ends with
   the way back. The card that says a system has no screen reader shows once per
-  run, not once per virtual machine. The system image carries TalkBack and
-  eSpeak NG ([Android README](../android/lineage-24/README.md#accessibility)); a
+  run, not once per virtual machine. The system image carries TalkBack and the
+  host services' speech engine, which speaks with the device's voices
+  ([Android README](../android/lineage-24/README.md#accessibility)); a
   virtual machine whose system has none shows the switch as unavailable and the
   card says so.
 - **Create bug report and Install APK** are in every build, in a normal

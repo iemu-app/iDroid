@@ -434,10 +434,9 @@ enum CloneFile {
 }
 
 /// An instance's files: `data.img`, `instance.json`, the installation's
-/// identity, the snapshot of an update and the text message notice
-/// (`TextMessageNotice`), in one directory, with `data` beside them for a
-/// guest that keeps /data in a folder; an update snapshots the folder with
-/// the disk.
+/// identity and the snapshot of an update, in one directory, with `data`
+/// beside them for a guest that keeps /data in a folder; an update snapshots
+/// the folder with the disk.
 public struct InstanceFiles: Sendable {
     public static let dataDisk = "data.img"
     public static let stateFile = "instance.json"
@@ -456,11 +455,6 @@ public struct InstanceFiles: Sendable {
     /// erase deletes it, so the next installation gets values of its own. The
     /// temporary name a write of it uses starts with the same text.
     public static let identityFile = "identity.json"
-    /// What the text message bar owes the person about a message whose outcome
-    /// was not yet shown (`TextMessageNotice`). It belongs to the data disk's
-    /// inbox: an erase and a new data disk delete it, since there is no inbox
-    /// left to check.
-    public static let textMessageNotice = TextMessageNotice.fileName
 
     public var directory: URL
 
@@ -585,7 +579,6 @@ public struct InstanceFiles: Sendable {
         // disk's: a guest made after this one starts with a record of its own.
         doomed.append(PartialSweepLedger.url(in: directory))
         doomed.append(firstBoot)
-        doomed.append(directory.appendingPathComponent(Self.textMessageNotice))
         var failure: Error?
         for url in doomed where manager.fileExists(atPath: url.path) {
             do { try manager.removeItem(at: url) } catch { failure = failure ?? error }
@@ -640,8 +633,6 @@ public struct InstanceFiles: Sendable {
             where entry.hasPrefix(Self.identityFile) {
                 try? manager.removeItem(at: directory.appendingPathComponent(entry))
             }
-            // And no inbox: a notice about a message of the old disk is no longer true.
-            try? manager.removeItem(at: directory.appendingPathComponent(Self.textMessageNotice))
             // A data disk that is made at the next start holds nothing.
             if !manager.fileExists(atPath: data.path) { try PartialSweepLedger.markSettled(in: directory) }
             let created = InstanceState(creating: release, at: when)

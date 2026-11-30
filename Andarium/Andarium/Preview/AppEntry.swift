@@ -122,7 +122,6 @@ struct AppEntry {
     /// Where Settings scrolls to for a screen that shows a lower section.
     private static let settingsScrolls: [String: String] = [
         "settings-stats": "stats",
-        "settings-text-message": "developer",
         "settings-accessibility": "accessibility",
         "settings-accessibility-left": "accessibility",
         "settings-performance": "stats", "settings-performance-menu": "stats", "settings-performance-off": "stats",
@@ -157,7 +156,7 @@ struct AppEntry {
             Tips.showAllTipsForTesting()
         } else if screen.hasPrefix("session") || screen.hasPrefix("settings") || screen.hasPrefix("files")
             || screen.hasPrefix("recovery") || screen.hasPrefix("boot")
-            || screen.hasPrefix("space-pause") || screen.hasPrefix("sms-") || screen.hasPrefix("add-home")
+            || screen.hasPrefix("space-pause") || screen.hasPrefix("add-home")
             || Self.operationScreens.contains(screen) {
             Tips.hideAllTipsForTesting()
         }
@@ -417,18 +416,8 @@ struct AppEntry {
             if screen == "session-network-wifi" { model.previewNetworkNotice(.wifi) }
             if screen == "session-camera-notice" { model.previewCameraNotice() }
             if screen == "session-camera-off-notice" { model.previewCameraNotice(.blockedInUse) }
-        case "sms-bar", "sms-bar-typing", "sms-bar-near-limit", "sms-bar-sending", "sms-bar-sent",
-             "sms-bar-not-confirmed", "sms-bar-delivered-earlier", "sms-bar-not-sent", "sms-bar-uncertain",
-             "sms-bar-cut-off", "sms-bar-waiting", "sms-bar-bad-sender", "sms-bar-long-sender",
-             "sms-bar-no-sender", "sms-bar-too-long", "sms-bar-unsendable", "sms-bar-paused":
-            model.phase = .running(.normal)
-            // `-androidScreen light` puts the bar over a light Android screen (the launcher's search).
-            if UserDefaults.standard.string(forKey: "androidScreen") == "light" {
-                model.sessionPreset = SessionPreset(guestScreen: .search)
-            }
-            model.previewTextMessage(screen)
         case "settings", "settings-medium", "settings-adb-off", "settings-adb-no-address", "settings-adb", "settings-stats",
-             "settings-text-message", "settings-accessibility", "settings-accessibility-left",
+             "settings-accessibility", "settings-accessibility-left",
              "settings-performance", "settings-performance-menu", "settings-performance-off",
              "settings-performance-hot", "settings-performance-hot-off", "settings-performance-120",
              "install-apk", "install-parts", "install-legacy", "install-done", "install-failed", "install-not-apk",

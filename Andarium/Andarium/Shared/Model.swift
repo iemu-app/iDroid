@@ -80,9 +80,6 @@ final class SessionState {
     /// Android's screen reader in this session: what Android last said of it,
     /// a change under way and the card that asks about it.
     let reader = ScreenReaderSession()
-    /// The text message being written in the bar over Android, and how the
-    /// last send went. It lasts for this run.
-    let textMessage = TextMessageState()
 
     /// The address the preview shows, from the range reserved for examples.
     static let previewAddress = "198.51.100.23"
@@ -509,27 +506,6 @@ final class AppModel {
     #endif
     /// The update's Restore is under way (waiting for a snapshot operation, or running).
     private var restoringUpdate = false
-    /// The sender of the last text message, kept until the virtual machine
-    /// is erased.
-    @ObservationIgnored var smsSender = GuestSms.SenderMemory()
-    /// Says what a text message came to aloud, for VoiceOver, and tells whether
-    /// the announcement was spoken to its end; a test collects the words and
-    /// reports the end itself.
-    @ObservationIgnored var textMessageAnnouncer: @MainActor (String, @escaping @MainActor @Sendable (Bool) -> Void) -> Void = {
-        VoiceOver.announce($0, finished: $1)
-    }
-    /// VoiceOver runs. A line counts as told only when VoiceOver has said it.
-    @ObservationIgnored var textMessageVoiceOver: @MainActor () -> Bool = { UIAccessibility.isVoiceOverRunning }
-    /// The scene is active: a line counts as told only while it is (the bar reports it).
-    @ObservationIgnored var textMessageSceneActive = true
-    /// The notice of a model with no guest (the preview): it lives in memory.
-    @ObservationIgnored let previewTextMessageNotice = TextMessageNotice(
-        directory: URL(fileURLWithPath: "/"), files: MemoryNoticeFiles())
-    /// Waits for Settings to go before the bar comes up over Android; a test
-    /// paces it by hand.
-    @ObservationIgnored var textMessageSleep: @MainActor (Duration) async -> Void = { duration in
-        try? await Task.sleep(for: duration)
-    }
     /// The guest is paused because the device is nearly out of space; the
     /// screen over the session asks what to do.
     var spacePause: SpacePause? {
@@ -628,12 +604,11 @@ final class AppModel {
     /// The share sheet of a bug report is up over the session.
     var shareSheetUp = false
     /// The guest has the hardware keys unless something is over it that needs
-    /// them (Settings, the text message bar, a sheet, an alert, the share
-    /// sheet): the sheet takes the keys, and the guest takes them back when
-    /// it goes. The pointer lock
+    /// them (Settings, a sheet, an alert, the share sheet): the sheet takes
+    /// the keys, and the guest takes them back when it goes. The pointer lock
     /// goes with them.
     var guestHasKeys: Bool {
-        !sessionSettingsOpen && !session.textMessage.isOpen && sheet == nil && alert == nil
+        !sessionSettingsOpen && sheet == nil && alert == nil
             && legacyInstallQuestion == nil && !shareSheetUp && !askingToTurnOffHeatLimit
     }
     /// An Android application captured the pointer and the guest should have
@@ -1099,8 +1074,6 @@ final class AppModel {
     func erase() {
         guard let driver, guest != nil else {
             lifecycle.erase()
-            smsSender.forget()
-            textMessageNotice.reset()
             plan = .firstStart
             forgetSnapshots()
             androidAppsErased()
@@ -1115,8 +1088,6 @@ final class AppModel {
             self.persistTask?.cancel()
             try await driver.erase(progress: progress)
             self.lifecycle.erase()
-            self.smsSender.forget()
-            self.textMessageNotice.reset()
             self.forgetSnapshots()
             self.androidAppsErased()
             self.resizePreset = nil
@@ -1923,7 +1894,6 @@ final class AppModel {
         abandonOperation()
         fileBrowser?.reset()
         endAdbOverNetwork()
-        endTextMessageSession()
         spacePause = nil
         graphicsNotice = GraphicsNotice()
         graphicsReclaim.reset()
@@ -1961,7 +1931,6 @@ final class AppModel {
         abandonOperation()
         fileBrowser?.reset()
         endAdbOverNetwork()
-        endTextMessageSession()
         spacePause = nil
         graphicsNotice = GraphicsNotice()
         graphicsReclaim.reset()

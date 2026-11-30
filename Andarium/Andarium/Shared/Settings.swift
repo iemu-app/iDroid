@@ -39,9 +39,7 @@ struct SessionSettingsSheet: View {
                     if normalSession { PerformanceSection() }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
-                    if normalSession, model.capabilities.adbOverNetwork || model.capabilities.textMessages {
-                        developer(session)
-                    }
+                    if normalSession, model.capabilities.adbOverNetwork { adbOverNetwork(session) }
                     if normalSession, model.capabilities.bugReport { diagnostics }
                     if normalSession, model.capabilities.screenReader { accessibility(session) }
                 }
@@ -294,23 +292,7 @@ struct SessionSettingsSheet: View {
 
     // MARK: Developer
 
-    /// ADB over network with its footer, and, as a group of its own under that
-    /// footer, the entrance to the text message bar, so the footer describes
-    /// the toggle alone.
-    @ViewBuilder
-    private func developer(_ session: SessionState) -> some View {
-        if model.capabilities.adbOverNetwork { adbOverNetwork(session) }
-        if model.offersTextMessage {
-            Section {
-                textMessageRow
-            } header: {
-                // The group stands alone only where there is no ADB section above it.
-                if !model.capabilities.adbOverNetwork { Text("Developer") }
-            }
-            .id(model.capabilities.adbOverNetwork ? "text-message" : "developer")
-        }
-    }
-
+    /// The Developer section: ADB over network with its footer.
     private func adbOverNetwork(_ session: SessionState) -> some View {
         Section {
             Toggle(isOn: Binding(get: { session.adb }, set: { model.setAdbOverNetwork($0) })) {
@@ -344,25 +326,6 @@ struct SessionSettingsSheet: View {
             }
         }
         .id("developer")
-    }
-
-    /// The entrance to the text message bar: Settings closes, as Install APK
-    /// does, and the bar comes up over Android.
-    private var textMessageRow: some View {
-        Button {
-            dismiss()
-            model.presentTextMessage()
-        } label: {
-            HStack(spacing: 12) {
-                IconTile(symbol: "message.fill")
-                Text(SmsMessages.row)
-                    .foregroundStyle(Color.accentColor)
-                Spacer(minLength: 0)
-            }
-        }
-        // The guest's one adb channel is busy with the transfer.
-        .disabled(model.fileBrowser?.busy == true)
-        .accessibilityIdentifier("settings-text-message")
     }
 
     /// The command to type on the computer, with a button that copies it.
