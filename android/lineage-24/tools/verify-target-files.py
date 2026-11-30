@@ -351,8 +351,6 @@ REQUIRED_ENTRIES = {
     "VENDOR/lib64/cuttlefish_net.so",
     # The Wi-Fi module's overlay: virt_wifi cannot randomize its MAC.
     "VENDOR/overlay/KernariumWifiOverlay.apk",
-    # The overlay that releases PinnerService's home app pin.
-    "VENDOR/overlay/KernariumPinnerOverlay.apk",
     # The application that draws the launcher applications' icons for kernarium_apps (overlay/app_icons).
     "SYSTEM_EXT/app/KernariumIcons/KernariumIcons.apk",
     *ABI_LIST_PROPERTY_FILES,
@@ -444,6 +442,13 @@ FORBIDDEN_STATIC_ENTRIES = {
     "PRODUCT/overlay/ApertureFrameworksBaseOverlay.apk",
     "PRODUCT/overlay/Aperture__lineage_andarium__auto_generated_rro_product.apk",
     "PRODUCT/overlay/LatinIME__lineage_andarium__auto_generated_rro_product.apk",
+    # The framework's runtime resource overlays: the product's overlay directories, Cuttlefish's
+    # framework values and the home pin size build into framework-res, so the zygote runs no idmap2
+    # for them before it forks the system server.
+    "PRODUCT/overlay/framework-res__lineage_andarium__auto_generated_rro_product.apk",
+    "VENDOR/overlay/cuttlefish_overlay_frameworks_base_core.apk",
+    "VENDOR/overlay/cuttlefish_phone_overlay_frameworks_base_core.apk",
+    "VENDOR/overlay/KernariumPinnerOverlay.apk",
     "PRODUCT/etc/permissions/privapp-permissions-org.fdroid.fdroid.privileged.xml",
     "PRODUCT/overlay/cuttlefish_overlay_nfc.apk",
     "PRODUCT/overlay/cuttlefish_overlay_uwb.apk",
@@ -2048,14 +2053,14 @@ def check_launcher_workspace(archive: zipfile.ZipFile, infos: dict[str, zipfile.
                 fail(f"{LAUNCHER_OVERLAY}'s res/xml/{name} is a stock layout: it names {stock}")
 
 
-# The framework's runtime resource overlay holds the product's replacement for LineageOS's
-# default wallpaper. Its two tablet variants are what every display of 600dp and more draws, and
-# SystemUI sizes the wallpaper surface from the bitmap, so a variant of the default 1920 pixels
-# keeps a 14 MiB buffer alive for a window that is the display's long side wide.
-FRAMEWORK_OVERLAY = (
-    "PRODUCT/overlay/framework-res__lineage_andarium__auto_generated_rro_product.apk"
-)
-FRAMEWORK_OVERLAY_LIMIT = 16 << 20
+# The framework's resources, which the product's overlay directories build into
+# (PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS in overlay/lineage_andarium.mk), hold the product's
+# replacement for LineageOS's default wallpaper. Its two tablet variants are what every display of
+# 600dp and more draws, and SystemUI sizes the wallpaper surface from the bitmap, so a variant of
+# the default 1920 pixels keeps a 14 MiB buffer alive for a window that is the display's long side
+# wide.
+FRAMEWORK_RESOURCES = "SYSTEM/framework/framework-res.apk"
+APK_RESOURCES_LIMIT = 96 << 20
 DEFAULT_WALLPAPER_ENTRIES = tuple(
     f"res/{directory}-v13/{default_wallpaper.FILE_NAME}"
     for directory in default_wallpaper.VARIANT_DIRECTORIES
@@ -2065,29 +2070,29 @@ DEFAULT_WALLPAPER_ENTRIES = tuple(
 def check_default_wallpaper(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 ) -> None:
-    """The tablet default wallpapers are the overlay's bounded square, not LineageOS's 1920."""
-    info = infos.get(FRAMEWORK_OVERLAY)
+    """The tablet default wallpapers are the product's bounded square, not LineageOS's 1920."""
+    info = infos.get(FRAMEWORK_RESOURCES)
     if info is None:
-        fail(f"{FRAMEWORK_OVERLAY} is missing")
+        fail(f"{FRAMEWORK_RESOURCES} is missing")
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT))) as overlay:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, APK_RESOURCES_LIMIT))) as overlay:
             for entry in DEFAULT_WALLPAPER_ENTRIES:
                 try:
                     header = default_wallpaper.png_size(overlay.read(entry))
                 except KeyError:
-                    fail(f"{FRAMEWORK_OVERLAY} has no {entry}")
+                    fail(f"{FRAMEWORK_RESOURCES} has no {entry}")
                 except default_wallpaper.WallpaperError as error:
-                    fail(f"{entry} in {FRAMEWORK_OVERLAY} is {error}")
+                    fail(f"{entry} in {FRAMEWORK_RESOURCES} is {error}")
                 width, height = header[:2]
                 if width != height or width > default_wallpaper.MAX_SIDE:
                     fail(
-                        f"{entry} in {FRAMEWORK_OVERLAY} is {width}x{height}: the tablet default "
+                        f"{entry} in {FRAMEWORK_RESOURCES} is {width}x{height}: the tablet default "
                         f"wallpaper must be a square of at most {default_wallpaper.MAX_SIDE} pixels "
                         "(LineageOS's overlay wins the resource when the product lists "
                         f"{default_wallpaper.PRIORITY_OVERLAY} after its inherit-product calls)"
                     )
     except (OSError, zipfile.BadZipFile) as error:
-        fail(f"{FRAMEWORK_OVERLAY} is not a readable archive: {error}")
+        fail(f"{FRAMEWORK_RESOURCES} is not a readable archive: {error}")
 
 
 # The guest's clock is the host's: the runtime hands the guest the host's wall clock at boot and at
@@ -2278,30 +2283,30 @@ def manifest_element_attributes(manifest: bytes, element_name: str) -> dict[str,
 
 def check_network_time(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The platform queries no NTP server and takes no time from the network."""
-    info = infos.get(FRAMEWORK_OVERLAY)
+    info = infos.get(FRAMEWORK_RESOURCES)
     if info is None:
-        fail(f"{FRAMEWORK_OVERLAY} is missing")
+        fail(f"{FRAMEWORK_RESOURCES} is missing")
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT))) as overlay:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, APK_RESOURCES_LIMIT))) as overlay:
             arrays = resource_arrays(overlay.read("resources.arsc"))
     except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
-        fail(f"{FRAMEWORK_OVERLAY} has no readable resource table: {error}")
+        fail(f"{FRAMEWORK_RESOURCES} has no readable resource table: {error}")
     for name in (NETWORK_TIME_SERVERS, NETWORK_TIME_ORIGINS):
         if name not in arrays:
-            fail(f"{FRAMEWORK_OVERLAY} does not set {name}: the platform would query time.android.com")
+            fail(f"{FRAMEWORK_RESOURCES} does not set {name}: the platform would query time.android.com")
     for items in arrays[NETWORK_TIME_SERVERS]:
         if not items:
-            fail(f"{NETWORK_TIME_SERVERS} is empty in {FRAMEWORK_OVERLAY}: NtpConfig throws on an empty list in system_server")
+            fail(f"{NETWORK_TIME_SERVERS} is empty in {FRAMEWORK_RESOURCES}: NtpConfig throws on an empty list in system_server")
         for item in items:
             if re.match(r"(?i)ntp:", item):
-                fail(f"{NETWORK_TIME_SERVERS} names the NTP server {item} in {FRAMEWORK_OVERLAY}: no NTP query may be left")
+                fail(f"{NETWORK_TIME_SERVERS} names the NTP server {item} in {FRAMEWORK_RESOURCES}: no NTP query may be left")
     for items in arrays[NETWORK_TIME_ORIGINS]:
         if not items:
-            fail(f"{NETWORK_TIME_ORIGINS} is empty in {FRAMEWORK_OVERLAY}: the platform default holds the network")
+            fail(f"{NETWORK_TIME_ORIGINS} is empty in {FRAMEWORK_RESOURCES}: the platform default holds the network")
         if "network" in items:
-            fail(f"{NETWORK_TIME_ORIGINS} lists the network in {FRAMEWORK_OVERLAY}: network time is not a time source")
+            fail(f"{NETWORK_TIME_ORIGINS} lists the network in {FRAMEWORK_RESOURCES}: network time is not a time source")
         if "external" not in items:
-            fail(f"{NETWORK_TIME_ORIGINS} in {FRAMEWORK_OVERLAY} lacks external: without it a device without telephony loses \"Set time automatically\"")
+            fail(f"{NETWORK_TIME_ORIGINS} in {FRAMEWORK_RESOURCES} lacks external: without it a device without telephony loses \"Set time automatically\"")
 
 
 # The power manager's FaceDownDetector turns the screen off when the device lies face down. While
@@ -2309,28 +2314,28 @@ def check_network_time(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
 # as the screen is on, so the host's motion sensor stays running although no application asked for
 # a reading, and a virtual device that is never "face down" gains nothing from it. The detector is
 # enabled only when the framework resource is true (and the attention_manager_service flag the
-# platform leaves on), so the product's framework overlay turns it off for every boot.
+# platform leaves on), so the product's framework resources turn it off for every boot.
 FLIP_TO_SCREEN_OFF = "config_flipToScreenOffEnabled"
 
 
 def check_flip_to_screen_off(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The framework overlay disables flip-to-screen-off, which would hold the accelerometer."""
-    info = infos.get(FRAMEWORK_OVERLAY)
+    """The framework's resources disable flip-to-screen-off, which would hold the accelerometer."""
+    info = infos.get(FRAMEWORK_RESOURCES)
     if info is None:
-        fail(f"{FRAMEWORK_OVERLAY} is missing")
+        fail(f"{FRAMEWORK_RESOURCES} is missing")
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT))) as overlay:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, APK_RESOURCES_LIMIT))) as overlay:
             booleans = resource_booleans(overlay.read("resources.arsc"))
     except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
-        fail(f"{FRAMEWORK_OVERLAY} has no readable resource table: {error}")
+        fail(f"{FRAMEWORK_RESOURCES} has no readable resource table: {error}")
     if FLIP_TO_SCREEN_OFF not in booleans:
         fail(
-            f"{FRAMEWORK_OVERLAY} does not set {FLIP_TO_SCREEN_OFF}: the power manager's "
+            f"{FRAMEWORK_RESOURCES} does not set {FLIP_TO_SCREEN_OFF}: the power manager's "
             "FaceDownDetector would hold an accelerometer connection while the screen is on"
         )
     if any(booleans[FLIP_TO_SCREEN_OFF]):
         fail(
-            f"{FLIP_TO_SCREEN_OFF} is true in {FRAMEWORK_OVERLAY}: the power manager's "
+            f"{FLIP_TO_SCREEN_OFF} is true in {FRAMEWORK_RESOURCES}: the power manager's "
             "FaceDownDetector would hold an accelerometer connection while the screen is on"
         )
 
@@ -2354,7 +2359,7 @@ def overlay_booleans(
     if info is None:
         fail(f"{name} is missing")
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT))) as overlay:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, APK_RESOURCES_LIMIT))) as overlay:
             return resource_booleans(overlay.read("resources.arsc"))
     except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
         fail(f"{name} has no readable resource table: {error}")
@@ -2362,15 +2367,15 @@ def overlay_booleans(
 
 def check_lock_screen(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """No lock screen: the framework disables it for good, and Settings offers none."""
-    framework = overlay_booleans(archive, infos, FRAMEWORK_OVERLAY)
+    framework = overlay_booleans(archive, infos, FRAMEWORK_RESOURCES)
     if not framework.get(LOCK_SCREEN_DISABLED) or not all(framework[LOCK_SCREEN_DISABLED]):
         fail(
-            f"{FRAMEWORK_OVERLAY} does not set {LOCK_SCREEN_DISABLED} true in every definition: "
+            f"{FRAMEWORK_RESOURCES} does not set {LOCK_SCREEN_DISABLED} true in every definition: "
             "the guest would show a swipe lock screen, which the host app replaces"
         )
     if not framework.get(AUTOMATIC_SCREEN_LOCK) or not all(framework[AUTOMATIC_SCREEN_LOCK]):
         fail(
-            f"{FRAMEWORK_OVERLAY} does not set {AUTOMATIC_SCREEN_LOCK} true in every definition: "
+            f"{FRAMEWORK_RESOURCES} does not set {AUTOMATIC_SCREEN_LOCK} true in every definition: "
             "users would have no screen lock for the keys and apps that require one"
         )
     settings = overlay_booleans(archive, infos, SETTINGS_OVERLAY)
@@ -2388,10 +2393,10 @@ BOOT_WALLPAPER_WAIT = "config_checkWallpaperAtBoot"
 
 def check_boot_wallpaper_wait(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The boot does not wait for the wallpaper to draw."""
-    framework = overlay_booleans(archive, infos, FRAMEWORK_OVERLAY)
+    framework = overlay_booleans(archive, infos, FRAMEWORK_RESOURCES)
     if not framework.get(BOOT_WALLPAPER_WAIT) or any(framework[BOOT_WALLPAPER_WAIT]):
         fail(
-            f"{FRAMEWORK_OVERLAY} does not set {BOOT_WALLPAPER_WAIT} false in every definition: "
+            f"{FRAMEWORK_RESOURCES} does not set {BOOT_WALLPAPER_WAIT} false in every definition: "
             "the boot would wait for the wallpaper to draw before it ends"
         )
 
@@ -2402,7 +2407,7 @@ def check_wifi_overlay(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
     if info is None:
         fail(f"{WIFI_OVERLAY} is missing")
     try:
-        payload = read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT)
+        payload = read_small(archive, info, APK_RESOURCES_LIMIT)
         with zipfile.ZipFile(io.BytesIO(payload)) as overlay:
             integers = resource_integers(overlay.read("resources.arsc"))
     except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
@@ -2421,18 +2426,12 @@ def check_wifi_overlay(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
             )
 
 
-# PinnerService's pin sizes are framework resources that the platform does not declare
-# overlayable. A runtime resource overlay may replace a resource its target has not declared
-# overlayable only when the overlay targets SDK 28 or lower; from Android 10 on the target's
-# overlayable policies bind it, and the overlay then applies to nothing without a message. The
-# overlay releases the home app's pin, about 54 MiB locked at idle.
-PINNER_OVERLAY = "VENDOR/overlay/KernariumPinnerOverlay.apk"
-PINNER_OVERLAY_RESOURCE = b"config_pinnerHomePinBytes"
-PINNER_OVERLAY_MAX_TARGET_SDK = 28
+# PinnerService locks the home app's APK and compiled code into memory, about 54 MiB at idle. The
+# product's framework resources set the home pin size to zero; the WebView pin stays.
+HOME_PIN_BYTES = "config_pinnerHomePinBytes"
 # The framework attributes android:targetSdkVersion and android:debuggable, and the types a
 # compiled manifest gives them: a number (TYPE_INT_DEC and TYPE_INT_HEX) and a literal
 # boolean (TYPE_INT_BOOLEAN, all ones for true).
-ATTR_TARGET_SDK_VERSION = 0x01010270
 ATTR_DEBUGGABLE = 0x0101000F
 ATTR_NAME = 0x01010003
 AXML_STRING_POOL = 0x0001
@@ -2547,15 +2546,6 @@ def manifest_requested_permissions(manifest: bytes) -> set[str]:
     return requested
 
 
-def manifest_target_sdk(manifest: bytes) -> int | None:
-    """The targetSdkVersion of a compiled manifest, or None when it has none or it is not a number."""
-    value = manifest_attribute(manifest, ATTR_TARGET_SDK_VERSION)
-    if value is None:
-        return None
-    data_type, data = value
-    return data if data_type in AXML_INTEGER_TYPES else None
-
-
 def manifest_debuggable(manifest: bytes) -> bool:
     """Whether a compiled manifest sets android:debuggable to true; a value that is not a literal boolean is an error."""
     value = manifest_attribute(manifest, ATTR_DEBUGGABLE)
@@ -2567,32 +2557,18 @@ def manifest_debuggable(manifest: bytes) -> bool:
     return data != 0
 
 
-def check_pinner_overlay(
-    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
-) -> None:
-    """The home pin overlay is built for SDK 28 or lower and carries the pin size it sets."""
-    info = infos.get(PINNER_OVERLAY)
-    if info is None:
-        fail(f"{PINNER_OVERLAY} is missing")
+def check_home_pin(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The framework's resources release the home app's pin."""
+    table = camera_resources(archive, infos, FRAMEWORK_RESOURCES, APK_RESOURCES_LIMIT)
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info))) as overlay:
-            manifest = overlay.read("AndroidManifest.xml")
-            table = overlay.read("resources.arsc")
-    except (KeyError, OSError, zipfile.BadZipFile) as error:
-        fail(f"{PINNER_OVERLAY} has no readable manifest and resource table: {error}")
-    try:
-        target = manifest_target_sdk(manifest)
-    except (ValueError, struct.error) as error:
-        fail(f"{PINNER_OVERLAY} has an unreadable manifest: {error}")
-    if target is None or target > PINNER_OVERLAY_MAX_TARGET_SDK:
+        values = resource_integers(table).get(HOME_PIN_BYTES)
+    except (ValueError, struct.error, IndexError) as error:
+        fail(f"{FRAMEWORK_RESOURCES} has no readable resource table: {error}")
+    if values != [0]:
         fail(
-            f"{PINNER_OVERLAY} targets SDK {target}: PinnerService's pin sizes are not overlayable, so "
-            f"the overlay applies only when it targets {PINNER_OVERLAY_MAX_TARGET_SDK} or lower "
-            "(its Android.bp builds it with sdk_version \"28\")"
+            f"{FRAMEWORK_RESOURCES} sets {HOME_PIN_BYTES} to {values}, not 0 alone: PinnerService "
+            "would lock the home app's files into memory"
         )
-    # Resource names sit in the table's key string pool as UTF-8 or UTF-16.
-    if PINNER_OVERLAY_RESOURCE not in table and PINNER_OVERLAY_RESOURCE.decode().encode("utf-16-le") not in table:
-        fail(f"{PINNER_OVERLAY} does not set {PINNER_OVERLAY_RESOURCE.decode()}")
 
 
 # The permission that lets an application start Android's trade-in mode (TradeInModeService in
@@ -3751,18 +3727,18 @@ def check_camera_configuration(archive: zipfile.ZipFile, infos: dict[str, zipfil
 def check_camera_toggle(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The sensor privacy service reads the camera switch."""
     try:
-        toggle_table = camera_resources(archive, infos, FRAMEWORK_OVERLAY, FRAMEWORK_OVERLAY_LIMIT)
+        toggle_table = camera_resources(archive, infos, FRAMEWORK_RESOURCES, APK_RESOURCES_LIMIT)
         toggle = resource_booleans(toggle_table)
         toggle_defaults = resource_default_names(toggle_table, "bool")
     except (ValueError, struct.error, IndexError) as error:
-        fail(f"{FRAMEWORK_OVERLAY} has no readable resource table: {error}")
+        fail(f"{FRAMEWORK_RESOURCES} has no readable resource table: {error}")
     if toggle.get(CAMERA_HARDWARE_TOGGLE) != [True]:
         fail(
-            f"{FRAMEWORK_OVERLAY} must set {CAMERA_HARDWARE_TOGGLE} to true: {toggle.get(CAMERA_HARDWARE_TOGGLE)}; "
+            f"{FRAMEWORK_RESOURCES} must set {CAMERA_HARDWARE_TOGGLE} to true: {toggle.get(CAMERA_HARDWARE_TOGGLE)}; "
             "a session started with Camera off could not show the camera blocked"
         )
     if CAMERA_HARDWARE_TOGGLE not in toggle_defaults:
-        fail(f"{FRAMEWORK_OVERLAY} defines {CAMERA_HARDWARE_TOGGLE} only under a resource configuration: "
+        fail(f"{FRAMEWORK_RESOURCES} defines {CAMERA_HARDWARE_TOGGLE} only under a resource configuration: "
              "it must be in the default configuration")
 
 
@@ -3771,46 +3747,56 @@ def check_camera_toggle(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipIn
 # to offer an Unblock that writes the software toggle, which a hardware toggle outranks; the
 # SensorPrivacyService topic of route p0007 withholds both for the camera (SERVICES_JAR_MARKERS) and
 # keeps the microphone's reminder. A product string for either activity would also name the camera's
-# and the microphone's, so the overlay defines neither, in any configuration and with any value (a
-# reference included): a name found among the overlay's string entries is the failure. An overlay's
-# resource map (android:resourcesMap) can point those two names at a string of another name, so the
-# generated overlay, which never has one, must not declare one.
+# and the microphone's, so framework-res holds the platform's two activities, SystemUI's by default
+# and its television one under that qualifier, and no other value in any configuration.
 SENSOR_USE_ACTIVITY_STRINGS = (
     "config_sensorUseStartedActivity",
     "config_sensorUseStartedActivity_hwToggle",
 )
-RESOURCES_MAP_ATTRIBUTE = "resourcesMap"
+SENSOR_USE_ACTIVITY = "com.android.systemui/com.android.systemui.sensorprivacy.SensorUseStartedActivity"
+SENSOR_USE_ACTIVITIES = (
+    SENSOR_USE_ACTIVITY,
+    "com.android.systemui/com.android.systemui.tv.sensorprivacy.TvUnblockSensorActivity",
+)
+
+
+def resource_strings(table: bytes) -> dict[str, list[tuple[bool, str | None]]]:
+    """Every string resource of a compiled resource table, by name: whether each definition is in the
+    default configuration, and its text (None for a value that is not a string, such as a reference)."""
+    strings: dict[str, list[tuple[bool, str | None]]] = {}
+    values = resource_string_pool(table, struct.unpack_from("<H", table, 2)[0])
+    for name, entry, flags, default in resource_entries(table, "string", configurations=True):
+        if flags & 0x08:  # compact: the value type is the flags' high byte, the data follows
+            data_type, data = flags >> 8, struct.unpack_from("<I", table, entry + 4)[0]
+        elif flags & 0x01:
+            continue
+        else:
+            size = struct.unpack_from("<H", table, entry)[0]
+            _, _, data_type, data = struct.unpack_from("<HBBI", table, entry + size)
+        strings.setdefault(name, []).append((default, values[data] if data_type == 3 else None))
+    return strings
 
 
 def check_camera_reminder(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The framework overlay leaves the sensor privacy service's reminder activities at the platform's
-    defaults, by name and by resource map."""
-    info = infos.get(FRAMEWORK_OVERLAY)
-    if info is None or info.is_dir():
-        fail(f"{FRAMEWORK_OVERLAY} is missing")
+    """The framework's resources keep the sensor privacy service's reminder activities at the
+    platform's."""
+    table = camera_resources(archive, infos, FRAMEWORK_RESOURCES, APK_RESOURCES_LIMIT)
     try:
-        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, FRAMEWORK_OVERLAY_LIMIT))) as overlay:
-            table = overlay.read("resources.arsc")
-            manifest = overlay.read("AndroidManifest.xml")
-        entries = [(name, default) for name, _, _, default
-                   in resource_entries(table, "string", configurations=True)]
-        declaration = manifest_element_attributes(manifest, "overlay")
-    except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
-        fail(f"{FRAMEWORK_OVERLAY} has no readable resource table or manifest: {error}")
-    if declaration is not None and RESOURCES_MAP_ATTRIBUTE in declaration:
-        fail(
-            f"{FRAMEWORK_OVERLAY} declares a resource map (android:{RESOURCES_MAP_ATTRIBUTE}): it can point "
-            f"{' and '.join(SENSOR_USE_ACTIVITY_STRINGS)} at a string of another name, and the generated "
-            "overlay has none"
-        )
-    for name, default in entries:
-        if name in SENSOR_USE_ACTIVITY_STRINGS:
-            fail(
-                f"{FRAMEWORK_OVERLAY} defines {name} "
-                f"{'in the default configuration' if default else 'under a resource configuration'}: "
-                "the reminder of a camera under the hardware toggle is withheld by the framework, "
-                "and the platform's activity is the microphone's"
-            )
+        strings = resource_strings(table)
+    except (ValueError, struct.error, IndexError) as error:
+        fail(f"{FRAMEWORK_RESOURCES} has no readable resource table: {error}")
+    for name in SENSOR_USE_ACTIVITY_STRINGS:
+        for default, value in strings.get(name, []):
+            if value not in SENSOR_USE_ACTIVITIES:
+                fail(
+                    f"{FRAMEWORK_RESOURCES} gives {name} "
+                    f"{'a reference' if value is None else repr(value)} "
+                    f"{'in the default configuration' if default else 'under a resource configuration'}: "
+                    "the reminder of a camera under the hardware toggle is withheld by the framework, "
+                    "and the platform's activity is the microphone's"
+                )
+        if (True, SENSOR_USE_ACTIVITY) not in strings.get(name, []):
+            fail(f"{FRAMEWORK_RESOURCES} does not give {name} the platform's activity by default")
 
 
 def check_camera(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -3949,11 +3935,11 @@ def check_fingerprint_sensor(archive: zipfile.ZipFile, infos: dict[str, zipfile.
     script = read_small(archive, infos[f"VENDOR/etc/init/{FINGERPRINT_SERVICE}.rc"]).decode()
     if not re.search(rf"^service \S+ /vendor/bin/hw/{re.escape(FINGERPRINT_SERVICE)}$", script, re.M):
         fail(f"the fingerprint HAL's init script does not start {FINGERPRINT_SERVICE}")
-    framework = overlay_booleans(archive, infos, FRAMEWORK_OVERLAY)
+    framework = overlay_booleans(archive, infos, FRAMEWORK_RESOURCES)
     values = framework.get(FINGERPRINT_HAL_OWNS_ENROLLMENTS)
     if not values or not all(values):
         fail(
-            f"{FRAMEWORK_OVERLAY} does not set {FINGERPRINT_HAL_OWNS_ENROLLMENTS} true in every "
+            f"{FRAMEWORK_RESOURCES} does not set {FINGERPRINT_HAL_OWNS_ENROLLMENTS} true in every "
             "definition: the framework would remove the host's template and offer enrollment"
         )
 
@@ -5715,9 +5701,12 @@ BOOT_COMPONENTS = (
      "com.android.permissioncontroller.privacysources.AccessibilityOnBootReceiver"),
 )
 # The 4 GiB phone heap values, which replace the inherited 2 GiB ones.
-# ART's JIT is off: the vendor value replaces the system one, and no partition
-# loaded after the vendor's sets it again.
+# ART's JIT is off, and the zygote maps the boot image where dex2oat built it rather than
+# relocating it (-Xnorelocate, which AndroidRuntime passes on from dalvik.vm.extra-opts): the vendor
+# values replace the system ones, and no partition loaded after the vendor's sets them again.
 DALVIK_JIT_PROPERTY = "dalvik.vm.usejit"
+DALVIK_EXTRA_OPTIONS_PROPERTY = "dalvik.vm.extra-opts"
+DALVIK_VENDOR_PROPERTIES = ((DALVIK_JIT_PROPERTY, "false"), (DALVIK_EXTRA_OPTIONS_PROPERTY, "-Xnorelocate"))
 DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
 # Every reason ART Service compiles for, with the filter the product gives it: verify at first boot, after an
 # update and in idle maintenance, which leave the system's verify applications as they are, and speed for the
@@ -5801,18 +5790,20 @@ def check_dalvik_heap(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
 
 
 def check_dalvik_jit(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The vendor properties turn ART's JIT off, and nothing loaded later turns it on."""
-    def values(name: str) -> list[str]:
+    """The vendor properties turn ART's JIT and the boot image's relocation off, and nothing loaded
+    later turns them on."""
+    def values(name: str, key: str) -> list[str]:
         if name not in infos:
             return []
         lines = read_small(archive, infos[name]).decode("utf-8", errors="strict").splitlines()
         return [line.partition("=")[2].strip() for line in lines
-                if line.partition("=")[0] == DALVIK_JIT_PROPERTY]
-    if values("VENDOR/build.prop") != ["false"]:
-        fail(f"unexpected vendor {DALVIK_JIT_PROPERTY}: {values('VENDOR/build.prop')}, expected 'false'")
-    for name in DALVIK_JIT_LATER_PROPERTIES:
-        if values(name):
-            fail(f"{name} sets {DALVIK_JIT_PROPERTY} after the vendor's: {values(name)}")
+                if line.partition("=")[0] == key]
+    for key, expected in DALVIK_VENDOR_PROPERTIES:
+        if values("VENDOR/build.prop", key) != [expected]:
+            fail(f"unexpected vendor {key}: {values('VENDOR/build.prop', key)}, expected {expected!r}")
+        for name in DALVIK_JIT_LATER_PROPERTIES:
+            if values(name, key):
+                fail(f"{name} sets {key} after the vendor's: {values(name, key)}")
 
 
 def check_dexopt_filters(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -6687,7 +6678,7 @@ def main() -> None:
         check_boot_wallpaper_wait(archive, infos)
         check_wifi_overlay(archive, infos)
         check_input_device_configuration(archive, infos)
-        check_pinner_overlay(archive, infos)
+        check_home_pin(archive, infos)
         check_application_manifests(archive, infos, build_variant)
         check_thermal_hal(archive, infos)
         check_camera(archive, infos)

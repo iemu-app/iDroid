@@ -29,6 +29,12 @@
          to be true, and it registers no sensor listener while any is false. -->
     <bool name="config_flipToScreenOffEnabled">false</bool>
 
+    <!-- PinnerService locks the home app's APK, odex and vdex into memory, about 54 MiB of the
+         launcher's files. The pages stay reclaimable without the pin, and the time back to the
+         home screen after other apps did not grow. The WebView pin is a separate resource and
+         stays. -->
+    <integer name="config_pinnerHomePinBytes">0</integer>
+
     <!-- The boot turns the screen on once the home activity has drawn, without waiting for the
          wallpaper service to draw: WindowManager would otherwise hold the end of the boot, and
          with it the user's unlock, until SystemUI's wallpaper engine is up. -->
@@ -47,6 +53,11 @@
          the watchlist checking every DNS lookup and hashing every installed APK once a day. -->
     <bool name="config_enableNetworkWatchlist">false</bool>
     <bool name="config_enableBinaryTransparency">false</bool>
+
+    <!-- The services the product leaves out are absent by design: the system server logs a
+         lookup of one as a warning, not as a terrible failure with a DropBox report (route
+         p0007). The lookup returns null either way. -->
+    <bool name="config_wtfOnMissingSystemService">false</bool>
 
     <!-- The camera has a hardware switch: a guest that starts with Camera off (or with the host's
          camera access refused) reports SW_CAMERA_LENS_COVER as 1 for the whole boot, on the side-key

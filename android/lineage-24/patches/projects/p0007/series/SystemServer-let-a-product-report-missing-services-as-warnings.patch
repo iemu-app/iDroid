@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:39:42 +0800
+Subject: [PATCH] SystemServer: let a product report missing services as
+ warnings
+
+The system server sets SystemServiceRegistry.sEnableServiceNotFoundWtf,
+and the registry reports a lookup that finds no published service, in
+a process of a system UID, as a terrible failure, which the activity
+manager records in the DropBox with its stack trace. On a product that
+leaves services out by design, the system server's lookups of those
+services (face, USB, UWB, carrier configuration, thread network) and
+of services that the boot has not published yet raise dozens at every
+boot, and the reports that come before the DropBox service raise more.
+With the new config_wtfOnMissingSystemService off, the system server
+logs them as warnings; the lookup still returns null.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/java/android/app/SystemServiceRegistry.java   | 10 +++++++++-
+ core/res/res/values/config.xml                     |  6 ++++++
+ core/res/res/values/symbols.xml                    |  1 +
+ services/java/com/android/server/SystemServer.java |  7 +++++++
+ 4 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/core/java/android/app/SystemServiceRegistry.java b/core/java/android/app/SystemServiceRegistry.java
+index cc0e7b5cb7fa713f4eef185f5ad537018abe5639..11b5b804ffa6cc7bb699c90d60d6a08a6c0247ef 100644
+--- a/core/java/android/app/SystemServiceRegistry.java
++++ b/core/java/android/app/SystemServiceRegistry.java
+@@ -357,6 +357,13 @@ public final class SystemServiceRegistry {
+     /** @hide */
+     public static boolean sEnableServiceNotFoundWtf = false;
+ 
++    /**
++     * Whether a process of a system UID reports a service it finds unpublished as a terrible
++     * failure rather than as a warning.
++     * @hide
++     */
++    public static boolean sReportServiceNotFoundAsWtf = true;
++
+     /**
+      * After {@link Build.VERSION_CODES.VANILLA_ICE_CREAM}, Wear devices will be allowed to publish
+      * no {@link GameManager} instance. This is because the respective system service is no longer
+@@ -2895,7 +2902,8 @@ public final class SystemServiceRegistry {
+         // We're mostly interested in tracking down long-lived core system
+         // components that might stumble if they obtain bad references; just
+         // emit a tidy log message for normal apps
+-        if (android.os.Process.myUid() < android.os.Process.FIRST_APPLICATION_UID) {
++        if (android.os.Process.myUid() < android.os.Process.FIRST_APPLICATION_UID
++                && sReportServiceNotFoundAsWtf) {
+             Log.wtf(TAG, e.getMessage(), e);
+         } else {
+             Log.w(TAG, e.getMessage());
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index c2d5b029e7913c4d9a717fc6a8cef784996ad203..788c4245b3528736fcaa14c8518bbe74dd9a103d 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -211,6 +211,12 @@
+          hashes every APEX and preloaded APK. When false the service is left out. -->
+     <bool name="config_enableBinaryTransparency">true</bool>
+ 
++    <!-- Whether the system server reports a system service lookup that finds no published service
++         as a terrible failure (Log.wtf, which the activity manager records in the DropBox) rather
++         than as a warning. The lookup returns null either way. A product that leaves services out
++         by design turns it off. -->
++    <bool name="config_wtfOnMissingSystemService">true</bool>
++
+     <!-- Whether dialogs should close automatically when the user touches outside
+          of them.  This should not normally be modified. -->
+     <bool name="config_closeDialogWhenTouchOutside">true</bool>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index a528bc4f736c22fa9315926c33b895f60257aaca..020e0a9401aa5772e71e651fa6d117068a6f2605 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -462,6 +462,7 @@
+   <java-symbol type="bool" name="config_enableProximityService" />
+   <java-symbol type="bool" name="config_enableVirtualDeviceManager" />
+   <java-symbol type="bool" name="config_enableBinaryTransparency" />
++  <java-symbol type="bool" name="config_wtfOnMissingSystemService" />
+   <java-symbol type="array" name="config_localPrivateDisplayPorts" />
+   <java-symbol type="array" name="config_localNotStealTopFocusDisplayPorts" />
+   <java-symbol type="integer" name="config_defaultDisplayDefaultColorMode" />
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index c1c911edbc8d0f5bf28dbfeb40dc9309ab1c5d22..12f5590866fbe94936cc055d0a681fa4859b2d54 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -995,6 +995,13 @@ public final class SystemServer implements Dumpable {
+             // Initialize the system context.
+             createSystemContext();
+ 
++            // A product that leaves services out by design reports their lookups as warnings.
++            if (!mSystemContext.getResources().getBoolean(
++                    R.bool.config_wtfOnMissingSystemService)) {
++                SystemServiceRegistry.sEnableServiceNotFoundWtf = false;
++                SystemServiceRegistry.sReportServiceNotFoundAsWtf = false;
++            }
++
+             // Call per-process mainline module initialization.
+             ActivityThread.initializeMainlineModules();
+ 

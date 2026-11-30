@@ -6,7 +6,6 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
-import base64
 import contextlib
 import gzip
 import importlib.util
@@ -329,33 +328,6 @@ def synthetic_apk(debuggable: bool | str | None = None, permissions: tuple[str, 
         apk.writestr("AndroidManifest.xml", synthetic_compiled_manifest(
             None, debuggable=debuggable, permissions=permissions, declared=declared, sdk23=sdk23))
     return package.getvalue()
-
-
-# The compiled manifest of an overlay that aapt2 built with android:resourcesMap="@xml/map", whose map
-# names config_sensorUseStartedActivity and config_sensorUseStartedActivity_hwToggle as targets (the
-# overlay's own string table has only "different_name").
-RESOURCES_MAP_OVERLAY_MANIFEST = base64.b64decode(
-    "".join((
-        "AwAIADQFAAABABwA8AIAABQAAAAAAAAAAAAAAGwAAAAAAAAAAAAAABIAAAAmAAAARAAAAGIAAACGAAAAmgAAAMAAAAD2AAAAEgEA",
-        "ABoBAAAsAQAARgEAAHYBAADOAQAA4gEAAPQBAAAGAgAAOgIAAG4CAAAHAGgAYQBzAEMAbwBkAGUAAAAIAHAAcgBpAG8AcgBpAHQA",
-        "eQAAAA0AdABhAHIAZwBlAHQAUABhAGMAawBhAGcAZQAAAA0AbQBpAG4AUwBkAGsAVgBlAHIAcwBpAG8AbgAAABAAdABhAHIAZwBl",
-        "AHQAUwBkAGsAVgBlAHIAcwBpAG8AbgAAAAgAaQBzAFMAdABhAHQAaQBjAAAAEQBjAG8AbQBwAGkAbABlAFMAZABrAFYAZQByAHMA",
-        "aQBvAG4AAAAZAGMAbwBtAHAAaQBsAGUAUwBkAGsAVgBlAHIAcwBpAG8AbgBDAG8AZABlAG4AYQBtAGUAAAAMAHIAZQBzAG8AdQBy",
-        "AGMAZQBzAE0AYQBwAAAAAgAxADYAAAAHAGEAbgBkAHIAbwBpAGQAAAALAGEAcABwAGwAaQBjAGEAdABpAG8AbgAAABYAZQB4AGEA",
-        "bQBwAGwAZQAuAHIAZQB2AGkAZQB3AC4AbwB2AGUAcgBsAGEAeQAAACoAaAB0AHQAcAA6AC8ALwBzAGMAaABlAG0AYQBzAC4AYQBu",
-        "AGQAcgBvAGkAZAAuAGMAbwBtAC8AYQBwAGsALwByAGUAcwAvAGEAbgBkAHIAbwBpAGQAAAAIAG0AYQBuAGkAZgBlAHMAdAAAAAcA",
-        "bwB2AGUAcgBsAGEAeQAAAAcAcABhAGMAawBhAGcAZQAAABgAcABsAGEAdABmAG8AcgBtAEIAdQBpAGwAZABWAGUAcgBzAGkAbwBu",
-        "AEMAbwBkAGUAAAAYAHAAbABhAHQAZgBvAHIAbQBCAHUAaQBsAGQAVgBlAHIAcwBpAG8AbgBOAGEAbQBlAAAACAB1AHMAZQBzAC0A",
-        "cwBkAGsAAAAAAIABCAAsAAAADAABARwAAQEhAAEBDAIBAXACAQFaBQEBcgUBAXMFAQEJBgEBAAEQABgAAAABAAAA/////woAAAAN",
-        "AAAAAgEQAIgAAAABAAAA//////////8OAAAAFAAUAAUAAAAAAAAADQAAAAYAAAD/////CAAAECQAAAANAAAABwAAAAkAAAAIAAAD",
-        "CQAAAP////8QAAAADAAAAAgAAAMMAAAA/////xEAAAD/////CAAAECQAAAD/////EgAAAP////8IAAAQEAAAAAIBEABMAAAAAgAA",
-        "AP//////////EwAAABQAFAACAAAAAAAAAA0AAAADAAAA/////wgAABAeAAAADQAAAAQAAAD/////CAAAEB4AAAADARAAGAAAAAIA",
-        "AAD//////////xMAAAACARAAdAAAAAMAAAD//////////w8AAAAUABQABAAAAAAAAAANAAAAAQAAAP////8IAAAQ5wMAAA0AAAAC",
-        "AAAACgAAAAgAAAMKAAAADQAAAAUAAAD/////CAAAEv////8NAAAACAAAAP////8IAAABAAACfwMBEAAYAAAAAwAAAP//////////",
-        "DwAAAAIBEAA4AAAABAAAAP//////////CwAAABQAFAABAAAAAAAAAA0AAAAAAAAA/////wgAABIAAAAAAwEQABgAAAAEAAAA////",
-        "//////8LAAAAAwEQABgAAAABAAAA//////////8OAAAAAQEQABgAAAABAAAA/////woAAAANAAAA",
-    ))
-)
 
 
 def synthetic_overlay_manifest(target_package: str | None, static: bool | None, *, utf8: bool = False) -> bytes:
@@ -954,8 +926,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     ):
         if tool.CAMERA_HAL_COMPOSER_FENCE.search(b"(type x)\n" + line + b"\n"):
             fail(f"the camera fence check accepts {rejected}")
-    pinner_overlay_entry = tool.PINNER_OVERLAY
     wifi_overlay_entry = tool.WIFI_OVERLAY
+    framework_resources_entry = tool.FRAMEWORK_RESOURCES
+    platform_sensor_use_activity = tool.SENSOR_USE_ACTIVITY
     wifi_never = tool.WIFI_NEVER_DISABLED_THRESHOLD
     wifi_permanent, wifi_temporary = tool.WIFI_NO_INTERNET_THRESHOLDS
     statistics_apks = tool.STATISTICS_APKS
@@ -1083,7 +1056,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     plain_apks = sorted(
         entry for entry in tool.REQUIRED_ENTRIES
         if entry.endswith(".apk") and entry not in tool.REQUIRED_PREOPT_APKS
-        and entry != pinner_overlay_entry
         and entry != wifi_overlay_entry  # written with its own resources
         and entry != tool.ICONS_APK  # written with its own manifest
     )
@@ -1504,7 +1476,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           userdata_grow_variant: str | None = None,
                           userdata_grow_policy_variant: str | None = None,
                           discrete_ops_variant: str | None = None,
-                          pinner_overlay_variant: str | None = None,
+                          home_pin_variant: str | None = None,
                           wifi_overlay_variant: str | None = None,
                           statistics_variant: str | None = None,
                           navigation_variant: str | None = None,
@@ -1704,6 +1676,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr(
                     "PRODUCT/etc/build.prop",
                     ("dalvik.vm.usejit=true\n" if boot_tuning_variant == "jit-in-product" else "")
+                    + ("dalvik.vm.extra-opts=\n" if boot_tuning_variant == "relocating-in-product" else "")
                     + ("pm.dexopt.bg-dexopt=speed-profile\n"
                        if boot_tuning_variant == "dexopt-in-product" else "")
                     + "aaudio.mmap_policy=1\n"
@@ -2980,28 +2953,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         archive.writestr(entry, payload)
                 if icons["apkcerts"] is not None:
                     archive.writestr("META/apkcerts.txt", icons["apkcerts"])
-                # The overlay that releases the home app's pin: built for SDK 28, with the
-                # resource it sets in its table.
-                pinner_overlay = io.BytesIO()
-                with zipfile.ZipFile(pinner_overlay, "w") as overlay:
-                    overlay.writestr(
-                        "AndroidManifest.xml",
-                        b"not a compiled manifest" if pinner_overlay_variant == "not-compiled"
-                        else synthetic_compiled_manifest(
-                            None if pinner_overlay_variant == "no-target-sdk"
-                            else 29 if pinner_overlay_variant == "target-sdk-29"
-                            else 37 if pinner_overlay_variant == "target-sdk-current"
-                            else 28,
-                            string_value=pinner_overlay_variant == "named-target-sdk",
-                        ),
-                    )
-                    if pinner_overlay_variant != "no-table":
-                        overlay.writestr(
-                            "resources.arsc",
-                            b"\x00" if pinner_overlay_variant == "no-resource"
-                            else b"\x00config_pinnerHomePinBytes\x00",
-                        )
-                archive.writestr(pinner_overlay_entry, pinner_overlay.getvalue())
                 # The Wi-Fi module's overlay: the thresholds that keep the guest's one network
                 # enabled, and the ways the table can lack or lower one.
                 permanent, temporary, never = wifi_permanent, wifi_temporary, wifi_never
@@ -3139,9 +3090,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                 strings.encode("utf-16-le" if launcher_variant == "utf16-layout" else "utf-8"),
                             )
                     archive.writestr(launcher_overlay_entry, launcher_apk.getvalue())
-                if wallpaper_variant != "missing-overlay":
-                    # The framework's runtime resource overlay: Soong lists the tablet default
-                    # wallpapers with the version qualifier aapt2 adds to a smallest-width one.
+                if wallpaper_variant != "missing-framework-resources":
+                    # The framework's resources, which the product's overlay directories build into:
+                    # aapt2 names the tablet default wallpapers with the version qualifier it adds to
+                    # a smallest-width one.
                     def png_header(width: int, height: int) -> bytes:
                         header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
                         return (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + header
@@ -3197,15 +3149,21 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "toggle-missing": [],
                         "toggle-duplicate": [True, False],
                     }.get(camera_variant, [True])
-                    # The reminder activities of the sensor privacy service stay at the platform's defaults:
-                    # a variant defines one, as a literal or a reference, by default or under a qualifier.
+                    # The reminder activities of the sensor privacy service stay at the platform's: a
+                    # variant gives one another activity or a reference, by default or under a qualifier.
                     # Another sensor privacy string is present in every fixture: only these names count.
+                    platform_activity = platform_sensor_use_activity
                     reminder_strings = [("config_sensorStateChangedActivity", "com.example/.State")] + {
-                        "reminder-string": [("config_sensorUseStartedActivity", "com.example/.Quiet")],
-                        "reminder-hardware-string": [("config_sensorUseStartedActivity_hwToggle", "com.example/.Quiet")],
-                        "reminder-reference": [("config_sensorUseStartedActivity_hwToggle", None)],
-                        "reminder-qualified": [("config_sensorUseStartedActivity", "com.example/.Quiet")],
-                    }.get(camera_variant, [])
+                        "reminder-string": [("config_sensorUseStartedActivity", "com.example/.Quiet"),
+                                            ("config_sensorUseStartedActivity_hwToggle", platform_activity)],
+                        "reminder-hardware-string": [("config_sensorUseStartedActivity", platform_activity),
+                                                     ("config_sensorUseStartedActivity_hwToggle", "com.example/.Quiet")],
+                        "reminder-reference": [("config_sensorUseStartedActivity", platform_activity),
+                                               ("config_sensorUseStartedActivity_hwToggle", None)],
+                        "reminder-qualified": [("config_sensorUseStartedActivity", "com.example/.Quiet"),
+                                               ("config_sensorUseStartedActivity_hwToggle", platform_activity)],
+                    }.get(camera_variant, [("config_sensorUseStartedActivity", platform_activity),
+                                           ("config_sensorUseStartedActivity_hwToggle", platform_activity)])
                     network_table = synthetic_resource_table(
                         [*network_time.items(), *extra_definitions], utf8=network_time_variant != "utf16-pool",
                         booleans=[("config_flipToScreenOffEnabled", value) for value in flip_values]
@@ -3220,6 +3178,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         + [("config_fingerprintHalOwnsEnrollments",
                             fingerprint_sensor_variant != "framework-owned")]
                         + [("config_supportsHardwareCamToggle", value) for value in toggle_values],
+                        # PinnerService locks none of the home app's files.
+                        integers=[("config_pinnerHomePinBytes", 56623104 if home_pin_variant == "kept" else 0)],
                         compact=flip_variant == "compact",
                         qualified=frozenset({"config_supportsHardwareCamToggle"})
                         if camera_variant == "toggle-only-qualified"
@@ -3228,20 +3188,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         strings=reminder_strings,
                     )
                     framework_apk = io.BytesIO()
-                    with zipfile.ZipFile(framework_apk, "w") as overlay:
-                        # The generated overlay declares itself static and has no resource map; the variant
-                        # carries a real compiled manifest that does.
-                        overlay.writestr("AndroidManifest.xml",
-                                         RESOURCES_MAP_OVERLAY_MANIFEST if camera_variant == "reminder-resource-map"
-                                         else synthetic_overlay_manifest("android", True))
-                        overlay.writestr("resources.arsc", network_table)
+                    with zipfile.ZipFile(framework_apk, "w") as framework:
+                        framework.writestr("AndroidManifest.xml", release_manifest)
+                        framework.writestr("resources.arsc", network_table)
                         for name, payload in wallpapers.items():
-                            overlay.writestr(name, payload)
-                    archive.writestr(
-                        "PRODUCT/overlay/"
-                        "framework-res__lineage_andarium__auto_generated_rro_product.apk",
-                        framework_apk.getvalue(),
-                    )
+                            framework.writestr(name, payload)
+                    archive.writestr(framework_resources_entry, framework_apk.getvalue())
                     # Settings offers no screen lock.
                     if lock_variant != "settings-overlay-missing":
                         settings_apk = io.BytesIO()
@@ -3483,8 +3435,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "dalvik.vm.heapminfree=8m\n"
                         "dalvik.vm.heapmaxfree=16m\n"
                     )
-                    # ART's JIT is off.
+                    # ART's JIT is off, and the zygote does not relocate the boot image.
                     + ("" if boot_tuning_variant == "jit-on" else "dalvik.vm.usejit=false\n")
+                    + ("" if boot_tuning_variant == "relocating" else "dalvik.vm.extra-opts=-Xnorelocate\n")
                     # Every dexopt reason has the product's filter: verify at first boot, after an update
                     # and in idle maintenance, speed for the others.
                     + "".join(
@@ -4200,7 +4153,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("userdata-grow-policy-no-ioctl", {"userdata_grow_policy_variant": "no-ioctl"}),
             ("userdata-grow-policy-more-ioctls", {"userdata_grow_policy_variant": "more-ioctls"}),
             ("missing-discrete-ops-overlay", {"discrete_ops_variant": "missing-overlay"}),
-            ("missing-framework-overlay", {"wallpaper_variant": "missing-overlay"}),
+            ("missing-framework-resources", {"wallpaper_variant": "missing-framework-resources"}),
             ("missing-default-wallpaper-variant", {"wallpaper_variant": "missing-variant"}),
             ("lineage-size-default-wallpaper", {"wallpaper_variant": "lineage-size"}),
             ("non-square-default-wallpaper", {"wallpaper_variant": "not-square"}),
@@ -4263,11 +4216,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-cas-plugin-64", {"cas_hal_variant": "no-plugin64"}),
             ("lineage-discrete-ops-list-only", {"discrete_ops_variant": "lineage-list-only"}),
             ("short-discrete-ops-list", {"discrete_ops_variant": "short-device-list"}),
-            ("missing-pinner-overlay", {"entries": {"VENDOR/overlay/KernariumPinnerOverlay.apk": None}}),
-            ("pinner-overlay-target-sdk-29", {"pinner_overlay_variant": "target-sdk-29"}),
-            ("pinner-overlay-target-sdk-current", {"pinner_overlay_variant": "target-sdk-current"}),
-            ("pinner-overlay-no-target-sdk", {"pinner_overlay_variant": "no-target-sdk"}),
-            ("pinner-overlay-named-target-sdk", {"pinner_overlay_variant": "named-target-sdk"}),
+            ("home-pin-kept", {"home_pin_variant": "kept"}),
+            ("framework-runtime-overlay", {"entries": {
+                "PRODUCT/overlay/framework-res__lineage_andarium__auto_generated_rro_product.apk": b"apk"}}),
+            ("cuttlefish-framework-overlay", {"entries": {
+                "VENDOR/overlay/cuttlefish_overlay_frameworks_base_core.apk": b"apk"}}),
+            ("pinner-overlay", {"entries": {"VENDOR/overlay/KernariumPinnerOverlay.apk": b"apk"}}),
             ("missing-gestural-navigation-overlay", {"navigation_variant": "no-gestural-overlay"}),
             ("missing-three-button-navigation-overlay", {"navigation_variant": "no-3button-overlay"}),
             ("overlay-configuration-enables-gestural", {"navigation_variant": "config-enables-gestural"}),
@@ -4314,7 +4268,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("statistics-uploader-in-parts-dex", {"statistics_variant": "parts-dex"}),
             ("statistics-endpoint-in-parts-resources", {"statistics_variant": "parts-endpoint"}),
             ("statistics-part-in-parts-catalogue", {"statistics_variant": "parts-catalogue"}),
-            ("pinner-overlay-no-resource", {"pinner_overlay_variant": "no-resource"}),
             ("missing-reclaim-script", {"reclaim_variant": "missing-script"}),
             ("missing-reclaim-rc", {"reclaim_variant": "missing-rc"}),
             ("reclaim-missing-service", {"reclaim_variant": "missing-service"}),
@@ -4324,6 +4277,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("inherited-heap", {"boot_tuning_variant": "inherited-heap"}),
             ("jit-on", {"boot_tuning_variant": "jit-on"}),
             ("jit-in-product", {"boot_tuning_variant": "jit-in-product"}),
+            ("relocating", {"boot_tuning_variant": "relocating"}),
+            ("relocating-in-product", {"boot_tuning_variant": "relocating-in-product"}),
             ("dexopt-install-profile", {"boot_tuning_variant": "dexopt-install-profile"}),
             ("dexopt-first-boot-speed", {"boot_tuning_variant": "dexopt-first-boot-speed"}),
             ("dexopt-in-product", {"boot_tuning_variant": "dexopt-in-product"}),
@@ -4611,6 +4566,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              r"unexpected vendor dalvik\.vm\.usejit: \[\]"),
             ("jit-in-product-cause", {"boot_tuning_variant": "jit-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.usejit after the vendor's"),
+            ("relocating-cause", {"boot_tuning_variant": "relocating"},
+             r"unexpected vendor dalvik\.vm\.extra-opts: \[\], expected '-Xnorelocate'"),
+            ("relocating-in-product-cause", {"boot_tuning_variant": "relocating-in-product"},
+             "PRODUCT/etc/build.prop sets dalvik.vm.extra-opts after the vendor's"),
             ("dexopt-install-profile-cause", {"boot_tuning_variant": "dexopt-install-profile"},
              r"unexpected vendor pm\.dexopt\.install: \['speed-profile'\], expected 'speed'"),
             ("dexopt-in-product-cause", {"boot_tuning_variant": "dexopt-in-product"},
@@ -5176,8 +5135,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "the ClearKey CAS plugin is missing: VENDOR/lib64/mediacas/libclearkeycasplugin.so"),
             ("missing-discrete-ops-overlay-cause", {"discrete_ops_variant": "missing-overlay"},
              "SimpleDeviceConfig__lineage_andarium__auto_generated_rro_product.apk is missing"),
-            ("missing-framework-overlay-cause", {"wallpaper_variant": "missing-overlay"},
-             "framework-res__lineage_andarium__auto_generated_rro_product.apk is missing"),
+            ("missing-framework-resources-cause", {"wallpaper_variant": "missing-framework-resources"},
+             "SYSTEM/framework/framework-res.apk is missing"),
             ("missing-default-wallpaper-variant-cause", {"wallpaper_variant": "missing-variant"},
              "has no res/drawable-sw720dp-nodpi-v13/default_wallpaper.png"),
             ("lineage-size-default-wallpaper-cause", {"wallpaper_variant": "lineage-size"},
@@ -5192,9 +5151,19 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "136, 141, 147, 149, 150, 152, 170, 171, 172, 173"),
             ("short-discrete-ops-list-cause", {"discrete_ops_variant": "short-device-list"},
              "the closest lacks 141$"),
-            ("missing-pinner-overlay-cause",
-             {"entries": {"VENDOR/overlay/KernariumPinnerOverlay.apk": None}},
-             "VENDOR/overlay/KernariumPinnerOverlay.apk"),
+            ("home-pin-kept-cause", {"home_pin_variant": "kept"},
+             r"SYSTEM/framework/framework-res\.apk sets config_pinnerHomePinBytes to \[56623104\], not 0 alone"),
+            ("framework-runtime-overlay-cause",
+             {"entries": {"PRODUCT/overlay/framework-res__lineage_andarium__auto_generated_rro_product.apk": b"apk"}},
+             "nonstatic image or metadata is forbidden: "
+             "PRODUCT/overlay/framework-res__lineage_andarium__auto_generated_rro_product.apk"),
+            ("cuttlefish-framework-overlay-cause",
+             {"entries": {"VENDOR/overlay/cuttlefish_phone_overlay_frameworks_base_core.apk": b"apk"}},
+             "nonstatic image or metadata is forbidden: "
+             "VENDOR/overlay/cuttlefish_phone_overlay_frameworks_base_core.apk"),
+            ("pinner-overlay-cause",
+             {"entries": {"VENDOR/overlay/KernariumPinnerOverlay.apk": b"apk"}},
+             "nonstatic image or metadata is forbidden: VENDOR/overlay/KernariumPinnerOverlay.apk"),
             ("gamepad-probe-left-in-the-image-cause",
              {"entries": {"SYSTEM/app/AndariumGamepadProbe/AndariumGamepadProbe.apk":
                           synthetic_apk(debuggable=False)}},
@@ -5296,10 +5265,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("application-without-a-manifest-cause",
              {"entries": {"PRODUCT/app/Fixture/Fixture.apk": b"not an archive"}},
              "PRODUCT/app/Fixture/Fixture.apk has no readable manifest: "),
-            ("pinner-overlay-target-sdk-29-cause", {"pinner_overlay_variant": "target-sdk-29"},
-             "KernariumPinnerOverlay.apk targets SDK 29: .* 28 or lower"),
-            ("pinner-overlay-target-sdk-current-cause", {"pinner_overlay_variant": "target-sdk-current"},
-             "KernariumPinnerOverlay.apk targets SDK 37: .* 28 or lower"),
             ("setup-wizard-in-the-image-cause",
              {"entries": {"SYSTEM_EXT/priv-app/LineageSetupWizard/LineageSetupWizard.apk":
                           synthetic_apk(debuggable=False)}},
@@ -5429,16 +5394,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("statistics-part-in-parts-catalogue-cause", {"statistics_variant": "parts-catalogue"},
              "LineageParts.apk still carries LineageOS's statistics uploader: "
              "res/xml/parts_catalog.xml contains lineagestats"),
-            ("pinner-overlay-no-target-sdk-cause", {"pinner_overlay_variant": "no-target-sdk"},
-             "KernariumPinnerOverlay.apk targets SDK None: .* 28 or lower"),
-            ("pinner-overlay-named-target-sdk-cause", {"pinner_overlay_variant": "named-target-sdk"},
-             "KernariumPinnerOverlay.apk targets SDK None: .* 28 or lower"),
-            ("pinner-overlay-no-resource-cause", {"pinner_overlay_variant": "no-resource"},
-             "KernariumPinnerOverlay.apk does not set config_pinnerHomePinBytes"),
-            ("pinner-overlay-no-table-cause", {"pinner_overlay_variant": "no-table"},
-             "KernariumPinnerOverlay.apk has no readable manifest and resource table"),
-            ("pinner-overlay-not-compiled-cause", {"pinner_overlay_variant": "not-compiled"},
-             "KernariumPinnerOverlay.apk has an unreadable manifest: not a compiled XML file"),
             ("missing-reclaim-script-cause", {"reclaim_variant": "missing-script"},
              "required entries are missing: .*SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh"),
             ("missing-reclaim-rc-cause", {"reclaim_variant": "missing-rc"},
@@ -6677,15 +6632,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("camera-toggle-only-qualified", {"camera_variant": "toggle-only-qualified"},
              "defines config_supportsHardwareCamToggle only under a resource configuration"),
             ("camera-reminder-activity-defined", {"camera_variant": "reminder-string"},
-             "defines config_sensorUseStartedActivity in the default configuration"),
+             "gives config_sensorUseStartedActivity 'com.example/.Quiet' in the default configuration"),
             ("camera-reminder-hardware-activity-defined", {"camera_variant": "reminder-hardware-string"},
-             "defines config_sensorUseStartedActivity_hwToggle in the default configuration"),
+             "gives config_sensorUseStartedActivity_hwToggle 'com.example/.Quiet' in the default configuration"),
             ("camera-reminder-activity-defined-by-reference", {"camera_variant": "reminder-reference"},
-             "defines config_sensorUseStartedActivity_hwToggle in the default configuration"),
+             "gives config_sensorUseStartedActivity_hwToggle a reference in the default configuration"),
             ("camera-reminder-activity-defined-under-a-qualifier", {"camera_variant": "reminder-qualified"},
-             "defines config_sensorUseStartedActivity under a resource configuration"),
-            ("camera-reminder-activities-mapped-by-a-resource-map", {"camera_variant": "reminder-resource-map"},
-             "declares a resource map"),
+             "gives config_sensorUseStartedActivity 'com.example/.Quiet' under a resource configuration"),
             ("services-jar-without-the-sensor-reminder-topic", {"services_jar_variant": "no-sensor-reminder-marker"},
              "lacks the SensorPrivacyService topic that withholds the reminder of a camera under the hardware toggle"),
         ):
@@ -7131,47 +7084,37 @@ def verify_wifi_network(android_root: Path) -> None:
             fail(f"the Wi-Fi network script no longer bounds its wait: {needle!r} is gone")
 
 
-def verify_pinner_overlay(android_root: Path) -> None:
-    """The product releases the home app's memory pin with an overlay built for SDK 28.
+def verify_framework_overlays(android_root: Path) -> None:
+    """The product's framework values build into framework-res, not into runtime overlays.
 
-    The pin sizes are not overlayable, so the overlay applies only while it targets 28 or lower;
-    the verifier reads the built manifest, and these checks keep its reader and the module's
-    sources in step."""
+    Soong makes a runtime resource overlay of an overlay directory unless
+    PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS names it, and the zygote runs idmap2 for each static
+    overlay of the framework before it forks the system server. The verifier refuses those overlays
+    in the image; these checks keep the product's sources in step."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
-    module = android_root / "overlay/rro/KernariumPinnerOverlay"
-    values = re.findall(
-        r'<integer name="([a-zA-Z_]+)">([^<]*)</integer>',
-        (module / "res/values/config.xml").read_text(),
-    )
-    if values != [("config_pinnerHomePinBytes", "0")]:
-        fail(f"the pinner overlay sets {values}, not the home pin size alone and to zero")
-    if verifier.PINNER_OVERLAY_RESOURCE.decode() != values[0][0]:
-        fail("the verifier looks for a different pin resource than the overlay sets")
-    manifest = (module / "AndroidManifest.xml").read_text()
-    target = re.search(r'android:targetSdkVersion="(\d+)"', manifest)
-    if target is None or int(target.group(1)) > verifier.PINNER_OVERLAY_MAX_TARGET_SDK:
-        fail("the pinner overlay manifest does not target SDK 28 or lower")
-    for needle in ('android:targetPackage="android"', 'android:isStatic="true"'):
-        if needle not in manifest:
-            fail(f"the pinner overlay manifest lacks {needle}")
-    blueprint = (module / "Android.bp").read_text()
-    for needle in ('name: "KernariumPinnerOverlay"', "vendor: true,", 'sdk_version: "28",'):
-        if needle not in blueprint:
-            fail(f"the pinner overlay module lacks {needle}")
     product = (android_root / "overlay/lineage_andarium.mk").read_text()
-    if len(re.findall(r"^PRODUCT_PACKAGES \+= KernariumPinnerOverlay$", product, re.M)) != 1:
-        fail("lineage_andarium.mk does not add KernariumPinnerOverlay to PRODUCT_PACKAGES exactly once")
-    if verifier.PINNER_OVERLAY != "VENDOR/overlay/KernariumPinnerOverlay.apk":
-        fail("the verifier expects the pinner overlay somewhere other than the vendor overlay directory")
-
-    for label, blob, expected in (
-        ("SDK 28", synthetic_compiled_manifest(28), 28),
-        ("SDK 37", synthetic_compiled_manifest(37), 37),
-        ("no attribute", synthetic_compiled_manifest(None), None),
-        ("a name", synthetic_compiled_manifest(28, string_value=True), None),
-    ):
-        if verifier.manifest_target_sdk(blob) != expected:
-            fail(f"the manifest reader does not read {label} as {expected}")
+    block = re.search(r"^PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS \+= \\\n((?:    \S+ \\\n)*    \S+)$", product, re.M)
+    excluded = block.group(1).replace("\\", " ").split() if block else []
+    expected = [f"{directory}/frameworks/base/core/res/res" for directory in (
+        "device/kernarium/andarium/overlay-priority", "vendor/lineage/overlay/common",
+        "vendor/lineage/overlay/tablet", "vendor/lineage/overlay/wifionly", "device/kernarium/andarium/overlay")]
+    if excluded != expected:
+        fail(f"lineage_andarium.mk excludes {excluded} from runtime overlays, not {expected}")
+    for directory in sorted(path.name for path in (android_root / "overlay").glob("overlay*")):
+        if ((android_root / "overlay" / directory / "frameworks/base/core/res/res").is_dir()
+                and f"device/kernarium/andarium/{directory}/frameworks/base/core/res/res" not in excluded):
+            fail(f"the framework resources of overlay/{directory} would build into a runtime overlay")
+    for package in ("cuttlefish_overlay_frameworks_base_core", "cuttlefish_phone_overlay_frameworks_base_core"):
+        if not re.search(rf"^    {package} \\$", product, re.M):
+            fail(f"KERNARIUM_REMOVED_PACKAGES does not list {package}, whose values framework-res carries")
+    values = dict(re.findall(
+        r'<integer name="([a-zA-Z_]+)">([^<]*)</integer>',
+        (android_root / "overlay/overlay/frameworks/base/core/res/res/values/config.xml").read_text(),
+    ))
+    if values.get(verifier.HOME_PIN_BYTES) != "0":
+        fail(f"the product's framework values set {verifier.HOME_PIN_BYTES} to {values.get(verifier.HOME_PIN_BYTES)}, not 0")
+    if "KernariumPinnerOverlay" in product or (android_root / "overlay/rro/KernariumPinnerOverlay").exists():
+        fail("the home pin size is back in a runtime overlay")
     request, declaration = ("android.permission.ENTER_TRADE_IN_MODE",), ("android.permission.BACKUP",)
     for utf8 in (False, True):
         encoding = "UTF-8" if utf8 else "UTF-16"
@@ -7190,12 +7133,11 @@ def verify_pinner_overlay(android_root: Path) -> None:
         ("not compiled XML", b"<manifest/>" + bytes(8)),
         ("truncated", good[:-6]),
     ):
-        for reader in (verifier.manifest_target_sdk, verifier.manifest_requested_permissions):
-            try:
-                reader(blob)
-            except (ValueError, struct.error):
-                continue
-            fail(f"the manifest reader accepts a {label} manifest")
+        try:
+            verifier.manifest_requested_permissions(blob)
+        except (ValueError, struct.error):
+            continue
+        fail(f"the manifest reader accepts a {label} manifest")
 
 
 def secondary_zygote_preloader_problems(added: str) -> list[str]:
@@ -9156,7 +9098,6 @@ def verify_package_assertions(android_root: Path) -> None:
         "com.android.hardware.wifi",
         "com.google.cf.wpa_supplicant",
         "KernariumWifiOverlay",
-        "KernariumPinnerOverlay",
         "TelephonyProvider",
         "SecureElement",
         "kernarium_net_setup",
@@ -10521,7 +10462,7 @@ def main() -> None:
     verify_product_identity(android_root)
     verify_hardware_identity(android_root)
     verify_host_cpu_name(root, android_root)
-    verify_pinner_overlay(android_root)
+    verify_framework_overlays(android_root)
     verify_wifi_network(android_root)
     verify_secondary_zygote_topic(android_root)
     verify_decoder_output_delay_topic(android_root)

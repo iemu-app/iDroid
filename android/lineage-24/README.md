@@ -743,7 +743,13 @@ outcomes are known and not defects of the image:
   that preload (`ro.zygote.preload_after_system_server`; the `runtime_native_boot` device
   config flag `zygote_preload_after_system_server`, which the shell may write
   through route `p0041`, overrides it from the next boot). There is no odsign: ART runs the system image's boot image, and
-  `tools/kernarium_no_odsign.rc` sets the properties init waits for.
+  `tools/kernarium_no_odsign.rc` sets the properties init waits for. The
+  zygote maps the boot image at the address it was built for, without
+  relocating it (`dalvik.vm.extra-opts=-Xnorelocate`). The product's overlay
+  directories, Cuttlefish's framework values and the home pin size build into
+  framework-res (`PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS`), so before the fork the
+  zygote runs idmap2 only for iDroid's framework overlay; the verifier refuses
+  the runtime overlays they replace.
 - Init starts the zygote before it loads the BPF programs, and the loader runs
   beside the rest of the boot: netd's one-shot setup and netd follow once it
   has exited (routes `p0045` and `p0003`). Init runs no vold checkpoint step
@@ -755,7 +761,9 @@ outcomes are known and not defects of the image:
 - The guest has one user and no profiles, and no notification assistant. The
   system server leaves out the network watchlist and binary transparency
   services (`config_enableNetworkWatchlist`, `config_enableBinaryTransparency`,
-  route `p0007`), which only measure the device for reports. Boot
+  route `p0007`), which only measure the device for reports, and logs a lookup
+  of a service the product leaves out as a warning rather than a terrible
+  failure (`config_wtfOnMissingSystemService`). Boot
   receivers that only schedule reminders and refreshes (PermissionController's
   privacy checks and Safety Center) are disabled by default with the others in
   `config/kernarium_boot_components.xml`.

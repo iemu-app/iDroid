@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  Copyright 2017, 2023 The Android Open Source Project
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!-- The values of Cuttlefish's two framework overlays (device/google/cuttlefish), which this
+     product builds into framework-res instead of installing as runtime overlays. Left out are the
+     values another of the product's overlay directories replaces and the names the framework
+     does not define, which a runtime overlay ignores. -->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <!-- From shared/overlays/core. -->
+    <!-- Show the "Adaptive Brightness" toggle. -->
+    <bool name="config_automatic_brightness_available">true</bool>
+    <string name="config_extensionFallbackPackageName" translatable="false">
+            android.camera.extensions.impl.service
+    </string>
+    <string name="config_extensionFallbackServiceName" translatable="false">
+            android.camera.extensions.impl.service.EyesFreeVidService
+    </string>
+    <!-- List of country codes where oem-enabled satellite services are either allowed or disallowed
+             by the device. Each country code is a lowercase 2 character ISO-3166-1 alpha-2. -->
+    <string-array name="config_oem_enabled_satellite_country_codes">
+        <item>US</item>
+        <item>PR</item>
+        <item>CA</item>
+        <item>AU</item>
+        <item>AT</item>
+        <item>BE</item>
+        <item>BG</item>
+        <item>HR</item>
+        <item>CY</item>
+        <item>CZ</item>
+        <item>DK</item>
+        <item>EE</item>
+        <item>FI</item>
+        <item>FR</item>
+        <item>DE</item>
+        <item>GR</item>
+        <item>HU</item>
+        <item>IE</item>
+        <item>IT</item>
+        <item>LI</item>
+        <item>LV</item>
+        <item>LT</item>
+        <item>LU</item>
+        <item>NL</item>
+        <item>NO</item>
+        <item>PL</item>
+        <item>PT</item>
+        <item>RO</item>
+        <item>SK</item>
+        <item>SI</item>
+        <item>ES</item>
+        <item>SE</item>
+        <item>CH</item>
+        <item>GB</item>
+    </string-array>
+    <!-- The file storing S2-cell-based satellite access restriction of the countries defined by
+         config_oem_enabled_satellite_countries. -->
+    <string name="config_oem_enabled_satellite_s2cell_file">/vendor/etc/telephony/sats2.dat</string>
+    <!-- The absolute path to the satellite config file. -->
+    <string name="satellite_access_config_file">/vendor/etc/telephony/satellite_access_config.json</string>
+    <!-- The package name of the app to handle oem-enabled satellite SOS messaging. -->
+    <string name="config_oem_enabled_satellite_sos_handover_app">com.google.android.apps.stargate;com.google.android.apps.stargate.questionnaire.QuestionnaireHomeActivity</string>
+    <!-- The intent action to handle oem-enabled satellite SOS messaging. -->
+    <string name="config_satellite_emergency_handover_intent_action">com.google.android.apps.stargate.ACTION_ESOS_QUESTIONNAIRE</string>
+    <!-- The intent action to handle esp loopback eSOS messaging. -->
+    <string name="config_satellite_test_with_esp_replies_intent_action">com.google.android.apps.stargate.ACTION_ESOS_QUESTIONNAIRE_TEST_WITH_ESP_REPLIES</string>
+    <!-- The default refresh rate. We manage this using the peak refresh rate setting. Set this
+         value to 0 so it has no effect. -->
+    <integer name="config_defaultRefreshRate">0</integer>
+    <!-- The default peak refresh rate. We set this to an outrageously large value that should
+         include all realistic refresh rates specified at Cuttlefish instance creation time via
+         the display command line flags. -->
+    <integer name="config_defaultPeakRefreshRate">1000</integer>
+
+    <!-- From shared/phone/overlays/core. -->
+    <string-array name="config_tether_wifi_regexs" translatable="false">
+        <item>"wlan0"</item>
+    </string-array>
+    <bool name="config_bluetooth_address_validation" translatable="false">true</bool>
+    <string name="default_sms_application" translatable="false">com.android.mms</string>
+    <bool name="config_showNavigationBar" translatable="false">true</bool>
+    <dimen name="config_viewConfigurationTouchSlop" translatable="false">12dp</dimen>
+    <integer name="config_mobile_mtu" translatable="false">1460</integer>
+    <string name="config_mms_user_agent" translatable="false">CuttlefishNexus</string>
+    <string name="config_mms_user_agent_profile_url" translatable="false">http://gsm.lge.com/html/gsm/Nexus5-M3.xml</string>
+    <string name="config_wlan_data_service_package" translatable="false">com.android.ims</string>
+    <string name="config_wlan_network_service_package" translatable="false">com.android.ims</string>
+    <string name="config_qualified_networks_service_package">com.android.qns</string>
+    <!-- Enable Night display, which requires HWC 2.0. -->
+    <bool name="config_nightDisplayAvailable">true</bool>
+    <!-- Let ColorFade use a color layer to avoid deadlocking in WM CTS. See b/233386717. -->
+    <bool name="config_animateScreenLights">true</bool>
+    <!-- Is the device capable of hot swapping an UICC Card -->
+    <bool name="config_hotswapCapable">true</bool>
+    <!-- String indicating the package name of the vendor satellite service implementation -->
+    <string name="config_satellite_service_package" translatable="false">com.google.android.telephony.satellite</string>
+</resources>

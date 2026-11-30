@@ -512,8 +512,6 @@ fi
 	fail "the Wi-Fi supplicant that the virtual Wi-Fi needs is absent"
 [[ "$PRODUCT_PACKAGES" == *" KernariumWifiOverlay "* ]] ||
 	fail "the Wi-Fi overlay that turns MAC randomization off is absent"
-[[ "$PRODUCT_PACKAGES" == *" KernariumPinnerOverlay "* ]] ||
-	fail "the overlay that releases the home app's memory pin is absent"
 [[ "$PRODUCT_PACKAGES" == *" TelephonyProvider "* ]] ||
 	fail "the provider that answers applications' SMS and carrier queries is absent"
 [[ "$PRODUCT_PACKAGES" == *" SecureElement "* ]] ||
@@ -583,6 +581,8 @@ for package in \
 	credstore \
 	com.google.emulated.camera.provider.hal \
 	com.google.emulated.camera.provider.hal.v4l2 \
+	cuttlefish_overlay_frameworks_base_core \
+	cuttlefish_phone_overlay_frameworks_base_core \
 	emu_camera_back.json \
 	emu_camera_depth.json \
 	emu_camera_front.json \

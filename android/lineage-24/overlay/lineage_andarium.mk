@@ -102,7 +102,7 @@ endif
 # them define: Soong gives the earlier directory the higher priority, and inherit-product expands the
 # inherited list where the call stands, so a directory added after the calls below ranks under LineageOS's
 # and Cuttlefish's. The directory with the default wallpaper, which LineageOS also ships, is therefore
-# listed here and no other. The target-files verifier reads the built framework overlay for the result.
+# listed here and no other. The target-files verifier reads the built framework resources for the result.
 PRODUCT_PACKAGE_OVERLAYS += device/kernarium/andarium/overlay-priority
 
 $(call inherit-product, device/google/cuttlefish/vsoc_arm64_pgagnostic/phone/aosp_cf.mk)
@@ -339,7 +339,9 @@ PRODUCT_COPY_FILES += \
 # The CTS shim APEX and the two CTS shim applications it carries serve only the
 # compatibility test suite's update tests. Private space needs a second profile,
 # which the one-user product never creates. Cuttlefish's NFC overlays configure
-# an NFC service the image does not ship.
+# an NFC service the image does not ship, and its two framework overlays are
+# built into framework-res (overlay/overlay/frameworks/base/core/res/res/values/
+# cuttlefish.xml and xml/power_profile.xml).
 #
 # The host stands in for the keyboard (LatinIME), the camera application
 # (Aperture, with its framework overlay) and the SMS application (Messaging),
@@ -483,6 +485,8 @@ KERNARIUM_REMOVED_PACKAGES := \
     PrivateSpace \
     cuttlefish_overlay_nfc \
     cuttlefish_overlay_nfc_gsi \
+    cuttlefish_overlay_frameworks_base_core \
+    cuttlefish_phone_overlay_frameworks_base_core \
     ThemePicker \
     ThemesStub \
     WallpaperBackup \
@@ -661,11 +665,6 @@ PRODUCT_PACKAGES += kernarium_gamepad
 # framework must not randomize it.
 PRODUCT_PACKAGES += KernariumWifiOverlay
 
-# PinnerService locks the home app's APK and its compiled code into memory,
-# about 54 MiB at idle. KernariumPinnerOverlay (rro/KernariumPinnerOverlay)
-# sets the home pin size to zero and leaves the WebView pin as it was.
-PRODUCT_PACKAGES += KernariumPinnerOverlay
-
 # The product has no telephony and no messaging. TelephonyProvider stays as the
 # provider that answers the SMS and carrier queries of applications, with empty
 # results. It requests MANAGE_APP_OPS_MODES itself (route p0034), which
@@ -799,6 +798,18 @@ PRODUCT_COPY_FILES += \
 
 PRODUCT_PACKAGE_OVERLAYS += device/kernarium/andarium/overlay
 
+# The overlay directories build into the framework's resources (framework-res),
+# as LineageOS's no-rro and translation directories already do, instead of into
+# a runtime resource overlay that the zygote would run idmap2 for before it
+# forks the system server. The resources resolve to the values the runtime
+# overlays gave them.
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
+    device/kernarium/andarium/overlay-priority/frameworks/base/core/res/res \
+    vendor/lineage/overlay/common/frameworks/base/core/res/res \
+    vendor/lineage/overlay/tablet/frameworks/base/core/res/res \
+    vendor/lineage/overlay/wifionly/frameworks/base/core/res/res \
+    device/kernarium/andarium/overlay/frameworks/base/core/res/res
+
 # The host's cameras. The camera device (Virtio ID 65533) gives each camera a V4L2
 # capture node and a metadata node; the emulated camera HAL of hardware/google/camera
 # (route p0030) takes the cameras, frames, stills, RAW and metadata from them and sends
@@ -929,6 +940,13 @@ PRODUCT_VENDOR_PROPERTIES += \
 # as the release's AOT artifact. This replaces the inherited system value.
 PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.usejit=false
+
+# The zygote maps the boot image at the address dex2oat built it for rather than
+# at a random one, which would make it rewrite every reference in the image at
+# each start (-Xnorelocate; AndroidRuntime passes dalvik.vm.extra-opts to ART).
+# Every application forks from the zygote and shares its mapping either way.
+PRODUCT_VENDOR_PROPERTIES += \
+    dalvik.vm.extra-opts=-Xnorelocate
 
 # Without the JIT every method runs compiled or interpreted for good. The boot
 # images and the system server's jars compile speed, and so do the applications

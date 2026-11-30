@@ -58,7 +58,7 @@ PRIORITY_OVERLAY = "device/kernarium/andarium/overlay-priority"
 ORDINARY_OVERLAY = "device/kernarium/andarium/overlay"
 ORDINARY_RESOURCES = "overlay/overlay/frameworks/base/core/res/res"
 FILE_NAME = "default_wallpaper.png"
-# No variant of the built framework overlay may be larger than this, on either side.
+# No variant of the built framework resources may be larger than this, on either side.
 MAX_SIDE = 1024
 # LineageOS's own sw600dp and sw720dp file (the two are identical) that the copy comes from.
 SOURCE_SHA256 = "ae3e5e7754300922dd499e969cf2fa892b2f0a429502ccf750289338cc18374d"
@@ -123,7 +123,7 @@ def check_files(android_root: Path) -> None:
 def check_precedence(android_root: Path) -> None:
     """The priority overlay is listed before the first inherit-product call, the ordinary one after it.
 
-    The built framework overlay is the final proof (the verifier and the canary read it), but this
+    The built framework resources are the final proof (the verifier and the canary read them), but this
     fails in the source tree, before a build, when the directory that has to win ranks under
     LineageOS's."""
     text = (android_root / PRODUCT_MAKEFILE).read_text(encoding="utf-8")
