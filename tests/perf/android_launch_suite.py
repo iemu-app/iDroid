@@ -359,12 +359,23 @@ class Guest:
         return self.adb("shell", command, timeout=timeout)
 
     def emulator_pid(self) -> int | None:
-        """The launcher starts the emulator as its only child."""
+        """The launcher's child that runs the emulator's executable; the
+        launcher also runs adb as a child while it provisions the guest."""
         result = subprocess.run(
             ["pgrep", "-P", str(self.process.pid)], capture_output=True,
             text=True, stdin=subprocess.DEVNULL)
         pids = result.stdout.split()
-        return int(pids[0]) if len(pids) == 1 else None
+        if not pids:
+            return None
+        listing = subprocess.run(
+            ["ps", "-o", "pid=,comm=", "-p", ",".join(pids)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        name = pathlib.Path(self.arguments.emulator).name
+        found = [int(line.split(None, 1)[0])
+                 for line in listing.stdout.splitlines()
+                 if len(line.split(None, 1)) == 2
+                 and pathlib.Path(line.split(None, 1)[1].strip()).name == name]
+        return found[0] if len(found) == 1 else None
 
     def wait_booted(self, deadline: float) -> bool:
         while time.monotonic() < deadline and self.process.poll() is None:
