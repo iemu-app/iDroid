@@ -111,6 +111,11 @@ struct Stats final {
 	/* The libraries the rewriter left to the engine because their entry
 	 * table could not be formed (the blob header's count). */
 	std::uint64_t libraries_refused{};
+	/* Spent budgets that asked the host (CrossTable::poll) and went on, and
+	 * the ones that left: for the run's budget, the interrupt token, the
+	 * executor's renewal ask, the address space's sequences. */
+	std::uint64_t polls_continued{};
+	std::array<std::uint64_t, 4> polls_left{};
 };
 
 /* Why the engine, not rewritten code, ran the block of a dispatch: an

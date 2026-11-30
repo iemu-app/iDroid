@@ -2941,6 +2941,13 @@ struct GadgetExecutor::AotState final {
 	std::array<ShortSlot, short_slots> shorts{};
 	/* The learning_epoch retry_pc and shorts were learned in. */
 	std::uint64_t learning_epoch{};
+	/* The engine loop's run (begin_aot_run): its interrupt token, its
+	 * instruction budget and the instructions it counted; `polls` says
+	 * whether a spent budget may ask the host to go on (aot::Poll). */
+	::uml::cpu::InterruptToken interrupt{};
+	std::size_t run_budget{};
+	std::size_t run_retired{};
+	bool polls{};
 };
 #else
 struct GadgetExecutor::AotState final {};
@@ -3461,6 +3468,30 @@ constexpr std::uint64_t aot_short_entry = 96;
 constexpr std::uint8_t aot_short_streak = 2;
 constexpr std::uint8_t aot_short_again = 64;
 
+void GadgetExecutor::begin_aot_run(const ::uml::cpu::InterruptToken &interrupt,
+	std::size_t instruction_budget) noexcept
+{
+	if (!aot_)
+		aot_ = std::make_unique<AotState>();
+	aot_->interrupt = interrupt;
+	aot_->run_budget = instruction_budget;
+	aot_->run_retired = 0;
+	/* A callback is the engine loop's to make, between its blocks. */
+	aot_->polls = interrupt.poll == nullptr;
+}
+
+void GadgetExecutor::note_aot_retired(std::size_t instructions) noexcept
+{
+	if (aot_)
+		aot_->run_retired += instructions;
+}
+
+void GadgetExecutor::end_aot_run() noexcept
+{
+	if (aot_)
+		aot_->polls = false;
+}
+
 ::uml::cpu::EngineEvent GadgetExecutor::step_aot(
 	arm64::CpuState &cpu, StaticGuestMemory &memory, std::size_t &executed)
 {
@@ -3537,6 +3568,12 @@ std::optional<::uml::cpu::EngineEvent> GadgetExecutor::run_aot(
 	arm64::aot::note_run_start();
 	std::size_t total = 0;
 	const auto first = cpu.pc;
+	/* What a spent budget asks about before it leaves: everything this
+	 * loop and the engine's own loop would stop for (aot::Poll). */
+	arm64::aot::Poll poll_state{};
+	if (aot_->polls)
+		poll_state = {aot_->interrupt, execution_context_, code_changes,
+			mapping_changes, renewal_stuck_ ? nullptr : renew_, 0};
 	for (;;) {
 		/* An open exclusive monitor (the JIT records it in
 		 * exclusive_size, the gadget engine in exclusive_key) is the
@@ -3608,7 +3645,11 @@ std::optional<::uml::cpu::EngineEvent> GadgetExecutor::run_aot(
 		/* Rewritten code reads and writes the vector registers in place. */
 		cpu.access_fp_state();
 		cpu.gadget_indirect_miss = nullptr;
-		const auto &table = aot_->binder.cross(generation, code_changes);
+		const auto counted = aot_->run_retired + total;
+		poll_state.allowance = aot_->run_budget > counted ?
+			aot_->run_budget - counted : 0;
+		const auto &table = aot_->binder.cross(generation, code_changes,
+			aot_->polls ? &poll_state : nullptr);
 		const auto result = arm64::aot::enter(cpu, tlb_, hit,
 			aot_entry_budget - total, table);
 #if UML_AOT_DIAGNOSTICS

@@ -7,6 +7,7 @@
 #include "cpu/arm64/gadgets/guest_sampler.hpp"
 #include "cpu/arm64/gadgets/program.hpp"
 #include "cpu/arm64/gadgets/tlb.hpp"
+#include "cpu/execution_types.hpp"
 #include "memory/static_guest_memory.hpp"
 
 #include <array>
@@ -92,6 +93,17 @@ public:
 	{
 		return aot_selected_;
 	}
+	/* The run of the engine's block loop that AOT entries are made in
+	 * (engine_adapter.cpp): its interrupt token and instruction budget,
+	 * which rewritten code whose budget runs out asks about instead of
+	 * leaving (aot::Poll), and the instructions the loop counted in it
+	 * (note_aot_retired). Outside a run, or for a token with a callback,
+	 * rewritten code leaves at every spent budget. Defined only with
+	 * UML_AOT. */
+	void begin_aot_run(const ::uml::cpu::InterruptToken &interrupt,
+		std::size_t instruction_budget) noexcept;
+	void note_aot_retired(std::size_t instructions) noexcept;
+	void end_aot_run() noexcept;
 	/* run_block for an AArch32 task (a32/a32_builder.hpp): cpu.pc is an
 	 * A32 or T32 key (aarch32/guest_key.hpp) and every exit leaves it one.
 	 * Retirement, fault positions and ITSTATE follow the contract in

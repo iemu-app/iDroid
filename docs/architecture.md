@@ -800,14 +800,19 @@ through the executor's TLB and `StaticGuestMemory::fetch`.
   the engine runs exactly that instruction, so faults, system calls, signals
   and debugger exits are the engine's own. When such an instruction faults,
   the engine also runs it again where the guest resumes, without entering
-  rewritten code for it. An entry runs at most the engine's chaining limit, plus one unpaid run of
-  at most `RUN_LIMIT` (32) instructions and two more (the differential test's
-  `entry_bound`), and the executor goes on into the next entry only while
-  nothing the dispatcher checks has changed (the interrupt, mapping and
-  code-change sequences, SVCR, the FPCR trap enables), so interrupts and
-  shootdowns are noticed as they are in the engine. The limit counts
-  instructions, not bytes or time: one memory copy or set is one instruction
-  here as it is in the engine.
+  rewritten code for it. An entry's budget is the engine's chaining limit,
+  and it runs at most that, plus one unpaid run of at most `RUN_LIMIT` (32)
+  instructions and two more (the differential test's `entry_bound`), before
+  it looks at what the engine's loop stops for: when the budget runs out,
+  rewritten code asks the host whether the run's interrupt token or budget,
+  the executor's renewal ask, or the address space's interrupt, mapping or
+  code-change sequence has moved, and leaves if one has, else goes on with a
+  new budget. A token with a callback, which only the loop calls, makes it
+  leave at every spent budget. Between entries the executor goes on only
+  while nothing the dispatcher checks has changed (those sequences, SVCR, the
+  FPCR trap enables), so interrupts and shootdowns are noticed as they are
+  in the engine. The limit counts instructions, not bytes or time: one
+  memory copy or set is one instruction here as it is in the engine.
 - Admission: an address whose entries keep retiring too few instructions to
   repay the cost of entering and leaving is left to the engine, and is
   entered again from time to time to find out whether it has become worth

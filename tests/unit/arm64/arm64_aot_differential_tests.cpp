@@ -48,6 +48,7 @@
 #include <string_view>
 #include <pthread.h>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -5490,6 +5491,113 @@ void a_stop_takes_effect_within_one_run_block(
 		"flips arrived only after the vCPU waited\n", flips, latest, waited);
 }
 
+/* With a token of the engine's loop that has no callback, a spent budget asks
+ * the host whether to go on (aot::Poll): the loop of the fixture runs on in
+ * rewritten code through its budgets while nothing moves, far fewer entries
+ * than when every spent budget leaves (a token with a callback), to the
+ * engine's end; and a token flipped by another thread ends the run at the
+ * next spent budget, which a poll saw, at a state on the engine's own path,
+ * from which the run goes on to the same end. */
+[[gnu::noinline]]
+void spent_budgets_go_on_until_the_token_moves(const LibraryImage &image)
+{
+	constexpr std::uint64_t iterations = 2'000'000;
+	const auto bias = Fixture::bias;
+	unsigned long generation = 6800;
+	const auto c = flip_case(FlipLoop::alu, bias, iterations);
+	aot::set_enabled(false);
+	Fixture ref{++generation, image};
+	const auto want = drive(ref.env, ref.arena, c, 40'000'000);
+	require(want.finished);
+	const auto want_end = snapshot_of(want.cpu, hash_bytes(want.memory));
+	FlipState unused;
+	const auto through_the_engine = [&](unsigned int *sequence, bool callback,
+		const auto &meanwhile) {
+		Fixture got{++generation, image};
+		prepare_arena(got.arena, c);
+		aot::reset_stats();
+		aot::set_enabled(true);
+		auto engine = arm64::detail::make_gadget_engine({});
+		auto cpu = c.cpu;
+		uml::cpu::ExecutionRequest request{
+			.cpu = cpu,
+			.memory = got.env.memory,
+			.translated_memory = &got.env.memory,
+			.generation = generation,
+			.instruction_budget = std::size_t{1} << 60,
+			.interrupt = {
+				.sequence = sequence,
+				.snapshot = 0,
+				.poll = callback ? flip_poll : nullptr,
+				.poll_context = callback ? &unused : nullptr,
+			},
+		};
+		std::thread other{meanwhile};
+		const auto first = engine->run(request);
+		other.join();
+		const auto st = aot::stats();
+		const auto stopped = snapshot_of(cpu,
+			hash_bytes(got.arena.snapshot()));
+		auto last = first;
+		if (first.reason == uml::cpu::ExitReason::interrupt) {
+			request.interrupt.snapshot = __atomic_load_n(sequence,
+				__ATOMIC_ACQUIRE);
+			last = engine->run(request);
+		}
+		aot::set_enabled(false);
+		require(last.reason == uml::cpu::ExitReason::system_call);
+		const auto end = snapshot_of(cpu, hash_bytes(got.arena.snapshot()));
+		if (!(end == want_end)) {
+			describe("a run through spent budgets ends elsewhere", c);
+			print_difference("end", want_end, end);
+			require(false);
+		}
+		return std::tuple{first, st, stopped};
+	};
+	unsigned int quiet = 0;
+	const auto [polled, polled_stats, polled_stop] =
+		through_the_engine(&quiet, false, [] {});
+	const auto [left, left_stats, left_stop] =
+		through_the_engine(&quiet, true, [] {});
+	(void)polled_stop;
+	(void)left_stop;
+	require(polled.reason == uml::cpu::ExitReason::system_call);
+	require(left.reason == uml::cpu::ExitReason::system_call);
+	require(polled_stats.polls_continued > 0);
+	require(left_stats.polls_continued == 0);
+	require(polled_stats.enters * 8 < left_stats.enters);
+	std::fprintf(stderr, "spent budgets: %llu entries asking the host "
+		"(%llu went on), %llu leaving at each\n",
+		static_cast<unsigned long long>(polled_stats.enters),
+		static_cast<unsigned long long>(polled_stats.polls_continued),
+		static_cast<unsigned long long>(left_stats.enters));
+	std::size_t interrupted = 0;
+	for (const unsigned delay_us : {0U, 20U, 60U}) {
+		unsigned int sequence = 0;
+		const auto [first, st, stopped] = through_the_engine(&sequence,
+			false, [&sequence, delay_us] {
+				std::this_thread::sleep_for(
+					std::chrono::microseconds{delay_us});
+				__atomic_add_fetch(&sequence, 1U, __ATOMIC_RELEASE);
+			});
+		if (first.reason != uml::cpu::ExitReason::interrupt)
+			continue;
+		++interrupted;
+		Fixture step{++generation, image};
+		const auto at = step_to(step.env, step.arena, c,
+			first.retired_instructions + 64, stopped);
+		if (at == SIZE_MAX) {
+			describe("a polled interrupt exit is off the stepped trace", c);
+			require(false);
+		}
+		/* Before its first entry, or seen by a poll. */
+		require(st.enters == 0 || st.polls_left[1] >= 1);
+	}
+	require(interrupted >= 2);
+	std::fprintf(stderr, "polled interrupts: %zu on the stepped trace\n",
+		interrupted);
+}
+
 /* The loop of the fixture runs on this vCPU, rewritten code on, while another
  * thread writes a breakpoint into its text and publishes it by the bridge
  * once the vCPU has run `publish_at` blocks. The vCPU waits for the
@@ -6244,6 +6352,7 @@ int main(int argc, char **argv)
 			rewritten_code_stays_within_a_stack_budget(image);
 			interrupt_flips_leave_the_engine_on_the_stepped_trace(image);
 			a_stop_takes_effect_within_one_run_block(image);
+			spent_budgets_go_on_until_the_token_moves(image);
 			a_breakpoint_published_through_the_bridge_stops_rewritten_code(
 				image);
 			a_page_without_the_immutable_fact_is_not_run_natively(image);

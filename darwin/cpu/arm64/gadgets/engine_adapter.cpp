@@ -22,8 +22,10 @@ struct AotEntry : A64Entry {
 		::uml::memory::StaticGuestMemory &memory,
 		unsigned long generation, std::size_t &instructions)
 	{
-		return executor.run_aot_block(
+		const auto event = executor.run_aot_block(
 			cpu, memory, generation, instructions);
+		executor.note_aot_retired(instructions);
+		return event;
 	}
 };
 #endif
@@ -47,9 +49,23 @@ public:
 		try {
 #if UML_AOT
 			/* Chosen when the executor was made, once per entry: the
-			 * block loop of either path has no test of it. */
-			if (executor_.aot_selected())
+			 * block loop of either path has no test of it. Rewritten
+			 * code goes on past a spent budget only while nothing the
+			 * loop stops for has moved: the token, the budget and the
+			 * address space's sequences, which it asks about. The
+			 * boundary hook, the other thing the loop asks, is not asked
+			 * inside rewritten code, as it never was inside an entry: it
+			 * acts at the runtime's signal-return trampoline, which no
+			 * rewritten page holds. */
+			if (executor_.aot_selected()) {
+				struct RunScope final {
+					gadgets::GadgetExecutor &executor;
+					~RunScope() { executor.end_aot_run(); }
+				} scope{executor_};
+				executor_.begin_aot_run(request.interrupt,
+					request.instruction_budget);
 				return run_translated_entry<AotEntry>(executor_, request);
+			}
 #endif
 			return run_translated(executor_, request);
 		} catch (...) {

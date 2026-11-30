@@ -3,10 +3,12 @@
 
 #include "cpu/aot_selection.hpp"
 #include "cpu/arm64/cpu_state.hpp"
+#include "cpu/execution_types.hpp"
 #include "memory/static_guest_memory.hpp"
 #include "memory/tlb.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -142,9 +144,27 @@ struct Target final {
 	const CrossEntry *entry;
 };
 
+/* What the dispatcher would end an entry for, which rewritten code whose
+ * budget ran out asks the host about instead of leaving (CrossTable::poll):
+ * the run's interrupt token, the executor's renewal ask, the address space's
+ * interrupt, code-change and mapping-change sequences as the dispatcher read
+ * them, and the budget the run has left. While none of them moved the entry
+ * goes on with a new budget, so every one of them is still looked at within
+ * the same budget of rewritten code as when the entry left at each. */
+struct Poll final {
+	::uml::cpu::InterruptToken interrupt;
+	void *context;
+	std::uint64_t code_changes;
+	std::uint64_t mapping_changes;
+	/* The executor's renewal ask; null when it has none or it stands. */
+	const std::atomic<bool> *renew;
+	/* The units the entry may use in all before the run's budget is spent. */
+	std::uint64_t allowance;
+};
+
 /* What rewritten code asks the host for, and the libraries it may branch to
  * without leaving: the instances of the entered address space. The first
- * three members are called by the generated refill, lookup and MOPS
+ * four members are called by the generated refill, lookup, MOPS and budget
  * thunks (tools/aot/rewrite.py: XTAB_*). */
 struct CrossTable final {
 	static constexpr std::size_t capacity = 64;
@@ -166,6 +186,11 @@ struct CrossTable final {
 	 * prologue. */
 	std::uint64_t (*mops)(CpuState *cpu, ::uml::memory::Tlb *tlb,
 		std::uint64_t *registers, std::uint64_t kind) noexcept;
+	/* The entry's budget ran out after `used` units: answers the units it
+	 * may run on without leaving, or 0 to leave (`poll_state` null, or
+	 * anything the dispatcher stops for has moved). Null: always leave. */
+	std::uint64_t (*poll)(const CrossTable *table,
+		std::uint64_t used) noexcept;
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
 	/* The lookups this set of entries answered, which rewritten code reads
@@ -186,11 +211,15 @@ struct CrossTable final {
 	static constexpr std::uint64_t version_mask = 0xFFFF;
 	std::uint64_t version{1};
 	mutable std::array<Remembered, remembered_slots> remembered{};
+	/* The entry's stop conditions, which the binder sets with the table for
+	 * each entry (Binder::cross). */
+	const Poll *poll_state{};
 };
 static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
-	offsetof(CrossTable, version) == 2592 &&
-	offsetof(CrossTable, remembered) == 2600 &&
+	offsetof(CrossTable, poll) == 24 &&
+	offsetof(CrossTable, version) == 2600 &&
+	offsetof(CrossTable, remembered) == 2608 &&
 	sizeof(CrossTable::Remembered) == 32,
 	"tools/aot/rewrite.py: XTAB_*, REMEMBERED_SLOT_BITS and "
 	"REMEMBERED_INDEX_BITS");
@@ -223,9 +252,11 @@ public:
 	/* The instances rewritten code may branch to: those usable in
 	 * `generation`, current as of the sequence find() was given (call it
 	 * after find()). The table stays the same object, with the lookups it
-	 * remembers, until the address space's instances or code change. */
+	 * remembers, until the address space's instances or code change.
+	 * `poll` is what the entry asks about when its budget runs out (null:
+	 * it leaves then); it must outlive the entry. */
 	[[nodiscard]] const CrossTable &cross(unsigned long generation,
-		std::uint64_t code_changes) noexcept;
+		std::uint64_t code_changes, const Poll *poll = nullptr) noexcept;
 	/* The library and offset a guest address belongs to, for reports. */
 	[[nodiscard]] bool locate(unsigned long generation, std::uint64_t address,
 		std::uint32_t &library, std::uint64_t &offset) const noexcept;

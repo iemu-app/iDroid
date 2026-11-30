@@ -60,7 +60,7 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'D'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'E'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
@@ -446,6 +446,11 @@ std::atomic<std::uint64_t> cross_switches{0};
  * target under an older version, the same key (its page state was clear),
  * another target. */
 std::array<std::atomic<std::uint64_t>, 4> remembered_misses{};
+/* Spent budgets rewritten code asked about (CrossTable::poll): went on, or
+ * left for the run's budget, the interrupt token, the renewal ask, or the
+ * address space's sequences. */
+std::atomic<std::uint64_t> polls_continued{0};
+std::array<std::atomic<std::uint64_t>, 4> polls_left{};
 } // namespace counters
 
 /* The kind of the last exit of this thread whose next lookup is still to be
@@ -960,6 +965,11 @@ void write_report() noexcept
 			get(counters::remembered_misses[1]),
 			get(counters::remembered_misses[2]),
 			get(counters::remembered_misses[3]));
+		std::fprintf(file, "poll continued %llu left_budget %llu "
+			"left_interrupt %llu left_renew %llu left_sequences %llu\n",
+			get(counters::polls_continued), get(counters::polls_left[0]),
+			get(counters::polls_left[1]), get(counters::polls_left[2]),
+			get(counters::polls_left[3]));
 		std::fprintf(file, "step_class");
 		for (std::size_t kind = 0; kind < counters::step_class_count; ++kind)
 			std::fprintf(file, " %s %llu", step_class_name(kind),
@@ -1358,6 +1368,44 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 	note_cross_miss(table, address);
 #endif
 	return {};
+}
+
+/* The units a spent budget is refilled with: the budget of an entry, so the
+ * stop conditions are looked at no less often than when every entry left at
+ * its budget. */
+constexpr std::uint64_t poll_units = 4096;
+
+/* Rewritten code spent its budget (the budget thunk in tools/aot/rewrite.py):
+ * the units it may run on, or 0 to leave as it did before it asked. */
+std::uint64_t poll(const CrossTable *table, std::uint64_t used) noexcept
+{
+	const auto *state = table->poll_state;
+	if (state == nullptr)
+		return 0;
+	std::size_t left = 4;
+	if (used + poll_units > state->allowance) {
+		left = 0;
+	} else if (state->interrupt.state_pending()) {
+		left = 1;
+	} else if (state->renew != nullptr &&
+		   state->renew->load(std::memory_order_relaxed)) {
+		left = 2;
+	} else {
+		const auto now =
+			darwin_uml_static_vm_execution_context_sequences(
+				state->context);
+		if (now.execution_interrupt != 0 ||
+		    now.code_changes != state->code_changes ||
+		    now.mapping_changes != state->mapping_changes)
+			left = 3;
+	}
+#if UML_AOT_DIAGNOSTICS
+	if (left == 4)
+		counters::polls_continued.fetch_add(1, std::memory_order_relaxed);
+	else
+		counters::polls_left[left].fetch_add(1, std::memory_order_relaxed);
+#endif
+	return left == 4 ? poll_units : 0;
 }
 
 } // namespace
@@ -1767,6 +1815,9 @@ Stats stats() noexcept
 	result.stack_engine_free = get(counters::stack_engine_free);
 	result.stack_max_growth = get(counters::stack_max_growth);
 	result.libraries_refused = directory().refused;
+	result.polls_continued = get(counters::polls_continued);
+	for (std::size_t i = 0; i < result.polls_left.size(); ++i)
+		result.polls_left[i] = get(counters::polls_left[i]);
 	return result;
 }
 
@@ -1821,6 +1872,9 @@ void reset_stats() noexcept
 		for (auto &counter : row)
 			counter.store(0, std::memory_order_relaxed);
 	for (auto &counter : counters::refill_kinds)
+		counter.store(0, std::memory_order_relaxed);
+	counters::polls_continued.store(0, std::memory_order_relaxed);
+	for (auto &counter : counters::polls_left)
 		counter.store(0, std::memory_order_relaxed);
 	for (auto &counter : counters::refill_pc_key)
 		counter.store(0, std::memory_order_relaxed);
@@ -2398,7 +2452,7 @@ void Binder::stale_cross(unsigned long generation) noexcept
 }
 
 const CrossTable &Binder::cross(unsigned long generation,
-	std::uint64_t code_changes) noexcept
+	std::uint64_t code_changes, const Poll *poll_state) noexcept
 {
 #if UML_AOT_DIAGNOSTICS
 	if (g_cross_owner != this || g_cross_generation != generation)
@@ -2421,6 +2475,8 @@ const CrossTable &Binder::cross(unsigned long generation,
 	}
 	if (slot != nullptr && slot->built && slot->changes == code_changes) {
 		slot->used = cross_ticks_;
+		slot->table.poll = poll_state != nullptr ? &poll : nullptr;
+		slot->table.poll_state = poll_state;
 		return slot->table;
 	}
 #if UML_AOT_DIAGNOSTICS
@@ -2462,6 +2518,8 @@ const CrossTable &Binder::cross(unsigned long generation,
 	slot->changes = code_changes;
 	slot->used = cross_ticks_;
 	slot->built = true;
+	table.poll = poll_state != nullptr ? &poll : nullptr;
+	table.poll_state = poll_state;
 	return table;
 }
 

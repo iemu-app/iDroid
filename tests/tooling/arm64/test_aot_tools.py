@@ -1097,6 +1097,22 @@ class BudgetTests(unittest.TestCase):
         library = library_of(words, [(0, 0xc)])
         self.assertIn(0x1004, library.charge)
 
+    def test_a_spent_budget_asks_the_host_before_it_leaves(self) -> None:
+        # The budget exit reads the table's poll and leaves at once when it
+        # is null (CrossTable::poll), as every spent budget did before.
+        library = library_of([NOP, 0x14000000, RET], [(0, 0xc)])
+        words = unit_words(library)
+        at = library.asm.label_address("EXIT_BUDGET") // 4
+        self.assertEqual(words[at], rewrite.A.ldr_x(rewrite.T1, 31,
+                                                    rewrite.SLOT_XTAB))
+        self.assertEqual(words[at + 1], rewrite.A.ldr_x(
+            rewrite.T2, rewrite.T1, rewrite.XTAB_POLL))
+        test = words[at + 2]
+        self.assertEqual(test & 0xff00001f, 0xb4000000 | rewrite.T2)
+        delta = (((test >> 5) & 0x7ffff) ^ 0x40000) - 0x40000
+        self.assertEqual(4 * (at + 2 + delta),
+                         library.asm.label_address("EXIT_BUDGET_LEAVE"))
+
 
 class RunBoundTests(unittest.TestCase):
     """No run of code is longer than the budget pays for (RUN_LIMIT)."""
@@ -1186,7 +1202,7 @@ class EntryTableTests(unittest.TestCase):
         self.assertEqual(census["table"], unit["table_region"])
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE)
-        self.assertEqual(blob[:8], b"UMLAOT1D")
+        self.assertEqual(blob[:8], b"UMLAOT1E")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0],
                          rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
@@ -1386,6 +1402,18 @@ class RememberedLookupTests(unittest.TestCase):
         words = unit_words(library_of([NOP, RET], [(0, 8)]))
         self.assertIn(rewrite.A.ubfx(rewrite.T2, rewrite.T0, 2,
                                      rewrite.REMEMBERED_INDEX_BITS), words)
+
+    def test_the_table_layout_is_the_runtimes(self) -> None:
+        header = (self.RUNTIME / "aot_runtime.hpp").read_text()
+        for member, offset in (("refill", rewrite.XTAB_REFILL),
+                               ("lookup", rewrite.XTAB_LOOKUP),
+                               ("mops", rewrite.XTAB_MOPS),
+                               ("poll", rewrite.XTAB_POLL),
+                               ("version", rewrite.XTAB_VERSION),
+                               ("remembered", rewrite.XTAB_REMEMBERED)):
+            with self.subTest(member):
+                self.assertIn(f"offsetof(CrossTable, {member}) == {offset}",
+                              header)
 
     def test_the_runtime_accepts_the_magic(self) -> None:
         source = (self.RUNTIME / "aot_runtime.cpp").read_text()

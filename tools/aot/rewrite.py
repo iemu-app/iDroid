@@ -62,11 +62,11 @@ CROSS_BIAS, CROSS_PAGES = 16, 24
 REFILL_FRAME = 0x2a0
 # The members of the host table that ENTER's last argument names (CrossTable
 # in aot_runtime.hpp) the generated thunks call through.
-XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS = 0, 8, 16
+XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS, XTAB_POLL = 0, 8, 16, 24
 # The table's version and its remembered cross-library lookups: 2048 slots
 # of {key, native code, entry, the target page's state byte}, the slot chosen
 # by bits 2-12 of the target, and the key the target XOR the version << 48.
-XTAB_VERSION, XTAB_REMEMBERED = 2592, 2600
+XTAB_VERSION, XTAB_REMEMBERED = 2600, 2608
 REMEMBERED_SLOT_BITS = 5
 REMEMBERED_INDEX_BITS = 11
 COND_LO, COND_MI = 3, 4
@@ -86,7 +86,7 @@ ABSOLUTE = 0x100
 PAGE = 4096
 # The magic names the entry table's layout: 16-bit entries and an anchor per
 # text page (Library.fill_entry16).
-ENTRY_MAGIC = b"UMLAOT1D"
+ENTRY_MAGIC = b"UMLAOT1E"
 # A function this long or longer makes the page that holds its end a row of
 # branches in the entry table (Library.entry16_wide_pages).
 WIDE16_FUNCTION = 32768
@@ -96,8 +96,9 @@ ENTRY16_REACH = 4 * 65535
 # 2 adds the count of libraries the rewriter left to the engine, 3 the
 # digests of the release's manifest and system partition beside its ID, which
 # bind the blob to the system a launch boots, 4 the code's own reading of the
-# host's remembered cross-library lookups (the magic moved with it, and again
-# when there were eight times as many of them).
+# host's remembered cross-library lookups (the magic moved with it, again
+# when there were eight times as many of them, and again when a spent budget
+# came to ask the host whether to go on).
 BLOB_VERSION = 4
 HEADER_SIZE = 256
 LIB_RECORD_SIZE = 256
@@ -1963,7 +1964,7 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     L = library.layout
     cpu_regs = L["UML_GADGET_CPU_X0"]
     v0 = L["UML_GADGET_CPU_V0"]
-    for name, reason in (("EXIT_BUDGET", EXIT_BUDGET),
+    for name, reason in (("EXIT_BUDGET_LEAVE", EXIT_BUDGET),
                          ("EXIT_BRANCH", EXIT_BRANCH),
                          ("EXIT_STEP", EXIT_STEP),
                          ("EXIT_BRANCH_ABS", EXIT_BRANCH | ABSOLUTE)):
@@ -2146,6 +2147,41 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     asm.word(A.ldr_x(T0, T1, CROSS_PAGES))
     asm.word(A.str_x(T0, 31, SLOT_PSTATE))
     asm.word(A.br(T2))
+
+    # A spent budget (an XU stub): T0 = the guest offset of the charge point
+    # or indirect branch that spent it, none of which has run. Unless the
+    # table has no poll (the entry leaves at every spent budget), the host is
+    # asked with the units the entry used (CrossTable::poll): 0 leaves as
+    # before, and anything else is added to the budget (and to the budget
+    # the entry started with, which the exit's count subtracts from) and the
+    # instruction runs again from its entry, charge and all.
+    asm.label("EXIT_BUDGET")
+    asm.word(A.ldr_x(T1, 31, SLOT_XTAB))
+    asm.word(A.ldr_x(T2, T1, XTAB_POLL))
+    asm.cbz(T2, "EXIT_BUDGET_LEAVE", sf=1, nz=False)
+    save()
+    asm.word(A.ldr_x(0, 31, rf + SLOT_XTAB))
+    asm.word(A.ldr_x(1, 31, rf + SLOT_BUD0))
+    asm.word(A.add_reg(1, 1, BUD, sub=True))
+    asm.word(A.ldr_x(9, 0, XTAB_POLL))
+    asm.word(A.blr(9))
+    asm.word(A.mov_reg(T2, 0))
+    restore()
+    asm.cbz(T2, "EXIT_BUDGET_LEAVE", sf=1, nz=False)
+    asm.word(A.add_reg(BUD, BUD, T2))
+    asm.word(A.ldr_x(T1, 31, SLOT_BUD0))
+    asm.word(A.add_reg(T1, T1, T2))
+    asm.word(A.str_x(T1, 31, SLOT_BUD0))
+    # T1 = the instruction's byte offset in the entry table.
+    if 0 < base_pages < 4096:
+        asm.word(A.add_imm(T1, T0, base_pages, sub=True, shift12=True))
+    elif base_pages:
+        asm.word(A.movz(T2, library.table_base & 0xffff))
+        asm.word(A.movk(T2, library.table_base >> 16, 1))
+        asm.word(A.add_reg(T1, T0, T2, sub=True))
+    else:
+        asm.word(A.mov_reg(T1, T0))
+    _entry16_jump(asm, library, T1, T0, T2)
 
 
 def emit_refill_stubs(asm: A.Assembler, library: "Library") -> None:
