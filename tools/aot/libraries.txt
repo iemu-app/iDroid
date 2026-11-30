@@ -110,6 +110,13 @@ library /apex/com.android.os.statsd/bin/statsd
 partial /system/framework/oat/arm64/services.odex
 partial /system_ext/priv-app/SystemUI/oat/arm64/SystemUI.odex
 partial /system/framework/arm64/boot-framework.oat
+# The boot image's AdServices and telephony code, which the image's
+# applications hardly reach (no telephony, no ad services application):
+# rewritten for the methods a boot and the measured launches ran.
+partial /system/framework/arm64/boot-framework-adservices.oat
+partial /system/framework/arm64/boot-telephony-common.oat
+partial /system/framework/arm64/boot-ims-common.oat
+partial /system/framework/arm64/boot-voip-common.oat
 # The rest of the system server's code a boot runs (its mainline modules'
 # services and the settings provider it hosts) and the home screen's,
 # rewritten the same way for the methods a boot ran. LineageOS's services
