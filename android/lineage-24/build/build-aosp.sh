@@ -731,6 +731,14 @@ if [[ -n "$BUILD_NUMBER_VALUE" ]]; then
 	remove_stale_build_properties "$OUT_DIR_ABSOLUTE" "$PRODUCT_OUT_ABSOLUTE" "$BUILD_NUMBER_VALUE"
 fi
 
+# An incremental build removes an application it no longer installs but keeps
+# the links of its JNI libraries, which would package the application's
+# directory again. The build installs the links of the applications it keeps
+# anew, so every application's lib directory goes before it.
+for app_dir in "$PRODUCT_OUT_ABSOLUTE"/{system,system_ext,product,vendor,odm}/{app,priv-app}/*/; do
+	[[ -d "${app_dir}lib" ]] && rm -rf -- "${app_dir}lib"
+done
+
 # publish-release.py consumes the packaged VINTF checker from this output, and
 # signs with sign_target_files_apks and the tools it runs, so a fresh output
 # builds those host tools.
