@@ -3507,6 +3507,13 @@ void GadgetExecutor::end_aot_run() noexcept
 	if (arm64::detail::needs_floating_exception_transaction(
 		    cpu.effective_fpcr(), instruction))
 		return run_trap_enabled_instruction(cpu, memory, executed);
+	/* SVC needs no program: Builder's is the svc gadget alone, which sets
+	 * the PC after it and reports the call, which retires. */
+	if ((instruction & 0xffe0'001fU) == 0xd400'0001U) {
+		cpu.pc += sizeof(instruction);
+		executed = 1;
+		return ::uml::cpu::EngineEvent::system_call;
+	}
 	auto &slot = aot_->steps[(cpu.pc >> 2) % AotState::step_slots];
 	if (slot.pc != cpu.pc || slot.word != instruction ||
 	    slot.built == nullptr) {
@@ -3525,8 +3532,11 @@ void GadgetExecutor::end_aot_run() noexcept
 	const auto &program = slot.built->program;
 	cpu.gadget_indirect_miss = nullptr;
 	cpu.gadget_target_tier = nullptr;
-	arm64::gadgets::restore_native_fp_environment(cpu);
-	const auto event = arm64::gadgets::execute(program, cpu, tlb_, executed);
+	/* The guest's floating-point environment stays loaded, as between the
+	 * engine's own blocks: rewritten code ran with it, and the next entry
+	 * or block runs with it too. */
+	const auto event = arm64::gadgets::execute_preserving_native_fp_environment(
+		program, cpu, tlb_, executed);
 	correct_terminal_instruction_count(program, event, cpu.pc, executed);
 	cpu.gadget_indirect_miss = nullptr;
 	/* A one-instruction fallthrough ends in Builder's synthetic interrupt

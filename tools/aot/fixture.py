@@ -363,6 +363,19 @@ def hammer_functions() -> tuple[tuple[int, int], ...]:
     return ((HAMMER_ADD, 0x14), (HAMMER_CAS, 0x24), (HAMMER_LLSC, 0x1c))
 
 
+# ---- a system call --------------------------------------------------------
+# A function that sets x8 and calls the kernel: the entry steps the SVC,
+# which the executor answers without a program.
+SVC_AT = HAMMER_AT + 0xc0
+SVC_CODE = (0xd2800808,          # movz x8, #64
+            0xd4000001,          # svc #0
+            RET)
+
+
+def svc_functions() -> tuple[tuple[int, int], ...]:
+    return ((SVC_AT, 4 * len(SVC_CODE)),)
+
+
 # ---- the memory copy and set stages ---------------------------------------
 # Three-stage sequences with fixed registers, which the differential test
 # starts from chosen states (x0 destination, x1 source or fill value, x2
@@ -714,7 +727,8 @@ def eh_frame() -> bytes:
     cie_body += bytes(-(len(cie_body) + 4) % 8)
     out = bytearray(struct.pack("<I", len(cie_body)) + cie_body)
     for start, size in (FUNCTIONS + form_functions() + edge_functions() +
-                        hammer_functions() + mops_functions() +
+                        hammer_functions() + svc_functions() +
+                        mops_functions() +
                         simd_functions() + pair_functions() +
                         reserved_functions()):
         position = len(out)
@@ -741,6 +755,12 @@ def build() -> bytes:
         raise ValueError("the forms run into the shared-memory loops")
     for address, word in hammer_code().items():
         struct.pack_into("<I", text, address - TEXT, word)
+    if SVC_AT < max(hammer_code()) + 4 or \
+            SVC_AT + 4 * len(SVC_CODE) > MOPS_AT:
+        raise ValueError("the system call does not fit between the loops "
+                         "and the memory copies")
+    for index, word in enumerate(SVC_CODE):
+        struct.pack_into("<I", text, SVC_AT - TEXT + 4 * index, word)
     for address, word in mops_code().items():
         struct.pack_into("<I", text, address - TEXT, word)
     for address, word in simd_code().items():

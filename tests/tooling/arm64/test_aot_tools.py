@@ -1858,9 +1858,12 @@ class WideningTests(unittest.TestCase):
             rewrite.read_layout(rewrite.LAYOUT_HEADER))
         library.build([1] * ((library.table_end - library.table_base) // 4096))
         stepped = sorted(offset for offset, _ in library.step_list
-                         if fixture.HAMMER_AT <= offset < fixture.HAMMER_AT
-                         + 0x100)
+                         if fixture.HAMMER_AT <= offset < fixture.SVC_AT)
         self.assertEqual(stepped, [])
+        # The system call after them steps (the executor answers it).
+        self.assertEqual([offset for offset, _ in library.step_list
+                          if fixture.SVC_AT <= offset < fixture.MOPS_AT],
+                         [fixture.SVC_AT + 4])
 
     def test_exclusives_keep_the_engines_monitor(self) -> None:
         # ldxr x3, [x2]; stxr w4, x3, [x2]: the load records the host

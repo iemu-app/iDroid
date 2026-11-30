@@ -798,7 +798,11 @@ through the executor's TLB and `StaticGuestMemory::fetch`.
   applies to every SP-based access.
 - Exit: whatever the framework does not inline stops with committed state and
   the engine runs exactly that instruction, so faults, system calls, signals
-  and debugger exits are the engine's own. When such an instruction faults,
+  and debugger exits are the engine's own; a system call needs no program
+  (the PC after it, one instruction retired, as the engine's SVC gadget
+  reports it), and the guest's floating-point environment stays loaded
+  across a step as it does between the engine's blocks. When such an
+  instruction faults,
   the engine also runs it again where the guest resumes, without entering
   rewritten code for it. An entry's budget is the engine's chaining limit,
   and it runs at most that, plus one unpaid run of at most `RUN_LIMIT` (32)
