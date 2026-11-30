@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * The parts of the kernel's os.h that os-Darwin/darwinfs.c uses.
+ * test_darwin_darwinfs_calls.py puts the series' own declarations in place of
+ * the markers below; driver.cpp defines the bridge functions they call.
+ */
+#ifndef DARWINFS_CALLS_OS_H
+#define DARWINFS_CALLS_OS_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct os_iovec {
+	void *base;
+	unsigned long length;
+};
+
+/* HOST CALL DECLARATIONS */
+
+/* DARWINFS CALL DECLARATIONS */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

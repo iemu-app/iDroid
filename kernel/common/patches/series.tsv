@@ -155,3 +155,5 @@ patch	um-run-Darwin-UBD-requests-concurrently.patch
 patch	um-read-and-write-a-Darwin-UBD-request-with-few-host-calls.patch
 patch	um-let-host-workers-make-the-Darwin-UBD-driver-s-other-host-calls.patch
 patch	um-read-a-cached-Darwin-UBD-system-disk-without-a-host-worker.patch
+patch	um-keep-darwinfs-attributes-the-guest-has-not-changed.patch
+patch	um-make-darwinfs-s-host-calls-on-host-workers.patch

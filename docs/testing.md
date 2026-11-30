@@ -213,6 +213,15 @@ A local override of the kernel selects one whole bundle of the matching profile
 through `UML_MAINLINE_618_KERNEL_ARTIFACT_DIR`; never override individual
 files.
 
+Host directories ([darwinfs](../darwin/README.md#host-directories)) have two
+opt-in runners with the `macos-android17` launcher, each described by its
+`--help`: `tests/integration/darwinfs/run_darwinfs.py` boots a program of its
+own as `/init` that checks a share's semantics and persistence across mounts,
+and `run_android_integrity.py` boots an Android instance that keeps /data in
+its directory several times, checking a stress program's files against its
+model after each reboot and against the host's copies.
+`kernel-darwin-darwinfs-calls` checks the host's side of darwinfs's calls.
+
 ## Rootfs contract
 
 `rootfs.erofs` is a unified immutable guest image; the per-run `/init` mounts

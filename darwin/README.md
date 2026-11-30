@@ -363,11 +363,21 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
   a character of its own in U+F780 to U+F7FF is escaped the same way), so
   every guest name maps to exactly one host name and reads back as the
   guest's bytes. Each mount has its own identifier and options.
-- The guest trusts what it has looked up and cached until it changes it
-  itself. A share the host also changes is mounted with `revalidate=MS`: a
-  name older than that asks the host again whether it still names the same
+- The guest kernel's host workers make every call that reaches the host's
+  file system ([kernel README](../kernel/common/README.md)), so no vCPU waits
+  on it; only reading and closing a directory's snapshot, which copy and free
+  memory, run on a vCPU. `write()` gives the host its bytes before it
+  returns, and mapped pages are written back.
+- A share mounted without `revalidate=`, such as Android's /data, is the
+  guest's alone while it is mounted, and the host must not change it then.
+  The guest trusts every name it has looked up and every attribute it holds,
+  and asks the host for a file's attributes again only once a change of its
+  own has ended, since the host keeps its own times, sizes and allocation.
+  A share the host's own applications also change, such as the shared storage
+  the Files app shows, is mounted with `revalidate=MS`: a name or attributes
+  older than MS are asked for again, a name whether it still names the same
   file or still none, and a file whose host modification time or size moved
-  since its pages were cached loses them, which opening a file checks too
+  since its pages were cached loses them, which opening a file always checks
   (close-to-open consistency).
 - A file the guest has open holds a host descriptor until the guest lets
   its inode go, so mounting a share raises the process's descriptor ceiling

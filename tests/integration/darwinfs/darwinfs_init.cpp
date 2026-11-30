@@ -227,6 +227,10 @@ static int contains(const char *list, long size, const char *name)
 }
 
 static u8 big[65536];
+static u8 huge[1 << 20];
+static u8 back[1 << 20];
+/* /mnt/d/f as phase one last saw it. */
+static struct kstat seen;
 
 /* An access ACL: user::rw- user:2000:r-- group::r-- mask::r-- other::--- */
 static const u8 acl[] = {
@@ -427,6 +431,31 @@ static void phase_one(void)
 	CHECK(st.size == (1 << 20) + 4096, "the allocated size", st.size);
 	close_(fd);
 
+	/* One write of a megabyte reaches the host in several calls, and the
+	 * blocks the host gave it show at once. */
+	fd = openat_("/mnt/d/huge", O_RDWR | O_CREAT, 0644);
+	for (int i = 0; i < (int)sizeof(huge); i++)
+		huge[i] = (u8)(i * 13 + 5);
+	r = write_(fd, huge, sizeof(huge));
+	CHECK(r == (long)sizeof(huge), "one write of a megabyte", r);
+	r = S2(80, fd, &st);
+	CHECK(r == 0 && st.size == (long)sizeof(huge) && st.blocks >= 2048,
+	      "fstat after a write has the host's blocks", st.blocks);
+	close_(fd);
+	fd = openat_("/mnt/d/mapbig", O_RDWR | O_CREAT, 0644);
+	ftruncate_(fd, 262144);
+	{
+		char *p = (char *)mmap_(0, 262144, 3, 1, fd, 0);
+		CHECK((long)p > 0, "mmap 64 pages", (long)p);
+		if ((long)p > 0) {
+			for (int i = 0; i < 262144; i++)
+				p[i] = (char)(i * 3 + 1);
+			CHECK(msync_(p, 262144, 4) == 0, "msync 64 pages", 0);
+			munmap_(p, 262144);
+		}
+	}
+	close_(fd);
+
 	CHECK(truncate_("/mnt/d/c", 1) == 0, "truncate", 0);
 	stat_("/mnt/d/c", &st);
 	CHECK(st.size == 1, "the truncated size", st.size);
@@ -489,6 +518,24 @@ static void phase_one(void)
 	CHECK(r == -ENOTEMPTY, "rmdir a full directory", r);
 	unlink_("/mnt/d/sub/x");
 	CHECK(rmdir_("/mnt/d/sub") == 0, "rmdir", 0);
+	CHECK(stat_("/mnt/d/f", &seen) == 0, "stat after the changes", 0);
+}
+
+/* Whether a file holds `expected` from `offset` on. */
+static int holds(const char *path, long offset, const u8 *expected, long length)
+{
+	int fd = openat_(path, O_RDONLY, 0);
+	long got = 0;
+	if (fd < 0)
+		return 0;
+	while (got < length) {
+		long n = pread_(fd, back + got, length - got, offset + got);
+		if (n <= 0)
+			break;
+		got += n;
+	}
+	close_(fd);
+	return got == length && !memcmp(back, expected, length);
 }
 
 static void phase_two(void)
@@ -514,6 +561,37 @@ static void phase_two(void)
 	r = pread_(fd, buffer, 4, 8188);
 	CHECK(r == 4 && !memcmp(buffer, "yzab", 4), "mapped data survives", r);
 	close_(fd);
+
+	/* The attributes the guest held after its changes were the host's. */
+	r = stat_("/mnt/d/f", &st);
+	CHECK(r == 0 && st.mtime == seen.mtime && st.mtime_ns == seen.mtime_ns &&
+	      st.ctime == seen.ctime && st.ctime_ns == seen.ctime_ns &&
+	      st.size == seen.size && st.blocks == seen.blocks,
+	      "the attributes held were the host's", st.mtime_ns - seen.mtime_ns);
+	/* Cold reads go through readahead. */
+	memset(huge, 0, 4096);
+	for (int i = 4096; i < (1 << 20); i++)
+		huge[i] = big[i % sizeof(big)];
+	CHECK(holds("/mnt/d/big", 0, huge, 1 << 20) &&
+	      holds("/mnt/d/big", 1 << 20, huge, 4096),
+	      "the megabyte with its hole survives", 0);
+	for (int i = 0; i < (int)sizeof(huge); i++)
+		huge[i] = (u8)(i * 13 + 5);
+	CHECK(holds("/mnt/d/huge", 0, huge, sizeof(huge)),
+	      "one write's megabyte survives", 0);
+	for (int i = 0; i < 262144; i++)
+		huge[i] = (u8)(i * 3 + 1);
+	CHECK(holds("/mnt/d/mapbig", 0, huge, 262144),
+	      "64 mapped pages survive", 0);
+	/* A few bytes into a page the cache does not hold. */
+	fd = openat_("/mnt/d/huge", O_RDWR, 0);
+	r = pwrite_(fd, "XYZ", 3, 300001);
+	close_(fd);
+	for (int i = 0; i < (int)sizeof(huge); i++)
+		huge[i] = (u8)(i * 13 + 5);
+	memcpy(huge + 300001, "XYZ", 3);
+	CHECK(r == 3 && holds("/mnt/d/huge", 0, huge, sizeof(huge)),
+	      "a write into an uncached page", r);
 	fd = openat_("/mnt/done", O_RDWR | O_CREAT | O_TRUNC, 0644);
 	write_(fd, "ok\n", 3);
 	close_(fd);

@@ -118,9 +118,10 @@ it. The bridge fields used below are defined by the comments in
   gone, waits for the calls under way and drops the queued ones. A host
   function a worker runs is host code, returns a count or a negated host errno,
   and must not wait without bound, since every caller shares the workers.
-  `arch/um/include/asm/host_call.h` states the interface; the UBD driver is
-  its first user. `kernel-darwin-host-calls` checks the workers' order,
-  completion, hand-over to a spinning caller, drain and stop.
+  `arch/um/include/asm/host_call.h` states the interface; the UBD driver and
+  darwinfs ([host directories](../../darwin/README.md#host-directories)) use
+  it. `kernel-darwin-host-calls` checks the workers' order, completion,
+  hand-over to a spinning caller, drain and stop.
 
 ## Stack traces and user memory
 

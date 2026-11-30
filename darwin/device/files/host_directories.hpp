@@ -56,8 +56,10 @@ inline constexpr std::size_t guest_metadata_size = 20;
  * share is a host directory opened once; every operation resolves its path
  * beneath it without following a host symbolic link, so the guest reaches
  * nothing outside the share. Methods return a non-negative value or a negated
- * Linux errno and may run on any vCPU carrier at once. They run on the
- * calling guest kernel stack, so none keeps a large buffer on its own.
+ * Linux errno and may run on several threads at once: the guest kernel's host
+ * workers make the calls that reach the file system, and its vCPU carriers
+ * read and close directory snapshots on the guest kernel's stack, so none
+ * keeps a large buffer on its own.
  */
 class HostDirectories final {
 public:
