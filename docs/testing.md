@@ -221,6 +221,10 @@ and `run_android_integrity.py` boots an Android instance that keeps /data in
 its directory several times, checking a stress program's files against its
 model after each reboot and against the host's copies.
 `kernel-darwin-darwinfs-calls` checks the host's side of darwinfs's calls.
+`tests/integration/kernel/run_guest_console_printer.py`, another opt-in runner
+with that launcher, boots its own `/init` on the Android kernel, leaves the
+console unread while the guest floods the kernel log and then panics, and
+requires every line and the panic's text on the console.
 
 ## Rootfs contract
 

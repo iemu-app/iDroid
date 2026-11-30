@@ -157,3 +157,6 @@ patch	um-let-host-workers-make-the-Darwin-UBD-driver-s-other-host-calls.patch
 patch	um-read-a-cached-Darwin-UBD-system-disk-without-a-host-worker.patch
 patch	um-keep-darwinfs-attributes-the-guest-has-not-changed.patch
 patch	um-make-darwinfs-s-host-calls-on-host-workers.patch
+patch	um-publish-a-page-that-only-gained-access-rights-at-the-next-replay.patch
+patch	um-drain-the-Darwin-IPI-wake-pipe-only-when-a-byte-is-owed.patch
+patch	um-print-a-line-s-console-from-a-printer-thread.patch

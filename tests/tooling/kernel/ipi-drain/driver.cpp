@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Runs the Darwin port's real idle wait (time.c) and IPI code (smp.c) on this
 // thread as CPU0, with the host calls that matter counted, and checks what an
-// idle cycle costs and what it does with the IPI wake pipe: one kevent() for a
-// wake by the deadline or the stop descriptor and nothing else, no look at the
-// pipe when the wait found it empty and no vector is pending, one drain at
-// most, and no vector lost or delayed when a sender races the wait.
+// idle cycle and a return to user mode cost and what they do with the IPI wake
+// pipe: one kevent() for a wake by the deadline or the stop descriptor and
+// nothing else, no host call on the pipe unless a byte written to it is owed,
+// one read for the bytes that are, and no vector lost or delayed when a sender
+// races the wait.
 #include <atomic>
 #include <cassert>
 #include <cerrno>
@@ -35,6 +36,9 @@ int os_timer_create(void);
 int os_timer_one_shot(int cpu, unsigned long long nsecs);
 void os_timer_disable(int cpu);
 long long os_nsecs(void);
+void darwin_ipi_poll(void);
+void darwin_ipi_guest_begin(void);
+void darwin_ipi_guest_end(void);
 }
 
 // The host calls an idle cycle makes, counted while the tracked thread runs.
@@ -112,7 +116,9 @@ int kevent(int queue, const struct kevent *changes, int nchanges, struct kevent 
 }
 // A sender held between setting its vector and writing its byte: it parks in
 // its write until released, which the test does once the idle exit has run.
-static thread_local bool hold_write = false;
+// One held after its byte is in the pipe and before it counts it parks once
+// the write is done.
+static thread_local bool hold_write = false, hold_written = false;
 static std::atomic<bool> held{false}, release{false};
 extern "C" ssize_t write(int fd, const void *buffer, size_t size) {
 	static auto real = next_symbol<ssize_t (*)(int, const void *, size_t)>("write");
@@ -121,7 +127,13 @@ extern "C" ssize_t write(int fd, const void *buffer, size_t size) {
 		held = true;
 		while (!release) std::this_thread::yield();
 	}
-	return real(fd, buffer, size);
+	ssize_t result = real(fd, buffer, size);
+	if (hold_written) {
+		hold_written = false;
+		held = true;
+		while (!release) std::this_thread::yield();
+	}
+	return result;
 }
 static ssize_t raw_read(int fd, void *buffer, size_t size) {
 	static auto real = next_symbol<ssize_t (*)(int, void *, size_t)>("read");
@@ -213,6 +225,20 @@ static Cycle run_cycle() {
 	for (const Handled &entry : handled) result.mask |= entry.mask;
 	return result;
 }
+// One return to user mode's look at the IPIs, as the user-mode loop and the
+// timer's kernel checkpoints make it, on this thread as CPU0.
+static Cycle boundary() {
+	handled.clear();
+	polls = reads = selects = sigmasks = kevents = waits = 0;
+	tracked = true;
+	darwin_ipi_poll();
+	tracked = false;
+	Cycle result{0, polls, reads, kevents, waits, selects, sigmasks, false, 0, Wait{}};
+	for (const Handled &entry : handled) result.mask |= entry.mask;
+	return result;
+}
+// No host call at all.
+static bool free_of_calls(const Cycle &c) { return c.polls == 0 && c.reads == 0 && c.kevents == 0 && c.selects == 0 && c.sigmasks == 0; }
 // One idle cycle with a clock deadline `deadline_ms` away.
 static Cycle cycle(double deadline_ms) {
 	os_timer_one_shot(0, (unsigned long long)(deadline_ms * 1e6));
@@ -314,13 +340,13 @@ int main() {
 		assert(quiet(cycle(2), 2));
 	}
 	// A pending vector which has no byte behind it (a local one) ends the wait
-	// at once as well; the wait found the pipe empty, so the poll that hands
-	// the vector over drains it, once, and finds nothing.
+	// at once as well; no byte is owed, so the poll that hands the vector over
+	// does not look at the pipe.
 	os_raise_local_ipi(11);
 	{
 		Cycle c = cycle(5000);
 		std::printf("local vector: %.2f ms, kevents %d, reads %d, polls %d, other %d\n", c.ms, c.kevents, c.reads, c.polls, c.selects + c.sigmasks);
-		assert(c.ms < 2500 && c.mask == 1u << 11 && c.polls == 1 && c.reads == 0 && one_wait(c));
+		assert(c.ms < 2500 && c.mask == 1u << 11 && c.polls == 0 && c.reads == 0 && one_wait(c));
 		assert(quiet(cycle(2), 2));
 	}
 
@@ -335,13 +361,13 @@ int main() {
 	}
 
 	// A vector sent after the wait looked at the pipe and before the exit took
-	// the pending mask is not lost: the exit hands it over, and drains its byte
-	// with the poll that finds the vector pending, so nothing is left behind.
+	// the pending mask is not lost: the exit hands it over, and reads the byte
+	// it owes with the poll that finds the vector pending, so nothing is left.
 	after_wait = [] { assert(os_send_ipi(0, 7) == 0); };
 	{
 		Cycle c = cycle(2);
 		std::printf("sent after the wait: mask %#x, polls %d, reads %d\n", c.mask, c.polls, c.reads);
-		assert(c.mask == 1u << 7 && c.polls == 2 && c.reads == 1 && one_wait(c));
+		assert(c.mask == 1u << 7 && c.polls == 0 && c.reads == 1 && one_wait(c));
 		assert(quiet(cycle(2), 2));
 	}
 	// A sender held between its vector and its byte until the exit has taken
@@ -352,7 +378,7 @@ int main() {
 		for (int spin = 0; spin < 5000 && !held; spin++) sleep_us(1000);
 		assert(held);
 		Cycle c = cycle(2);
-		assert(c.mask == 1u << 6 && c.polls == 1 && c.reads == 0 && one_wait(c));
+		assert(c.mask == 1u << 6 && c.polls == 0 && c.reads == 0 && one_wait(c));
 		release = true;
 		sender.join();
 		Cycle spurious = cycle(5000);
@@ -372,8 +398,96 @@ int main() {
 		assert(quiet(cycle(2), 2));
 	}
 
+	// A return to user mode looks at the pipe only for a byte it owes. A vector
+	// sent while this CPU runs guest code has none behind it, nor has a local
+	// one, so the return hands them over with no host call, however often.
+	{
+		int calls = 0;
+		for (int i = 0; i < 200; i++) {
+			darwin_ipi_guest_begin();
+			assert(os_send_ipi(0, 1 + i % 8) == 0);
+			darwin_ipi_guest_end();
+			os_raise_local_ipi(10);
+			Cycle c = boundary();
+			assert(c.mask == ((1u << (1 + i % 8)) | 1u << 10));
+			calls += !free_of_calls(c);
+		}
+		std::printf("200 returns with vectors sent to guest code: %d made a host call\n", calls);
+		assert(calls == 0);
+		assert(quiet(cycle(2), 2));
+	}
+	// A vector sent while this CPU runs kernel code leaves a byte, which the
+	// return reads once, with no poll, so the next wait sleeps.
+	assert(os_send_ipi(0, 2) == 0);
+	{
+		Cycle c = boundary();
+		std::printf("vector sent to kernel code: return reads %d, polls %d\n", c.reads, c.polls);
+		assert(c.mask == 1u << 2 && c.reads == 1 && c.polls == 0 && c.kevents == 0);
+		assert(quiet(cycle(2), 2));
+	}
+	// A byte whose sender has not counted it yet is not owed: the return leaves
+	// it, and it ends the next wait at once, whose exit reads it and so runs
+	// ahead of the count. Until the sender counts it nothing is owed, and after
+	// that nothing is either, nor left in the pipe.
+	{
+		held = false;
+		release = false;
+		std::thread sender([] { hold_written = true; os_send_ipi(0, 3); });
+		for (int spin = 0; spin < 5000 && !held; spin++) sleep_us(1000);
+		assert(held);
+		Cycle c = boundary();
+		assert(c.mask == 1u << 3 && free_of_calls(c));
+		Cycle spurious = cycle(5000);
+		std::printf("byte not counted yet: spurious cycle %.2f ms, reads %d, polls %d\n", spurious.ms, spurious.reads, spurious.polls);
+		assert(spurious.ms < 2500 && spurious.mask == 0 && !spurious.timer && spurious.reads == 1 && spurious.polls == 0 && one_wait(spurious));
+		os_raise_local_ipi(4);
+		Cycle ahead = boundary();
+		assert(ahead.mask == 1u << 4 && free_of_calls(ahead));
+		release = true;
+		sender.join();
+		os_raise_local_ipi(5);
+		Cycle counted = boundary();
+		assert(counted.mask == 1u << 5 && free_of_calls(counted));
+		assert(quiet(cycle(2), 2));
+	}
+	// Sends racing returns to user mode and short waits: every vector reaches
+	// a return or a wait's exit, a return never polls and reads only bytes
+	// that are there, and the pipe does not fill with bytes nobody owes: what
+	// it holds when the sends stop is gone after one more cycle.
+	{
+		std::atomic<bool> stop{false};
+		std::atomic<int> sends{0};
+		std::thread sender([&] {
+			for (unsigned i = 0; !stop; i++) {
+				os_send_ipi(0, 1 + i % 8);
+				sends++;
+				sleep_us(20 + i % 50);
+			}
+		});
+		unsigned got = 0;
+		int returns = 0, polled = 0, read = 0;
+		for (long long until = os_nsecs() + 300000000LL; os_nsecs() < until; returns++) {
+			// Kernel work between returns, and now and then a short wait.
+			for (long long spin = os_nsecs() + 1000 * (returns % 60); os_nsecs() < spin;) {}
+			Cycle c = returns % 8 ? boundary() : cycle(0.2);
+			got |= c.mask;
+			if (returns % 8) {
+				polled += c.polls;
+				read += c.reads;
+			}
+		}
+		stop = true;
+		sender.join();
+		got |= boundary().mask;
+		std::printf("%d returns and waits racing %d sends: returns read %d times, polled %d\n", returns, sends.load(), read, polled);
+		assert(got == 0x1feu && polled == 0 && read <= sends);
+		Cycle c = cycle(2);
+		if (c.mask || !c.timer) c = cycle(2);
+		assert(quiet(c, 2));
+	}
+
 	// A signal ends the wait with an error, which leaves the result set
-	// undefined, so that cycle drains as it always did.
+	// undefined, so that cycle drains what is owed: nothing here.
 	{
 		std::atomic<bool> finished{false};
 		std::thread sender([&] { while (!finished) { pthread_kill(self, SIGUSR1); sleep_us(5000); } });
@@ -381,7 +495,7 @@ int main() {
 		finished = true;
 		sender.join();
 		std::printf("signal: %.2f ms, kevents %d, polls %d, reads %d\n", c.ms, c.kevents, c.polls, c.reads);
-		assert(c.ms < 2500 && c.polls == 1 && c.mask == 0 && !c.timer && one_wait(c));
+		assert(c.ms < 2500 && c.polls == 0 && c.reads == 0 && c.mask == 0 && !c.timer && one_wait(c));
 		assert(quiet(cycle(2), 2));
 	}
 	// An SME run's carrier keeps the IPI signal blocked through its wait, so
@@ -401,14 +515,14 @@ int main() {
 		assert(later.ms >= 25 && quiet(later, 30));
 		assert(pthread_sigmask(SIG_SETMASK, &previous, nullptr) == 0);
 	}
-	// Even with a byte in the pipe: the wait that failed drains it in full, with
-	// the vector it stands for handed over once.
+	// Even with a byte in the pipe: the wait that failed reads the byte it owes,
+	// with the vector it stands for handed over once.
 	assert(os_send_ipi(0, 4) == 0);
 	inject_eintr = true;
 	{
 		Cycle c = cycle(5000);
 		std::printf("failed wait with a byte: kevents %d, polls %d, reads %d\n", c.kevents, c.polls, c.reads);
-		assert(c.mask == 1u << 4 && c.polls == 2 && c.reads == 1 && one_wait(c));
+		assert(c.mask == 1u << 4 && c.polls == 0 && c.reads == 1 && one_wait(c));
 		assert(quiet(cycle(2), 2));
 	}
 
@@ -513,7 +627,7 @@ int main() {
 		Cycle refused = cycle(300);
 		std::printf("refused timer: first wait %.2f ms, polls %d, reads %d\n", refused.ms, refused.polls, refused.reads);
 		assert(refused.ms < 150 && !refused.timer && refused.mask == 0 && one_wait(refused));
-		assert(refused.polls >= 1 && refused.reads == 1);
+		assert(refused.polls == 0 && refused.reads == 1);
 		Cycle c = cycle(300);
 		std::printf("refused timer: next wait %.2f ms, kevents %d, changes %d\n", c.ms, c.kevents, c.wait.changes);
 		assert(c.timer && c.ms >= 299 && c.ms < 3000 && one_wait(c) && c.wait.changes == 0 && c.wait.timeout);

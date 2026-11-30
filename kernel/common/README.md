@@ -61,9 +61,17 @@ it. The bridge fields used below are defined by the comments in
   the last.
 - Output a serial line has queued for a host channel that took less than a
   write offered goes out before the line's console text, and before the
-  exitcalls close the line at power-off, halt or restart. The console waits up
-  to 1 s for the channel and the exitcalls up to 2 s.
+  exitcalls close the line at power-off, halt or restart.
   `guest-console-queued-output` checks the power-off.
+- The serial and stdio consoles are nbcon consoles. Their printer threads
+  write the kernel log and sleep while the host channel is full, however long
+  its reader lags, so no `printk()` caller waits for the host. An emergency
+  (`WARN`), a panic, and printing while there are no printer threads (before
+  they start and from shutdown on) write in the caller and wait for a channel
+  that takes nothing up to 1 s (10 s in a panic), then not again until it
+  takes something; the exitcalls wait up to 2 s.
+  `tests/integration/kernel/run_guest_console_printer.py` checks a log flood
+  and a panic against a reader that stops.
 - Host-side kernel code changes a signal mask only with `pthread_sigmask()`
   (Darwin's `sigprocmask()` sets every thread's mask) and reaches variadic libc
   functions only through fixed-arity bridge functions or shims. The bridge
@@ -207,8 +215,11 @@ it. The bridge fields used below are defined by the comments in
   trims, compacts, and releases free pages, then replies with what it freed.
   `guest-page-cache-trim` checks it.
 - A user `mm` replays its mappings to the host in batches that publish only
-  while the invalidation epoch still matches; `init_mm`, which the host maps
-  natively, has one synchronizing owner at a time. One 16 KiB host slot carries
+  while the invalidation epoch still matches. A PTE that only gains its young,
+  dirty or write bit on the same frame (`ptep_set_access_flags()`, a spurious
+  write fault) is left to the next replay rather than invalidated on the
+  host. `init_mm`, which the host maps natively, has one synchronizing owner
+  at a time. One 16 KiB host slot carries
   four `init_mm` PTEs and is one shared host page only when the four are
   present, name consecutive frames from a 16 KiB-aligned offset of one backing,
   and agree in protection; any other slot is a host-private copy coherent with
@@ -293,10 +304,11 @@ it. The bridge fields used below are defined by the comments in
   triggers. Its deadline is a one-shot critical timer that the call adds,
   because Darwin coalesces a wait's own timeout. An idle virtual CPU never
   blocks while one of its IPI vectors is pending. The byte in its wake pipe
-  only ends a wait and the vectors are the pending mask, so an idle exit
-  whose wait found the pipe empty drains it only if a vector is pending, and
-  a byte that lands later costs at most one spurious wait
-  (`kernel-darwin-ipi-drain`).
+  only ends a wait and the vectors are the pending mask. Writers count the
+  bytes they wrote and the CPU the bytes it read, so handling pending vectors
+  at a kernel boundary or an idle exit reads the pipe only for bytes it owes
+  and otherwise makes no host call, and a byte that lands later costs at most
+  one spurious wait (`kernel-darwin-ipi-drain`).
 - Darwin has no per-thread SIGIO, so a CPU collects the host's descriptor
   events at its clock tick and when it leaves idle, one CPU at a time: a
   non-blocking token guards the dispatch, and a CPU that finds it taken skips.

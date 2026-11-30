@@ -5,11 +5,13 @@
 The idle wait (arch/um/os-Darwin/time.c) and the IPI code (smp.c) are built
 from the series' own patches, in order, so a later topic that changes them is
 tested too. The driver runs them on one thread as CPU0 and counts the host
-calls an idle cycle makes: a wake by the clock must not look at the IPI wake
-pipe unless a vector is pending, no cycle drains it twice, and an IPI sent
-before, during or after the wait must be handled without a lost wake and with
-at most one spurious cycle. A wait whose dispatch before it ran the handlers
-of an edge must not sleep, for a handler may have made a task runnable here.
+calls an idle cycle and a return to user mode make: neither may touch the IPI
+wake pipe unless a byte written to it is owed, and then only to read it, so a
+vector sent to guest code or raised locally costs no host call; and an IPI
+sent before, during or after the wait, or before its sender counts its byte,
+must be handled without a lost wake and with at most one spurious cycle. A
+wait whose dispatch before it ran the handlers of an edge must not sleep, for
+a handler may have made a task runnable here.
 """
 __import__("sys").dont_write_bytecode = True
 
