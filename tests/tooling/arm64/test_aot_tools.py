@@ -334,12 +334,14 @@ class ExitBelowTheLibraryTests(unittest.TestCase):
         """How many unconditional branches of the built unit go to `label`."""
         words = unit_words(library)
         target = library.asm.label_address(label)
-        # The indirect branch routine's own way out when a word has no entry
-        # is not a function's.
-        routine = library.asm.label_address("IND_NOENTRY") + 4
+        # The routines' own ways out, the indirect branch's when a word has
+        # no entry and the lookup's when no instance holds the target, are
+        # not a function's.
+        routines = {library.asm.label_address(name) + 4
+                    for name in ("IND_NOENTRY", "XLIB_NONE")}
         found = 0
         for index, word in enumerate(words):
-            if word >> 26 == 0b000101 and 4 * index != routine:
+            if word >> 26 == 0b000101 and 4 * index not in routines:
                 delta = ((word & 0x03ffffff) ^ 0x2000000) - 0x2000000
                 found += 4 * (index + delta) == target
         return found
@@ -1202,7 +1204,7 @@ class EntryTableTests(unittest.TestCase):
         self.assertEqual(census["table"], unit["table_region"])
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE)
-        self.assertEqual(blob[:8], b"UMLAOT1F")
+        self.assertEqual(blob[:8], b"UMLAOT1G")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0],
                          rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
@@ -1394,14 +1396,20 @@ class RememberedLookupTests(unittest.TestCase):
 
     def test_the_table_holds_every_slot_the_thunk_names(self) -> None:
         header = (self.RUNTIME / "aot_runtime.hpp").read_text()
-        match = re.search(
-            r"remembered_slots = (\d+);", header)
-        self.assertIsNotNone(match)
-        self.assertEqual(int(match.group(1)),
-                         1 << rewrite.REMEMBERED_INDEX_BITS)
+        for name, value in (
+                ("remembered_sets", 1 << rewrite.REMEMBERED_SET_BITS),
+                ("remembered_ways", 2),
+                ("remembered_fold", rewrite.REMEMBERED_FOLD)):
+            with self.subTest(name):
+                match = re.search(rf"{name} = (\d+);", header)
+                self.assertIsNotNone(match)
+                self.assertEqual(int(match.group(1)), value)
         words = unit_words(library_of([NOP, RET], [(0, 8)]))
-        self.assertIn(rewrite.A.ubfx(rewrite.T2, rewrite.T0, 2,
-                                     rewrite.REMEMBERED_INDEX_BITS), words)
+        T0, T2 = rewrite.T0, rewrite.T2
+        self.assertIn(rewrite.A.eor_reg(T2, T0, T0, shift=1,
+                                        amount=rewrite.REMEMBERED_FOLD), words)
+        self.assertIn(rewrite.A.ubfx(T2, T2, 2, rewrite.REMEMBERED_SET_BITS),
+                      words)
 
     def test_the_table_layout_is_the_runtimes(self) -> None:
         header = (self.RUNTIME / "aot_runtime.hpp").read_text()

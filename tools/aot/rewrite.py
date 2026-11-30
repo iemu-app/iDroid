@@ -63,12 +63,15 @@ REFILL_FRAME = 0x2a0
 # The members of the host table that ENTER's last argument names (CrossTable
 # in aot_runtime.hpp) the generated thunks call through.
 XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS, XTAB_POLL = 0, 8, 16, 24
-# The table's version and its remembered cross-library lookups: 2048 slots
-# of {key, native code, entry, the target page's state byte}, the slot chosen
-# by bits 2-12 of the target, and the key the target XOR the version << 48.
-XTAB_VERSION, XTAB_REMEMBERED = 2600, 2608
+# The table's version and its remembered cross-library lookups: 2048 sets
+# of two 32-byte slots {key, native code, entry, the target page's state
+# byte}, the set chosen by bits 2-12 of the target XOR bits 15-25, and the
+# key the target XOR the version << 48. A slot whose native code is null
+# remembers that no instance of the table holds the target.
+XTAB_VERSION, XTAB_REMEMBERED = 2600, 2624
 REMEMBERED_SLOT_BITS = 5
-REMEMBERED_INDEX_BITS = 11
+REMEMBERED_SET_BITS = 11
+REMEMBERED_FOLD = 13
 COND_LO, COND_MI = 3, 4
 # The kinds the host's MOPS epilogue routine takes.
 MOPS_KIND = {"cpyf": 0, "cpy": 1, "set": 2}
@@ -86,7 +89,7 @@ ABSOLUTE = 0x100
 PAGE = 4096
 # The magic names the entry table's layout: 16-bit entries and an anchor per
 # text page (Library.fill_entry16).
-ENTRY_MAGIC = b"UMLAOT1F"
+ENTRY_MAGIC = b"UMLAOT1G"
 # A function this long or longer makes the page that holds its end a row of
 # branches in the entry table (Library.entry16_wide_pages).
 WIDE16_FUNCTION = 32768
@@ -2196,21 +2199,29 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     # branch goes on in that instance's code (and its load bias); otherwise
     # the entry ends at the branch and the engine takes it.
     asm.label("XLIB")
-    # A lookup the host remembers goes on without the host call: the slot of
-    # the target holds its key (the target XOR the table's version << 48),
-    # the native code, the entry and the target page's state byte. The target
-    # waits in the frame's link slot; a miss takes it back for the host.
+    # A lookup the host remembers goes on without the host call: a slot of
+    # the target's set holds its key (the target XOR the table's version <<
+    # 48), the native code, the entry and the target page's state byte, or
+    # no native code when no instance holds the target. The target waits in
+    # the frame's link slot; a miss takes it back for the host.
     asm.word(A.str_x(T0, 31, SLOT_LR))
     asm.word(A.ldr_x(T1, 31, SLOT_XTAB))
-    asm.word(A.ubfx(T2, T0, 2, REMEMBERED_INDEX_BITS))
-    asm.word(A.add_reg(T2, T1, T2, amount=REMEMBERED_SLOT_BITS))
+    asm.word(A.eor_reg(T2, T0, T0, shift=1, amount=REMEMBERED_FOLD))
+    asm.word(A.ubfx(T2, T2, 2, REMEMBERED_SET_BITS))
+    asm.word(A.add_reg(T2, T1, T2, amount=REMEMBERED_SLOT_BITS + 1))
     asm.word(A.add_imm(T2, T2, XTAB_REMEMBERED))
     asm.word(A.ldr_x(T1, T1, XTAB_VERSION))
     asm.word(A.eor_reg(T1, T0, T1, amount=48))
     asm.word(A.ldr_x(T0, T2, 0))
     asm.word(A.eor_reg(T0, T0, T1))
+    asm.cbz(T0, "XLIB_SLOT", nz=False)
+    asm.word(A.add_imm(T2, T2, 1 << REMEMBERED_SLOT_BITS))
+    asm.word(A.ldr_x(T0, T2, 0))
+    asm.word(A.eor_reg(T0, T0, T1))
     asm.cbz(T0, "XLIB_HOST", nz=True)
+    asm.label("XLIB_SLOT")
     asm.word(A.ldp_x(T0, T1, T2, 8))
+    asm.cbz(T0, "XLIB_NONE", nz=False)
     asm.word(A.ldr_x(T2, T2, 24))
     asm.word(A.ldrb_w(T2, T2, 0))
     asm.cbz(T2, "XLIB_HOST", sf=0, nz=False)
@@ -2219,6 +2230,9 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     asm.word(A.ldr_x(T2, T1, CROSS_PAGES))
     asm.word(A.str_x(T2, 31, SLOT_PSTATE))
     asm.word(A.br(T0))
+    asm.label("XLIB_NONE")
+    asm.word(A.ldr_x(T0, 31, SLOT_LR))
+    asm.b("EXIT_BRANCH_ABS")
     asm.label("XLIB_HOST")
     asm.word(A.ldr_x(T0, 31, SLOT_LR))
     save()

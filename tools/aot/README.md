@@ -93,8 +93,8 @@ accepts any version at or above the one it was built for. The header names the
 release the blob was made from: its ID (offset 0x30), the SHA-256 of its
 release manifest (0x90) and the SHA-256 of its system partition (0xB0), which
 the runtime compares with the release it boots (version 3); `verify` holds all
-three to `artifact.json`. Version 4, with the magic `UMLAOT1F`, is code that
-reads the host's remembered cross-library lookups itself (below), 2,048 of
+three to `artifact.json`. Version 4, with the magic `UMLAOT1G`, is code that
+reads the host's remembered cross-library lookups itself (below), 4,096 of
 them a table, asks the host whether to go on before it leaves at a spent
 budget (`CrossTable::poll`), and runs single-register exclusive loads and
 stores on the engine's software monitor (`exclusive_key`, `exclusive_value`).
@@ -112,12 +112,15 @@ diagnostics report counts it (`libraries_refused`, from the header;
 `BLOB_VERSION` 2 or later).
 
 An indirect branch to another library, and a direct branch out of the library's
-text, reads the host's cross table first: 2,048 remembered lookups, the slot
-chosen by bits 2 to 12 of the target, each holding the target XOR the table's
-version << 48 as its key, the native code, the target instance's entry and its
-target page's state byte. A hit whose page state is set goes on in the other
-library without saving a register; a miss saves the host ABI's caller-saved
-state and asks the host, which fills the slot. Each executor thread's binder
+text, reads the host's cross table first: 4,096 remembered lookups, two in
+each set, the set chosen by bits 2 to 12 of the target XOR bits 15 to 25, each
+holding the target XOR the table's version << 48 as its key, the native code,
+the target instance's entry and its target page's state byte, or no native
+code when no instance of the table holds the target (none covers it, or its
+library has no code there). A hit whose page state is set goes on in the other
+library without saving a register, and a hit with no native code leaves at the
+branch; a miss saves the host ABI's caller-saved state and asks the host,
+which fills the set's first slot and moves what it held to the second. Each executor thread's binder
 keeps a table for each of the last four address spaces it ran, so a switch
 between them keeps their remembered lookups; it builds an address space's table
 again, starting a new version, when one of its instances is made, replaced or

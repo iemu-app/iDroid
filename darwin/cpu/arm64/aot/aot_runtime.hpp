@@ -195,22 +195,37 @@ struct CrossTable final {
 	std::array<Entry, capacity> entries{};
 	/* The lookups this set of entries answered, which rewritten code reads
 	 * itself before it asks (tools/aot/rewrite.py: XTAB_VERSION,
-	 * XTAB_REMEMBERED): the slot of a target is bits 2 to 12 of it, and the
-	 * key is the target XOR the version << 48, so a slot holds for the
-	 * version it was filled under. The binder starts a new version whenever
-	 * it changes the entries. A hit still tests the target page's state, as
-	 * the full lookup does. */
+	 * XTAB_REMEMBERED): a target's set is remembered_set() of it, either
+	 * of the set's two slots may hold it (the host fills the first and moves
+	 * what it held to the second), and the key is the target XOR the
+	 * version << 48, so a slot holds for the version it was filled under.
+	 * The binder starts a new version whenever it changes the entries. A hit
+	 * still tests the target page's state, as the full lookup does; a slot
+	 * with no native code says no instance of these entries holds the
+	 * target (none covers it, or its library has no code there), which only
+	 * a new version can change. */
 	struct Remembered final {
 		std::uint64_t key;
 		const void *native;
 		const CrossEntry *entry;
 		const std::uint8_t *state;
 	};
-	static constexpr std::size_t remembered_slots = 2048;
+	static constexpr std::size_t remembered_sets = 2048;
+	static constexpr std::size_t remembered_ways = 2;
+	static constexpr std::size_t remembered_slots =
+		remembered_sets * remembered_ways;
+	static constexpr unsigned remembered_fold = 13;
+	[[nodiscard]] static constexpr std::size_t remembered_set(
+		std::uint64_t target) noexcept
+	{
+		return ((target ^ (target >> remembered_fold)) >> 2) %
+			remembered_sets;
+	}
 	static constexpr unsigned version_shift = 48;
 	static constexpr std::uint64_t version_mask = 0xFFFF;
 	std::uint64_t version{1};
-	mutable std::array<Remembered, remembered_slots> remembered{};
+	alignas(64) mutable std::array<Remembered, remembered_slots>
+		remembered{};
 	/* The entry's stop conditions, which the binder sets with the table for
 	 * each entry (Binder::cross). */
 	const Poll *poll_state{};
@@ -219,10 +234,11 @@ static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
 	offsetof(CrossTable, poll) == 24 &&
 	offsetof(CrossTable, version) == 2600 &&
-	offsetof(CrossTable, remembered) == 2608 &&
-	sizeof(CrossTable::Remembered) == 32,
-	"tools/aot/rewrite.py: XTAB_*, REMEMBERED_SLOT_BITS and "
-	"REMEMBERED_INDEX_BITS");
+	offsetof(CrossTable, remembered) == 2624 &&
+	sizeof(CrossTable::Remembered) == 32 &&
+	CrossTable::remembered_ways == 2,
+	"tools/aot/rewrite.py: XTAB_*, REMEMBERED_SLOT_BITS, "
+	"REMEMBERED_SET_BITS and REMEMBERED_FOLD");
 
 /* The libraries an address space has mapped, identified by the digest of
  * their code pages. Each text page is hashed (SHA-256) and the hash compared

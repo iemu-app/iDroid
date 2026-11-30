@@ -3117,6 +3117,63 @@ void edge_into_another_instance(const LibraryImage &image)
 	}
 }
 
+/* The binder's answers to cross-library lookups are remembered for the
+ * version of the entries they were given under, an answer that no instance
+ * holds the target included. The page edge "reg" branches through x16 to
+ * the second instance's target, which returns to the stub, an address no
+ * instance holds. The first run finds the second instance unbound, so both
+ * branches leave rewritten code; running the target binds it, which starts
+ * a new version, and a later run's branch goes on in its rewritten code. Once
+ * both answers are remembered a run asks the host nothing, and every run's
+ * result is the engine's. */
+[[gnu::noinline]]
+void remembered_lookups_last_one_version(const LibraryImage &image)
+{
+	constexpr std::uint64_t bias_b = 0x7157'0000'0000ULL;
+	const auto bias = Fixture::bias;
+	Environment ref{4470, bias, image};
+	Environment got{4471, bias, image};
+	ref.add_library(bias_b, image);
+	got.add_library(bias_b, image);
+	Arena ref_arena{ref.generation, arena_base(bias)};
+	Arena got_arena{got.generation, arena_base(bias)};
+	const PageEdge via_register{"reg", 0x3100};
+	auto c = edge_case(via_register, 101, bias);
+	c.cpu.registers[16] = bias_b + edge_target;
+	aot::set_enabled(false);
+	const auto want = drive_on(ref.executor, ref.memory, ref.generation,
+		bias, ref_arena, c, max_blocks);
+	require(want.finished);
+	require(want.cpu.registers[0] == 100U);
+	aot::reset_stats();
+	constexpr std::size_t runs = 4;
+	std::array<std::pair<std::uint64_t, std::uint64_t>, runs> asked{};
+	for (std::size_t run = 0; run < runs; ++run) {
+		aot::set_enabled(true);
+		const auto have = drive_on(got.executor, got.memory,
+			got.generation, bias, got_arena, c, aot_max_blocks);
+		aot::set_enabled(false);
+		require(same(want, have, c));
+		const auto st = aot::stats();
+		asked[run] = {st.cross_hits, st.cross_misses};
+		require(st.poisoned == 0);
+	}
+	std::fprintf(stderr, "remembered lookups: host hits/misses after each "
+		"run %llu/%llu %llu/%llu %llu/%llu %llu/%llu\n",
+		static_cast<unsigned long long>(asked[0].first),
+		static_cast<unsigned long long>(asked[0].second),
+		static_cast<unsigned long long>(asked[1].first),
+		static_cast<unsigned long long>(asked[1].second),
+		static_cast<unsigned long long>(asked[2].first),
+		static_cast<unsigned long long>(asked[2].second),
+		static_cast<unsigned long long>(asked[3].first),
+		static_cast<unsigned long long>(asked[3].second));
+	require(asked[0].second >= 1);
+	require(asked[runs - 1].first > asked[0].first ||
+		aot::instance_capacity() < 2);
+	require(asked[runs - 1] == asked[runs - 2]);
+}
+
 /* A direct branch whose target lies below the first byte of the library, as
  * a method of boot-framework.oat has into boot.oat mapped before it
  * (tools/aot/fixture.py, build_oat): a second instance of the file is mapped
@@ -6347,6 +6404,7 @@ int main(int argc, char **argv)
 			edges_into_a_page_that_matches(image);
 			next_page_changes_after_its_neighbour_was_compared(image);
 			edge_into_another_instance(image);
+			remembered_lookups_last_one_version(image);
 			atomics_are_shared_between_aot_and_engine(image);
 			cas_outcomes_and_permissions(image);
 			misaligned_cas_follows_the_profile(image);

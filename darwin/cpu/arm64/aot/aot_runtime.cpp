@@ -60,7 +60,7 @@ constexpr std::size_t host_page = 16384;
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'F'};
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'G'};
 /* The magic names the layout, and the word after it the version of that
  * layout: a change an older runtime would misread changes the magic, and an
  * addition it can ignore raises the version, which a runtime accepts at or
@@ -1326,33 +1326,64 @@ void note_refill(const void *tlb_pointer, std::uint64_t address,
 }
 #endif
 
+/* Fill the first slot of the target's set, moving what it held to the
+ * second. */
+void remember(const CrossTable *table, std::uint64_t address,
+	const CrossTable::Remembered &answer) noexcept
+{
+	auto *const set = &table->remembered[CrossTable::remembered_set(
+		address) * CrossTable::remembered_ways];
+	if (set[0].key != answer.key)
+		set[1] = set[0];
+	set[0] = answer;
+}
+
 /* Rewritten code branches to an address outside its own library: answer the
  * native code of the verified instance that holds it, or none. */
 Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 {
 	/* Rewritten code reads the remembered lookups itself and asks only on a
-	 * miss; the answer below fills the target's slot. */
+	 * miss; the answer below fills the target's set. */
+	const auto key = address ^ (table->version << CrossTable::version_shift);
 #if UML_AOT_DIAGNOSTICS
 	{
-		const auto held = table->remembered[(address >> 2) %
-			CrossTable::remembered_slots].key;
-		const auto key = address ^
-			(table->version << CrossTable::version_shift);
+		const auto *const set = &table->remembered[
+			CrossTable::remembered_set(address) *
+			CrossTable::remembered_ways];
 		constexpr auto low = (std::uint64_t{1} << CrossTable::version_shift) - 1;
-		const std::size_t cause = held == 0 ? 0 : held == key ? 2 :
-			((held ^ address) & low) == 0 ? 1 : 3;
+		std::size_t cause = 3;
+		for (std::size_t way = 0; way < CrossTable::remembered_ways; ++way)
+			if (set[way].key == key)
+				cause = 2;
+		if (cause == 3) {
+			for (std::size_t way = 0; way < CrossTable::remembered_ways;
+			     ++way)
+				if (set[way].key != 0 &&
+				    ((set[way].key ^ address) & low) == 0)
+					cause = 1;
+		}
+		if (cause == 3 && set[0].key == 0)
+			cause = 0;
 		counters::remembered_misses[cause].fetch_add(1,
 			std::memory_order_relaxed);
 	}
 #endif
+	/* An answer that holds for every lookup of this version is remembered:
+	 * no entry covers the target, or the library's code has no entry there
+	 * (both fixed by the entries and the blob). A page not yet verified is
+	 * not: the host verifies it before the next lookup. */
+	bool covered = false;
 	for (std::uint64_t index = 0; index < table->count; ++index) {
 		const auto &entry = table->entries[index];
 		if (address < entry.low || address >= entry.high)
 			continue;
+		covered = true;
 		const auto library = directory().library(entry.library);
 		const std::uint64_t offset = address - entry.bias;
-		if ((offset & 3U) != 0)
+		if ((offset & 3U) != 0) {
+			covered = false;
 			break;
+		}
 		/* The target's text page must have matched its stored hash; a
 		 * page not yet verified ends the entry at the branch, and the
 		 * host verifies it before the next one. */
@@ -1360,20 +1391,22 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 			break;
 		const auto native =
 			native_entry(library, (offset - library.table_base) / 4);
-		if (native == 0)
+		if (native == 0) {
+			covered = false;
 			break;
+		}
 		UML_AOT_COUNT(cross_hits, 1);
 		const void *const code = uml_aot_blob + library.unit_offset + native;
-		table->remembered[(address >> 2) % CrossTable::remembered_slots] = {
-			address ^ (table->version << CrossTable::version_shift), code,
-			&entry,
-			&entry.pages[(offset - library.table_base) / page_size]};
+		remember(table, address, {key, code, &entry,
+			&entry.pages[(offset - library.table_base) / page_size]});
 		return {code, &entry};
 	}
 	UML_AOT_COUNT(cross_misses, 1);
 #if UML_AOT_DIAGNOSTICS
 	note_cross_miss(table, address);
 #endif
+	if (!covered)
+		remember(table, address, {key, nullptr, nullptr, nullptr});
 	return {};
 }
 
