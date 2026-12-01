@@ -7,7 +7,6 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <signal.h>
 
@@ -183,10 +182,10 @@ struct PlaceKeyHash final {
 	 * the ELF without knowing the alias. */
 	if (dladdr(reinterpret_cast<const void *>(pc), &info) == 0) {
 		std::uint32_t words[8]{};
-		mach_vm_size_t read = 0;
+		vm_size_t read = 0;
 		const auto start = pc & ~std::uintptr_t{3};
-		if (mach_vm_read_overwrite(mach_task_self(), start, sizeof(words),
-			    reinterpret_cast<mach_vm_address_t>(words), &read) !=
+		if (vm_read_overwrite(mach_task_self(), start, sizeof(words),
+			    reinterpret_cast<vm_address_t>(words), &read) !=
 		    KERN_SUCCESS)
 			read = 0;
 		char text[24 + 9 * 8];
@@ -309,9 +308,9 @@ public:
 			const std::uintptr_t page_end = (fp | (vm_page_size - 1)) + 1;
 			const auto wanted = std::max<std::uintptr_t>(size,
 				std::min<std::uintptr_t>(sizeof(words_), page_end - fp));
-			mach_vm_size_t read = 0;
-			if (mach_vm_read_overwrite(mach_task_self(), fp, wanted,
-				    reinterpret_cast<mach_vm_address_t>(words_), &read) !=
+			vm_size_t read = 0;
+			if (vm_read_overwrite(mach_task_self(), fp, wanted,
+				    reinterpret_cast<vm_address_t>(words_), &read) !=
 				    KERN_SUCCESS || read < size) {
 				length_ = 0;
 				return false;
