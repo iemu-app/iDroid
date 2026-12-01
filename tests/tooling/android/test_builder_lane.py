@@ -872,6 +872,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     import camera_layouts
 
     tool = load_tool(verifier)
+    listing_tool = tool
     # Init's tokens: what the motion-property guard compares, and what it must not mistake for a command.
     for text, commands in (
         ('on boot\n    setprop ro.boot.kernarium.compass 1  # a host\n',
@@ -3089,6 +3090,22 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 for jar_odex in ("services.odex", "apex@com.android.wifi@javalib@service-wifi.jar@classes.odex"):
                     archive.writestr(f"SYSTEM/framework/oat/arm64/{jar_odex}",
                                      synthetic_odex(odex_filter(jar_odex)))
+                # The odex of each module with a class listing (overlay/profiles) and its app image;
+                # a listed application without a filter of its own compiles speed-profile.
+                written = set(archive.namelist())
+                for listed_module, dex_files in sorted(listing_tool.class_listings().items()):
+                    for dex in dex_files:
+                        odex = listing_tool.preopt_odex(dex)
+                        if odex not in written:
+                            application = listing_tool.APP_ODEX.fullmatch(odex)
+                            listed_filter = (
+                                "speed-profile" if application and "speed-profile"
+                                in listing_tool.expected_app_filters(listed_module, application.group(1))
+                                else "speed")
+                            archive.writestr(odex, synthetic_odex(listed_filter))
+                            if application:
+                                archive.writestr(odex.removesuffix(".odex") + ".vdex", b"vdex")
+                        archive.writestr(odex.removesuffix(".odex") + ".art", b"art")
                 if accessibility_variant == "talkback-in-system":
                     archive.writestr("SYSTEM/app/TalkBack/TalkBack.apk", release_apk)
                 # The sounds: the three defaults and the UI sounds.
@@ -4328,6 +4345,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("late-keymint", {"init_variant": "late-keymint"}),
             ("compressed-boot-image",
              {"entries": {"SYSTEM/framework/arm64/boot-framework.art": art_image_file(4096, 64)}}),
+            ("class-listing-without-app-image",
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI.art": None}}),
             ("dexopt-install-profile", {"boot_tuning_variant": "dexopt-install-profile"}),
             ("dexopt-first-boot-speed", {"boot_tuning_variant": "dexopt-first-boot-speed"}),
             ("dexopt-in-product", {"boot_tuning_variant": "dexopt-in-product"}),
@@ -4628,6 +4647,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("compressed-boot-image-cause",
              {"entries": {"SYSTEM/framework/arm64/boot-framework.art": art_image_file(4096, 64)}},
              r"SYSTEM/framework/arm64/boot-framework\.art holds a compressed image: 64 bytes for an image of 4096"),
+            ("class-listing-without-app-image-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI.art": None}},
+             r"SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI\.art is missing: the class listing of "
+             r"SystemUI made no app image"),
+            ("class-listing-without-odex-cause",
+             {"entries": {"SYSTEM/priv-app/NetworkStack/oat/arm64/NetworkStack.odex": None,
+                          "SYSTEM/priv-app/NetworkStack/oat/arm64/NetworkStack.vdex": None}},
+             r"SYSTEM/priv-app/NetworkStack/oat/arm64/NetworkStack\.odex is missing, which the class "
+             r"listing of NetworkStack names"),
             ("relocating-in-product-cause", {"boot_tuning_variant": "relocating-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.extra-opts after the vendor's"),
             ("dexopt-install-profile-cause", {"boot_tuning_variant": "dexopt-install-profile"},

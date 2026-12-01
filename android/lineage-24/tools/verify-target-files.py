@@ -4107,6 +4107,10 @@ APP_ODEX = re.compile(r"(SYSTEM|SYSTEM_EXT|PRODUCT|VENDOR|ODM)/(?:priv-)?app/([^
 # An APK inside an APEX, compiled by tools/precompile-first-boot-apps.py; the APK's directory may hold an @.
 APEX_APP_ODEX = re.compile(r"SYSTEM/framework/oat/arm64/apex@[^@]+@(?:priv-)?app@.+@([^@]+)\.apk@classes\.odex")
 SYSTEM_SERVER_ODEX = "SYSTEM/framework/oat/arm64/services.odex"
+# The modules' class listings (tools/class-profiles.py) and the dex files each names.
+CLASS_LISTINGS = Path(__file__).resolve().parents[1] / "overlay/profiles"
+BOOT_IMAGE_LISTING = "boot-image-profile.txt"
+CLASS_LISTING_DEX = re.compile(r"^# dex: (/\S+)$", re.MULTILINE)
 APEX_SYSTEM_SERVER_ODEX = re.compile(r"SYSTEM/framework/oat/arm64/apex@[^@]+@javalib@[^@]+\.jar@classes\.odex")
 
 
@@ -4132,11 +4136,57 @@ def odex_compiler_filter(payload: bytes) -> str | None:
     return payload[start:end].decode("ascii", errors="replace") if end > start else None
 
 
+@functools.cache
+def class_listings() -> dict[str, tuple[str, ...]]:
+    """The dex files each module's class listing names, by module."""
+    found = {}
+    for path in sorted(CLASS_LISTINGS.glob("*.txt")):
+        if path.name == BOOT_IMAGE_LISTING:
+            continue
+        try:
+            dex_files = tuple(CLASS_LISTING_DEX.findall(path.read_text(encoding="utf-8")))
+        except OSError as error:
+            fail(f"cannot read {path}: {error}")
+        if not dex_files:
+            fail(f"{path} names no dex file")
+        found[path.stem] = dex_files
+    return found
+
+
+def preopt_odex(dex: str) -> str | None:
+    """The target-files odex of a guest dex file the build preoptimizes, or None."""
+    parts = dex.strip("/").split("/")
+    if len(parts) == 4 and parts[0] == "apex" and parts[2] == "javalib":
+        return f"SYSTEM/framework/oat/arm64/apex@{parts[1]}@javalib@{parts[3]}@classes.odex"
+    if len(parts) == 3 and parts[1] == "framework" and parts[2].endswith(".jar"):
+        return f"{parts[0].upper()}/framework/oat/arm64/{parts[2].removesuffix('.jar')}.odex"
+    if len(parts) == 4 and parts[1] in ("app", "priv-app") and parts[3].endswith(".apk"):
+        return f"{parts[0].upper()}/{parts[1]}/{parts[2]}/oat/arm64/{parts[3].removesuffix('.apk')}.odex"
+    return None
+
+
+def check_class_listings(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """Each module with a class listing has an app image beside its odex (route p0047)."""
+    for module, dex_files in class_listings().items():
+        for dex in dex_files:
+            odex = preopt_odex(dex)
+            if odex is None:
+                fail(f"the class listing of {module} names {dex}, which the build does not preoptimize")
+            if odex not in infos:
+                fail(f"{odex} is missing, which the class listing of {module} names")
+            image = odex.removesuffix(".odex") + ".art"
+            if image not in infos:
+                fail(f"{image} is missing: the class listing of {module} made no app image "
+                     "(route p0047)")
+
+
 def expected_app_filters(name: str, partition: str) -> frozenset[str]:
-    """The filters an application of this name on this partition (APEX for one inside an APEX) may have."""
+    """The filters an application of this name on this partition (APEX for one inside an APEX) may have.
+    A listed application compiles speed-profile from its class listing."""
     if name in SPEED_APPS or name in PLATFORM_SPEED_APPS or name in aot_rewritten_apps():
         return frozenset({"speed"})
-    return frozenset({"verify", "speed"}) if partition == "PRODUCT" else frozenset({"verify"})
+    listed = {"speed-profile"} if name in class_listings() else set()
+    return frozenset({"verify", "speed"} | listed) if partition == "PRODUCT" else frozenset({"verify"} | listed)
 
 
 def check_compiler_filters(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -6798,6 +6848,7 @@ def main() -> None:
         check_dalvik_heap(archive, infos)
         check_dalvik_jit(archive, infos)
         check_boot_image_storage(archive, infos)
+        check_class_listings(archive, infos)
         check_dexopt_filters(archive, infos)
         check_services_jar(archive, infos)
         check_input_flinger(archive, infos)

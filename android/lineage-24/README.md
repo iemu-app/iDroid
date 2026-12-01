@@ -733,6 +733,14 @@ outcomes are known and not defects of the image:
   Service compiles what a person installs `speed` and compiles `verify` at
   first boot, after an update and in idle maintenance (`pm.dexopt.*`), which
   never lowers an application's filter.
+- The classes a boot defines from dex files, captured with
+  `tools/class-profiles.py` into `overlay/profiles/`, join the boot image's
+  profile for the jars it holds and, through route `p0047`, the dexpreopt
+  profile of each system server jar and system application with a listing, so
+  its app image holds them; a listed application compiled `verify` otherwise
+  compiles `speed-profile` from classes alone, which compiles no method. The
+  target-files verifier requires an app image beside the odex of each listing's
+  dex file.
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.

@@ -106,6 +106,18 @@ for key, value in (("DefaultCompilerFilter", "verify"), ("SystemServerCompilerFi
         raise SystemExit(
             f"generated dexpreopt config has {key}={config.get(key)!r}, expected {value!r}"
         )
+# The class listings (tools/class-profiles.py): the modules' reach Soong's
+# dexpreopt (route p0047) and the boot image's join its profile.
+listings = "device/kernarium/andarium/profiles"
+if config.get("ProfileDir") != listings:
+    raise SystemExit(
+        f"generated dexpreopt config has ProfileDir={config.get('ProfileDir')!r}, expected {listings!r}"
+    )
+if f"{listings}/boot-image-profile.txt" not in (config.get("BootImageProfiles") or []):
+    raise SystemExit(
+        "generated dexpreopt config has BootImageProfiles "
+        f"{config.get('BootImageProfiles')!r} without the product's boot image listing"
+    )
 # Every application whose odex the AOT artifact rewrites compiles speed.
 rewritten = re.findall(
     r"^partial /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$",

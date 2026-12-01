@@ -995,6 +995,14 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
     SettingsProvider \
     SystemUI \
     TalkBack
+# The classes a boot defines from dex files (tools/class-profiles.py): those of
+# the boot image's jars join its profile, and a module's listing joins its own
+# profile (route p0047), so its app image holds them. A listed application
+# without a filter of its own compiles speed-profile from classes alone, which
+# compiles no method.
+PRODUCT_DEX_PREOPT_PROFILE_DIR := device/kernarium/andarium/profiles
+PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
+    device/kernarium/andarium/profiles/boot-image-profile.txt
 # On the device, ART Service compiles user-installed applications speed and
 # leaves the system's verify applications as they are at first boot, after an
 # update and in idle maintenance; it never compiles an application below the

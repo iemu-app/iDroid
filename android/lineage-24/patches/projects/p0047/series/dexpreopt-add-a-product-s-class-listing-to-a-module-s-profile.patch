@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 06:36:24 +0800
+Subject: [PATCH] dexpreopt: add a product's class listing to a module's
+ profile
+
+PRODUCT_DEX_PREOPT_PROFILE_DIR/<module>.txt is a text class listing the
+product keeps for a module, such as the classes its boot loads. It follows
+the module's own text listing, or is the listing of a module without
+one, and a module given a listing this way compiles as one with a profile
+of its own: its app image holds the listed classes. A binary profile from
+the same directory is left as it is.
+---
+ java/dexpreopt.go      | 19 ++++++++++++++
+ java/dexpreopt_test.go | 57 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 76 insertions(+)
+
+diff --git a/java/dexpreopt.go b/java/dexpreopt.go
+index 1d010237d2793e8b7288b145e4b28e7e49fd388e..2570b340cb09d03b3e0a16e62ae1a9bd206e5ddf 100644
+--- a/java/dexpreopt.go
++++ b/java/dexpreopt.go
+@@ -411,6 +411,25 @@ func (d *dexpreopter) dexpreopt(ctx android.ModuleContext, libName string, dexJa
+ 		}
+ 	}
+ 
++	// A product's class listing for the module, PRODUCT_DEX_PREOPT_PROFILE_DIR/<name>.txt, adds
++	// to the module's own text listing, or is the listing of a module without one.
++	if global.ProfileDir != "" && d.inputProfilePathOnHost == nil &&
++		d.dexpreoptProperties.Dex_preopt.Profile_guided.GetOrDefault(ctx, true) && !forPrebuiltApex(ctx) {
++		product := android.ExistentPathForSource(ctx, global.ProfileDir, libName+".txt")
++		if product.Valid() && !profileClassListing.Valid() {
++			profileClassListing = product
++			profileIsTextListing = true
++		} else if product.Valid() && profileIsTextListing {
++			stem := strings.TrimSuffix(dexJarFile.Base(), dexJarFile.Ext())
++			combined := android.PathForModuleOut(ctx, "dexpreopt", stem, "product-profile.txt")
++			rule := android.NewRuleBuilder(pctx, ctx)
++			rule.Command().Text("(cat").Input(profileClassListing.Path()).Text("&& echo && cat").
++				Input(product.Path()).Text(") >").Output(combined)
++			rule.Build("product_class_listing_"+stem, "product class listing "+libName)
++			profileClassListing = android.OptionalPathForPath(combined)
++		}
++	}
++
+ 	d.dexpreoptProperties.Dex_preopt_result.Profile_guided = profileClassListing.Valid()
+ 
+ 	// A single apex can have multiple system server jars
+diff --git a/java/dexpreopt_test.go b/java/dexpreopt_test.go
+index 9fef5802948fe816a1d20866da913280002ba0ab..3d96d3e2cf87dd69cccb1401e5a94eaf1e8f1ee2 100644
+--- a/java/dexpreopt_test.go
++++ b/java/dexpreopt_test.go
+@@ -403,6 +403,63 @@ func TestGenerateProfileEvenIfDexpreoptIsDisabled(t *testing.T) {
+ 	android.AssertArrayString(t, "outputs", expected, dexpreopt.AllOutputs())
+ }
+ 
++func TestDexpreoptProductProfile(t *testing.T) {
++	result := android.GroupFixturePreparers(
++		PrepareForTestWithDexpreopt,
++		dexpreopt.FixtureModifyGlobalConfig(func(ctx android.PathContext, config *dexpreopt.GlobalConfig) {
++			config.ProfileDir = "product/profiles"
++		}),
++		android.FixtureMergeMockFs(android.MockFS{
++			"art-profile":                []byte("Lfoo/Own;\n"),
++			"product/profiles/foo.txt":   []byte("Lfoo/Product;\n"),
++			"product/profiles/bar.txt":   []byte("Lbar/Product;\n"),
++			"product/profiles/other.txt": []byte("Lother/Product;\n"),
++		}),
++	).RunTestWithBp(t, `
++		java_library {
++			name: "foo",
++			installable: true,
++			dex_preopt: {
++				profile: "art-profile",
++			},
++			srcs: ["a.java"],
++			sdk_version: "current",
++		}
++		java_library {
++			name: "bar",
++			installable: true,
++			srcs: ["a.java"],
++			sdk_version: "current",
++		}
++		java_library {
++			name: "baz",
++			installable: true,
++			srcs: ["a.java"],
++			sdk_version: "current",
++		}`)
++	ctx := result.TestContext
++
++	// A module's own listing comes first and the product's follows it.
++	combine := ctx.ModuleForTests(t, "foo", "android_common").Rule("product_class_listing_foo")
++	android.AssertPathsRelativeToTopEquals(t, "combined listings",
++		[]string{"art-profile", "product/profiles/foo.txt"}, combine.Implicits)
++	android.AssertStringDoesContain(t, "listings on lines of their own", combine.RuleParams.Command,
++		"(cat art-profile && echo && cat product/profiles/foo.txt ) > ")
++	foo := ctx.ModuleForTests(t, "foo", "android_common").Rule("dexpreopt")
++	android.AssertStringDoesContain(t, "foo profile", foo.RuleParams.Command,
++		"--create-profile-from=out/soong/.intermediates/foo/android_common/dexpreopt/foo/product-profile.txt")
++
++	// A module without a listing of its own takes the product's, and an app image with it.
++	bar := ctx.ModuleForTests(t, "bar", "android_common").Rule("dexpreopt")
++	android.AssertStringDoesContain(t, "bar profile", bar.RuleParams.Command,
++		"--create-profile-from=product/profiles/bar.txt")
++	android.AssertStringDoesContain(t, "bar app image", bar.RuleParams.Command, "--app-image-file=")
++
++	// A module the product lists nothing for keeps no profile.
++	baz := ctx.ModuleForTests(t, "baz", "android_common").Rule("dexpreopt")
++	android.AssertStringDoesNotContain(t, "baz profile", baz.RuleParams.Command, "--create-profile-from=")
++}
++
+ func TestAssumeValueFlags(t *testing.T) {
+ 	for _, platformSdkVersion := range []string{"", "28"} {
+ 		t.Run(platformSdkVersion, func(t *testing.T) {
