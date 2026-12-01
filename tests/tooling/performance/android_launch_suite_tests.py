@@ -182,13 +182,13 @@ def test_boot_timeline(suite) -> None:
     check(locked["home"] is None and locked["started_before_home"] is None,
           "a boot that never unlocked has no home")
     resolved = ("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n"
-                "org.idroid.launcher/.HomeActivity\n")
+                "app.iemu.idroid.launcher/.HomeActivity\n")
     home = suite.resolved_component(resolved)
-    check(home == "org.idroid.launcher/.HomeActivity", f"unexpected home component {home}")
+    check(home == "app.iemu.idroid.launcher/.HomeActivity", f"unexpected home component {home}")
     check(suite.resolved_component("No activity found\n") is None, "no home resolved")
     early = suite.boot_timeline(
-        EVENTS.replace("com.android.settings/.FallbackHome", "org.idroid.launcher/.HomeActivity"), home)
-    check(early["home"] == {"seconds": 6.469, "component": "org.idroid.launcher/.HomeActivity"}
+        EVENTS.replace("com.android.settings/.FallbackHome", "app.iemu.idroid.launcher/.HomeActivity"), home)
+    check(early["home"] == {"seconds": 6.469, "component": "app.iemu.idroid.launcher/.HomeActivity"}
           and early["started_before_home"] == [[5.688, "com.android.systemui", "bound-service"]],
           f"a direct boot aware home draws before the unlock: {early['home']}")
     named = suite.boot_timeline(EVENTS, "com.android.launcher3/.uioverrides.QuickstepLauncher")

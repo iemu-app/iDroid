@@ -15,7 +15,7 @@ private nonisolated struct HostServicesConnector: GuestStreamOpener {
     }
 }
 
-/// The guest's host services (`org.idroid.host`, vsock 5562): text copied on
+/// The guest's host services (`app.iemu.idroid.host`, vsock 5562): text copied on
 /// either side reaches the other's clipboard, Android takes the device's
 /// appearance, languages and text size, "Share via iOS" in Android's share
 /// sheet opens this one, http(s) links Android opens show in Safari or sign
@@ -540,7 +540,7 @@ final class HostServices {
 
 /// An Android activity Android's chooser offers, in the device's share sheet.
 private final class AndroidShareTarget: UIActivity {
-    private static let prefix = "org.idroid.android-target."
+    private static let prefix = "app.iemu.idroid.android-target."
     private let target: HostServicesMessage.ShareTarget
     private let picked: (Int) -> Void
 

@@ -97,7 +97,7 @@ struct HeldDisplayTests {
         let runtime = try #require(await MainActor.run { AndariumProcess.shared.model.driver as? LiveRuntime })
         _ = try await operations.shell("logcat -c")
         _ = try await operations.shell(
-            "am start -S -n org.idroid.devicechecker/.MainActivity --es run video_playback --ez clear true")
+            "am start -S -n app.iemu.idroid.devicechecker/.MainActivity --es run video_playback --ez clear true")
         try await Task.sleep(for: .milliseconds(1500))
         await MainActor.run {
             _ = kernarium_runtime_loader_set_held_video_layers(1)
@@ -139,7 +139,7 @@ struct HeldDisplayTests {
 
         _ = try await operations.shell("logcat -c")
         _ = try await operations.shell(
-            "am start -S -n org.idroid.devicechecker/.MainActivity --es run video_playback --ez clear true")
+            "am start -S -n app.iemu.idroid.devicechecker/.MainActivity --es run video_playback --ez clear true")
         try await Task.sleep(for: .milliseconds(1500))
 
         // The background edge with picture in picture: the display first,

@@ -10,7 +10,7 @@ import Foundation
 /// application's method returned.
 public enum WebViewBridge {
     /// The prompt text of a call; never one a page asks a person.
-    public static let prompt = "\u{1}org.idroid.webview.bridge"
+    public static let prompt = "\u{1}app.iemu.idroid.webview.bridge"
 
     /// The script that makes the objects.
     public static func script(interfaces: [String: [String]]) -> String {

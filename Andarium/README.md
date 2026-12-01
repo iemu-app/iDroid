@@ -994,7 +994,7 @@ address space holds, so this is a fallback.
   ADB over TCP keeps the listeners on loopback.
 - **Host services.** While a normal boot runs past sys.boot_completed,
   `HostServices` keeps a connection to vsock port 5562, where the iDroid
-  system image's `org.idroid.host` listens (`HostServicesStream`; the frames
+  system image's `app.iemu.idroid.host` listens (`HostServicesStream`; the frames
   are `HostServicesMessage`). Text copied in Android reaches the device's
   clipboard. When the application becomes active and the device's clipboard
   changed since either side wrote it, Android is offered its text without it

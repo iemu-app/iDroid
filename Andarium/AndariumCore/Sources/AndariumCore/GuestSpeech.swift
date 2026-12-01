@@ -4,7 +4,7 @@ import AVFAudio
 import Foundation
 
 /// A voice of the device's speech synthesizer, as Android's text-to-speech
-/// engine (`org.idroid.host.HostSpeech`) lists it.
+/// engine (`app.iemu.idroid.host.HostSpeech`) lists it.
 public struct SpeechVoice: Equatable, Sendable {
     /// `AVSpeechSynthesisVoiceQuality`'s raw values.
     public enum Quality: Int, Sendable, Comparable {

@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 /// What the host and the guest's host services application
-/// (`org.idroid.host`) say on vsock 5562. Each frame is a little-endian
+/// (`app.iemu.idroid.host`) say on vsock 5562. Each frame is a little-endian
 /// header length (1 through 64 KiB) and body length (at most 64 MiB), a UTF-8
 /// JSON header whose `t` names the message, and the body. A side ignores a
 /// message or a field it does not know.

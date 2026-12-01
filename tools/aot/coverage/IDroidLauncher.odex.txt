@@ -1,18 +1,18 @@
 # Methods a boot ran in the gadget engine, by the first 16 hex digits of the
 # SHA-256 of each symbol name (tools/aot/coverage.py).
-01f8f6218ee5bfc6
+003fb285ee6bdf8d
+0503ada400027af4
+0fc3636bf6f526f7
+1065789cc5f77fbd
 24f70aa658f591fe
 28cacfcc9a4fa14c
-3bfed5479ed1f676
-50397f2a5fb14979
+2e155ac8ae037c56
+31c23850f5ace683
 524bd5b7b4fdf0cb
-604a32f07da0c896
 63497e03a93cbf03
-871431682e3883e0
-aaed8edfb23a7cd6
-ac3b73def3e6894d
-b0fc2db339c039ee
-bcc25b72a1f13dae
-d126a37798f6735e
+6e395e3f9116fcad
+9bb43ce1248e3624
+a9ae6fb7f46d2e9c
+bc843bece64f0cc3
+ccbe8f597448ea9a
 ece01c3152a1f3ee
-fb1378c35e10ffc2

@@ -78,13 +78,13 @@ struct NowPlayingTests {
 
 /// Opt-in real-guest test of the guest's Now Playing bridge: with
 /// `ANDARIUM_NOW_PLAYING_TESTS=1`, `ANDARIUM_START=normal` and a guest that
-/// runs the test player (`org.idroid.nowtest`, which logs every control it
+/// runs the test player (`app.iemu.idroid.nowtest`, which logs every control it
 /// takes), the application's own session follows the player, and the
 /// controls it sends reach the player and come back as its new state.
 @Suite(.serialized)
 struct NowPlayingGuestTests {
     private static var enabled: Bool { ProcessInfo.processInfo.environment["ANDARIUM_NOW_PLAYING_TESTS"] == "1" }
-    private static let player = "org.idroid.nowtest"
+    private static let player = "app.iemu.idroid.nowtest"
 
     /// Waits up to `seconds` for the application's session to satisfy `condition`.
     @MainActor

@@ -75,7 +75,7 @@ struct HostVideoLayerTests {
         while shown == nil, ContinuousClock.now < deadline {
             if ContinuousClock.now - started > .seconds(8) {
                 _ = try await operations.shell(
-                    "am start -S -n org.idroid.devicechecker/.MainActivity --es run video_playback --ez clear true")
+                    "am start -S -n app.iemu.idroid.devicechecker/.MainActivity --es run video_playback --ez clear true")
                 started = ContinuousClock.now
             }
             try await Task.sleep(for: .milliseconds(250))

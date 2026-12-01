@@ -5,7 +5,7 @@ import AVFoundation
 import Foundation
 
 /// The device's voices as Android's text-to-speech engine
-/// (`org.idroid.host.HostSpeech`, `speech`): the guest lists the device's
+/// (`app.iemu.idroid.host.HostSpeech`, `speech`): the guest lists the device's
 /// voices (`GuestSpeech.listed`), and the device writes each utterance with
 /// `AVSpeechSynthesizer` into PCM that goes back to Android in pieces at the
 /// guest's pace (`SpeechPacer`), so Android plays it through its own audio or
