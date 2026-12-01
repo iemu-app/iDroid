@@ -979,7 +979,8 @@ corners while it has one of those sizes, as the host resizes it, and none at
 any other size; a launch that passes nothing (the macOS launcher) keeps the
 resources' cutout, which is none. The status bar is at least as tall as the
 cutout's top inset, which reaches the host's safe area, and SystemUI keeps its
-icons on either side of a centred cutout. The launchers refuse the argument in
+icons on either side of a centred cutout; the shade header's top row ends where
+the status bar does, so its clock and icons stay in the same band. The launchers refuse the argument in
 a release's command line, and the verifier refuses an image whose build
 properties or init scripts set the property or whose `services.jar` lacks the
 topic. Status bar content keeps `rounded_corner_content_padding` from the

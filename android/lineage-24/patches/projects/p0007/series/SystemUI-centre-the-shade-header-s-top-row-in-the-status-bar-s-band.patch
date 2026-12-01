@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 07:08:36 +0800
+Subject: [PATCH] SystemUI: centre the shade header's top row in the status
+ bar's band
+
+The quick settings header laid its top row out in a fixed row at the top
+of the shade, while the status bar centres its icons in a band as tall as
+the top cutout. Under a cutout taller than the row, such as the band the
+host gives for an iPhone's island, the clock and the system icons sat
+above the cutout's middle and inside the display's rounded corners,
+and jumped up as the shade was pulled. The row now ends where the status
+bar does, so its content is centred in the same band.
+---
+ .../systemui/shade/ShadeHeaderController.kt      | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
+index 15bb93fade3285f5a519c3558372c4dd030ed63b..f010eef7553bc51f9fcd108f0ba7ec170971cf00 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
++++ b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
+@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.android.app.animation.Interpolators
+ import com.android.app.displaylib.PerDisplayRepository
+ import com.android.compose.theme.PlatformTheme
++import com.android.internal.policy.SystemBarUtils
+ import com.android.keyguard.AlphaOptimizedLinearLayout
+ import com.android.systemui.Dumpable
+ import com.android.systemui.Flags.notificationShadeBlur
+@@ -548,6 +549,21 @@ constructor(
+             changes += combinedShadeHeadersConstraintManager.emptyCutoutConstraints()
+         }
+ 
++        // The top row shares the status bar's band and is centred in it, as the status bar's icons
++        // are: under a top cutout taller than the row it would otherwise sit above the cutout's
++        // middle and in the display's rounded corners.
++        val rowBottom =
++            Math.max(
++                header.resources.getDimensionPixelSize(R.dimen.large_screen_shade_header_min_height),
++                SystemBarUtils.getStatusBarHeight(header.context) - sbInsets.top,
++            )
++        changes +=
++            ConstraintsChanges(
++                qqsConstraintsChanges = {
++                    setGuidelineBegin(R.id.qqs_header_bottom_guideline, rowBottom)
++                }
++            )
++
+         view.setPadding(view.paddingLeft, sbInsets.top, view.paddingRight, view.paddingBottom)
+         view.updateAllConstraints(changes)
+         updateBatteryMode()
