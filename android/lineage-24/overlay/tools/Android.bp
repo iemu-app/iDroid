@@ -85,6 +85,14 @@ prebuilt_etc {
     system_ext_specific: true,
 }
 
+// Boot readahead with the platform's prefetch tool (kernarium_prefetch.rc).
+prebuilt_etc {
+    name: "init.kernarium_prefetch.rc",
+    src: "kernarium_prefetch.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
 // The properties init waits for from odsign, which the product leaves out
 // (kernarium_no_odsign.rc).
 prebuilt_etc {

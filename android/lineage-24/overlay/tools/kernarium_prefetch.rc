@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Boot readahead (prefetch, system/core/init/libprefetch). The second boot of a
+# build records the file pages the boot reads until it completes, in
+# /metadata/prefetch; each later boot of the build reads them ahead on threads
+# of its own, so that the boot finds them in the page cache: the read-only
+# partitions' from early-init, and the APEXes', which apexd mounts later, at
+# post-fs-data. /data stays out of both records.
+service kernarium_prefetch_record /system/bin/prefetch record --duration 0 --exclude-mount-prefix /apex --exclude-mount-prefix /data --exclude-mount-prefix /metadata
+    user root
+    group root system
+    disabled
+    oneshot
+
+service kernarium_prefetch_replay /system/bin/prefetch replay --io-depth 2 --max-fds 1024
+    user root
+    group root system
+    disabled
+    oneshot
+
+service kernarium_prefetch_apex_record /system/bin/prefetch record --duration 0 --include-mount-prefix /apex --tracing-instance prefetch_apex --build-fingerprint-path /metadata/prefetch/apex_build_fingerprint
+    user root
+    group root system
+    disabled
+    oneshot
+
+service kernarium_prefetch_apex_replay /system/bin/prefetch replay --io-depth 2 --max-fds 1024 --path /metadata/prefetch/prefetch_apex.pack --build-fingerprint-path /metadata/prefetch/apex_build_fingerprint
+    user root
+    group root system
+    disabled
+    oneshot
+
+on early-init && property:ro.prefetch_boot.enabled=true
+    start kernarium_prefetch_replay
+
+on init && property:ro.prefetch_boot.enabled=true
+    start kernarium_prefetch_record
+    start kernarium_prefetch_apex_record
+
+on post-fs-data && property:ro.prefetch_boot.enabled=true
+    start kernarium_prefetch_apex_replay
+
+on property:sys.boot_completed=1 && property:ro.prefetch_boot.enabled=true
+    setprop prefetch_boot.record_stop 1

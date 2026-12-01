@@ -6,7 +6,9 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -288,6 +290,17 @@ class BootAndroidTests(unittest.TestCase):
         )
         self.assertIn("--host-directory=hostdata=/i/data", command)
         self.assertIn("androidboot.fstab_suffix=uml_hostdata", command)
+
+    def test_a_boot_property_reaches_the_guest_command_line(self) -> None:
+        options = boot_android.parse_arguments(
+            ["--boot-property", "kernarium.art_option=-verbose:class",
+             "--boot-property", "kernarium.art_madvise=0"])
+        command = boot_android.emulator_command(options, Path("/r"), Path("/i"), Path("/e"))
+        self.assertIn("androidboot.kernarium.art_option=-verbose:class", command)
+        self.assertIn("androidboot.kernarium.art_madvise=0", command)
+        for wrong in ("kernarium.art_option", "=x", "kernarium.art_option=-a -b"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                boot_android.parse_arguments(["--boot-property", wrong])
 
     def test_boot_mode_defaults_to_auto_and_stays_an_override(self) -> None:
         # A restart in place picks its ramdisk in auto mode whatever the first

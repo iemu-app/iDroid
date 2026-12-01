@@ -343,6 +343,8 @@ class Guest:
                    "--cpus", str(arguments.cpus),
                    "--memory", arguments.memory,
                    "--engine", arguments.engine]
+        for boot_property in arguments.boot_property:
+            command += ["--boot-property", boot_property]
         if not arguments.keep_setup_wizard:
             command.append("--provision")
         self.process = subprocess.Popen(
@@ -676,6 +678,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=pathlib.Path)
     parser.add_argument("--console", type=pathlib.Path)
     parser.add_argument("--env", action="append", default=[])
+    parser.add_argument("--boot-property", action="append", default=[], metavar="NAME=VALUE",
+                        help="passed to boot_android.py for every guest the run starts")
     parser.add_argument("--guest-samples")
     parser.add_argument("--cpus", type=int, default=4)
     parser.add_argument("--engine", choices=("gadgets", "jit"),

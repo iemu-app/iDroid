@@ -386,6 +386,17 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         ),
     )
     parser.add_argument(
+        "--boot-property",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help=(
+            "add androidboot.NAME=VALUE to the guest's command line, which init "
+            "sets as ro.boot.NAME; one word without whitespace, repeatable "
+            "(for example kernarium.art_option=-verbose:class)"
+        ),
+    )
+    parser.add_argument(
         "--engine",
         choices=("gadgets", "jit"),
         default="gadgets",
@@ -454,6 +465,10 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         options.offscreen_size or options.offscreen_mirror
     ):
         parser.error("--offscreen-* options require --display=offscreen")
+    for boot_property in options.boot_property:
+        name, separator, _ = boot_property.partition("=")
+        if not separator or not name or any(c.isspace() for c in boot_property):
+            parser.error(f"--boot-property {boot_property!r} is not NAME=VALUE in one word")
     return options
 
 
@@ -604,6 +619,7 @@ def emulator_command(
         *([f"--host-directory=hostdata={data_disk.with_name(android_instance.DATA_DIRECTORY)}",
            "androidboot.fstab_suffix=uml_hostdata"]
           if options.host_data else []),
+        *[f"androidboot.{boot_property}" for boot_property in options.boot_property],
     ]
 
 

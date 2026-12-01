@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Boot readahead (kernarium_prefetch.rc): prefetch walks the read-only
+# partitions and the mounted APEXes for the files a boot read, by inode, and
+# reads them again at the next boot. It reads no file a core domain may not.
+allow prefetch { system_file_type vendor_file_type -vendor_app_file -vendor_overlay_file }:dir { open read search getattr };
+allow prefetch { system_file_type vendor_file_type -vendor_app_file -vendor_overlay_file }:file { open read getattr };
+allow prefetch { system_file_type vendor_file_type }:lnk_file getattr;
+allow prefetch apex_mnt_dir:dir { open read search getattr };
+# The walk stats the mount points of the filesystems it leaves out, and skips them.
+dontaudit prefetch file_type:dir { open read search getattr };

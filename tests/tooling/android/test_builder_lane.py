@@ -1496,6 +1496,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           fingerprint_sensor_variant: str | None = None,
                           reclaim_variant: str | None = None,
                           odsign_variant: str | None = None,
+                          prefetch_variant: str | None = None,
                           slim_apex_variant: str | None = None,
                           boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
@@ -1754,7 +1755,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "SYSTEM/bin/android-fixture",
                     synthetic_aarch64_elf(alignment, edit=elf_edit),
                 )
-                for tool in ("e2fsck", "resize2fs", "sgdisk"):
+                for tool in ("e2fsck", "resize2fs", "sgdisk", "prefetch"):
                     archive.writestr(
                         f"SYSTEM/bin/{tool}",
                         synthetic_aarch64_elf(alignment),
@@ -1953,6 +1954,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "VENDOR/etc/init/init.kernarium.rc",
                     "on early-init\n" + timeout_copy + graphics + density +
                     "on fs\n    mount_all --early\n"
+                    # A launch's ART option keeps the boot image's address.
+                    + "on early-init && property:ro.boot.kernarium.art_option=*\n"
+                    + ('    setprop dalvik.vm.extra-opts "${ro.boot.kernarium.art_option}"\n'
+                       if init_variant == "art-option-relocates" else
+                       '    setprop dalvik.vm.extra-opts "-Xnorelocate ${ro.boot.kernarium.art_option}"\n')
                     # KeyMint starts ahead of keystore2.
                     + ("on post-fs-data\n" if init_variant == "late-keymint" else "on post-fs\n")
                     + "    start vendor.keymint-default\n"
@@ -2169,6 +2175,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     no_odsign_rc = no_odsign_rc.replace("    setprop odsign.key.done 1\n", "")
                 if odsign_variant != "missing-rc":
                     archive.writestr("SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc", no_odsign_rc)
+                # Boot readahead: the tracked init file, and the ways it can go wrong.
+                prefetch_rc = (verifier.parents[1] / "overlay/tools/kernarium_prefetch.rc").read_text()
+                for variant, old in (("no-replay", "    start kernarium_prefetch_replay\n"),
+                                     ("records-data", " --exclude-mount-prefix /data")):
+                    if prefetch_variant == variant:
+                        if old not in prefetch_rc:
+                            fail(f"the prefetch init file lacks '{old}' for the {variant} variant")
+                        prefetch_rc = prefetch_rc.replace(old, "")
+                if prefetch_variant != "missing-rc":
+                    archive.writestr("SYSTEM_EXT/etc/init/init.kernarium_prefetch.rc", prefetch_rc)
                 # The boot receivers the product disables by default: the tracked file, and the ways
                 # it can go wrong.
                 boot_components = (
@@ -3450,6 +3466,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     # ART's JIT is off, and the zygote does not relocate the boot image.
                     + ("" if boot_tuning_variant == "jit-on" else "dalvik.vm.usejit=false\n")
                     + ("" if boot_tuning_variant == "relocating" else "dalvik.vm.extra-opts=-Xnorelocate\n")
+                    # Boot readahead is on.
+                    + ("" if prefetch_variant == "off" else "ro.prefetch_boot.enabled=true\n")
                     # ART reads no odex or vdex file ahead.
                     + ("" if boot_tuning_variant == "madvising"
                        else "dalvik.vm.madvise.odexfile.size=0\ndalvik.vm.madvise.vdexfile.size=0\n")
@@ -4601,6 +4619,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              r"unexpected vendor dalvik\.vm\.madvise\.odexfile\.size: \[\], expected '0'"),
             ("madvising-in-product-cause", {"boot_tuning_variant": "madvising-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.madvise.vdexfile.size after the vendor's"),
+            ("art-option-relocates-cause", {"init_variant": "art-option-relocates"},
+             r"UML init policy runs 'setprop dalvik\.vm\.extra-opts \"\$\{ro\.boot\.kernarium\.art_option\}\"'"),
             ("late-keymint-cause", {"init_variant": "late-keymint"},
              "UML init policy does not run 'start vendor.keymint-default' at post-fs"),
             ("compressed-boot-image-cause",
@@ -5436,6 +5456,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "required entries are missing: .*SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh"),
             ("missing-reclaim-rc-cause", {"reclaim_variant": "missing-rc"},
              "required entries are missing: .*SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc"),
+            ("missing-prefetch-rc-cause", {"prefetch_variant": "missing-rc"},
+             "required entries are missing: .*SYSTEM_EXT/etc/init/init.kernarium_prefetch.rc"),
+            ("prefetch-off-cause", {"prefetch_variant": "off"},
+             r"the vendor properties do not set ro\.prefetch_boot\.enabled=true"),
+            ("prefetch-no-replay-cause", {"prefetch_variant": "no-replay"},
+             "does not run 'start kernarium_prefetch_replay' on early-init"),
+            ("prefetch-records-data-cause", {"prefetch_variant": "records-data"},
+             "kernarium_prefetch_record records the pages of /data"),
             ("missing-no-odsign-rc-cause", {"odsign_variant": "missing-rc"},
              "required entries are missing: .*SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"),
             ("no-odsign-key-cause", {"odsign_variant": "no-key-done"},

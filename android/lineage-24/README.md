@@ -764,6 +764,15 @@ outcomes are known and not defects of the image:
   host verifies the partitions it serves, decide without dm-verity. An APEX
   mounted from its file has no vbmeta check, and apexd makes no loop or dm
   device ahead for it.
+- Boot readahead uses the platform's prefetch tool
+  (`tools/kernarium_prefetch.rc`): the second boot of a build records the pages
+  of the read-only partitions and of the APEXes the boot reads, and each later
+  boot reads them ahead, the partitions' from early-init and the APEXes' at
+  post-fs-data. The records live in `/metadata/prefetch` and leave `/data` out.
+- For a measurement, a launch may give ART one more option
+  (`androidboot.kernarium.art_option`) and the size of its readahead of odex and
+  vdex files (`androidboot.kernarium.art_madvise`); `tools/boot_android.py
+  --boot-property` passes such a property.
 - The guest has one user and no profiles, and no notification assistant. The
   system server leaves out the network watchlist and binary transparency
   services (`config_enableNetworkWatchlist`, `config_enableBinaryTransparency`,

@@ -281,6 +281,9 @@ REQUIRED_ENTRIES = {
     "PRODUCT/app/ModuleMetadata/ModuleMetadata.apk",
     # Without odsign, init waits for the properties it would set (NO_ODSIGN_RC).
     "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc",
+    # Boot readahead (PREFETCH_RC) runs the platform's prefetch tool.
+    "SYSTEM_EXT/etc/init/init.kernarium_prefetch.rc",
+    "SYSTEM/bin/prefetch",
     "PRODUCT/etc/build.prop",
     "SYSTEM/build.prop",
     "RECOVERY/RAMDISK/system/bin/hw/android.hardware.health-service.example_recovery",
@@ -920,6 +923,20 @@ RECLAIM_TRIGGER = "property:sys.boot_completed=1"
 # verification at zygote-start, so the script sets both, and a failed
 # verification, before post-fs-data.
 NO_ODSIGN_RC = "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"
+# Boot readahead: the second boot of a build records the pages it reads, and later boots read them
+# ahead, the read-only partitions' from early-init and the APEXes' at post-fs-data. No record covers
+# /data: each records only the APEXes or leaves /data out.
+PREFETCH_RC = "SYSTEM_EXT/etc/init/init.kernarium_prefetch.rc"
+PREFETCH_ENABLED = "ro.prefetch_boot.enabled"
+PREFETCH_GATE = " && property:ro.prefetch_boot.enabled=true"
+PREFETCH_ACTIONS = {
+    "early-init" + PREFETCH_GATE: ("start kernarium_prefetch_replay",),
+    "init" + PREFETCH_GATE: ("start kernarium_prefetch_record", "start kernarium_prefetch_apex_record"),
+    "post-fs-data" + PREFETCH_GATE: ("start kernarium_prefetch_apex_replay",),
+    "property:sys.boot_completed=1" + PREFETCH_GATE: ("setprop prefetch_boot.record_stop 1",),
+}
+PREFETCH_SERVICES = ("kernarium_prefetch_record", "kernarium_prefetch_replay",
+                     "kernarium_prefetch_apex_record", "kernarium_prefetch_apex_replay")
 NO_ODSIGN_TRIGGER = "post-fs"
 NO_ODSIGN_COMMANDS = (
     "setprop odsign.verification.success 0",
@@ -1085,6 +1102,9 @@ UML_INIT_DENSITY_COPY = "setprop ro.sf.lcd_density ${ro.boot.lcd_density}"
 # because an unset property leaves the framework's scale at 1.
 UML_INIT_TIMEOUT_COPY = "setprop ro.hw_timeout_multiplier ${ro.boot.hw_timeout_multiplier:-5}"
 UML_INIT_TIMEOUT_PROPERTY = "setprop ro.hw_timeout_multiplier "
+# A launch may add one ART option for a measurement; the boot image keeps its address.
+UML_INIT_ART_OPTION_TRIGGER = "early-init && property:ro.boot.kernarium.art_option=*"
+UML_INIT_ART_OPTION_COPY = 'setprop dalvik.vm.extra-opts "-Xnorelocate ${ro.boot.kernarium.art_option}"'
 # KeyMint starts at post-fs, ahead of keystore2 and the early HALs at post-fs-data:
 # keystore2 looks for an unregistered KeyMint only every 100 ms.
 UML_INIT_KEYMINT_TRIGGER = "post-fs"
@@ -1634,6 +1654,12 @@ def check_boot_policy(
             fail(f"UML init policy copies the display density under '{trigger}'")
     if UML_INIT_DENSITY_COPY not in actions.get(UML_INIT_DENSITY_TRIGGER, []):
         fail("UML init policy does not copy a host-supplied display density")
+    for trigger, commands in actions.items():
+        for command in commands:
+            if command.startswith("setprop dalvik.vm.extra-opts ") and (
+                trigger != UML_INIT_ART_OPTION_TRIGGER or command != UML_INIT_ART_OPTION_COPY
+            ):
+                fail(f"UML init policy runs '{command}' at '{trigger}', not '{UML_INIT_ART_OPTION_COPY}'")
     if UML_INIT_KEYMINT_START not in actions.get(UML_INIT_KEYMINT_TRIGGER, []):
         fail(f"UML init policy does not run '{UML_INIT_KEYMINT_START}' at {UML_INIT_KEYMINT_TRIGGER}")
     if UML_INIT_RCU_RESTORE not in actions.get(UML_INIT_RCU_TRIGGER, []):
@@ -1655,6 +1681,10 @@ def check_boot_policy(
         read_small(archive, infos["SYSTEM_EXT/bin/kernarium_wifi_network.sh"]),
     )
     check_no_odsign(read_small(archive, infos[NO_ODSIGN_RC]).decode("utf-8", errors="strict"))
+    check_prefetch(
+        read_small(archive, infos[PREFETCH_RC]).decode("utf-8", errors="strict"),
+        parse_properties(read_small(archive, infos["VENDOR/build.prop"]).decode("utf-8", errors="strict")),
+    )
     check_reclaim_boot_apps(
         read_small(archive, infos["SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc"]).decode(
             "utf-8", errors="strict"
@@ -4552,6 +4582,31 @@ def check_no_odsign(rc_payload: str) -> None:
     for command in NO_ODSIGN_COMMANDS:
         if command not in commands:
             fail(f"{NO_ODSIGN_RC} does not run '{command}' on {NO_ODSIGN_TRIGGER}")
+
+
+def check_prefetch(rc_payload: str, vendor_properties: dict[str, str]) -> None:
+    """Boot readahead is on, replays at early-init and post-fs-data, and records nothing on /data."""
+    if vendor_properties.get(PREFETCH_ENABLED) != "true":
+        fail(f"the vendor properties do not set {PREFETCH_ENABLED}=true for boot readahead")
+    services = init_services(rc_payload)
+    for name in PREFETCH_SERVICES:
+        service = services.get(name)
+        if service is None or service[0] != "/system/bin/prefetch":
+            fail(f"{PREFETCH_RC} does not declare the {name} service at /system/bin/prefetch")
+        for option in ("oneshot", "disabled"):
+            if option not in service[1]:
+                fail(f"{PREFETCH_RC} does not declare {name} as {option}")
+    for line in rc_payload.splitlines():
+        fields = line.split()
+        if fields[:1] == ["service"] and fields[2:4] == ["/system/bin/prefetch", "record"]:
+            text = " ".join(fields)
+            if "--include-mount-prefix /apex" not in text and "--exclude-mount-prefix /data" not in text:
+                fail(f"{PREFETCH_RC}: {fields[1]} records the pages of /data")
+    actions = init_actions(rc_payload)
+    for trigger, commands in PREFETCH_ACTIONS.items():
+        for command in commands:
+            if command not in actions.get(trigger, []):
+                fail(f"{PREFETCH_RC} does not run '{command}' on {trigger}")
 
 
 def check_reclaim_boot_apps(rc_payload: str, script: bytes) -> None:

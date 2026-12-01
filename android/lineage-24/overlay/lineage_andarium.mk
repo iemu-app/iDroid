@@ -523,6 +523,12 @@ PRODUCT_PACKAGES += init.kernarium_host_media.rc
 # properties it waits for from tools/kernarium_no_odsign.rc instead.
 PRODUCT_PACKAGES += init.kernarium_no_odsign.rc
 
+# Boot readahead: the second boot of a build records the pages the boot reads,
+# and each later boot reads them ahead (tools/kernarium_prefetch.rc). The
+# platform's prefetch tool is part of the base system.
+PRODUCT_PACKAGES += init.kernarium_prefetch.rc
+PRODUCT_VENDOR_PROPERTIES += ro.prefetch_boot.enabled=true
+
 # First boot compiles nothing. Soong preopts the applications it installs, but
 # never an application inside an APEX. tools/precompile-first-boot-apps.py
 # compiles the rest after a first build

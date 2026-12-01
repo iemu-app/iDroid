@@ -24,6 +24,17 @@ on early-init
     # application that loads the driver starts.
     setprop debug.mesa.vn.perf no_async_mem_alloc
 
+# For a measurement, a launch may give ART one more option for every process
+# (androidboot.kernarium.art_option) and the size of its readahead of odex and
+# vdex files (androidboot.kernarium.art_madvise). The boot image keeps its
+# address either way.
+on early-init && property:ro.boot.kernarium.art_option=*
+    setprop dalvik.vm.extra-opts "-Xnorelocate ${ro.boot.kernarium.art_option}"
+
+on early-init && property:ro.boot.kernarium.art_madvise=*
+    setprop dalvik.vm.madvise.odexfile.size ${ro.boot.kernarium.art_madvise}
+    setprop dalvik.vm.madvise.vdexfile.size ${ro.boot.kernarium.art_madvise}
+
 # Kernarium passes the display density at each launch. The standalone macOS
 # launcher passes none, which leaves SurfaceFlinger on its fallback density.
 on early-init && property:ro.boot.lcd_density=*
