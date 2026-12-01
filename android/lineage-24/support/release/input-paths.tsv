@@ -52,6 +52,7 @@ input	android/lineage-24/tools/sync-device-tree.py	copies the overlay into the s
 input	android/lineage-24/tools/ubd-disk.py	assembles the system disk
 excluded	android/lineage-24/tools/boot-image.py	verifies boot images
 excluded	android/lineage-24/tools/check-overlay-sepolicy.py	checks the overlay's sources before the policy build
+excluded	android/lineage-24/tools/class-profiles.py	writes the class listings under the overlay, which are the input
 excluded	android/lineage-24/tools/default_wallpaper.py	the wallpaper rule of the target-files verifier
 excluded	android/lineage-24/tools/camera_layouts.py	regenerates the camera layout files, which are the input
 excluded	android/lineage-24/tools/erofs.py	reads EROFS images for the tools that read a published release
