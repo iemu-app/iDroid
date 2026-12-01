@@ -1613,8 +1613,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     None: {
                         "brand": "iDroid",
                         "manufacturer": "iDroid",
-                        "device": "andarium",
-                        "name": "lineage_andarium",
+                        "device": "idroidemu",
+                        "name": "lineage_idroidemu",
                         "model": "iDroid Emu",
                     },
                     "darwin": {
@@ -3396,7 +3396,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             "ro.vendor.build.version.incremental=7\n"
                         ),
                         "eng": (
-                            "ro.vendor.build.fingerprint=iDroid/lineage_andarium/andarium:17/FIXTURE/eng.build:userdebug/release-keys\n"
+                            "ro.vendor.build.fingerprint=iDroid/lineage_idroidemu/idroidemu:17/FIXTURE/eng.build:userdebug/release-keys\n"
                             "ro.vendor.build.type=userdebug\n"
                             "ro.vendor.build.tags=release-keys\n"
                             "ro.vendor.build.id=FIXTURE\n"
@@ -3421,7 +3421,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     # The board's own name, and the inherited SoC values, which the denylist
                     # comments out of the vendor partition (the odm file states the SoC).
                     + {
-                        None: "ro.product.board=andarium\n",
+                        None: "ro.product.board=idroidemu\n",
                         "cutf": "ro.product.board=cutf\n",
                         "missing": "",
                     }[board_variant]
@@ -3435,7 +3435,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "vendor-manufacturer": "ro.soc.manufacturer=Google\n",
                         "vendor-model": "ro.soc.model=vsoc_arm64_pgagnostic\n",
                         "vendor-other": "ro.soc.et=true\n",
-                        "vendor-same": "ro.soc.manufacturer=Kernarium\nro.soc.model=Virtual CPU\n",
+                        "vendor-same": "ro.soc.manufacturer=iDroid\nro.soc.model=UML vCPU\n",
                     }.get(soc_variant, "")
                     + {
                         "present-fence-unreliable":
@@ -3506,8 +3506,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     ),
                 )
                 soc_properties = {
-                    "ro.soc.manufacturer": "Kernarium",
-                    "ro.soc.model": "Virtual CPU",
+                    "ro.soc.manufacturer": "iDroid",
+                    "ro.soc.model": "UML vCPU",
                 }
                 soc_properties.update({
                     None: {},
@@ -3515,8 +3515,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "missing-model": {"ro.soc.model": None},
                     "cuttlefish": {"ro.soc.manufacturer": "Google",
                                    "ro.soc.model": "vsoc_arm64_pgagnostic"},
-                    "joined-model": {"ro.soc.model": "Kernarium Virtual CPU"},
-                    "lowercase-model": {"ro.soc.model": "Virtual cpu"},
+                    "joined-model": {"ro.soc.model": "iDroid UML vCPU"},
+                    "lowercase-model": {"ro.soc.model": "UML vcpu"},
                     "unknown-model": {"ro.soc.model": "unknown"},
                     "vendor-manufacturer": {},
                     "vendor-model": {},
@@ -4685,7 +4685,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("generic-system-fingerprint-cause", {"fingerprint_variant": "generic-system"},
              "unexpected build fingerprint for a .* build: 'Android/generic_system/generic:"),
             ("wrong-type-fingerprint-cause", {"fingerprint_variant": "wrong-type"},
-             "unexpected build fingerprint for a .* build: 'iDroid/lineage_andarium/andarium:"),
+             "unexpected build fingerprint for a .* build: 'iDroid/lineage_idroidemu/idroidemu:"),
             ("multilib-zygote-cause", {"zygote": "zygote64_32"}, "unexpected zygote"),
             ("blocker-missing-service-cause", {"blocker_variant": "missing-service"},
              "does not declare the suspend_blocker service"),
@@ -5081,22 +5081,22 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "VENDOR/build.prop lacks ro.incremental.enable=1: '0'"),
             ("cuttlefish-board-cause", {"board_variant": "cutf"},
              "unexpected board name ro.product.board in VENDOR/build.prop: 'cutf', "
-             "not 'andarium'"),
+             "not 'idroidemu'"),
             ("missing-board-cause", {"board_variant": "missing"},
              "unexpected board name ro.product.board in VENDOR/build.prop: None"),
             ("missing-odm-soc-manufacturer-cause", {"soc_variant": "missing-manufacturer"},
              "unexpected SoC identity ro.soc.manufacturer in ODM/etc/build.prop: None, "
-             "not 'Kernarium'"),
+             "not 'iDroid'"),
             ("missing-odm-soc-model-cause", {"soc_variant": "missing-model"},
              "unexpected SoC identity ro.soc.model in ODM/etc/build.prop: None, "
-             "not 'Virtual CPU'"),
+             "not 'UML vCPU'"),
             ("cuttlefish-soc-cause", {"soc_variant": "cuttlefish"},
              "unexpected SoC identity ro.soc.manufacturer in ODM/etc/build.prop: 'Google'"),
             ("joined-soc-model-cause", {"soc_variant": "joined-model"},
              "unexpected SoC identity ro.soc.model in ODM/etc/build.prop: "
-             "'Kernarium Virtual CPU', not 'Virtual CPU'"),
+             "'iDroid UML vCPU', not 'UML vCPU'"),
             ("lowercase-soc-model-cause", {"soc_variant": "lowercase-model"},
-             "unexpected SoC identity ro.soc.model in ODM/etc/build.prop: 'Virtual cpu'"),
+             "unexpected SoC identity ro.soc.model in ODM/etc/build.prop: 'UML vcpu'"),
             ("unknown-soc-model-cause", {"soc_variant": "unknown-model"},
              "unexpected SoC identity ro.soc.model in ODM/etc/build.prop: 'unknown'"),
             ("vendor-soc-manufacturer-cause", {"soc_variant": "vendor-manufacturer"},
@@ -5106,7 +5106,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("vendor-soc-other-cause", {"soc_variant": "vendor-other"},
              "VENDOR/build.prop sets ro.soc.et=true: the SoC identity is the ODM"),
             ("vendor-soc-same-as-odm-cause", {"soc_variant": "vendor-same"},
-             "VENDOR/build.prop sets ro.soc.manufacturer=Kernarium: the SoC identity is the ODM"),
+             "VENDOR/build.prop sets ro.soc.manufacturer=iDroid: the SoC identity is the ODM"),
             ("missing-adbd-apex-cause", {"adbd_variant": "missing-apex"},
              "SYSTEM/apex/com.android.adbd.apex is missing: the product needs the adb daemon"),
             ("adbd-apex-without-binary-cause", {"adbd_variant": "no-binary"},
@@ -6910,8 +6910,8 @@ def verify_product_identity(android_root: Path) -> None:
     carry the iDroid identity, which is what Build.* reports."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
     identity = verifier.PRODUCT_IDENTITY
-    if identity != {"brand": "iDroid", "manufacturer": "iDroid", "device": "andarium",
-                    "name": "lineage_andarium", "model": "iDroid Emu"}:
+    if identity != {"brand": "iDroid", "manufacturer": "iDroid", "device": "idroidemu",
+                    "name": "lineage_idroidemu", "model": "iDroid Emu"}:
         fail(f"the product identity is {identity}")
     generic = {
         "ro.product.system.brand": "Android",
@@ -6922,7 +6922,7 @@ def verify_product_identity(android_root: Path) -> None:
         "ro.system.build.fingerprint":
             "Android/generic_system/generic:17/CP2A.260605.016/eng.build:user/test-keys",
         "ro.build.fingerprint":
-            "iDroid/lineage_andarium/andarium:17/CP2A.260605.016/eng.build:user/test-keys",
+            "iDroid/lineage_idroidemu/idroidemu:17/CP2A.260605.016/eng.build:user/test-keys",
     }
     product = {f"ro.product.product.{key}": value for key, value in identity.items()}
     # The vendor partition states the build's identity too (ro.vendor.build.*), the same as the
@@ -6960,7 +6960,7 @@ def verify_product_identity(android_root: Path) -> None:
         ("no vendor build identity", generic, product, vendor_product, "user"),
         ("the vendor build identity of a canary build", generic, product, dict(vendor, **{
             "ro.vendor.build.fingerprint":
-                "iDroid/lineage_andarium/andarium:17/CP2A.260605.016/eng.build:userdebug/test-keys",
+                "iDroid/lineage_idroidemu/idroidemu:17/CP2A.260605.016/eng.build:userdebug/test-keys",
             "ro.vendor.build.type": "userdebug"}), "user"),
         ("a vendor build id of another build", generic, product,
          dict(vendor, **{"ro.vendor.build.id": "CP2A.250101.001"}), "user"),
@@ -7006,15 +7006,21 @@ def verify_hardware_identity(android_root: Path) -> None:
     states its own in an odm property file (a make list cannot carry a value with a space) and
     renames the board; the verifier requires the result in the image."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
-    soc = {"ro.soc.manufacturer": "Kernarium", "ro.soc.model": "Virtual CPU"}
-    if verifier.SOC_IDENTITY != soc or verifier.BOARD_NAME != "andarium":
+    soc = {"ro.soc.manufacturer": "iDroid", "ro.soc.model": "UML vCPU"}
+    if verifier.SOC_IDENTITY != soc or verifier.BOARD_NAME != "idroidemu":
         fail(f"the verifier expects {verifier.SOC_IDENTITY} on board {verifier.BOARD_NAME}")
     if odm_properties(android_root) != soc:
         fail(f"overlay/config/odm.prop sets {odm_properties(android_root)}, not {soc}")
     board = (android_root / "overlay/BoardConfig.mk").read_text()
     product = (android_root / "overlay/lineage_andarium.mk").read_text()
     for text, name, line in (
-        (board, "BoardConfig.mk", "TARGET_BOOTLOADER_BOARD_NAME := andarium\n"),
+        (board, "BoardConfig.mk", "TARGET_BOOTLOADER_BOARD_NAME := idroidemu\n"),
+        # The guest reports iDroid Emu's device and product over the lunch target's.
+        (board, "BoardConfig.mk", "BUILD_FINGERPRINT = $(PRODUCT_BRAND)/lineage_idroidemu/idroidemu:"),
+        (product, "lineage_andarium.mk", "    DeviceName=idroidemu \\\n"),
+        (product, "lineage_andarium.mk", "    DeviceProduct=lineage_idroidemu \\\n"),
+        (product, "lineage_andarium.mk", "    LineageDevice=idroidemu\n"),
+        (product, "lineage_andarium.mk", "LINEAGE_BUILD := idroidemu\n"),
         (board, "BoardConfig.mk", "TARGET_ODM_PROP += device/kernarium/andarium/config/odm.prop\n"),
         (product, "lineage_andarium.mk",
          "PRODUCT_VENDOR_PROPERTY_BLACKLIST += ro.soc.manufacturer ro.soc.model\n"),
@@ -7033,30 +7039,30 @@ def verify_hardware_identity(android_root: Path) -> None:
 
     # What CTS' BuildTest accepts, and the values the product sets pass; the helper names why not.
     manufacturer, model = verifier.SOC_PATTERNS["ro.soc.manufacturer"], verifier.SOC_PATTERNS["ro.soc.model"]
-    for value, pattern in (("Kernarium", manufacturer), ("Virtual CPU", model), ("SM8550", model),
-                           ("a.b_c/d+e-f 1", model), ("andarium", verifier.BOARD_PATTERN)):
+    for value, pattern in (("iDroid", manufacturer), ("UML vCPU", model), ("SM8550", model),
+                           ("a.b_c/d+e-f 1", model), ("idroidemu", verifier.BOARD_PATTERN)):
         problems = verifier.cts_build_value_problems("x", value, pattern)
         if problems:
             fail(f"CTS would accept {value!r}, the helper says {problems}")
     for value, pattern, reason in (
-        (" Kernarium", manufacturer, "surrounding whitespace"),
-        ("Kernarium ", manufacturer, "surrounding whitespace"),
-        ("Kernarium, Inc.", manufacturer, "does not match"),
-        ("Kernarium_Inc", manufacturer, "does not match"),
+        (" iDroid", manufacturer, "surrounding whitespace"),
+        ("iDroid ", manufacturer, "surrounding whitespace"),
+        ("iDroid, Inc.", manufacturer, "does not match"),
+        ("iDroid_Inc", manufacturer, "does not match"),
         ("", manufacturer, "does not match"),
         ("unknown", manufacturer, "is unknown"),
         ("Unknown", model, "is unknown"),
-        ("Virtual CPU ", model, "surrounding whitespace"),
-        ("Virtual:CPU", model, "does not match"),
-        ("Virtual\tCPU", model, "does not match"),
-        ("Virtual CPU \u00e9", model, "does not match"),
+        ("UML vCPU ", model, "surrounding whitespace"),
+        ("UML:vCPU", model, "does not match"),
+        ("UML\tvCPU", model, "does not match"),
+        ("UML vCPU \u00e9", model, "does not match"),
         ("two words", verifier.BOARD_PATTERN, "does not match"),
     ):
         if not any(reason in problem for problem in verifier.cts_build_value_problems("x", value, pattern)):
             fail(f"the CTS value check accepts {value!r}, which {reason}")
 
     odm = dict(soc)
-    vendor = {"ro.product.board": "andarium"}
+    vendor = {"ro.product.board": "idroidemu"}
     verifier.check_hardware_identity(odm, vendor)
     # An inherited key with a comment sign is not a property; a value the vendor drops is absent.
     verifier.check_hardware_identity(odm, dict(vendor, **{"#ro.soc.model": "vsoc_arm64_pgagnostic"}))
@@ -7064,8 +7070,8 @@ def verify_hardware_identity(android_root: Path) -> None:
         ("no SoC identity", {}, vendor),
         ("the Cuttlefish SoC", {"ro.soc.manufacturer": "Google", "ro.soc.model": "vsoc_arm64_pgagnostic"}, vendor),
         ("a manufacturer of a real chip vendor", dict(odm, **{"ro.soc.manufacturer": "Qualcomm"}), vendor),
-        ("the joined model", dict(odm, **{"ro.soc.model": "Kernarium Virtual CPU"}), vendor),
-        ("a SoC in the vendor partition", odm, dict(vendor, **{"ro.soc.model": "Virtual CPU"})),
+        ("the joined model", dict(odm, **{"ro.soc.model": "iDroid UML vCPU"}), vendor),
+        ("a SoC in the vendor partition", odm, dict(vendor, **{"ro.soc.model": "UML vCPU"})),
         ("another SoC property in the vendor partition", odm, dict(vendor, **{"ro.soc.et": "true"})),
         ("the Cuttlefish board", odm, {"ro.product.board": "cutf"}),
         ("no board", odm, {}),
@@ -7078,7 +7084,7 @@ def verify_hardware_identity(android_root: Path) -> None:
     # The expected values are checked against CTS too: a value CTS would refuse fails the image.
     original = verifier.SOC_IDENTITY
     try:
-        verifier.SOC_IDENTITY = {"ro.soc.manufacturer": "Kernarium", "ro.soc.model": "unknown"}
+        verifier.SOC_IDENTITY = {"ro.soc.manufacturer": "iDroid", "ro.soc.model": "unknown"}
         try:
             verifier.check_hardware_identity(dict(verifier.SOC_IDENTITY), vendor)
         except SystemExit:

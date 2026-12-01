@@ -21,10 +21,16 @@
 include device/google/cuttlefish/vsoc_arm64_pgagnostic/BoardConfig.mk
 
 # The inherited board names itself cutf, which ro.product.board and so
-# Build.BOARD report. The device's own name replaces it. ro.board.platform and
-# ro.hardware keep their inherited values: init scripts and HAL modules are
-# selected by them.
-TARGET_BOOTLOADER_BOARD_NAME := andarium
+# Build.BOARD report. The name the guest reports as its device replaces it
+# (lineage_andarium.mk). ro.board.platform and ro.hardware keep their inherited
+# values: init scripts and HAL modules are selected by them.
+TARGET_BOOTLOADER_BOARD_NAME := idroidemu
+
+# The build fingerprint names the product and device the guest reports
+# (lineage_andarium.mk) rather than the lunch target's; the rest is the build
+# system's own (build/make/core/config.mk), expanded where it writes the
+# fingerprint.
+BUILD_FINGERPRINT = $(PRODUCT_BRAND)/lineage_idroidemu/idroidemu:$(PLATFORM_VERSION)/$(BUILD_ID)/$(BUILD_NUMBER_FROM_FILE):$(TARGET_BUILD_VARIANT)/$(BUILD_VERSION_TAGS)
 
 # The SoC identity (ro.soc.manufacturer, ro.soc.model) is a property file
 # because a model with a space cannot be a PRODUCT_VENDOR_PROPERTIES word. The

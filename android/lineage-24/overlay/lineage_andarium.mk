@@ -167,14 +167,21 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.compass.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/kernarium_compass/android.hardware.sensor.compass.xml
 
-# The guest is iDroid's emulated device. The product and device names are the
-# lunch target's and the device tree's. The brand opens the build fingerprint,
-# whose fields hold no space.
+# The guest is iDroid's emulated device. The build's product and device names
+# are the lunch target's and the device tree's; the guest reports its own,
+# idroidemu and lineage_idroidemu, in its build properties, in LineageOS's
+# version and in the build fingerprint (BoardConfig.mk). The brand opens the
+# fingerprint, whose fields hold no space.
 PRODUCT_NAME := lineage_andarium
 PRODUCT_DEVICE := andarium
 PRODUCT_BRAND := iDroid
 PRODUCT_MANUFACTURER := iDroid
 PRODUCT_MODEL := iDroid Emu
+PRODUCT_BUILD_PROP_OVERRIDES += \
+    DeviceName=idroidemu \
+    DeviceProduct=lineage_idroidemu \
+    LineageDevice=idroidemu
+LINEAGE_BUILD := idroidemu
 
 # A fresh guest has no setup wizard. The iOS host sets the language, the
 # appearance and the text size through the host services' configuration, and

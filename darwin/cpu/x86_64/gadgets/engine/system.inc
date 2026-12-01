@@ -149,28 +149,24 @@ Lx86_cpuid_extended_one:
 	b Lx86_cpuid_done
 Lx86_cpuid_brand_two:
 	/* The brand string is plain little-endian bytes, so the first
-	 * word is 'K','e','r','n' from the low byte up. Registers
+	 * word is 'i','D','r','o' from the low byte up. Registers
 	 * were zeroed at entry, so a word that is entirely brand
-	 * padding is simply left alone. */
-	/* "Kern" */
-	mov w6, #0x654b
-	movk w6, #0x6e72, lsl #16
-	/* "ariu" */
-	mov w7, #0x7261
-	movk w7, #0x7569, lsl #16
-	/* "m Vi" */
-	mov w8, #0x206d
-	movk w8, #0x6956, lsl #16
-	/* "rtua" */
-	mov w9, #0x7472
-	movk w9, #0x6175, lsl #16
+	 * padding is simply left alone: the name and its terminator
+	 * fill this leaf, and the next one is all padding. */
+	/* "iDro" */
+	mov w6, #0x4469
+	movk w6, #0x6f72, lsl #16
+	/* "id U" */
+	mov w7, #0x6469
+	movk w7, #0x5520, lsl #16
+	/* "ML v" */
+	mov w8, #0x4c4d
+	movk w8, #0x7620, lsl #16
+	/* "CPU\0" */
+	mov w9, #0x5043
+	movk w9, #0x0055, lsl #16
 	b Lx86_cpuid_done
 Lx86_cpuid_brand_three:
-	/* "l CP" */
-	mov w6, #0x206c
-	movk w6, #0x5043, lsl #16
-	/* "U\0\0\0" */
-	mov w7, #0x0055
 Lx86_cpuid_done:
 	str x6, [_vcpu, #UML_X86_64_CPU_REGISTERS]
 	str x8, [_vcpu, #(UML_X86_64_CPU_REGISTERS + 1 * 8)]

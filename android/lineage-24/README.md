@@ -917,8 +917,12 @@ that read, so no call draws a denial and the shell domain gains no permission.
 
 ### Branding and diagnostics
 
-The build fingerprint starts with the product's brand; Settings, About, the
-boot animation and the version properties keep LineageOS's names. LineageOS's
+The guest reports itself as iDroid Emu: brand and maker iDroid, device
+`idroidemu`, product `lineage_idroidemu` (in its build properties, the build
+fingerprint and LineageOS's version) and the SoC `iDroid` `UML vCPU`, while the
+build keeps the lunch target `lineage_andarium` and the device tree's paths;
+`ro.build.description` and `ro.build.flavor` still name the lunch target. Settings,
+About, the boot animation and the version properties keep LineageOS's names. LineageOS's
 statistics reporting is removed rather than disabled (route `p0025` removes
 LineageParts' statistics feature), and the verifier fails an image that still
 carries the uploader.
