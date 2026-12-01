@@ -1003,6 +1003,11 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
 PRODUCT_DEX_PREOPT_PROFILE_DIR := device/kernarium/andarium/profiles
 PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
     device/kernarium/andarium/profiles/boot-image-profile.txt
+# LineageOS allows its platform jar's odex and vdex on the generic system's
+# paths; a listing adds its app image and profile.
+PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += \
+    system/framework/oat/%/org.lineageos.platform.art \
+    system/framework/org.lineageos.platform.jar.prof
 # On the device, ART Service compiles user-installed applications speed and
 # leaves the system's verify applications as they are at first boot, after an
 # update and in idle maintenance; it never compiles an application below the
