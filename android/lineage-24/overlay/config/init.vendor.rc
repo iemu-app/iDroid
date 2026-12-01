@@ -33,6 +33,13 @@ on fs
     mount_all --early
     chmod 622 /dev/kmsg
 
+# KeyMint starts ahead of keystore2 and the other early HALs, which start at
+# post-fs-data: keystore2 looks for a KeyMint that has not registered yet only
+# every 100 ms, and vold's earlyBootEnded call waits on it. KeyMint reads only
+# boot properties.
+on post-fs
+    start vendor.keymint-default
+
 on late-fs
     mount_all --late
     write /dev/kmsg "GUEST_BUILD_FINGERPRINT: ${ro.build.fingerprint}"

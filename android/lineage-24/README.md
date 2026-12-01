@@ -744,8 +744,10 @@ outcomes are known and not defects of the image:
   config flag `zygote_preload_after_system_server`, which the shell may write
   through route `p0041`, overrides it from the next boot). There is no odsign: ART runs the system image's boot image, and
   `tools/kernarium_no_odsign.rc` sets the properties init waits for. The
-  zygote maps the boot image at the address it was built for, without
-  relocating it (`dalvik.vm.extra-opts=-Xnorelocate`). The product's overlay
+  zygote maps the boot image, which is stored uncompressed, at the address it
+  was built for, without relocating it (`dalvik.vm.extra-opts=-Xnorelocate`),
+  and ART reads no odex or vdex file ahead (`dalvik.vm.madvise.*`). The
+  product's overlay
   directories, Cuttlefish's framework values and the home pin size build into
   framework-res (`PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS`), so before the fork the
   zygote runs idmap2 only for iDroid's framework overlay; the verifier refuses
@@ -753,11 +755,15 @@ outcomes are known and not defects of the image:
 - Init starts the zygote before it loads the BPF programs, and the loader runs
   beside the rest of the boot: netd's one-shot setup and netd follow once it
   has exited (routes `p0045` and `p0003`). Init runs no vold checkpoint step
-  (the fstab asks for none), no cleanup of a virtualization service and no
-  BoringSSL self test (route `p0045`; the product leaves the self tests out). apexd mounts each preinstalled EROFS APEX from its
-  file rather than through a loop device: route `p0046` lets
+  (the fstab asks for none), no cleanup of a virtualization service, no
+  BoringSSL self test (route `p0045`; the product leaves the self tests out)
+  and no ART boot step. The vendor init script starts KeyMint at `post-fs`,
+  ahead of keystore2. apexd mounts each preinstalled EROFS APEX from its file
+  rather than through a loop device: route `p0046` lets
   `apexd.config.erofs_file_backed_mount`, which the product sets because the
-  host verifies the partitions it serves, decide without dm-verity.
+  host verifies the partitions it serves, decide without dm-verity. An APEX
+  mounted from its file has no vbmeta check, and apexd makes no loop or dm
+  device ahead for it.
 - The guest has one user and no profiles, and no notification assistant. The
   system server leaves out the network watchlist and binary transparency
   services (`config_enableNetworkWatchlist`, `config_enableBinaryTransparency`,

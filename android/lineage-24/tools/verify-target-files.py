@@ -1085,6 +1085,10 @@ UML_INIT_DENSITY_COPY = "setprop ro.sf.lcd_density ${ro.boot.lcd_density}"
 # because an unset property leaves the framework's scale at 1.
 UML_INIT_TIMEOUT_COPY = "setprop ro.hw_timeout_multiplier ${ro.boot.hw_timeout_multiplier:-5}"
 UML_INIT_TIMEOUT_PROPERTY = "setprop ro.hw_timeout_multiplier "
+# KeyMint starts at post-fs, ahead of keystore2 and the early HALs at post-fs-data:
+# keystore2 looks for an unregistered KeyMint only every 100 ms.
+UML_INIT_KEYMINT_TRIGGER = "post-fs"
+UML_INIT_KEYMINT_START = "start vendor.keymint-default"
 # The boot command line expedites RCU grace periods until boot completes; the
 # product init script then restores normal ones.
 UML_INIT_RCU_TRIGGER = "property:sys.boot_completed=1"
@@ -1630,6 +1634,8 @@ def check_boot_policy(
             fail(f"UML init policy copies the display density under '{trigger}'")
     if UML_INIT_DENSITY_COPY not in actions.get(UML_INIT_DENSITY_TRIGGER, []):
         fail("UML init policy does not copy a host-supplied display density")
+    if UML_INIT_KEYMINT_START not in actions.get(UML_INIT_KEYMINT_TRIGGER, []):
+        fail(f"UML init policy does not run '{UML_INIT_KEYMINT_START}' at {UML_INIT_KEYMINT_TRIGGER}")
     if UML_INIT_RCU_RESTORE not in actions.get(UML_INIT_RCU_TRIGGER, []):
         fail("UML init policy does not restore normal RCU grace periods after boot")
     if ADBD_KEEP_ALIVE_COMMAND not in actions.get(ADBD_KEEP_ALIVE_TRIGGER, []):
@@ -5715,12 +5721,24 @@ BOOT_COMPONENTS = (
      "com.android.permissioncontroller.privacysources.AccessibilityOnBootReceiver"),
 )
 # The 4 GiB phone heap values, which replace the inherited 2 GiB ones.
-# ART's JIT is off, and the zygote maps the boot image where dex2oat built it rather than
-# relocating it (-Xnorelocate, which AndroidRuntime passes on from dalvik.vm.extra-opts): the vendor
-# values replace the system ones, and no partition loaded after the vendor's sets them again.
+# ART's JIT is off, the zygote maps the boot image where dex2oat built it rather than relocating it
+# (-Xnorelocate, which AndroidRuntime passes on from dalvik.vm.extra-opts), and ART reads no odex or
+# vdex file ahead as it opens one: the vendor values replace the system ones, and no partition
+# loaded after the vendor's sets them again.
 DALVIK_JIT_PROPERTY = "dalvik.vm.usejit"
 DALVIK_EXTRA_OPTIONS_PROPERTY = "dalvik.vm.extra-opts"
-DALVIK_VENDOR_PROPERTIES = ((DALVIK_JIT_PROPERTY, "false"), (DALVIK_EXTRA_OPTIONS_PROPERTY, "-Xnorelocate"))
+DALVIK_VENDOR_PROPERTIES = (
+    (DALVIK_JIT_PROPERTY, "false"),
+    (DALVIK_EXTRA_OPTIONS_PROPERTY, "-Xnorelocate"),
+    ("dalvik.vm.madvise.odexfile.size", "0"),
+    ("dalvik.vm.madvise.vdexfile.size", "0"),
+)
+# The boot image's files hold the image uncompressed (PRODUCT_DEX_PREOPT_BOOT_FLAGS), so the zygote maps
+# them: each file is at least as long as the image its header describes (ImageHeader::image_size_, after
+# the magic, the version and three other 32-bit fields).
+BOOT_IMAGE_FILE = re.compile(r"^SYSTEM/framework/arm64/boot[^/]*\.art$")
+BOOT_IMAGE_MAGIC = b"art\n"
+BOOT_IMAGE_SIZE_OFFSET = 20
 DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
 # Every reason ART Service compiles for, with the filter the product gives it: verify at first boot, after an
 # update and in idle maintenance, which leave the system's verify applications as they are, and speed for the
@@ -5818,6 +5836,20 @@ def check_dalvik_jit(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
         for name in DALVIK_JIT_LATER_PROPERTIES:
             if values(name, key):
                 fail(f"{name} sets {key} after the vendor's: {values(name, key)}")
+
+
+def check_boot_image_storage(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """Every file of the boot image holds its image uncompressed."""
+    for name, info in sorted(infos.items()):
+        if not BOOT_IMAGE_FILE.match(name):
+            continue
+        with archive.open(info) as stream:
+            header = stream.read(BOOT_IMAGE_SIZE_OFFSET + 4)
+        if len(header) < BOOT_IMAGE_SIZE_OFFSET + 4 or header[:4] != BOOT_IMAGE_MAGIC:
+            fail(f"{name} is not an ART image")
+        image_size = int.from_bytes(header[BOOT_IMAGE_SIZE_OFFSET:][:4], "little")
+        if info.file_size < image_size:
+            fail(f"{name} holds a compressed image: {info.file_size} bytes for an image of {image_size}")
 
 
 def check_dexopt_filters(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -6707,6 +6739,7 @@ def main() -> None:
         check_boot_components(archive, infos)
         check_dalvik_heap(archive, infos)
         check_dalvik_jit(archive, infos)
+        check_boot_image_storage(archive, infos)
         check_dexopt_filters(archive, infos)
         check_services_jar(archive, infos)
         check_input_flinger(archive, infos)

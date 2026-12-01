@@ -175,6 +175,13 @@ def synthetic_aarch64_elf(
     return with_imports(bytes(payload), True, imports) if imports is not None else bytes(payload)
 
 
+def art_image_file(image_size: int, file_size: int) -> bytes:
+    """An ART image file of this length: the magic, a version, three 32-bit fields, then the size of
+    the image the header describes."""
+    header = b"art\n" + b"110\0" + bytes(12) + image_size.to_bytes(4, "little")
+    return header + bytes(file_size - len(header))
+
+
 def synthetic_arm_elf(
     alignment: int = 4096,
     needed: tuple[str, ...] = (),
@@ -1677,6 +1684,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "PRODUCT/etc/build.prop",
                     ("dalvik.vm.usejit=true\n" if boot_tuning_variant == "jit-in-product" else "")
                     + ("dalvik.vm.extra-opts=\n" if boot_tuning_variant == "relocating-in-product" else "")
+                    + ("dalvik.vm.madvise.vdexfile.size=104857600\n"
+                       if boot_tuning_variant == "madvising-in-product" else "")
                     + ("pm.dexopt.bg-dexopt=speed-profile\n"
                        if boot_tuning_variant == "dexopt-in-product" else "")
                     + "aaudio.mmap_policy=1\n"
@@ -1944,6 +1953,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "VENDOR/etc/init/init.kernarium.rc",
                     "on early-init\n" + timeout_copy + graphics + density +
                     "on fs\n    mount_all --early\n"
+                    # KeyMint starts ahead of keystore2.
+                    + ("on post-fs-data\n" if init_variant == "late-keymint" else "on post-fs\n")
+                    + "    start vendor.keymint-default\n"
                     "on late-fs\n"
                     + userdata_grow_late +
                     "    mount_all --late\n"
@@ -3438,6 +3450,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     # ART's JIT is off, and the zygote does not relocate the boot image.
                     + ("" if boot_tuning_variant == "jit-on" else "dalvik.vm.usejit=false\n")
                     + ("" if boot_tuning_variant == "relocating" else "dalvik.vm.extra-opts=-Xnorelocate\n")
+                    # ART reads no odex or vdex file ahead.
+                    + ("" if boot_tuning_variant == "madvising"
+                       else "dalvik.vm.madvise.odexfile.size=0\ndalvik.vm.madvise.vdexfile.size=0\n")
                     # Every dexopt reason has the product's filter: verify at first boot, after an update
                     # and in idle maintenance, speed for the others.
                     + "".join(
@@ -3825,6 +3840,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     f"a {variant} build with TalkBack requesting only its other permissions "
                     f"verified wrongly: {result.returncode} {result.stdout}"
                 )
+
+        # The boot image's files hold their images uncompressed.
+        fixture = root / "uncompressed-boot-image.zip"
+        write_fixture(fixture, entries={"SYSTEM/framework/arm64/boot.art": art_image_file(64, 64)})
+        result = run_tool(verifier, "--target-files", fixture, *kernel_options)
+        if result.returncode != 0:
+            fail(f"an uncompressed boot image verified wrongly: {result.returncode} {result.stdout}")
 
         # A rejection fixture is built and verified once however many tables
         # state it: the cases whose options are the same share one run, which
@@ -4281,6 +4303,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("jit-in-product", {"boot_tuning_variant": "jit-in-product"}),
             ("relocating", {"boot_tuning_variant": "relocating"}),
             ("relocating-in-product", {"boot_tuning_variant": "relocating-in-product"}),
+            ("madvising", {"boot_tuning_variant": "madvising"}),
+            ("madvising-in-product", {"boot_tuning_variant": "madvising-in-product"}),
+            ("late-keymint", {"init_variant": "late-keymint"}),
+            ("compressed-boot-image",
+             {"entries": {"SYSTEM/framework/arm64/boot-framework.art": art_image_file(4096, 64)}}),
             ("dexopt-install-profile", {"boot_tuning_variant": "dexopt-install-profile"}),
             ("dexopt-first-boot-speed", {"boot_tuning_variant": "dexopt-first-boot-speed"}),
             ("dexopt-in-product", {"boot_tuning_variant": "dexopt-in-product"}),
@@ -4570,6 +4597,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "PRODUCT/etc/build.prop sets dalvik.vm.usejit after the vendor's"),
             ("relocating-cause", {"boot_tuning_variant": "relocating"},
              r"unexpected vendor dalvik\.vm\.extra-opts: \[\], expected '-Xnorelocate'"),
+            ("madvising-cause", {"boot_tuning_variant": "madvising"},
+             r"unexpected vendor dalvik\.vm\.madvise\.odexfile\.size: \[\], expected '0'"),
+            ("madvising-in-product-cause", {"boot_tuning_variant": "madvising-in-product"},
+             "PRODUCT/etc/build.prop sets dalvik.vm.madvise.vdexfile.size after the vendor's"),
+            ("late-keymint-cause", {"init_variant": "late-keymint"},
+             "UML init policy does not run 'start vendor.keymint-default' at post-fs"),
+            ("compressed-boot-image-cause",
+             {"entries": {"SYSTEM/framework/arm64/boot-framework.art": art_image_file(4096, 64)}},
+             r"SYSTEM/framework/arm64/boot-framework\.art holds a compressed image: 64 bytes for an image of 4096"),
             ("relocating-in-product-cause", {"boot_tuning_variant": "relocating-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.extra-opts after the vendor's"),
             ("dexopt-install-profile-cause", {"boot_tuning_variant": "dexopt-install-profile"},

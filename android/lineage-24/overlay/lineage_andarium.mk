@@ -948,6 +948,14 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.extra-opts=-Xnorelocate
 
+# ART reads compiled code as it runs it instead of asking the kernel to read
+# each odex and vdex file ahead as it opens one: each page of the compressed
+# system image costs a decompression, and a boot runs a small part of them.
+# This replaces the inherited system value.
+PRODUCT_VENDOR_PROPERTIES += \
+    dalvik.vm.madvise.odexfile.size=0 \
+    dalvik.vm.madvise.vdexfile.size=0
+
 # Without the JIT every method runs compiled or interpreted for good. The boot
 # images and the system server's jars compile speed, and so do the applications
 # that run heavy code of their own and the ones whose code the release's AOT
@@ -959,6 +967,10 @@ PRODUCT_VENDOR_PROPERTIES += \
 # applies the same lists to the applications inside APEXes. No default flag may
 # name a filter, as one would replace Soong's choice for every module.
 PRODUCT_DEX_PREOPT_BOOT_FLAGS += --compiler-filter=speed
+# The boot image is stored uncompressed: the zygote maps it from the system
+# image, whose filesystem compresses it, instead of decompressing all of it on
+# its main thread. The flag follows Soong's own --image-format and replaces it.
+PRODUCT_DEX_PREOPT_BOOT_FLAGS += --image-format=uncompressed
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
 PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify
 PRODUCT_DEXPREOPT_SPEED_APPS += \

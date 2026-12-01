@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:27:35 +0800
+Subject: [PATCH] apexd: make no devices ahead for APEXes mounted from their
+ files
+
+apexd-bootstrap pre-allocates a loop device for every preinstalled APEX
+and an empty dm device for each, in case an updated APEX on /data needs
+them, and deletes the unused dm devices one by one after boot. A device
+that mounts its preinstalled EROFS APEXes from their files uses none of
+them, and each one costs a uevent that ueventd handles. Such a device
+now makes none ahead; an APEX activated from /data makes its own devices
+as it mounts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apexd/apexd.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/apexd/apexd.cpp b/apexd/apexd.cpp
+index 42bac2d1cd7f250a8efb7e98225393e9acbf9da0..89fd04f6f5758233fc0eca39dd8a19df1879dc16 100644
+--- a/apexd/apexd.cpp
++++ b/apexd/apexd.cpp
+@@ -2511,7 +2511,12 @@ int OnBootstrap() {
+         loop_device_cnt++;
+       }
+     }
+-    PrepareResources(loop_device_cnt, apex_names);
++    // A device that mounts its preinstalled EROFS APEXes from their files
++    // uses no loop or dm device for them; an APEX activated from /data makes
++    // its own as it mounts.
++    if (!IsFileBackedMountEnabled()) {
++      PrepareResources(loop_device_cnt, apex_names);
++    }
+   }
+ 
+   auto result =

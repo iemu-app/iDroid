@@ -7,15 +7,17 @@ The product's fstab asks for no userdata checkpoint, so vold's checkpoint
 calls at post-fs and post-fs-data only cost init a vdc process each. No
 virtualization service runs, so there are no stale files of its old uid
 to delete. The BoringSSL self tests guard a FIPS claim the product does
-not make; the product leaves their binaries out.
+not make; the product leaves their binaries out. ART's boot step only
+copies an ART Service flag that a DeviceConfig server would set, and
+none runs.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- rootdir/init.rc | 11 -----------
- 1 file changed, 11 deletions(-)
+ rootdir/init.rc | 16 ----------------
+ 1 file changed, 16 deletions(-)
 
 diff --git a/rootdir/init.rc b/rootdir/init.rc
-index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..c4ecc71cffa5c081091051484ca258e181678379 100644
+index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..d607ef5d61cd83516fe7e4ddfd2c45c40487ba5d 100644
 --- a/rootdir/init.rc
 +++ b/rootdir/init.rc
 @@ -522,9 +522,6 @@ on init
@@ -57,3 +59,15 @@ index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..c4ecc71cffa5c081091051484ca258e1
      mkdir /data/misc/virtualizationservice 0771 system system
  
      # /data/preloads uses encryption=None because it only contains preloaded
+@@ -1094,11 +1083,6 @@ on post-fs-data
+     exec_start derive_classpath
+     load_exports /data/system/environ/classpath
+ 
+-    # Start ART's oneshot boot service to propagate boot experiment flags to
+-    # dalvik.vm.*. This needs to be done before odsign since odrefresh uses and
+-    # validates those properties against the signed cache-info.xml.
+-    exec_start art_boot
+-
+     # Start the on-device signing daemon, and wait for it to finish, to ensure
+     # ART artifacts are generated if needed.
+     # Must start after 'derive_classpath' to have *CLASSPATH variables set.

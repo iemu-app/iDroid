@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:27:35 +0800
+Subject: [PATCH] apexd: leave an APEX mounted from its file to its partition's
+ verification
+
+A preinstalled APEX mounted from its file never goes onto dm-verity, so
+the hash tree its vbmeta describes is unused, and its signature is
+checked only against the key the APEX carries itself; the verification
+of the read-only partition is what covers the file. apexd still read
+each one's footer and vbmeta and checked the RSA signature at every
+mount. It now skips that for an APEX mounted from its file, and still
+checks after mounting that the image's manifest and key are the APEX's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apexd/apexd.cpp | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/apexd/apexd.cpp b/apexd/apexd.cpp
+index 89fd04f6f5758233fc0eca39dd8a19df1879dc16..66f9c1b8ba65053038c92134e26c7989a529a03c 100644
+--- a/apexd/apexd.cpp
++++ b/apexd/apexd.cpp
+@@ -501,7 +501,7 @@ Result<MountedApexData> MountPackageImpl(const ApexFile& apex,
+   // for APEXes in immutable partitions, we don't need to mount them on
+   // dm-verity because they are already in the dm-verity protected partition;
+   // system. However, note that we don't skip verification to ensure that APEXes
+-  // are correctly signed.
++  // are correctly signed, unless they are mounted from their files (step 3).
+   const bool mount_on_verity = !instance.IsPreInstalledApex(apex) ||
+                                // decompressed apexes are on /data
+                                instance.IsDecompressedApex(apex) ||
+@@ -515,6 +515,7 @@ Result<MountedApexData> MountPackageImpl(const ApexFile& apex,
+   loop::LoopbackDeviceUniqueFd loop;
+   DmDevice linear_dev;
+   std::string fs_type = apex.GetFsType().value();
++  bool file_backed = false;
+ 
+   if (UsesPinnedApex() && GetImageManager()->IsPinnedApex(apex)) {
+     linear_dev = OR_RETURN(CreateDmLinearForPayload(apex));
+@@ -523,6 +524,7 @@ Result<MountedApexData> MountPackageImpl(const ApexFile& apex,
+              !mount_on_verity) {
+     mount_options = std::format("fsoffset={}", *apex.GetImageOffset());
+     mount_device = apex.GetPath();
++    file_backed = true;
+ #if COM_ANDROID_APEX_FLAGS_MICRODROID_NO_LOOP_DEVICE
+   } else if (instance.IsBlockApex(apex)) {
+     linear_dev = OR_RETURN(CreateDmLinearForBlockApex(apex, device_name));
+@@ -535,10 +537,16 @@ Result<MountedApexData> MountPackageImpl(const ApexFile& apex,
+ 
+   // Step 3. Wrap the block device with dm-verity (optional)
+ 
+-  auto verity_data = apex.VerifyApexVerity(apex.GetBundledPublicKey());
+-  if (!verity_data.ok()) {
+-    return Error() << "Failed to verify Apex Verity data for " << full_path
+-                   << ": " << verity_data.error();
++  // A file-backed mount reads the APEX from a partition that is verified as a
++  // whole, and uses no hash tree, so the APEX's own vbmeta is not checked.
++  std::optional<ApexVerityData> verity_data;
++  if (!file_backed) {
++    auto verified = apex.VerifyApexVerity(apex.GetBundledPublicKey());
++    if (!verified.ok()) {
++      return Error() << "Failed to verify Apex Verity data for " << full_path
++                     << ": " << verified.error();
++    }
++    verity_data = std::move(*verified);
+   }
+ 
+   if (instance.IsBlockApex(apex)) {
