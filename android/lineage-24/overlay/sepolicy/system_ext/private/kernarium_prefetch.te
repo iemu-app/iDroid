@@ -8,3 +8,6 @@ allow prefetch { system_file_type vendor_file_type }:lnk_file getattr;
 allow prefetch apex_mnt_dir:dir { open read search getattr };
 # The walk stats the mount points of the filesystems it leaves out, and skips them.
 dontaudit prefetch file_type:dir { open read search getattr };
+# A file only its owner or group may read stays unread: prefetch overrides no
+# file permission.
+dontaudit prefetch self:capability { dac_override dac_read_search };

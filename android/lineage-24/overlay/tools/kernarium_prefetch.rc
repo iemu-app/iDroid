@@ -32,7 +32,9 @@ service kernarium_prefetch_apex_replay /system/bin/prefetch replay --io-depth 2 
 on early-init && property:ro.prefetch_boot.enabled=true
     start kernarium_prefetch_replay
 
+# init.rc makes the directory at post-fs; the records need it from the start.
 on init && property:ro.prefetch_boot.enabled=true
+    mkdir /metadata/prefetch 0770 root system
     start kernarium_prefetch_record
     start kernarium_prefetch_apex_record
 
