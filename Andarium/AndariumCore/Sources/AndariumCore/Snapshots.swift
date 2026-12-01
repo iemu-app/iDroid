@@ -99,7 +99,7 @@ extension SnapshotRecord: Codable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         guard try values.decode(Int.self, forKey: .schema) == 1 else {
-            throw InstanceError.state("A snapshot's snapshot.json is of a schema Andarium does not know.")
+            throw InstanceError.state("A snapshot's snapshot.json is of a schema \(AppName.display) does not know.")
         }
         guard let created = Self.date(try values.decode(String.self, forKey: .created)) else {
             throw InstanceError.state("A snapshot's snapshot.json has an invalid creation time.")

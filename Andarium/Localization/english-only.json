@@ -1,6 +1,5 @@
 {
   "identical": [
-    { "catalog": "Localizable", "key": "Andarium", "reason": "The name of the application." },
     { "catalog": "Localizable", "key": "CPU", "reason": "A name every language keeps, as iOS does." },
     { "catalog": "Localizable", "key": "CPU %@", "reason": "A name every language keeps, as iOS does." },
     { "catalog": "Localizable", "key": "VRAM", "reason": "A technical name every language keeps." },

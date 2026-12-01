@@ -88,6 +88,6 @@ struct PerformanceSection: View {
     }
 
     private var warning: some View {
-        Text("This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close Andarium.")
+        Text("This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close \(AppName.display).")
     }
 }

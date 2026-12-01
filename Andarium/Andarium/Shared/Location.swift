@@ -83,7 +83,7 @@ enum LocationWords {
     static func hint(for access: LocationAuthorization, shownOn: Bool) -> String {
         switch access {
         case .denied:
-            String(localized: "Andarium is not allowed to use the location. Turning this on offers to open Settings.")
+            String(localized: "\(AppName.display) is not allowed to use the location. Turning this on offers to open Settings.")
         case .servicesOff:
             String(localized: "Location Services are off on this device. Turning this on explains how to turn them on.")
         case .restricted:
@@ -110,7 +110,7 @@ enum LocationWords {
         case .denied:
             Alert(
                 title: String(localized: "Allow location access"),
-                message: String(localized: "iOS is not allowing Andarium to use this device\u{2019}s location. Turn on Location for Andarium in Settings, then come back to use it."),
+                message: String(localized: "iOS is not allowing \(AppName.display) to use this device\u{2019}s location. Turn on Location for \(AppName.display) in Settings, then come back to use it."),
                 offersSettings: true)
         case .servicesOff:
             Alert(
@@ -120,12 +120,12 @@ enum LocationWords {
         case .restricted:
             Alert(
                 title: String(localized: "Location is restricted"),
-                message: String(localized: "This device\u{2019}s settings, such as Screen Time or a profile, do not let apps use the location, so Andarium cannot share it."),
+                message: String(localized: "This device\u{2019}s settings, such as Screen Time or a profile, do not let apps use the location, so \(AppName.display) cannot share it."),
                 offersSettings: false)
         case .approximate:
             Alert(
                 title: String(localized: "Approximate location"),
-                message: String(localized: "iOS is giving Andarium only the area you are in, because Precise Location is off for it. Apps in the virtual machine see a wide area. To share the exact position, turn on Precise Location for Andarium in Settings."),
+                message: String(localized: "iOS is giving \(AppName.display) only the area you are in, because Precise Location is off for it. Apps in the virtual machine see a wide area. To share the exact position, turn on Precise Location for \(AppName.display) in Settings."),
                 offersSettings: true)
         case .precise, .notDetermined:
             nil

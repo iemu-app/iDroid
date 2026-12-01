@@ -240,6 +240,7 @@ final class AddToHomeUITests: XCTestCase {
     func testApplesShortcutsButtonOpensShortcutsOnAndariumsPage() throws {
         try requireShortcutTiles()
         let app = launch()
+        let name = app.label
         openTheGuide(app)
         let link = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == 'shortcuts-link' OR (label CONTAINS[c] 'shortcuts' AND (elementType == %d OR elementType == %d))",
@@ -260,7 +261,7 @@ final class AddToHomeUITests: XCTestCase {
         // Andarium's page: its name, then a tile for each of its apps. The
         // tiles are asked of the application and can come a moment later.
         XCTAssertTrue(
-            shortcuts.staticTexts["Andarium"].firstMatch.waitForExistence(timeout: 30),
+            shortcuts.staticTexts[name].firstMatch.waitForExistence(timeout: 30),
             "Shortcuts does not show Andarium's page: \(shortcuts.debugDescription)")
         attach("shortcuts-page", of: shortcuts)
         let tile = shortcuts.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Comet Hop'")).firstMatch

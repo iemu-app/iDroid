@@ -102,7 +102,7 @@ extension AndroidAppQuery: IndexedEntityQuery {
 
 /// The error a request that names nothing Android could open ends with.
 nonisolated struct AndroidAppRequestError: Error, CustomLocalizedStringResourceConvertible {
-    var localizedStringResource: LocalizedStringResource { "This isn\u{2019}t an Android app that Andarium can open." }
+    var localizedStringResource: LocalizedStringResource { "This isn\u{2019}t an Android app that \(AppName.display) can open." }
 }
 
 /// Opens an app in Android. Andarium comes to the front and starts Android first

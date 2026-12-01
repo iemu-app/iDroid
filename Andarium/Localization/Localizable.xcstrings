@@ -201,25 +201,25 @@
         }
       }
     },
-    "%@ is off for Andarium" : {
-      "comment" : "Title of the notice shown when iOS blocks Andarium's Wi-Fi. The argument is the name Wi-Fi, written with a non-breaking hyphen.",
+    "%@ is off for %@" : {
+      "comment" : "Title of the notice shown when iOS blocks Andarium's Wi-Fi. The arguments are the name Wi-Fi, written with a non-breaking hyphen, and the app's name.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumの%@がオフです"
+            "value" : "%2$@の%1$@がオフです"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已为Andarium关闭%@"
+            "value" : "已为%2$@关闭%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已關閉Andarium的%@"
+            "value" : "已關閉%2$@的%1$@"
           }
         }
       }
@@ -1146,24 +1146,24 @@
         }
       }
     },
-    "A snapshot restore did not finish, and Andarium cannot read which one." : {
+    "A snapshot restore did not finish, and %@ cannot read which one." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スナップショットの復元が完了しておらず、Andariumはどのスナップショットか読み取れません。"
+            "value" : "スナップショットの復元が完了しておらず、%@はどのスナップショットか読み取れません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "快照恢复未完成，且Andarium无法读取是哪一个快照。"
+            "value" : "快照恢复未完成，且%@无法读取是哪一个快照。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "快照回復未完成，且Andarium無法讀取是哪一個快照。"
+            "value" : "快照回復未完成，且%@無法讀取是哪一個快照。"
           }
         }
       }
@@ -1477,252 +1477,229 @@
         }
       }
     },
-    "Andarium" : {
-      "comment" : "The name of the app.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Andarium"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Andarium"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Andarium"
-          }
-        }
-      }
-    },
-    "Andarium contains machine code translated from the libraries of the Android system it runs, so that those libraries start and run faster. The translated code is derived from the original libraries and stays under their licences: Apache License 2.0 for the Android Open Source Project and LineageOS, and the BSD, MIT, zlib and other licences of the libraries they include. Every notice that applies to a translated library is listed under Translated system libraries." : {
+    "%@ contains machine code translated from the libraries of the Android system it runs, so that those libraries start and run faster. The translated code is derived from the original libraries and stays under their licences: Apache License 2.0 for the Android Open Source Project and LineageOS, and the BSD, MIT, zlib and other licences of the libraries they include. Every notice that applies to a translated library is listed under Translated system libraries." : {
       "comment" : "Paragraph on the Android Open Source Project page of Acknowledgements about the translated system libraries. The last words are the title of the row below it, Translated system libraries.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumには、実行するAndroidシステムのライブラリから変換されたマシンコードが含まれており、それらのライブラリがより速く起動・動作するようになっています。変換されたコードは元のライブラリから派生したもので、元のライセンスが引き続き適用されます。Android Open Source ProjectとLineageOSにはApache License 2.0、それらに含まれるライブラリにはBSD、MIT、zlib、およびその他のライセンスが適用されます。変換された各ライブラリに適用されるすべての告知は、“変換されたシステムライブラリ”に記載されています。"
+            "value" : "%@には、実行するAndroidシステムのライブラリから変換されたマシンコードが含まれており、それらのライブラリがより速く起動・動作するようになっています。変換されたコードは元のライブラリから派生したもので、元のライセンスが引き続き適用されます。Android Open Source ProjectとLineageOSにはApache License 2.0、それらに含まれるライブラリにはBSD、MIT、zlib、およびその他のライセンスが適用されます。変換された各ライブラリに適用されるすべての告知は、“変換されたシステムライブラリ”に記載されています。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium包含由其所运行的Android系统的库转译而成的机器码，使这些库启动更快、运行更快。转译后的代码衍生自原始库，仍受其许可证约束：Android Open Source Project和LineageOS采用Apache License 2.0，它们所含的库采用BSD、MIT、zlib及其他许可证。适用于每个转译后的库的所有声明均列于“转译的系统库”之下。"
+            "value" : "%@包含由其所运行的Android系统的库转译而成的机器码，使这些库启动更快、运行更快。转译后的代码衍生自原始库，仍受其许可证约束：Android Open Source Project和LineageOS采用Apache License 2.0，它们所含的库采用BSD、MIT、zlib及其他许可证。适用于每个转译后的库的所有声明均列于“转译的系统库”之下。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium包含由其所執行之Android系統的程式庫轉譯而成的機器碼，使這些程式庫啟動更快、執行更快。轉譯後的程式碼衍生自原始程式庫，仍受其授權約束：Android Open Source Project和LineageOS採用Apache License 2.0，它們所含的程式庫則採用BSD、MIT、zlib及其他授權。適用於每個轉譯後的程式庫的所有聲明，皆列於「轉譯的系統程式庫」之下。"
+            "value" : "%@包含由其所執行之Android系統的程式庫轉譯而成的機器碼，使這些程式庫啟動更快、執行更快。轉譯後的程式碼衍生自原始程式庫，仍受其授權約束：Android Open Source Project和LineageOS採用Apache License 2.0，它們所含的程式庫則採用BSD、MIT、zlib及其他授權。適用於每個轉譯後的程式庫的所有聲明，皆列於「轉譯的系統程式庫」之下。"
           }
         }
       }
     },
-    "Andarium could not finish restoring the snapshot from %@. Starting finishes it." : {
+    "%@ could not finish restoring the snapshot from %@. Starting finishes it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumは%@のスナップショットの復元を完了できませんでした。起動すると復元が完了します。"
+            "value" : "%@は%@のスナップショットの復元を完了できませんでした。起動すると復元が完了します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未能完成恢复%@的快照。启动将完成恢复。"
+            "value" : "%@未能完成恢复%@的快照。启动将完成恢复。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未能完成回復%@的快照。啟動將完成回復。"
+            "value" : "%@未能完成回復%@的快照。啟動將完成回復。"
           }
         }
       }
     },
-    "Andarium could not finish restoring “%@” from %@. Starting finishes it." : {
+    "%@ could not finish restoring “%@” from %@. Starting finishes it." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Andarium could not finish restoring “%1$@” from %2$@. Start finishes it."
+            "value" : "%1$@ could not finish restoring “%2$@” from %3$@. Start finishes it."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumは“%1$@”（%2$@）の復元を完了できませんでした。起動すると復元が完了します。"
+            "value" : "%1$@は“%2$@”（%3$@）の復元を完了できませんでした。起動すると復元が完了します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未能完成恢复“%1$@”（%2$@）。启动将完成恢复。"
+            "value" : "%1$@未能完成恢复“%2$@”（%3$@）。启动将完成恢复。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未能完成回復「%1$@」（%2$@）。啟動將完成回復。"
+            "value" : "%1$@未能完成回復「%2$@」（%3$@）。啟動將完成回復。"
           }
         }
       }
     },
-    "Andarium couldn’t make room for the copy." : {
+    "%@ couldn’t make room for the copy." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumはコピー用の空き領域を確保できませんでした。"
+            "value" : "%@はコピー用の空き領域を確保できませんでした。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium无法为副本腾出空间。"
+            "value" : "%@无法为副本腾出空间。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium無法為拷貝騰出空間。"
+            "value" : "%@無法為拷貝騰出空間。"
           }
         }
       }
     },
-    "Andarium couldn’t take the file from Files." : {
+    "%@ couldn’t take the file from Files." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumは“ファイル”からそのファイルを取得できませんでした。"
+            "value" : "%@は“ファイル”からそのファイルを取得できませんでした。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium无法从“文件”取得该文件。"
+            "value" : "%@无法从“文件”取得该文件。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium無法從「檔案」取得該檔案。"
+            "value" : "%@無法從「檔案」取得該檔案。"
           }
         }
       }
     },
-    "Andarium is incomplete" : {
+    "%@ is incomplete" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumが不完全です"
+            "value" : "%@が不完全です"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium不完整"
+            "value" : "%@不完整"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium不完整"
+            "value" : "%@不完整"
           }
         }
       }
     },
-    "Andarium is not allowed to use the camera. Turning this on offers to open Settings." : {
+    "%@ is not allowed to use the camera. Turning this on offers to open Settings." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumはカメラの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
+            "value" : "%@はカメラの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未获准使用相机。打开此开关会提示你前往“设置”。"
+            "value" : "%@未获准使用相机。打开此开关会提示你前往“设置”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未獲允許使用相機。開啟此開關會提示你前往「設定」。"
+            "value" : "%@未獲允許使用相機。開啟此開關會提示你前往「設定」。"
           }
         }
       }
     },
-    "Andarium is not allowed to use the location. Turning this on offers to open Settings." : {
+    "%@ is not allowed to use the location. Turning this on offers to open Settings." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumは位置情報の使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
+            "value" : "%@は位置情報の使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未获准使用位置。打开此开关会提示你前往“设置”。"
+            "value" : "%@未获准使用位置。打开此开关会提示你前往“设置”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未獲允許使用位置。開啟此開關會提示你前往「設定」。"
+            "value" : "%@未獲允許使用位置。開啟此開關會提示你前往「設定」。"
           }
         }
       }
     },
-    "Andarium is not allowed to use the microphone. Turning this on offers to open Settings." : {
+    "%@ is not allowed to use the microphone. Turning this on offers to open Settings." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumはマイクの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
+            "value" : "%@はマイクの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未获准使用麦克风。打开此开关会提示你前往“设置”。"
+            "value" : "%@未获准使用麦克风。打开此开关会提示你前往“设置”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium未獲允許使用麥克風。開啟此開關會提示你前往「設定」。"
+            "value" : "%@未獲允許使用麥克風。開啟此開關會提示你前往「設定」。"
           }
         }
       }
     },
-    "Andarium system image is updated to %@. The next start finishes the update and takes a little longer." : {
+    "%@ system image is updated to %@. The next start finishes the update and takes a little longer." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumのシステムイメージが%@にアップデートされました。次回の起動でアップデートが完了するため、通常より少し時間がかかります。"
+            "value" : "%@のシステムイメージが%@にアップデートされました。次回の起動でアップデートが完了するため、通常より少し時間がかかります。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium系统镜像已更新到%@。下次启动将完成更新，耗时会稍长一些。"
+            "value" : "%@系统镜像已更新到%@。下次启动将完成更新，耗时会稍长一些。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium系統映像檔已更新到%@。下次啟動將完成更新，所需時間會稍長一些。"
+            "value" : "%@系統映像檔已更新到%@。下次啟動將完成更新，所需時間會稍長一些。"
           }
         }
       }
@@ -1815,48 +1792,48 @@
         }
       }
     },
-    "Android can’t reach the internet over %@. Allow wireless data for Andarium in Settings." : {
-      "comment" : "Text of the notice shown when iOS blocks Andarium's Wi-Fi. The argument is the name Wi-Fi. Wireless Data is the name of the setting under Andarium in the iOS Settings app.",
+    "Android can’t reach the internet over %@. Allow wireless data for %@ in Settings." : {
+      "comment" : "Text of the notice shown when iOS blocks Andarium's Wi-Fi. The arguments are the name Wi-Fi and the app's name. Wireless Data is the name of the setting under Andarium in the iOS Settings app.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Androidは%@でインターネットに接続できません。“設定”でAndariumにワイヤレスデータの使用を許可してください。"
+            "value" : "Androidは%@でインターネットに接続できません。“設定”で%@にワイヤレスデータの使用を許可してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android无法通过%@访问互联网。请在“设置”中允许Andarium使用无线数据。"
+            "value" : "Android无法通过%@访问互联网。请在“设置”中允许%@使用无线数据。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android無法透過%@連線到網際網路。請在「設定」中允許Andarium使用無線數據。"
+            "value" : "Android無法透過%@連線到網際網路。請在「設定」中允許%@使用無線數據。"
           }
         }
       }
     },
-    "Android can’t reach the internet over cellular data. Turn on Cellular Data for Andarium in Settings." : {
+    "Android can’t reach the internet over cellular data. Turn on Cellular Data for %@ in Settings." : {
       "comment" : "Text of the notice shown when iOS blocks Andarium's cellular data. Cellular Data is the name of the switch under Andarium in the iOS Settings app.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Androidはモバイルデータ通信でインターネットに接続できません。“設定”でAndariumの“モバイルデータ通信”をオンにしてください。"
+            "value" : "Androidはモバイルデータ通信でインターネットに接続できません。“設定”で%@の“モバイルデータ通信”をオンにしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android无法通过蜂窝数据访问互联网。请在“设置”中为Andarium打开“蜂窝数据”。"
+            "value" : "Android无法通过蜂窝数据访问互联网。请在“设置”中为%@打开“蜂窝数据”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android無法透過行動數據連線到網際網路。請在「設定」中為Andarium開啟「行動數據」。"
+            "value" : "Android無法透過行動數據連線到網際網路。請在「設定」中為%@開啟「行動數據」。"
           }
         }
       }
@@ -2259,24 +2236,24 @@
         }
       }
     },
-    "Android, LineageOS, Linux and the other names and marks here belong to their owners. They identify the software built into Andarium and imply no endorsement." : {
+    "Android, LineageOS, Linux and the other names and marks here belong to their owners. They identify the software built into %@ and imply no endorsement." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android、LineageOS、Linux、およびここに記載されているその他の名称やマークは、それぞれの所有者に帰属します。これらはAndariumに組み込まれているソフトウェアを識別するためのもので、いかなる推奨も意味しません。"
+            "value" : "Android、LineageOS、Linux、およびここに記載されているその他の名称やマークは、それぞれの所有者に帰属します。これらは%@に組み込まれているソフトウェアを識別するためのもので、いかなる推奨も意味しません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android、LineageOS、Linux及此处的其他名称和标志均归其各自所有者所有。它们用于标识Andarium内置的软件，并不代表任何认可。"
+            "value" : "Android、LineageOS、Linux及此处的其他名称和标志均归其各自所有者所有。它们用于标识%@内置的软件，并不代表任何认可。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android、LineageOS、Linux及此處的其他名稱和標誌均屬其各自擁有者所有。它們用於識別Andarium內建的軟體，並不代表任何背書。"
+            "value" : "Android、LineageOS、Linux及此處的其他名稱和標誌均屬其各自擁有者所有。它們用於識別%@內建的軟體，並不代表任何背書。"
           }
         }
       }
@@ -3172,25 +3149,25 @@
         }
       }
     },
-    "Cellular data is off for Andarium" : {
+    "Cellular data is off for %@" : {
       "comment" : "Title of the notice shown when iOS blocks Andarium's cellular data. Cellular Data is iOS's own name of the setting.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumのモバイルデータ通信がオフです"
+            "value" : "%@のモバイルデータ通信がオフです"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已为Andarium关闭蜂窝数据"
+            "value" : "已为%@关闭蜂窝数据"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已關閉Andarium的行動數據"
+            "value" : "已關閉%@的行動數據"
           }
         }
       }
@@ -5615,24 +5592,24 @@
         }
       }
     },
-    "iOS closed Andarium" : {
+    "iOS closed %@" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOSがAndariumを終了しました"
+            "value" : "iOSが%@を終了しました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS已关闭Andarium"
+            "value" : "iOS已关闭%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS已關閉Andarium"
+            "value" : "iOS已關閉%@"
           }
         }
       }
@@ -5659,112 +5636,112 @@
         }
       }
     },
-    "iOS is giving Andarium only the area you are in, because Precise Location is off for it. Apps in the virtual machine see a wide area. To share the exact position, turn on Precise Location for Andarium in Settings." : {
+    "iOS is giving %@ only the area you are in, because Precise Location is off for it. Apps in the virtual machine see a wide area. To share the exact position, turn on Precise Location for %@ in Settings." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumの“正確な位置情報”がオフになっているため、iOSからはおおよその現在地のみがAndariumに提供されています。仮想マシン内のアプリはおおよその範囲しか取得できません。正確な位置を共有するには、“設定”でAndariumの“正確な位置情報”をオンにしてください。"
+            "value" : "“正確な位置情報”がオフになっているため、iOSからはおおよその現在地のみが%@に提供されています。仮想マシン内のアプリはおおよその範囲しか取得できません。正確な位置を共有するには、“設定”で%@の“正確な位置情報”をオンにしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "由于Andarium的“精确位置”已关闭，iOS仅向其提供你所在的区域。虚拟机中的应用只能看到较大的范围。要共享确切位置，请在“设置”中为Andarium打开“精确位置”。"
+            "value" : "由于%@的“精确位置”已关闭，iOS仅向其提供你所在的区域。虚拟机中的应用只能看到较大的范围。要共享确切位置，请在“设置”中为%@打开“精确位置”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "由於Andarium的「準確位置」已關閉，iOS僅向其提供你所在的區域。虛擬機器中的應用程式只能看到較大的範圍。若要分享確切位置，請在「設定」中為Andarium開啟「準確位置」。"
+            "value" : "由於%@的「準確位置」已關閉，iOS僅向其提供你所在的區域。虛擬機器中的應用程式只能看到較大的範圍。若要分享確切位置，請在「設定」中為%@開啟「準確位置」。"
           }
         }
       }
     },
-    "iOS is not allowing Andarium to use the camera. Turn on Camera for Andarium in Settings, then come back to use it." : {
+    "iOS is not allowing %@ to use the camera. Turn on Camera for %@ in Settings, then come back to use it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOSはAndariumによるカメラの使用を許可していません。“設定”でAndariumの“カメラ”をオンにしてから、このアプリに戻って使用してください。"
+            "value" : "iOSは%@によるカメラの使用を許可していません。“設定”で%@の“カメラ”をオンにしてから、このアプリに戻って使用してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS不允许Andarium使用相机。请在“设置”中为Andarium打开“相机”，然后返回使用。"
+            "value" : "iOS不允许%@使用相机。请在“设置”中为%@打开“相机”，然后返回使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS不允許Andarium使用相機。請在「設定」中為Andarium開啟「相機」，然後回來使用。"
+            "value" : "iOS不允許%@使用相機。請在「設定」中為%@開啟「相機」，然後回來使用。"
           }
         }
       }
     },
-    "iOS is not allowing Andarium to use the microphone. Turn on Microphone for Andarium in Settings, then come back to use it." : {
+    "iOS is not allowing %@ to use the microphone. Turn on Microphone for %@ in Settings, then come back to use it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOSはAndariumによるマイクの使用を許可していません。“設定”でAndariumの“マイク”をオンにしてから、このアプリに戻って使用してください。"
+            "value" : "iOSは%@によるマイクの使用を許可していません。“設定”で%@の“マイク”をオンにしてから、このアプリに戻って使用してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS不允许Andarium使用麦克风。请在“设置”中为Andarium打开“麦克风”，然后返回使用。"
+            "value" : "iOS不允许%@使用麦克风。请在“设置”中为%@打开“麦克风”，然后返回使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS不允許Andarium使用麥克風。請在「設定」中為Andarium開啟「麥克風」，然後回來使用。"
+            "value" : "iOS不允許%@使用麥克風。請在「設定」中為%@開啟「麥克風」，然後回來使用。"
           }
         }
       }
     },
-    "iOS is not allowing Andarium to use this device’s location. Turn on Location for Andarium in Settings, then come back to use it." : {
+    "iOS is not allowing %@ to use this device’s location. Turn on Location for %@ in Settings, then come back to use it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOSはAndariumによるこのデバイスの位置情報の使用を許可していません。“設定”でAndariumの“位置情報”をオンにしてから、このアプリに戻って使用してください。"
+            "value" : "iOSは%@によるこのデバイスの位置情報の使用を許可していません。“設定”で%@の“位置情報”をオンにしてから、このアプリに戻って使用してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS不允许Andarium使用此设备的位置。请在“设置”中为Andarium打开“位置”，然后返回使用。"
+            "value" : "iOS不允许%@使用此设备的位置。请在“设置”中为%@打开“位置”，然后返回使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS不允許Andarium使用此裝置的位置。請在「設定」中為Andarium開啟「位置」，然後回來使用。"
+            "value" : "iOS不允許%@使用此裝置的位置。請在「設定」中為%@開啟「位置」，然後回來使用。"
           }
         }
       }
     },
-    "It could not be asked to power off. Try again, or close Andarium and open it again." : {
+    "It could not be asked to power off. Try again, or close %@ and open it again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電源をオフにするよう要求できませんでした。もう一度お試しいただくか、Andariumを閉じてからもう一度開いてください。"
+            "value" : "電源をオフにするよう要求できませんでした。もう一度お試しいただくか、%@を閉じてからもう一度開いてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法请求其关机。请重试，或关闭Andarium后重新打开。"
+            "value" : "无法请求其关机。请重试，或关闭%@后重新打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法要求其關機。請再試一次，或關閉Andarium後重新打開。"
+            "value" : "無法要求其關機。請再試一次，或關閉%@後重新打開。"
           }
         }
       }
@@ -5835,24 +5812,24 @@
         }
       }
     },
-    "It opens on Andarium’s page." : {
+    "It opens on %@’s page." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumのページが開きます。"
+            "value" : "%@のページが開きます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它会打开Andarium的页面。"
+            "value" : "它会打开%@的页面。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它會打開Andarium的頁面。"
+            "value" : "它會打開%@的頁面。"
           }
         }
       }
@@ -6196,19 +6173,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このデバイスでは位置情報サービスがオフです。“設定”の“プライバシーとセキュリティ”でオンにしてから、Andariumに戻って位置情報をお使いください。"
+            "value" : "このデバイスでは位置情報サービスがオフです。“設定”の“プライバシーとセキュリティ”でオンにしてから、このアプリに戻って位置情報をお使いください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此设备上的定位服务已关闭。请在“设置”的“隐私与安全性”中将其打开，然后返回Andarium使用位置功能。"
+            "value" : "此设备上的定位服务已关闭。请在“设置”的“隐私与安全性”中将其打开，然后返回使用位置功能。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此裝置上的定位服務已關閉。請在「設定」的「隱私權與安全性」中將其開啟，然後回到Andarium使用位置功能。"
+            "value" : "此裝置上的定位服務已關閉。請在「設定」的「隱私權與安全性」中將其開啟，然後回來使用位置功能。"
           }
         }
       }
@@ -6617,24 +6594,24 @@
         }
       }
     },
-    "Needs a newer Andarium" : {
+    "Needs a newer %@" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumのアップデートが必要"
+            "value" : "%@のアップデートが必要"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要更高版本的Andarium"
+            "value" : "需要更高版本的%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要較新版本的Andarium"
+            "value" : "需要較新版本的%@"
           }
         }
       }
@@ -7501,47 +7478,47 @@
         }
       }
     },
-    "Opens Andarium’s page in Settings." : {
+    "Opens %@’s page in Settings." : {
       "comment" : "VoiceOver hint of the network notice's Open Settings button.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“設定”でAndariumのページを開きます。"
+            "value" : "“設定”で%@のページを開きます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在“设置”中打开Andarium的页面。"
+            "value" : "在“设置”中打开%@的页面。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在「設定」中開啟Andarium的頁面。"
+            "value" : "在「設定」中開啟%@的頁面。"
           }
         }
       }
     },
-    "Opens Andarium’s page in Shortcuts." : {
+    "Opens %@’s page in Shortcuts." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“ショートカット”でAndariumのページを開きます。"
+            "value" : "“ショートカット”で%@のページを開きます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在“快捷指令”中打开Andarium的页面。"
+            "value" : "在“快捷指令”中打开%@的页面。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在「捷徑」中打開Andarium的頁面。"
+            "value" : "在「捷徑」中打開%@的頁面。"
           }
         }
       }
@@ -8727,24 +8704,24 @@
         }
       }
     },
-    "Setting up Andarium with %@." : {
+    "Setting up %@ with %@." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@でAndariumをセットアップしています。"
+            "value" : "%2$@で%1$@をセットアップしています。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在为Andarium设置%@存储空间。"
+            "value" : "正在为%@设置%@存储空间。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在為Andarium設定%@儲存空間。"
+            "value" : "正在為%@設定%@儲存空間。"
           }
         }
       }
@@ -9720,24 +9697,24 @@
         }
       }
     },
-    "Stopped when Andarium left the foreground." : {
+    "Stopped when %@ left the foreground." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumがフォアグラウンドから離れたため停止しました。"
+            "value" : "%@がフォアグラウンドから離れたため停止しました。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium离开前台时已停止。"
+            "value" : "%@离开前台时已停止。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium離開前景時已停止。"
+            "value" : "%@離開前景時已停止。"
           }
         }
       }
@@ -10435,25 +10412,25 @@
         }
       }
     },
-    "The Magisk app couldn’t be installed. Root is on, but no app can be given root until it is. Andarium tries again at the next start." : {
+    "The Magisk app couldn’t be installed. Root is on, but no app can be given root until it is. %@ tries again at the next start." : {
       "comment" : "Text of the alert after the official Magisk app could not be put into the virtual machine.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Magiskアプリをインストールできませんでした。rootはオンですが、インストールされるまでアプリにrootを許可できません。次回の起動時に再試行します。"
+            "value" : "Magiskアプリをインストールできませんでした。rootはオンですが、インストールされるまでアプリにrootを許可できません。次回の起動時に%@が再試行します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法安装Magisk应用。Root已开启，但在安装之前无法为任何应用授予Root。下次启动时会重试。"
+            "value" : "无法安装Magisk应用。Root已开启，但在安装之前无法为任何应用授予Root。下次启动时%@会重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法安裝Magisk應用程式。Root已開啟，但安裝完成前無法為任何應用程式授予Root。下次啟動時會重試。"
+            "value" : "無法安裝Magisk應用程式。Root已開啟，但安裝完成前無法為任何應用程式授予Root。下次啟動時%@會重試。"
           }
         }
       }
@@ -10944,24 +10921,24 @@
         }
       }
     },
-    "The virtual machine didn’t accept Andarium’s key. Restart the virtual machine and try again." : {
+    "The virtual machine didn’t accept %@’s key. Restart the virtual machine and try again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仮想マシンがAndariumのキーを受け付けませんでした。仮想マシンを再起動してから、もう一度お試しください。"
+            "value" : "仮想マシンが%@のキーを受け付けませんでした。仮想マシンを再起動してから、もう一度お試しください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟机未接受Andarium的密钥。请重新启动虚拟机后重试。"
+            "value" : "虚拟机未接受%@的密钥。请重新启动虚拟机后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虛擬機器未接受Andarium的密鑰。請重新啟動虛擬機器後再試一次。"
+            "value" : "虛擬機器未接受%@的密鑰。請重新啟動虛擬機器後再試一次。"
           }
         }
       }
@@ -11099,25 +11076,25 @@
         }
       }
     },
-    "The virtual machine is still starting. You can keep waiting, or stop it. To start it again after stopping, close Andarium in the App Switcher and open it again." : {
+    "The virtual machine is still starting. You can keep waiting, or stop it. To start it again after stopping, close %@ in the App Switcher and open it again." : {
       "comment" : "Text of the slow-start notice on the boot screen: the virtual machine goes on starting behind it, and a stop ends the virtual machine for this launch of the app.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仮想マシンはまだ起動中です。このまま待つことも、停止することもできます。停止した後にもう一度起動するには、AppスイッチャーでAndariumを終了してからもう一度開いてください。"
+            "value" : "仮想マシンはまだ起動中です。このまま待つことも、停止することもできます。停止した後にもう一度起動するには、Appスイッチャーで%@を終了してからもう一度開いてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟机仍在启动。你可以继续等待，也可以将其停止。停止后若要重新启动，请在App切换器中关闭Andarium后重新打开。"
+            "value" : "虚拟机仍在启动。你可以继续等待，也可以将其停止。停止后若要重新启动，请在App切换器中关闭%@后重新打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虛擬機器仍在啟動。你可以繼續等待，也可以將其停止。停止後若要重新啟動，請在App切換器中關閉Andarium後重新打開。"
+            "value" : "虛擬機器仍在啟動。你可以繼續等待，也可以將其停止。停止後若要重新啟動，請在App切換器中關閉%@後重新打開。"
           }
         }
       }
@@ -11712,24 +11689,24 @@
         }
       }
     },
-    "The virtual machine’s screen could not follow this window. Close and reopen Andarium to try again." : {
+    "The virtual machine’s screen could not follow this window. Close and reopen %@ to try again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仮想マシンの画面がこのウインドウに追従できませんでした。Andariumを閉じてもう一度開き、再度お試しください。"
+            "value" : "仮想マシンの画面がこのウインドウに追従できませんでした。%@を閉じてもう一度開き、再度お試しください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟机的屏幕无法跟随此窗口。请关闭并重新打开Andarium后重试。"
+            "value" : "虚拟机的屏幕无法跟随此窗口。请关闭并重新打开%@后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虛擬機器的螢幕無法跟隨此視窗。請關閉並重新打開Andarium後再試一次。"
+            "value" : "虛擬機器的螢幕無法跟隨此視窗。請關閉並重新打開%@後再試一次。"
           }
         }
       }
@@ -11894,24 +11871,24 @@
         }
       }
     },
-    "This app version is older than the one the virtual machine last started with, and its data does not go back. Install a newer version of Andarium, restore an older snapshot, or erase the virtual machine to start again with this one." : {
+    "This app version is older than the one the virtual machine last started with, and its data does not go back. Install a newer version of %@, restore an older snapshot, or erase the virtual machine to start again with this one." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このアプリのバージョンは、仮想マシンが前回起動したときのバージョンより古く、仮想マシンのデータを古いバージョンに戻すことはできません。新しいバージョンのAndariumをインストールするか、古いスナップショットを復元するか、仮想マシンを消去してこのバージョンで最初からやり直してください。"
+            "value" : "このアプリのバージョンは、仮想マシンが前回起動したときのバージョンより古く、仮想マシンのデータを古いバージョンに戻すことはできません。新しいバージョンの%@をインストールするか、古いスナップショットを復元するか、仮想マシンを消去してこのバージョンで最初からやり直してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此App版本比虚拟机上次启动时使用的版本更旧，且虚拟机数据无法降级到旧版本。请安装更高版本的Andarium、恢复较早的快照，或抹掉虚拟机以使用此版本重新开始。"
+            "value" : "此App版本比虚拟机上次启动时使用的版本更旧，且虚拟机数据无法降级到旧版本。请安装更高版本的%@、恢复较早的快照，或抹掉虚拟机以使用此版本重新开始。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此App版本比虛擬機器上次啟動時使用的版本更舊，且虛擬機器資料無法降級回舊版本。請安裝較新版本的Andarium、回復較早的快照，或清除虛擬機器以使用此版本重新開始。"
+            "value" : "此App版本比虛擬機器上次啟動時使用的版本更舊，且虛擬機器資料無法降級回舊版本。請安裝較新版本的%@、回復較早的快照，或清除虛擬機器以使用此版本重新開始。"
           }
         }
       }
@@ -12005,114 +11982,114 @@
         }
       }
     },
-    "This copy of Andarium does not carry a system." : {
+    "This copy of %@ does not carry a system." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このAndariumにはシステムが含まれていません。"
+            "value" : "この%@にはシステムが含まれていません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此Andarium副本不含系统。"
+            "value" : "此%@副本不含系统。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此Andarium拷貝不含系統。"
+            "value" : "此%@拷貝不含系統。"
           }
         }
       }
     },
-    "This copy of Andarium does not carry a usable system: %@" : {
+    "This copy of %@ does not carry a usable system: %@" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このAndariumには使用可能なシステムが含まれていません: %@"
+            "value" : "この%@には使用可能なシステムが含まれていません: %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此Andarium副本不含可用的系统：%@"
+            "value" : "此%@副本不含可用的系统：%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此Andarium拷貝不含可用的系統：%@"
+            "value" : "此%@拷貝不含可用的系統：%@"
           }
         }
       }
     },
-    "This device could not give it %@ of memory. Close Andarium in the App Switcher and open it again, then lower the memory with Edit under Virtual machine." : {
+    "This device could not give it %@ of memory. Close %@ in the App Switcher and open it again, then lower the memory with Edit under Virtual machine." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このデバイスは仮想マシンに%@のメモリを割り当てられませんでした。AppスイッチャーでAndariumを終了してからもう一度開き、“仮想マシン”の“編集”でメモリを下げてください。"
+            "value" : "このデバイスは仮想マシンに%@のメモリを割り当てられませんでした。Appスイッチャーで%@を終了してからもう一度開き、“仮想マシン”の“編集”でメモリを下げてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此设备无法为虚拟机提供%@内存。请在App切换器中关闭Andarium后重新打开，然后使用“虚拟机”下的“编辑”降低内存。"
+            "value" : "此设备无法为虚拟机提供%@内存。请在App切换器中关闭%@后重新打开，然后使用“虚拟机”下的“编辑”降低内存。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此裝置無法為虛擬機器提供%@記憶體。請在App切換器中關閉Andarium後重新打開，然後使用「虛擬機器」下的「編輯」降低記憶體。"
+            "value" : "此裝置無法為虛擬機器提供%@記憶體。請在App切換器中關閉%@後重新打開，然後使用「虛擬機器」下的「編輯」降低記憶體。"
           }
         }
       }
     },
-    "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close Andarium." : {
+    "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close %@." : {
       "comment" : "The warning of what turning the frame rate limit off costs, in the footnote of the Performance section while the choice is Full frame rate. The alert from the notice says it too, followed by the way back (its own string).",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デバイスがさらに熱くなり、バッテリーの消耗も早くなります。iOSによって画面が暗くなったり、動作全体が遅くなったり、Andariumが終了したりすることがあります。"
+            "value" : "デバイスがさらに熱くなり、バッテリーの消耗も早くなります。iOSによって画面が暗くなったり、動作全体が遅くなったり、%@が終了したりすることがあります。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设备会更热，电池耗电也会更快。iOS可能会调暗屏幕、让一切变慢或关闭Andarium。"
+            "value" : "设备会更热，电池耗电也会更快。iOS可能会调暗屏幕、让一切变慢或关闭%@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "裝置會變得更熱，電池耗電也會更快。iOS可能會調暗螢幕、讓一切變慢或關閉Andarium。"
+            "value" : "裝置會變得更熱，電池耗電也會更快。iOS可能會調暗螢幕、讓一切變慢或關閉%@。"
           }
         }
       }
     },
-    "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close Andarium. You can turn it back on in Settings, under Performance." : {
+    "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close %@. You can turn it back on in Settings, under Performance." : {
       "comment" : "The message of that alert: the warning, then where to turn the limit back on (Settings, Performance, as the names read in the interface).",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デバイスがさらに熱くなり、バッテリーの消耗も早くなります。iOSによって画面が暗くなったり、動作全体が遅くなったり、Andariumが終了したりすることがあります。“設定”の“パフォーマンス”でオンに戻せます。"
+            "value" : "デバイスがさらに熱くなり、バッテリーの消耗も早くなります。iOSによって画面が暗くなったり、動作全体が遅くなったり、%@が終了したりすることがあります。“設定”の“パフォーマンス”でオンに戻せます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设备会更热，电池耗电也会更快。iOS可能会调暗屏幕、让一切变慢或关闭Andarium。你可以在“设置”的“性能”中重新打开。"
+            "value" : "设备会更热，电池耗电也会更快。iOS可能会调暗屏幕、让一切变慢或关闭%@。你可以在“设置”的“性能”中重新打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "裝置會變得更熱，電池耗電也會更快。iOS可能會調暗螢幕、讓一切變慢或關閉Andarium。你可以在「設定」的「效能」中重新開啟。"
+            "value" : "裝置會變得更熱，電池耗電也會更快。iOS可能會調暗螢幕、讓一切變慢或關閉%@。你可以在「設定」的「效能」中重新開啟。"
           }
         }
       }
@@ -12273,118 +12250,118 @@
         }
       }
     },
-    "This device’s settings, such as Screen Time or a profile, do not let apps use the camera, so Andarium cannot share it." : {
+    "This device’s settings, such as Screen Time or a profile, do not let apps use the camera, so %@ cannot share it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このデバイスの設定（“スクリーンタイム”やプロファイルなど）でアプリによるカメラの使用が許可されていないため、Andariumはカメラを共有できません。"
+            "value" : "このデバイスの設定（“スクリーンタイム”やプロファイルなど）でアプリによるカメラの使用が許可されていないため、%@はカメラを共有できません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此设备的设置（例如“屏幕时间”或描述文件）不允许App使用相机，因此Andarium无法共享相机。"
+            "value" : "此设备的设置（例如“屏幕时间”或描述文件）不允许App使用相机，因此%@无法共享相机。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此裝置的設定（例如「螢幕使用時間」或描述檔）不允許App使用相機，因此Andarium無法分享相機。"
+            "value" : "此裝置的設定（例如「螢幕使用時間」或描述檔）不允許App使用相機，因此%@無法分享相機。"
           }
         }
       }
     },
-    "This device’s settings, such as Screen Time or a profile, do not let apps use the location, so Andarium cannot share it." : {
+    "This device’s settings, such as Screen Time or a profile, do not let apps use the location, so %@ cannot share it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このデバイスの設定（“スクリーンタイム”やプロファイルなど）でアプリによる位置情報の使用が許可されていないため、Andariumは位置情報を共有できません。"
+            "value" : "このデバイスの設定（“スクリーンタイム”やプロファイルなど）でアプリによる位置情報の使用が許可されていないため、%@は位置情報を共有できません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此设备的设置（例如“屏幕时间”或描述文件）不允许App使用位置，因此Andarium无法共享位置。"
+            "value" : "此设备的设置（例如“屏幕时间”或描述文件）不允许App使用位置，因此%@无法共享位置。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此裝置的設定（例如「螢幕使用時間」或描述檔）不允許App使用位置，因此Andarium無法分享位置。"
+            "value" : "此裝置的設定（例如「螢幕使用時間」或描述檔）不允許App使用位置，因此%@無法分享位置。"
           }
         }
       }
     },
-    "This isn’t an Android app that Andarium can open." : {
+    "This isn’t an Android app that %@ can open." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これはAndariumで開けるAndroidアプリではありません。"
+            "value" : "これは%@で開けるAndroidアプリではありません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这不是Andarium可以打开的Android应用。"
+            "value" : "这不是%@可以打开的Android应用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這不是Andarium可以打開的Android應用程式。"
+            "value" : "這不是%@可以打開的Android應用程式。"
           }
         }
       }
     },
-    "This snapshot is from %@, newer than this app’s %@. Update Andarium to restore it." : {
+    "This snapshot is from %@, newer than this app’s %@. Update %@ to restore it." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "This snapshot is from %1$@, newer than this app’s %2$@. Update Andarium to restore it."
+            "value" : "This snapshot is from %1$@, newer than this app’s %2$@. Update %3$@ to restore it."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスナップショットは%1$@のもので、このアプリの%2$@より新しいものです。復元するにはAndariumをアップデートしてください。"
+            "value" : "このスナップショットは%1$@のもので、このアプリの%2$@より新しいものです。復元するには%3$@をアップデートしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此快照来自%1$@，比此App的%2$@更新。请更新Andarium以恢复它。"
+            "value" : "此快照来自%1$@，比此App的%2$@更新。请更新%3$@以恢复它。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此快照來自%1$@，比此App的%2$@更新。請更新Andarium以回復此快照。"
+            "value" : "此快照來自%1$@，比此App的%2$@更新。請更新%3$@以回復此快照。"
           }
         }
       }
     },
-    "This snapshot is from a newer release, newer than this app’s %@. Update Andarium to restore it." : {
+    "This snapshot is from a newer release, newer than this app’s %@. Update %@ to restore it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスナップショットはより新しいリリースのもので、このアプリの%@より新しいものです。復元するにはAndariumをアップデートしてください。"
+            "value" : "このスナップショットはより新しいリリースのもので、このアプリの%@より新しいものです。復元するには%@をアップデートしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此快照来自更新的系统版本，比此App的%@更新。请更新Andarium以恢复它。"
+            "value" : "此快照来自更新的系统版本，比此App的%@更新。请更新%@以恢复它。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此快照來自更新的系統版本，比此App的%@更新。請更新Andarium以回復此快照。"
+            "value" : "此快照來自更新的系統版本，比此App的%@更新。請更新%@以回復此快照。"
           }
         }
       }
@@ -12433,24 +12410,24 @@
         }
       }
     },
-    "This snapshot’s data uses a newer layout than this app version can open. Update Andarium to restore it." : {
+    "This snapshot’s data uses a newer layout than this app version can open. Update %@ to restore it." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスナップショットのデータは、このバージョンのアプリでは開けない新しい形式です。復元するにはAndariumをアップデートしてください。"
+            "value" : "このスナップショットのデータは、このバージョンのアプリでは開けない新しい形式です。復元するには%@をアップデートしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此快照的数据格式比此App版本支持的更新。请更新Andarium以恢复它。"
+            "value" : "此快照的数据格式比此App版本支持的更新。请更新%@以恢复它。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此快照的資料格式比此App版本支援的更新。請更新Andarium以回復此快照。"
+            "value" : "此快照的資料格式比此App版本支援的更新。請更新%@以回復此快照。"
           }
         }
       }
@@ -12499,24 +12476,24 @@
         }
       }
     },
-    "This version of Android is too old to open apps directly. Update Andarium, then open the app again." : {
+    "This version of Android is too old to open apps directly. Update %@, then open the app again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このバージョンのAndroidは古いため、アプリを直接開けません。Andariumをアップデートしてから、もう一度開いてください。"
+            "value" : "このバージョンのAndroidは古いため、アプリを直接開けません。%@をアップデートしてから、もう一度開いてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此版本的Android太旧，无法直接打开应用。请更新Andarium，然后再打开该应用。"
+            "value" : "此版本的Android太旧，无法直接打开应用。请更新%@，然后再打开该应用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此版本的Android太舊，無法直接打開應用程式。請更新Andarium，然後再打開該應用程式。"
+            "value" : "此版本的Android太舊，無法直接打開應用程式。請更新%@，然後再打開該應用程式。"
           }
         }
       }
@@ -12610,25 +12587,25 @@
         }
       }
     },
-    "To start it again, close Andarium in the App Switcher and open it again." : {
+    "To start it again, close %@ in the App Switcher and open it again." : {
       "comment" : "Under the title of the screen that follows an unexpected end of the virtual machine or the person's Stop on the boot screen, and in Stop's confirmation. The App Switcher is iOS's own; the app has to be closed there, not sent to the Home Screen.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "もう一度起動するには、AppスイッチャーでAndariumを終了してからもう一度開いてください。"
+            "value" : "もう一度起動するには、Appスイッチャーで%@を終了してからもう一度開いてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要重新启动，请在App切换器中关闭Andarium后重新打开。"
+            "value" : "要重新启动，请在App切换器中关闭%@后重新打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "若要重新啟動，請在App切換器中關閉Andarium後重新打開。"
+            "value" : "若要重新啟動，請在App切換器中關閉%@後重新打開。"
           }
         }
       }

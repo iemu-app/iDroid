@@ -81,117 +81,117 @@
         }
       }
     },
-    "Andarium crashed" : {
+    "%@ crashed" : {
       "comment" : "Title of Home's card after Andarium itself crashed while Android was running.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumがクラッシュしました"
+            "value" : "%@がクラッシュしました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium已崩溃"
+            "value" : "%@已崩溃"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium已當機"
+            "value" : "%@已當機"
           }
         }
       }
     },
-    "Andarium draws the virtual machine with Metal 4, which this %@ does not have, so the virtual machine cannot start here." : {
-      "comment" : "%@ is the device name: iPhone, iPad or Mac.",
+    "%@ draws the virtual machine with Metal 4, which this %@ does not have, so the virtual machine cannot start here." : {
+      "comment" : "The first %@ is the app's name, the second the device name: iPhone, iPad or Mac.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AndariumはMetal 4で仮想マシンを描画しますが、この%@はMetal 4に対応していないため、ここでは仮想マシンを起動できません。"
+            "value" : "%@はMetal 4で仮想マシンを描画しますが、この%@はMetal 4に対応していないため、ここでは仮想マシンを起動できません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium使用Metal 4绘制虚拟机，而此%@不支持Metal 4，因此虚拟机无法在此启动。"
+            "value" : "%@使用Metal 4绘制虚拟机，而此%@不支持Metal 4，因此虚拟机无法在此启动。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium使用Metal 4繪製虛擬機器，而此%@不支援Metal 4，因此虛擬機器無法在此啟動。"
+            "value" : "%@使用Metal 4繪製虛擬機器，而此%@不支援Metal 4，因此虛擬機器無法在此啟動。"
           }
         }
       }
     },
-    "Andarium ended while Android was running." : {
+    "%@ ended while Android was running." : {
       "comment" : "Home's card after Andarium ended while Android was running, with no known cause.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Androidの実行中にAndariumが終了しました。"
+            "value" : "Androidの実行中に%@が終了しました。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android运行期间，Andarium已结束。"
+            "value" : "Android运行期间，%@已结束。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android執行期間，Andarium已結束。"
+            "value" : "Android執行期間，%@已結束。"
           }
         }
       }
     },
-    "Andarium stopped on an error of its own while Android was running." : {
+    "%@ stopped on an error of its own while Android was running." : {
       "comment" : "Home's card after Andarium itself crashed while Android was running.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Androidの実行中に、Andarium自身のエラーで停止しました。"
+            "value" : "Androidの実行中に、%@自身のエラーで停止しました。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android运行期间，Andarium因自身错误而停止。"
+            "value" : "Android运行期间，%@因自身错误而停止。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android執行期間，Andarium因自身錯誤而停止。"
+            "value" : "Android執行期間，%@因自身錯誤而停止。"
           }
         }
       }
     },
-    "Andarium stopped unexpectedly" : {
+    "%@ stopped unexpectedly" : {
       "comment" : "Title of Home's card after Andarium ended while Android was running, with no known cause.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumが予期せず停止しました"
+            "value" : "%@が予期せず停止しました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium意外停止"
+            "value" : "%@意外停止"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium意外停止"
+            "value" : "%@意外停止"
           }
         }
       }
@@ -400,25 +400,25 @@
         }
       }
     },
-    "Android was using almost all the memory iOS allows Andarium. A smaller memory size is safer." : {
+    "Android was using almost all the memory iOS allows %@. A smaller memory size is safer." : {
       "comment" : "Home's card after iOS ended Andarium because the memory it used came near the limit.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AndroidがiOSでAndariumに許可されているメモリのほぼすべてを使用していました。メモリサイズを小さくする方が安全です。"
+            "value" : "AndroidがiOSで%@に許可されているメモリのほぼすべてを使用していました。メモリサイズを小さくする方が安全です。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android几乎用尽了iOS允许Andarium使用的全部内存。较小的内存大小更安全。"
+            "value" : "Android几乎用尽了iOS允许%@使用的全部内存。较小的内存大小更安全。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android幾乎用盡了iOS允許Andarium使用的所有記憶體。較小的記憶體大小更安全。"
+            "value" : "Android幾乎用盡了iOS允許%@使用的所有記憶體。較小的記憶體大小更安全。"
           }
         }
       }
@@ -446,25 +446,25 @@
         }
       }
     },
-    "Android’s kernel ended Andarium." : {
+    "Android’s kernel ended %@." : {
       "comment" : "Home's card after Android's kernel ended the session by itself.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AndroidのカーネルがAndariumを終了しました。"
+            "value" : "Androidのカーネルが%@を終了しました。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android的内核结束了Andarium。"
+            "value" : "Android的内核结束了%@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android的核心結束了Andarium。"
+            "value" : "Android的核心結束了%@。"
           }
         }
       }
@@ -628,70 +628,70 @@
         }
       }
     },
-    "iOS ended Andarium" : {
+    "iOS ended %@" : {
       "comment" : "Title of Home's card after iOS ended Andarium because the memory it used came near the limit.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOSがAndariumを終了しました"
+            "value" : "iOSが%@を終了しました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS结束了Andarium"
+            "value" : "iOS结束了%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS結束了Andarium"
+            "value" : "iOS結束了%@"
           }
         }
       }
     },
-    "iOS is likely to close Andarium above %@." : {
+    "iOS is likely to close %@ above %@." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@を超えると、iOSによってAndariumが終了される可能性が高くなります。"
+            "value" : "%2$@を超えると、iOSによって%1$@が終了される可能性が高くなります。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "超过%@时，iOS很可能会关闭Andarium。"
+            "value" : "超过%2$@时，iOS很可能会关闭%1$@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "超過%@時，iOS很可能會關閉Andarium。"
+            "value" : "超過%2$@時，iOS很可能會關閉%1$@。"
           }
         }
       }
     },
-    "iOS is likely to close Andarium with %@ of virtual machine memory on this %@. %@ or less is safer. Lower it with Edit under Virtual machine." : {
-      "comment" : "Arguments: virtual machine memory, device name, the safer size. Edit and Virtual machine are labels on Home.",
+    "iOS is likely to close %@ with %@ of virtual machine memory on this %@. %@ or less is safer. Lower it with Edit under Virtual machine." : {
+      "comment" : "Arguments: the app's name, virtual machine memory, device name, the safer size. Edit and Virtual machine are labels on Home.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この%2$@で仮想マシンのメモリが%1$@の場合、iOSによってAndariumが終了される可能性が高くなります。%3$@以下にする方が安全です。“仮想マシン”の“編集”で下げてください。"
+            "value" : "この%3$@で仮想マシンのメモリが%2$@の場合、iOSによって%1$@が終了される可能性が高くなります。%4$@以下にする方が安全です。“仮想マシン”の“編集”で下げてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此%2$@上的虚拟机内存为%1$@时，iOS很可能会关闭Andarium。%3$@或更低更为安全。请使用“虚拟机”下的“编辑”降低内存。"
+            "value" : "此%3$@上的虚拟机内存为%2$@时，iOS很可能会关闭%1$@。%4$@或更低更为安全。请使用“虚拟机”下的“编辑”降低内存。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此%2$@上的虛擬機器記憶體為%1$@時，iOS很可能會關閉Andarium。%3$@或更低更為安全。請使用「虛擬機器」下的「編輯」降低記憶體。"
+            "value" : "此%3$@上的虛擬機器記憶體為%2$@時，iOS很可能會關閉%1$@。%4$@或更低更為安全。請使用「虛擬機器」下的「編輯」降低記憶體。"
           }
         }
       }
@@ -1066,46 +1066,46 @@
         }
       }
     },
-    "This app version is older than the one the virtual machine last started with, and its data does not go back. Install a newer version of Andarium, or erase the virtual machine to start again with this one." : {
+    "This app version is older than the one the virtual machine last started with, and its data does not go back. Install a newer version of %@, or erase the virtual machine to start again with this one." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このアプリのバージョンは、仮想マシンが前回起動したときのバージョンより古く、仮想マシンのデータを古いバージョンに戻すことはできません。新しいバージョンのAndariumをインストールするか、仮想マシンを消去してこのバージョンで最初からやり直してください。"
+            "value" : "このアプリのバージョンは、仮想マシンが前回起動したときのバージョンより古く、仮想マシンのデータを古いバージョンに戻すことはできません。新しいバージョンの%@をインストールするか、仮想マシンを消去してこのバージョンで最初からやり直してください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此App版本比虚拟机上次启动时使用的版本更旧，且虚拟机数据无法降级到旧版本。请安装更高版本的Andarium，或抹掉虚拟机以使用此版本重新开始。"
+            "value" : "此App版本比虚拟机上次启动时使用的版本更旧，且虚拟机数据无法降级到旧版本。请安装更高版本的%@，或抹掉虚拟机以使用此版本重新开始。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此App版本比虛擬機器上次啟動時使用的版本更舊，且虛擬機器資料無法降級回舊版本。請安裝較新版本的Andarium，或清除虛擬機器以使用此版本重新開始。"
+            "value" : "此App版本比虛擬機器上次啟動時使用的版本更舊，且虛擬機器資料無法降級回舊版本。請安裝較新版本的%@，或清除虛擬機器以使用此版本重新開始。"
           }
         }
       }
     },
-    "This copy of Andarium does not carry a system." : {
+    "This copy of %@ does not carry a system." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このAndariumにはシステムが含まれていません。"
+            "value" : "この%@にはシステムが含まれていません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此Andarium副本不含系统。"
+            "value" : "此%@副本不含系统。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此Andarium拷貝不含系統。"
+            "value" : "此%@拷貝不含系統。"
           }
         }
       }

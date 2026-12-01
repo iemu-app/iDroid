@@ -311,7 +311,7 @@ struct CopyDocumentPickerTests {
         answer(picker, with: [whole, missing])
         #expect(probe.copies == nil && probe.deliveries == 1)
         #expect(probe.failure is PickedFileFailure)
-        #expect(probe.failure?.localizedDescription == "Andarium couldn\u{2019}t take the file from Files.")
+        #expect(probe.failure?.localizedDescription == "\(AppName.display) couldn\u{2019}t take the file from Files.")
         #expect(!probe.presenting)
         #expect(!Copies.exists(whole), "the copy that was whole is removed too")
         // Tests that run at the same time keep folders in the same place: this
@@ -735,7 +735,7 @@ struct DocumentPickerFailureTests {
         model.documentPickerProblem = nil
         model.documentPickerFailed(PickedFileFailure.notTaken, title: String(localized: "Not imported"))
         #expect(model.documentPickerProblem?.title == "Not imported")
-        #expect(model.documentPickerProblem?.message == "Andarium couldn\u{2019}t take the file from Files.")
+        #expect(model.documentPickerProblem?.message == "\(AppName.display) couldn\u{2019}t take the file from Files.")
         #expect(model.alert == nil, "the screens beneath Settings say nothing")
     }
 
@@ -763,7 +763,7 @@ struct DocumentPickerFailureTests {
         #expect(model.sessionSettingsOpen, "Settings is still open when the alert comes up")
         #expect(shown.presentingViewController !== controller, "the alert stands over the sheet, not the screens")
         #expect(shown.title == "App not installed")
-        #expect(shown.message == "Andarium couldn\u{2019}t take the file from Files.")
+        #expect(shown.message == "\(AppName.display) couldn\u{2019}t take the file from Files.")
         let button = try #require(shown.actions.first)
         #expect(shown.actions.count == 1 && button.title == "OK")
         model.documentPickerProblem = nil

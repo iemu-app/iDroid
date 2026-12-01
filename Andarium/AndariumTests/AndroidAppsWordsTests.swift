@@ -35,7 +35,7 @@ struct AndroidAppsWordsTests {
         "Android app",
         "In the Shortcuts app",
         "Open Shortcuts",
-        "It opens on Andarium’s page.",
+        "It opens on %@’s page.",
         "Touch and hold “%@”",
         "Its tile has the app’s own icon.",
         "Tap Add to Home Screen",
@@ -43,7 +43,7 @@ struct AndroidAppsWordsTests {
         "Tap the check mark",
         "The icon appears on your Home Screen.",
         "A tap on the icon opens “%@” in Android, and starts Android first if it isn’t running.",
-        "Opens Andarium’s page in Shortcuts.",
+        "Opens %@’s page in Shortcuts.",
         "New Shortcut",
         "Home Screen",
         "Open Android App",
@@ -51,7 +51,7 @@ struct AndroidAppsWordsTests {
         "App",
         "Opens an app in Android.",
         "Open ${target}",
-        "This isn’t an Android app that Andarium can open.",
+        "This isn’t an Android app that %@ can open.",
         "Opening “%@”",
         "It opens as soon as Android has started.",
         "Don’t open",
@@ -70,7 +70,7 @@ struct AndroidAppsWordsTests {
         "Android is still being set up",
         "Finish setting up Android, then open “%@” again.",
         "Can’t open “%@”",
-        "This version of Android is too old to open apps directly. Update Andarium, then open the app again.",
+        "This version of Android is too old to open apps directly. Update %@, then open the app again.",
     ]
 
     private func bundle(_ language: String) throws -> Bundle {

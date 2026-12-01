@@ -484,7 +484,8 @@ control out.
 - **Release notes.** The notes are one file of `Shared`, `WhatsNew.json`, that
   lists them per build, for every build (from build 9: build 5, the first
   public release, and builds 6 to 8 and 10 have none). One string table,
-  `Localization/WhatsNew.xcstrings`, serves them.
+  `Localization/WhatsNew.xcstrings`, serves them. A note names the
+  application as `%@`.
   The first launch of an update that carries notes shows a ribbon above Start,
   on at most three launches, that opens them; a build shows the notes up to its
   own number and no later ones. An entry can name the devices it is for (more
@@ -1401,7 +1402,9 @@ in (`EXCLUDED_SOURCE_FILE_NAMES` in `Config/Andarium.xcconfig`). English is the 
 joined list has a named key whose comment says which readout it serves), and
 the person's virtual machine is "virtual machine" in English, 虚拟机, 虛擬機器
 and 仮想マシン, and its storage is 存储空间 in Simplified Chinese; the name of
-iOS's own Settings page there keeps Apple's 储存空间. Chinese says 你 and writes no space next to Latin text; a
+iOS's own Settings page there keeps Apple's 储存空间. A text that names the application
+takes the name as an argument (`AppName.display`, the bundle's localized
+`CFBundleDisplayName`) and never writes it. Chinese says 你 and writes no space next to Latin text; a
 number keeps its space before its unit. Bug report and session record text, log
 lines and technical names stay English. Text shown on a card, an alert or an
 overlay passes `String.keepingTogether`, so a number stays with its unit and a

@@ -14,7 +14,7 @@ struct SnapshotWordsTests {
     nonisolated static let allRefusals: [SnapshotRefusal] = [
         .guestNotStopped, .busy, .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch,
         .volumeCannotClone, .notEnoughSpace, .newerAndroid, .olderDataLayout, .differentSystem,
-        .diskSizeNotAccepted(gib: 64), .missing, .incomplete, .restoreUnfinished, .invalidName,
+        .diskSizeNotAccepted(gib: 64), .missing, .incomplete, .restoreUnfinished, .invalidName, .dataInFolder,
     ]
 
     @Test func everyRefusalHasWords() {
@@ -22,7 +22,7 @@ struct SnapshotWordsTests {
             switch refusal {
             case .guestNotStopped, .busy, .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch,
                  .volumeCannotClone, .notEnoughSpace, .newerAndroid, .olderDataLayout, .differentSystem,
-                 .diskSizeNotAccepted, .missing, .incomplete, .restoreUnfinished, .invalidName:
+                 .diskSizeNotAccepted, .missing, .incomplete, .restoreUnfinished, .invalidName, .dataInFolder:
                 break
             }
             let text = SnapshotWords.refusal(refusal, snapshot: SnapshotSample.item("x", release: "20261110-los24-r22"),
@@ -68,10 +68,10 @@ struct SnapshotWordsTests {
         #expect(SnapshotWords.restoreNote(of: older, appRevision: appRevision, endsUpdate: false)
             == "Replaces the virtual machine\u{2019}s current data with this snapshot, which is from r18. The next start updates it to r20.")
         #expect(SnapshotWords.restoreNote(of: newer, appRevision: appRevision, endsUpdate: false)
-            == "This snapshot is from r22, newer than this app\u{2019}s r20. Update Andarium to restore it.")
+            == "This snapshot is from r22, newer than this app\u{2019}s r20. Update \(AppName.display) to restore it.")
         for (plan, words) in [
             (SnapshotRestorePlan.refused(.olderDataLayout),
-             "This snapshot\u{2019}s data uses a newer layout than this app version can open. Update Andarium to restore it."),
+             "This snapshot\u{2019}s data uses a newer layout than this app version can open. Update \(AppName.display) to restore it."),
             (.refused(.differentSystem),
              "This snapshot was taken with a different system image of the same release, so this app version can\u{2019}t restore it."),
             (.refused(.incomplete),
@@ -85,8 +85,8 @@ struct SnapshotWordsTests {
     @Test func theFlagUnderARowThatCannotBeRestored() {
         #expect(SnapshotWords.rowFlag(.asIs) == nil)
         #expect(SnapshotWords.rowFlag(.updatesAtNextStart(from: "a", to: "b")) == nil)
-        #expect(SnapshotWords.rowFlag(.refused(.newerAndroid)) == "Needs a newer Andarium")
-        #expect(SnapshotWords.rowFlag(.refused(.olderDataLayout)) == "Needs a newer Andarium")
+        #expect(SnapshotWords.rowFlag(.refused(.newerAndroid)) == "Needs a newer \(AppName.display)")
+        #expect(SnapshotWords.rowFlag(.refused(.olderDataLayout)) == "Needs a newer \(AppName.display)")
         #expect(SnapshotWords.rowFlag(.refused(.differentSystem)) == "Can\u{2019}t be restored")
         #expect(SnapshotWords.rowFlag(.refused(.diskSizeNotAccepted(gib: 64))) == "Can\u{2019}t be restored")
         #expect(SnapshotWords.rowFlag(.refused(.incomplete)) == "Damaged")
@@ -177,16 +177,16 @@ struct SnapshotWordsTests {
         let older = SnapshotSample.item("Before r20", release: "20261108-los24-r18")
         // The snapshot is known and whole: Starting finishes it, and nothing says the data is back.
         let known = SnapshotWords.unfinishedText(.named, item: older, failure: nil)
-        #expect(known == "Andarium could not finish restoring \u{201C}Before r20\u{201D} from \(SnapshotWords.taken(older.created)). "
+        #expect(known == "\(AppName.display) could not finish restoring \u{201C}Before r20\u{201D} from \(SnapshotWords.taken(older.created)). "
             + "Starting finishes it. The next start updates it to r20.")
         #expect(!known.contains("is back"))
         let unnamed = SnapshotSample.item("")
         #expect(SnapshotWords.unfinishedText(.named, item: unnamed, failure: nil)
-            == "Andarium could not finish restoring the snapshot from \(SnapshotWords.taken(unnamed.created)). Starting finishes it.")
+            == "\(AppName.display) could not finish restoring the snapshot from \(SnapshotWords.taken(unnamed.created)). Starting finishes it.")
         // Which snapshot it was cannot be read, or it names one that is gone or damaged: a start drops the
         // restore, so nothing is promised, and the two states are told apart.
         let may = " The virtual machine\u{2019}s data may be from before the restore or from the snapshot."
-        let unreadable = "A snapshot restore did not finish, and Andarium cannot read which one."
+        let unreadable = "A snapshot restore did not finish, and \(AppName.display) cannot read which one."
         let lost = "A snapshot restore did not finish, and its snapshot is missing or damaged."
         for (kind, reason) in [(UnfinishedRestoreKind.unreadable, unreadable), (.lost, lost)] {
             let text = SnapshotWords.unfinishedText(kind, item: nil, failure: nil)
@@ -651,7 +651,7 @@ final class SnapshotsModelTests {
         await s.store.reload()
         #expect(s.store.restoreRefusal(of: newer) == .newerAndroid)
         #expect(s.store.restoreNote(of: s.store.items[0])
-            == "This snapshot is from r22, newer than this app\u{2019}s r20. Update Andarium to restore it.")
+            == "This snapshot is from r22, newer than this app\u{2019}s r20. Update \(AppName.display) to restore it.")
         await s.store.restore(newer.id)
         #expect(s.model.sheet == .snapshots, "the sheet stays")
         #expect(s.model.restoredSnapshot == nil)
@@ -716,7 +716,7 @@ final class SnapshotsModelTests {
         await s.store.reload(force: true)
         #expect(s.store.unfinishedRestoreKind == .named && s.store.unfinishedRestoreSnapshot?.id == a.id)
         #expect(s.store.takeReason == "A restore did not finish. Starting finishes it.")
-        #expect(s.store.unfinishedRestoreText?.hasPrefix("Andarium could not finish restoring") == true)
+        #expect(s.store.unfinishedRestoreText?.hasPrefix("\(AppName.display) could not finish restoring") == true)
     }
 
     @Test func aRestoreOrDeleteConfirmedAfterTheGuestStartedIsRefusedAndChangesNothing() async {
@@ -799,7 +799,7 @@ final class SnapshotsModelTests {
         #expect(s.store.unfinishedRestoreText == nil)
         s.driver.unfinishedRestore = SnapshotUnfinishedRestore(snapshot: a.id, lastFailure: SnapshotFailure(POSIXError(.ENOSPC)))
         await s.store.reload(force: true)
-        #expect(s.store.unfinishedRestoreText?.hasPrefix("Andarium could not finish restoring") == true)
+        #expect(s.store.unfinishedRestoreText?.hasPrefix("\(AppName.display) could not finish restoring") == true)
         #expect(s.store.unfinishedRestoreText?.hasSuffix("No space left on device.") == true)
         s.driver.unfinishedRestore = nil
         await s.store.reload(force: true)

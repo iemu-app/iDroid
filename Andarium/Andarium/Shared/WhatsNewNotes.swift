@@ -186,8 +186,9 @@ struct WhatsNewPoints: View {
 /// The notes are written in English in `WhatsNew.json` and translated in
 /// `WhatsNew.xcstrings`, which holds each note under its English text; a note
 /// with no entry is shown as written. A new build's notes are added to both.
+/// A note names the app as `%@` and writes a percent sign as `%%`.
 enum WhatsNewWords {
     static func localized(_ note: String) -> String {
-        String(localized: String.LocalizationValue(note), table: "WhatsNew")
+        String(format: String(localized: String.LocalizationValue(note), table: "WhatsNew"), AppName.display)
     }
 }

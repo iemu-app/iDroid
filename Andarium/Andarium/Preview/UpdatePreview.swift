@@ -97,7 +97,7 @@ enum UpdatePreview {
         let tools = installed(for: screen)
         model.appUpdate = UpdateNotice(
             configuration: configuration,
-            app: UpdateNotice.App(name: "Andarium", installedBuild: installedBuild, installedLabel: installedLabel),
+            app: UpdateNotice.App(name: AppName.display, installedBuild: installedBuild, installedLabel: installedLabel),
             store: store, fetcher: SampleFetcher(), host: screen == "update-detail-mac" ? .mac : .device, os: os,
             canOpen: { url in url.scheme.map(tools.contains) ?? false },
             open: { _ in })

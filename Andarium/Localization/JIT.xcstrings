@@ -116,94 +116,94 @@
         }
       }
     },
-    "Started without JIT: the CPU or memory changed after StikDebug prepared it. Open Andarium from StikDebug again." : {
+    "Started without JIT: the CPU or memory changed after StikDebug prepared it. Open %@ from StikDebug again." : {
       "comment" : "Shown after a start that asked for JIT and ran without it because the virtual machine's CPU or memory was changed after StikDebug prepared the memory. JIT and StikDebug are names and stay as they are.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JITなしで起動しました。StikDebugが準備したあとにCPUまたはメモリが変更されました。もう一度StikDebugからAndariumを開いてください。"
+            "value" : "JITなしで起動しました。StikDebugが準備したあとにCPUまたはメモリが変更されました。もう一度StikDebugから%@を開いてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未使用JIT启动：StikDebug完成准备后，CPU或内存已更改。请再次从StikDebug打开Andarium。"
+            "value" : "未使用JIT启动：StikDebug完成准备后，CPU或内存已更改。请再次从StikDebug打开%@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未使用JIT啟動：StikDebug完成準備後，CPU或記憶體已更改。請再次從StikDebug打開Andarium。"
+            "value" : "未使用JIT啟動：StikDebug完成準備後，CPU或記憶體已更改。請再次從StikDebug打開%@。"
           }
         }
       }
     },
-    "Started without JIT: this copy of Andarium cannot use it." : {
+    "Started without JIT: this copy of %@ cannot use it." : {
       "comment" : "Shown after a start that asked for JIT and ran without it. JIT is a name and stays as it is.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JITなしで起動しました。このAndariumではJITを使用できません。"
+            "value" : "JITなしで起動しました。この%@ではJITを使用できません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未使用JIT启动：此版本的Andarium无法使用JIT。"
+            "value" : "未使用JIT启动：此版本的%@无法使用JIT。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未使用JIT啟動：此版本的Andarium無法使用JIT。"
+            "value" : "未使用JIT啟動：此版本的%@無法使用JIT。"
           }
         }
       }
     },
-    "The CPU or memory changed after JIT was prepared. Open Andarium from StikDebug again to use it." : {
+    "The CPU or memory changed after JIT was prepared. Open %@ from StikDebug again to use it." : {
       "comment" : "Under the JIT switch on Home: the virtual machine's CPU or memory no longer matches what StikDebug prepared. JIT and StikDebug are names and stay as they are.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JITの準備後にCPUまたはメモリが変更されました。JITを使用するには、もう一度StikDebugからAndariumを開いてください。"
+            "value" : "JITの準備後にCPUまたはメモリが変更されました。JITを使用するには、もう一度StikDebugから%@を開いてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT准备完成后，CPU或内存已更改。要使用JIT，请再次从StikDebug打开Andarium。"
+            "value" : "JIT准备完成后，CPU或内存已更改。要使用JIT，请再次从StikDebug打开%@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT準備完成後，CPU或記憶體已更改。要使用JIT，請再次從StikDebug打開Andarium。"
+            "value" : "JIT準備完成後，CPU或記憶體已更改。要使用JIT，請再次從StikDebug打開%@。"
           }
         }
       }
     },
-    "To use JIT, open Andarium from StikDebug." : {
+    "To use JIT, open %@ from StikDebug." : {
       "comment" : "Under the JIT switch on Home: no debugger is attached. JIT and StikDebug are names and stay as they are.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StikDebugからAndariumを開くとJITを使えます。"
+            "value" : "StikDebugから%@を開くとJITを使えます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要使用JIT，请从StikDebug打开Andarium。"
+            "value" : "要使用JIT，请从StikDebug打开%@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要使用JIT，請從StikDebug打開Andarium。"
+            "value" : "要使用JIT，請從StikDebug打開%@。"
           }
         }
       }

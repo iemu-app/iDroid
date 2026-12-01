@@ -50,13 +50,13 @@ nonisolated enum AndroidAppsWords {
     static let androidApp = String(localized: "Android app")
     static let inShortcuts = String(localized: "In the Shortcuts app")
     static let step1 = String(localized: "Open Shortcuts")
-    static let step1Detail = String(localized: "It opens on Andarium\u{2019}s page.")
+    static let step1Detail = String(localized: "It opens on \(AppName.display)\u{2019}s page.")
     static let step2Detail = String(localized: "Its tile has the app\u{2019}s own icon.")
     static let step3 = String(localized: "Tap Add to Home Screen")
     static let step3Detail = String(localized: "The icon and name are already filled in.")
     static let step4 = String(localized: "Tap the check mark")
     static let step4Detail = String(localized: "The icon appears on your Home Screen.")
-    static let linkCaption = String(localized: "Opens Andarium\u{2019}s page in Shortcuts.")
+    static let linkCaption = String(localized: "Opens \(AppName.display)\u{2019}s page in Shortcuts.")
 
     static func step2(_ app: String) -> String {
         String(localized: "Touch and hold \u{201C}\(app)\u{201D}")
@@ -128,7 +128,7 @@ nonisolated enum AndroidAppsWords {
     }
 
     static let toolMissingText = String(
-        localized: "This version of Android is too old to open apps directly. Update Andarium, then open the app again.")
+        localized: "This version of Android is too old to open apps directly. Update \(AppName.display), then open the app again.")
 
     static func recoveryText(_ app: String) -> String {
         String(localized: "Restart Android normally to open \u{201C}\(app)\u{201D}.")

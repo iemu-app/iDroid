@@ -12,8 +12,10 @@ import XCTest
 @MainActor
 final class HeatLimitUITests: XCTestCase {
     private let notice = "Frame rate lowered while this device is hot"
-    private let warning =
-        "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close Andarium."
+    /// The warning, which names the app as its Home Screen does.
+    private func warning(_ app: XCUIApplication) -> String {
+        "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close \(app.label)."
+    }
 
     private func launch() -> XCUIApplication {
         continueAfterFailure = false
@@ -126,7 +128,7 @@ final class HeatLimitUITests: XCTestCase {
         XCTAssertTrue(waitForLast("heat told none", in: app), "Android heard \(told(app))")
         XCTAssertTrue(
             text(app, containing: "This device is hot. The frame rate is not limited.").waitForExistence(timeout: 20))
-        XCTAssertTrue(text(app, containing: warning).exists, "the warning is not in the footnote")
+        XCTAssertTrue(text(app, containing: warning(app)).exists, "the warning is not in the footnote")
 
         // Back on: Android is told the severity at once.
         choose("Limit frame rate", in: app)
@@ -151,7 +153,7 @@ final class HeatLimitUITests: XCTestCase {
         let alert = app.alerts["Turn off the frame rate limit?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 20), "the words opened no alert")
         XCTAssertTrue(
-            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", warning)).firstMatch.exists,
+            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", warning(app))).firstMatch.exists,
             "the alert has no warning")
         XCTAssertTrue(
             alert.staticTexts.matching(NSPredicate(
@@ -174,7 +176,7 @@ final class HeatLimitUITests: XCTestCase {
         let row = menu(app)
         reveal(row, in: app)
         XCTAssertEqual(value(row), "Full frame rate", "the row did not follow Turn Off")
-        XCTAssertTrue(text(app, containing: warning).waitForExistence(timeout: 20))
+        XCTAssertTrue(text(app, containing: warning(app)).waitForExistence(timeout: 20))
     }
 
     /// The alert is asked for while Settings is up, or going. Settings lets

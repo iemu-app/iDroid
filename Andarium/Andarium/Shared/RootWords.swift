@@ -29,7 +29,7 @@ enum RootWords {
     static let appFailedTitle = String(localized: "Magisk app not installed")
     static let appFailedMessage = String(
         localized:
-            "The Magisk app couldn’t be installed. Root is on, but no app can be given root until it is. Andarium tries again at the next start."
+            "The Magisk app couldn’t be installed. Root is on, but no app can be given root until it is. \(AppName.display) tries again at the next start."
     )
 
     // MARK: Home's cards after a start with root that did not finish

@@ -17,7 +17,7 @@ extension AppEntry {
             model.padAppHost.isiOSAppOnMac ? .mac : model.padAppHost.isiOSAppOnVision ? .vision : .device
         return UpdateNotice(
             configuration: configuration,
-            app: UpdateNotice.App(name: "Andarium", installedBuild: build, installedLabel: model.system.appVersion),
+            app: UpdateNotice.App(name: AppName.display, installedBuild: build, installedLabel: model.system.appVersion),
             store: DefaultsUpdateStore(defaults: defaults), fetcher: UpdateReader(), host: host,
             canOpen: { UIApplication.shared.canOpenURL($0) },
             open: { UIApplication.shared.open($0, options: [:], completionHandler: nil) })

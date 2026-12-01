@@ -12,7 +12,7 @@ enum NetworkWords {
         localized: "Open Settings",
         comment: "A button that opens Andarium's page in the iOS Settings app.")
     static let settingsHint = String(
-        localized: "Opens Andarium\u{2019}s page in Settings.",
+        localized: "Opens \(AppName.display)\u{2019}s page in Settings.",
         comment: "VoiceOver hint of the network notice's Open Settings button.")
     static let dismissLabel = String(
         localized: "Dismiss", comment: "A button that closes a notice; VoiceOver reads it too.")
@@ -23,12 +23,12 @@ enum NetworkWords {
         switch denial {
         case .cellular:
             String(
-                localized: "Cellular data is off for Andarium",
+                localized: "Cellular data is off for \(AppName.display)",
                 comment: "Title of the notice shown when iOS blocks Andarium's cellular data. Cellular Data is iOS's own name of the setting.")
         case .wifi:
             String(
-                localized: "\(wifiName) is off for Andarium",
-                comment: "Title of the notice shown when iOS blocks Andarium's Wi-Fi. The argument is the name Wi-Fi, written with a non-breaking hyphen.")
+                localized: "\(wifiName) is off for \(AppName.display)",
+                comment: "Title of the notice shown when iOS blocks Andarium's Wi-Fi. The arguments are the name Wi-Fi, written with a non-breaking hyphen, and the app's name.")
         }
     }
 
@@ -37,12 +37,12 @@ enum NetworkWords {
         switch denial {
         case .cellular:
             String(
-                localized: "Android can\u{2019}t reach the internet over cellular data. Turn on Cellular Data for Andarium in Settings.",
+                localized: "Android can\u{2019}t reach the internet over cellular data. Turn on Cellular Data for \(AppName.display) in Settings.",
                 comment: "Text of the notice shown when iOS blocks Andarium's cellular data. Cellular Data is the name of the switch under Andarium in the iOS Settings app.")
         case .wifi:
             String(
-                localized: "Android can\u{2019}t reach the internet over \(wifiName). Allow wireless data for Andarium in Settings.",
-                comment: "Text of the notice shown when iOS blocks Andarium's Wi-Fi. The argument is the name Wi-Fi. Wireless Data is the name of the setting under Andarium in the iOS Settings app.")
+                localized: "Android can\u{2019}t reach the internet over \(wifiName). Allow wireless data for \(AppName.display) in Settings.",
+                comment: "Text of the notice shown when iOS blocks Andarium's Wi-Fi. The arguments are the name Wi-Fi and the app's name. Wireless Data is the name of the setting under Andarium in the iOS Settings app.")
         }
     }
 

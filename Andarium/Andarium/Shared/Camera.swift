@@ -92,7 +92,7 @@ enum CameraWords {
     static func hint(for access: CameraAccess) -> String {
         switch access {
         case .denied:
-            String(localized: "Andarium is not allowed to use the camera. Turning this on offers to open Settings.")
+            String(localized: "\(AppName.display) is not allowed to use the camera. Turning this on offers to open Settings.")
         case .restricted:
             String(localized: "The camera is restricted on this device. Turning this on explains why.")
         case .unavailable, .notDetermined, .authorized:
@@ -115,12 +115,12 @@ enum CameraWords {
         case .denied:
             Alert(
                 title: String(localized: "Allow camera access"),
-                message: String(localized: "iOS is not allowing Andarium to use the camera. Turn on Camera for Andarium in Settings, then come back to use it."),
+                message: String(localized: "iOS is not allowing \(AppName.display) to use the camera. Turn on Camera for \(AppName.display) in Settings, then come back to use it."),
                 offersSettings: true)
         case .restricted:
             Alert(
                 title: String(localized: "Camera is restricted"),
-                message: String(localized: "This device\u{2019}s settings, such as Screen Time or a profile, do not let apps use the camera, so Andarium cannot share it."),
+                message: String(localized: "This device\u{2019}s settings, such as Screen Time or a profile, do not let apps use the camera, so \(AppName.display) cannot share it."),
                 offersSettings: false)
         case .unavailable, .notDetermined, .authorized:
             nil

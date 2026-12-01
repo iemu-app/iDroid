@@ -24,25 +24,25 @@
         }
       }
     },
-    "A camera recording now ends and is saved when you leave Andarium" : {
+    "A camera recording now ends and is saved when you leave %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumを離れると、カメラの録画が終了して保存されるようになりました"
+            "value" : "%@を離れると、カメラの録画が終了して保存されるようになりました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "离开Andarium时，相机视频录制现在会结束并保存"
+            "value" : "离开%@时，相机视频录制现在会结束并保存"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "離開Andarium時，相機錄影現在會結束並儲存"
+            "value" : "離開%@時，相機錄影現在會結束並儲存"
           }
         }
       }
@@ -93,25 +93,25 @@
         }
       }
     },
-    "Andarium now works with VoiceOver. To hear Android’s screen, turn on TalkBack, Android’s screen reader, under Accessibility." : {
+    "%@ now works with VoiceOver. To hear Android’s screen, turn on TalkBack, Android’s screen reader, under Accessibility." : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AndariumがVoiceOverに対応しました。Androidの画面を読み上げるには、“アクセシビリティ”でAndroidのスクリーンリーダーであるTalkBackをオンにしてください。"
+            "value" : "%@がVoiceOverに対応しました。Androidの画面を読み上げるには、“アクセシビリティ”でAndroidのスクリーンリーダーであるTalkBackをオンにしてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium现已支持旁白。要朗读Android屏幕，请在“辅助功能”中开启Android的屏幕阅读器TalkBack。"
+            "value" : "%@现已支持旁白。要朗读Android屏幕，请在“辅助功能”中开启Android的屏幕阅读器TalkBack。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium現已支援旁白。要朗讀Android畫面，請在「輔助使用」中開啟Android的螢幕閱讀器TalkBack。"
+            "value" : "%@現已支援旁白。要朗讀Android畫面，請在「輔助使用」中開啟Android的螢幕閱讀器TalkBack。"
           }
         }
       }
@@ -277,25 +277,25 @@
         }
       }
     },
-    "Fixed Andarium quitting when installing a very large APK" : {
+    "Fixed %@ quitting when installing a very large APK" : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "非常に大きなAPKをインストールするとAndariumが予期せず終了する問題を修正しました"
+            "value" : "非常に大きなAPKをインストールすると%@が予期せず終了する問題を修正しました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "修复了安装超大APK时Andarium意外退出的问题"
+            "value" : "修复了安装超大APK时%@意外退出的问题"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "修正安裝超大APK時Andarium未預期結束的問題"
+            "value" : "修正安裝超大APK時%@未預期結束的問題"
           }
         }
       }
@@ -323,25 +323,25 @@
         }
       }
     },
-    "Fixed a crash when returning to Andarium from the background" : {
+    "Fixed a crash when returning to %@ from the background" : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バックグラウンドからAndariumに戻るときにクラッシュする問題を修正しました"
+            "value" : "バックグラウンドから%@に戻るときにクラッシュする問題を修正しました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "修复了从后台返回Andarium时崩溃的问题"
+            "value" : "修复了从后台返回%@时崩溃的问题"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "修正從背景返回Andarium時當機的問題"
+            "value" : "修正從背景返回%@時當機的問題"
           }
         }
       }
@@ -645,25 +645,25 @@
         }
       }
     },
-    "Fixed the virtual machine’s Wi-Fi dropping briefly when you return to Andarium" : {
+    "Fixed the virtual machine’s Wi-Fi dropping briefly when you return to %@" : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumに戻ったときに仮想マシンのWi-Fiが一時的に切れる問題を修正しました"
+            "value" : "%@に戻ったときに仮想マシンのWi-Fiが一時的に切れる問題を修正しました"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "修复了返回Andarium时虚拟机的Wi-Fi短暂断开的问题"
+            "value" : "修复了返回%@时虚拟机的Wi-Fi短暂断开的问题"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "修正返回Andarium時虛擬機器的Wi-Fi短暫中斷的問題"
+            "value" : "修正返回%@時虛擬機器的Wi-Fi短暫中斷的問題"
           }
         }
       }
@@ -1220,25 +1220,25 @@
         }
       }
     },
-    "Use Install APK to install an app built for a much older version of Android. Andarium warns you first that the app may not work properly." : {
+    "Use Install APK to install an app built for a much older version of Android. %@ warns you first that the app may not work properly." : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“APKをインストール”で、はるかに古いバージョンのAndroid向けに作られたアプリをインストールできます。インストールの前に、正しく動作しない場合があることをAndariumがお知らせします。"
+            "value" : "“APKをインストール”で、はるかに古いバージョンのAndroid向けに作られたアプリをインストールできます。インストールの前に、正しく動作しない場合があることを%@がお知らせします。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通过“安装APK”安装为非常旧的Android版本开发的应用。安装前，Andarium会提醒你该应用可能无法正常运行。"
+            "value" : "通过“安装APK”安装为非常旧的Android版本开发的应用。安装前，%@会提醒你该应用可能无法正常运行。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "透過「安裝APK」安裝為非常舊的Android版本所開發的應用程式。安裝前，Andarium會提醒你該應用程式可能無法正常運作。"
+            "value" : "透過「安裝APK」安裝為非常舊的Android版本所開發的應用程式。安裝前，%@會提醒你該應用程式可能無法正常運作。"
           }
         }
       }
@@ -1335,25 +1335,25 @@
         }
       }
     },
-    "When a newer version of Andarium is out, Home tells you and shows how to update. It checks once a day, and you can turn it off in Info." : {
+    "When a newer version of %@ is out, Home tells you and shows how to update. It checks once a day, and you can turn it off in Info." : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andariumの新しいバージョンが公開されると、“ホーム”でお知らせし、アップデート方法を表示します。確認は1日に1回で、“情報”でオフにできます。"
+            "value" : "%@の新しいバージョンが公開されると、“ホーム”でお知らせし、アップデート方法を表示します。確認は1日に1回で、“情報”でオフにできます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium有新版本时，会在“主页”中提示你并说明如何更新。每天检查一次，可在“信息”中关闭。"
+            "value" : "%@有新版本时，会在“主页”中提示你并说明如何更新。每天检查一次，可在“信息”中关闭。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Andarium有較新的版本時，會在「首頁」中提示你並說明如何更新。每天檢查一次，可在「資訊」中關閉。"
+            "value" : "%@有較新的版本時，會在「首頁」中提示你並說明如何更新。每天檢查一次，可在「資訊」中關閉。"
           }
         }
       }

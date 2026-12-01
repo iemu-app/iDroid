@@ -211,7 +211,7 @@ struct BootView: View {
         guest: Guest, system: SystemInfo, steps: [Step], current: Int
     ) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(kind == .recovery ? "Recovery" : AppName.display)
+            Text(kind == .recovery ? String(localized: "Recovery") : AppName.display)
                 .font(.largeTitle.weight(.bold))
                 .padding(.horizontal, 4)
                 .accessibilityAddTraits(.isHeader)
@@ -312,7 +312,7 @@ struct BootView: View {
                     .foregroundStyle(Color.accentColor)
             }
             .accessibilityAddTraits(.isHeader)
-            Text("The virtual machine is still starting. You can keep waiting, or stop it. To start it again after stopping, close Andarium in the App Switcher and open it again.")
+            Text("The virtual machine is still starting. You can keep waiting, or stop it. To start it again after stopping, close \(AppName.display) in the App Switcher and open it again.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -374,7 +374,7 @@ struct BootView: View {
                 Button("Stop", role: .destructive) { model.stopStart() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("To start it again, close Andarium in the App Switcher and open it again.")
+                Text("To start it again, close \(AppName.display) in the App Switcher and open it again.")
             }
             // Cancel takes the tint: the app's teal is 2.1:1 to 2.3:1 on the
             // dark alert's glass, this one 4.1:1 to 4.7:1. After the alert,

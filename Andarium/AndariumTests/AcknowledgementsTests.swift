@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import AndariumCore
 import Foundation
 import Testing
 @testable import Andarium
@@ -62,7 +63,7 @@ struct AcknowledgementsTests {
         let translated = try #require(acknowledgements.project("aot-libraries"))
         #expect(translated.displayName == "Translated system libraries")
         let paragraph = try #require(translated.introduction)
-        #expect(paragraph.hasPrefix("Andarium contains machine code translated from the libraries of the Android system it runs"))
+        #expect(paragraph.hasPrefix("\(AppName.display) contains machine code translated from the libraries of the Android system it runs"))
         #expect(paragraph.hasSuffix("is listed under Translated system libraries."))
         #expect(acknowledgements.project("android")?.introduction == nil)
     }

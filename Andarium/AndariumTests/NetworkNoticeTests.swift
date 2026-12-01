@@ -168,7 +168,7 @@ struct NetworkNoticeFlowTests {
         for denial in [NetworkDenial.cellular, .wifi] {
             let title = NetworkWords.title(for: denial)
             let text = NetworkWords.text(for: denial)
-            #expect(text.contains("Settings") && text.contains("Andarium"))
+            #expect(text.contains("Settings") && text.contains(AppName.display))
             #expect(!title.isEmpty && title.count <= 40, "\(title)")
             for name in ["Google", "Pixel", "Gemini", "Chrome", "Play"] {
                 #expect(!title.contains(name) && !text.contains(name))

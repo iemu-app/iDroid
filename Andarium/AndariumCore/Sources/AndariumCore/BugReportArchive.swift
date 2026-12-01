@@ -310,7 +310,7 @@ public enum BugReportAttachments {
     public static func network(previous: SessionRecord?, current: SessionRecord?) -> String? {
         guard previous?.network != nil || current?.network != nil else { return nil }
         var lines = [
-            "What the guest's user network counted during a session, and how often iOS denied Andarium the network",
+            "What the guest's user network counted during a session, and how often iOS denied \(AppName.display) the network",
             "(each denial raises the notice). Numbers only: no address, port, host name or queried name is recorded.",
             "",
             "A DNS query the system refuses (policy denied) is iOS denying the application its network. A TCP",

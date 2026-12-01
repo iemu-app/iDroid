@@ -34,7 +34,7 @@
       {
         "id": "voiceover-talkback",
         "title": "VoiceOver and TalkBack",
-        "text": "Andarium now works with VoiceOver. To hear Android’s screen, turn on TalkBack, Android’s screen reader, under Accessibility.",
+        "text": "%@ now works with VoiceOver. To hear Android’s screen, turn on TalkBack, Android’s screen reader, under Accessibility.",
         "symbol": "accessibility",
         "place": "sessionSettings"
       },
@@ -48,14 +48,14 @@
       {
         "id": "update-notice",
         "title": "Update notice",
-        "text": "When a newer version of Andarium is out, Home tells you and shows how to update. It checks once a day, and you can turn it off in Info.",
+        "text": "When a newer version of %@ is out, Home tells you and shows how to update. It checks once a day, and you can turn it off in Info.",
         "symbol": "arrow.down.app.fill"
       },
       {
         "id": "build-16-fixes",
         "title": "Fixes and improvements",
         "points": [
-          "Fixed the virtual machine’s Wi-Fi dropping briefly when you return to Andarium",
+          "Fixed the virtual machine’s Wi-Fi dropping briefly when you return to %@",
           "Fixed face scans failing in some apps that use the front camera",
           "Fixed connections hanging after this device moves from Wi-Fi to cellular data",
           "Fixed apps failing to reach servers for a while after the network returns",
@@ -75,7 +75,7 @@
         "points": [
           "Fixed the camera preview freezing after you take a photo",
           "Fixed the camera preview lagging behind in video mode",
-          "A camera recording now ends and is saved when you leave Andarium",
+          "A camera recording now ends and is saved when you leave %@",
           "Fixed the start of a video recording having no sound",
           "Fixed 3D graphics failing to start in apps that run PC programs"
         ],
@@ -141,7 +141,7 @@
       {
         "id": "legacy-apk",
         "title": "Install older Android apps",
-        "text": "Use Install APK to install an app built for a much older version of Android. Andarium warns you first that the app may not work properly.",
+        "text": "Use Install APK to install an app built for a much older version of Android. %@ warns you first that the app may not work properly.",
         "symbol": "square.and.arrow.down.fill",
         "place": "sessionSettings"
       },
@@ -150,7 +150,7 @@
         "title": "More fixes",
         "points": [
           "Fixed the virtual machine not starting with more than 4 GiB of RAM",
-          "Fixed Andarium quitting when installing a very large APK",
+          "Fixed %@ quitting when installing a very large APK",
           "Fixed the virtual machine’s Wi-Fi not reconnecting after it drops",
           "Fixed a crash when a network connection closes suddenly",
           "Fixed more crashes in 3D games and apps",
@@ -183,7 +183,7 @@
         "title": "Stability fixes",
         "points": [
           "Fixed the virtual machine crashing on many iPhones",
-          "Fixed a crash when returning to Andarium from the background",
+          "Fixed a crash when returning to %@ from the background",
           "Fixed crashes in some 3D games and apps",
           "Fixed a crash when using the gyroscope",
           "Fixed high CPU use and heat after a network connection drops",

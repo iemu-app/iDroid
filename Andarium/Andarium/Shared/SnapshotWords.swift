@@ -30,7 +30,7 @@ enum SnapshotWords {
     static let take = String(localized: "Take snapshot")
     static let none = String(localized: "None yet")
     static let spaceLink = String(localized: "How snapshots use space")
-    static let needsNewerApp = String(localized: "Needs a newer Andarium")
+    static let needsNewerApp = String(localized: "Needs a newer \(AppName.display)")
     static let cannotBeRestored = String(localized: "Can\u{2019}t be restored")
     static let damaged = String(localized: "Damaged")
 
@@ -196,8 +196,8 @@ enum SnapshotWords {
         if kind == .named, let item {
             sentences = [
                 item.name.isEmpty
-                    ? String(localized: "Andarium could not finish restoring the snapshot from \(taken(item.created)). Starting finishes it.")
-                    : String(localized: "Andarium could not finish restoring \u{201C}\(item.name)\u{201D} from \(taken(item.created)). Starting finishes it.")
+                    ? String(localized: "\(AppName.display) could not finish restoring the snapshot from \(taken(item.created)). Starting finishes it.")
+                    : String(localized: "\(AppName.display) could not finish restoring \u{201C}\(item.name)\u{201D} from \(taken(item.created)). Starting finishes it.")
             ]
             if case .updatesAtNextStart(_, let to) = item.restore { sentences.append(updatesAtNextStart(to: revision(of: to))) }
         } else {
@@ -241,7 +241,7 @@ enum SnapshotWords {
     /// is a way back, when there is one.
     static func blockedText(_ reason: StartBlock, hasOlderSnapshot: Bool) -> String {
         guard reason == .olderAndroid, hasOlderSnapshot else { return reason.explanation }
-        return String(localized: "This app version is older than the one the virtual machine last started with, and its data does not go back. Install a newer version of Andarium, restore an older snapshot, or erase the virtual machine to start again with this one.")
+        return String(localized: "This app version is older than the one the virtual machine last started with, and its data does not go back. Install a newer version of \(AppName.display), restore an older snapshot, or erase the virtual machine to start again with this one.")
     }
 
     /// Backup's note says snapshots are not in a backup, when there are some.
@@ -282,7 +282,7 @@ enum SnapshotWords {
     static func unfinishedReason(_ kind: UnfinishedRestoreKind) -> String {
         switch kind {
         case .named: String(localized: "A restore did not finish. Starting finishes it.")
-        case .unreadable: String(localized: "A snapshot restore did not finish, and Andarium cannot read which one.")
+        case .unreadable: String(localized: "A snapshot restore did not finish, and \(AppName.display) cannot read which one.")
         case .lost: String(localized: "A snapshot restore did not finish, and its snapshot is missing or damaged.")
         }
     }
@@ -327,11 +327,11 @@ enum SnapshotWords {
             return String(localized: "There is not enough free space on this \(device). Free up space in Settings \u{203A} General \u{203A} \(device) Storage and try again.")
         case .newerAndroid:
             if let snapshot {
-                return String(localized: "This snapshot is from \(revision(of: snapshot.releaseID)), newer than this app\u{2019}s \(appRevision). Update Andarium to restore it.")
+                return String(localized: "This snapshot is from \(revision(of: snapshot.releaseID)), newer than this app\u{2019}s \(appRevision). Update \(AppName.display) to restore it.")
             }
-            return String(localized: "This snapshot is from a newer release, newer than this app\u{2019}s \(appRevision). Update Andarium to restore it.")
+            return String(localized: "This snapshot is from a newer release, newer than this app\u{2019}s \(appRevision). Update \(AppName.display) to restore it.")
         case .olderDataLayout:
-            return String(localized: "This snapshot\u{2019}s data uses a newer layout than this app version can open. Update Andarium to restore it.")
+            return String(localized: "This snapshot\u{2019}s data uses a newer layout than this app version can open. Update \(AppName.display) to restore it.")
         case .differentSystem:
             return String(localized: "This snapshot was taken with a different system image of the same release, so this app version can\u{2019}t restore it.")
         case .diskSizeNotAccepted(let gib):

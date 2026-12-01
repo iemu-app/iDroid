@@ -13,7 +13,7 @@ import Security
 /// launch's isolated instance has a key of its own.
 nonisolated struct AdbKeyStore {
     static let defaultTag = "com.imxieyi.andarium.adb-key"
-    static let label = "Andarium debugging key"
+    static let label = "\(AppName.display) debugging key"
 
     /// The key and the line adbd is given for it.
     nonisolated struct Identity: @unchecked Sendable {
