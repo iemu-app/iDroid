@@ -46,6 +46,8 @@ blob and the framework are generated and never committed.
   symbol name, so a release that recompiles a file keeps its list; the
   rewriter emits only those methods, and a branch to any other leaves for
   the engine. Make them again when the code a boot runs changes.
+  `carry_coverage.py` carries a list across a rename of the code's package,
+  from the file the list was made from.
 - `crossing.py` lists the load and store sites a boot stepped most, nearly all
   of them accesses that cross a page: `crossing.py REPORT LIBRARIES_TXT...`
   reads the `step` lines of diagnostics boots' reports
