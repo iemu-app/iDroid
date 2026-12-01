@@ -66,8 +66,8 @@ The product is `lineage_andarium` (brand and manufacturer iDroid, model
 the Cuttlefish base with LineageOS's `common_full_tablet_wifionly` chain on top.
 `overlay/lineage_andarium.mk` sets the LineageOS switches and names what the
 product leaves out, chiefly the Cuttlefish virtual hardware that has no Darwin
-UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `Kernarium` and
-`Virtual CPU`, which joined are the host's name for its virtual CPU.
+UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
+`UML vCPU`, which joined are the host's name for its virtual CPU.
 
 - **ABIs.** 64-bit only: `arm64-v8a`, with one zygote (`zygote64`). An
   application whose native libraries are all 32-bit does not install. The
