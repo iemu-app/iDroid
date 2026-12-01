@@ -649,7 +649,7 @@ def zip_bytes(members: dict[str, bytes]) -> bytes:
 
 
 def synthetic_system_ui_apk(manifest: bytes, *, marker: bool = True,
-                            tiles: str = "dnd,airplane,rotation,battery,alarm,controls,screenrecord") -> bytes:
+                            tiles: str = "dnd,rotation,alarm") -> bytes:
     """SystemUI's archive: its dex stored uncompressed, with the key the p0033 WifiTrackerLib topic's
     predicate reads unless `marker` is off, and its default quick settings tiles."""
     payload = io.BytesIO()
@@ -4694,6 +4694,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
                           synthetic_system_ui_apk(release_manifest, tiles="internet,cast,dnd")}},
              r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk gives quick_settings_tiles_default the cast, internet tile"),
+            ("screen-record-tile-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
+                          synthetic_system_ui_apk(release_manifest, tiles="dnd, airplane,screenrecord")}},
+             r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk gives quick_settings_tiles_default the airplane, "
+             r"screenrecord tile"),
             ("notification-cooldown-cause",
              {"entries": {"PRODUCT/overlay/SettingsProvider__lineage_andarium__auto_generated_rro_product.apk":
                           zip_bytes({"AndroidManifest.xml": release_manifest,

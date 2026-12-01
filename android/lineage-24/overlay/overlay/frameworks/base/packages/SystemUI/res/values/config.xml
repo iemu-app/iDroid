@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <resources>
-    <!-- No network, cast or wallet tile: the guest is always on the host's network, casts nothing
-         and pays with no NFC. Tiles the guest lacks (Bluetooth, mobile data, flashlight) would be
-         hidden anyway. -->
+    <!-- Do not disturb, rotation and the next alarm only. The guest is always on the host's network,
+         casts nothing, pays with no NFC and runs on the host's power; iOS has its own airplane mode,
+         home controls and screen recording. Tiles the guest lacks (Bluetooth, mobile data,
+         flashlight) would be hidden anyway. -->
     <string name="quick_settings_tiles_default" translatable="false">
-        dnd,airplane,rotation,battery,alarm,controls,screenrecord
+        dnd,rotation,alarm
     </string>
     <string name="quick_settings_tiles_default_split" translatable="false">
-        dnd,airplane,rotation,battery,alarm,controls,screenrecord
+        dnd,rotation,alarm
     </string>
 </resources>

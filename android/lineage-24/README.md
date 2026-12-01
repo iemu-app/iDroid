@@ -789,8 +789,8 @@ outcomes are known and not defects of the image:
 - LineageOS's Trust interface is taken away (`config/kernarium_excluded_features.xml`,
   an `unavailable-feature`), a new guest starts with notification cooldown off
   (`def_notification_cooldown_enabled`, route `p0007`), and the quick settings
-  offer no network, cast or wallet tile (a SystemUI overlay built into the
-  app); the verifier checks all three.
+  offer do not disturb, rotation and the next alarm only (a SystemUI overlay
+  built into the app); the verifier checks all three.
 - The guest has one user and no profiles, and no notification assistant. The
   system server leaves out the network watchlist and binary transparency
   services (`config_enableNetworkWatchlist`, `config_enableBinaryTransparency`,

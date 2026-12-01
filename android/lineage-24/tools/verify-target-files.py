@@ -2406,11 +2406,14 @@ def overlay_booleans(
 # about a phone's own security state and posts a notification at the first boot.
 EXCLUDED_FEATURES_FILE = "VENDOR/etc/permissions/kernarium_excluded_features.xml"
 EXCLUDED_FEATURES = frozenset({"org.lineageos.trust"})
-# The system UI's default quick settings tiles name none that nothing here serves: the guest is always
-# on the host's network, casts nothing and pays with no NFC.
+# The system UI's default quick settings tiles are do not disturb, rotation and the next alarm: the
+# guest is always on the host's network, casts nothing, pays with no NFC and runs on the host's power,
+# and iOS has its own airplane mode, home controls and screen recording.
 SYSTEM_UI_APK = "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk"
 QUICK_SETTINGS_TILE_DEFAULTS = ("quick_settings_tiles_default", "quick_settings_tiles_default_split")
-QUICK_SETTINGS_TILES_LEFT_OUT = frozenset({"internet", "wifi", "cast", "wallet"})
+QUICK_SETTINGS_TILES_LEFT_OUT = frozenset({
+    "internet", "wifi", "cast", "wallet", "airplane", "battery", "controls", "screenrecord",
+})
 # A new guest starts with notification cooldown off (route p0007): iOS presents the notifications, and
 # cooldown would post its own explanation at the first burst of them.
 SETTINGS_PROVIDER_OVERLAY = (
@@ -2437,7 +2440,7 @@ def check_excluded_features(archive: zipfile.ZipFile, infos: dict[str, zipfile.Z
 
 
 def check_quick_settings_tiles(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The system UI's default tiles leave out the network, cast and wallet tiles."""
+    """The system UI's default tiles leave out the ones nothing in the guest serves."""
     table = camera_resources(archive, infos, SYSTEM_UI_APK, APK_RESOURCES_LIMIT)
     try:
         strings = resource_strings(table)
