@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:36:44 +0800
+Subject: [PATCH] webkit: let a provider do without RELRO files and an early
+ WebView zygote
+
+When a package becomes the WebView provider, at every boot and at each
+change, the system server starts an isolated process for each ABI,
+WebViewLoader-<abi>, that loads the provider's native library to write
+the RELRO file applications share when they load it, and once those are
+done it starts the WebView zygote, which preloads the provider for its
+renderer processes. A provider that starts no renderer processes and
+whose library is small gains nothing from either.
+
+A provider that sets the meta-data
+com.android.webview.PrepareRelroAndZygote to false gets neither.
+prepareNativeLibraries starts no RELRO creator and reports none, so the
+update service, which waits only for the creations it counts, has the
+provider ready at once, as for a provider without a library.
+Applications then find no RELRO file and go on without one, as they do
+when a creator fails: WebViewFactory still loads the provider, whose
+code loads its library itself. A RELRO file an earlier creator wrote
+may stay; the linker shares only those of its pages that match the
+library it loads. The update service does not start the WebView zygote
+either; WebViewZygote still knows the provider and starts the zygote
+when something asks it for the zygote's process.
+
+Providers without the meta-data are prepared as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/java/android/webkit/WebViewFactory.java      | 15 +++++++++++++++
+ .../java/android/webkit/WebViewLibraryLoader.java |  4 ++++
+ .../server/webkit/WebViewUpdateServiceImpl2.java  |  9 +++++++--
+ 3 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/core/java/android/webkit/WebViewFactory.java b/core/java/android/webkit/WebViewFactory.java
+index 2f740ba6c31413f8100e33b6dba946389e349cd4..1561e93865933301cddf355141cadc0d9f159c2a 100644
+--- a/core/java/android/webkit/WebViewFactory.java
++++ b/core/java/android/webkit/WebViewFactory.java
+@@ -264,6 +264,21 @@ public final class WebViewFactory {
+         return null;
+     }
+ 
++    /**
++     * Whether the system prepares two processes for the provider when it becomes the WebView
++     * provider: one that writes a RELRO file of its native library for applications to share,
++     * and the WebView zygote, started early for its renderer processes. A provider that starts
++     * no renderer processes and has a small library declares the meta-data
++     * {@code com.android.webview.PrepareRelroAndZygote} false; the WebView zygote still starts
++     * when something asks for it.
++     *
++     * @hide
++     */
++    public static boolean shouldPrepareRelroAndZygote(ApplicationInfo ai) {
++        return ai == null || ai.metaData == null
++                || ai.metaData.getBoolean("com.android.webview.PrepareRelroAndZygote", true);
++    }
++
+     public static PackageInfo getLoadedPackageInfo() {
+         synchronized (sProviderLock) {
+             return sPackageInfo;
+diff --git a/core/java/android/webkit/WebViewLibraryLoader.java b/core/java/android/webkit/WebViewLibraryLoader.java
+index 1a8745c4e73910db2299e2b088e0903582205748..5d0bb2f30f17ff6cc8700f95660436ce5127f501 100644
+--- a/core/java/android/webkit/WebViewLibraryLoader.java
++++ b/core/java/android/webkit/WebViewLibraryLoader.java
+@@ -157,6 +157,10 @@ public class WebViewLibraryLoader {
+             // Can't do anything with no filename, don't spawn any processes.
+             return 0;
+         }
++        if (!WebViewFactory.shouldPrepareRelroAndZygote(webViewPackageInfo.applicationInfo)) {
++            // Applications load the provider's library without a shared RELRO file.
++            return 0;
++        }
+         return createRelros(webViewPackageInfo.packageName, libraryFileName);
+     }
+ 
+diff --git a/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java b/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
+index 2bf88ff100ce094469c1cb682c44ad592cc25e21..469b23579196f764ede3891d1dd4a560edeafe53 100644
+--- a/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
++++ b/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
+@@ -250,9 +250,14 @@ class WebViewUpdateServiceImpl2 {
+     }
+ 
+     private void startZygoteWhenReady() {
+-        // Wait on a background thread for RELRO creation to be done. We ignore the return value
++        // Wait on a background thread for RELRO creation to be done. We ignore the status
+         // because even if RELRO creation failed we still want to start the zygote.
+-        waitForAndGetProvider();
++        PackageInfo provider = waitForAndGetProvider().packageInfo;
++        if (provider != null
++                && !WebViewFactory.shouldPrepareRelroAndZygote(provider.applicationInfo)) {
++            // The provider starts no renderer processes: the zygote starts if anything asks.
++            return;
++        }
+         mSystemInterface.ensureZygoteStarted();
+     }
+ 

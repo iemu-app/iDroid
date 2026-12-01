@@ -1478,6 +1478,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           adb_secure_variant: str | None = None,
                           missing_lockscreen_default: bool = False,
                           use_fiemap_variant: str | None = None,
+                          apex_rounds_variant: str | None = None,
                           file_backed_variant: str | None = None,
                           lmkd_variant: str | None = None,
                           userdata_grow_variant: str | None = None,
@@ -1728,6 +1729,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         None: "apexd.config.erofs_file_backed_mount=true\n",
                         "missing": "",
                     }[file_backed_variant]
+                    + ("" if apex_rounds_variant == "two" else "apexd.config.preinstalled_only=true\n")
                     + "".join(
                         f"ro.product.product.{key}={value}\n"
                         for key, value in dict(
@@ -4988,6 +4990,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "which vendor_init may not read"),
             ("missing-lockscreen-default-cause", {"missing_lockscreen_default": True},
              "unexpected product property ro.lockscreen.disable.default"),
+            ("two-apex-rounds-cause", {"apex_rounds_variant": "two"},
+             "unexpected product property apexd.config.preinstalled_only: \\[\\]"),
             ("missing-use-fiemap-cause", {"use_fiemap_variant": "missing"},
              "unexpected product property apexd.config.use_fiemap: \\[\\]"),
             ("use-fiemap-true-cause", {"use_fiemap_variant": "true"},

@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:27:26 +0800
+Subject: [PATCH] apexd: mount every preinstalled APEX in one round without
+ data APEXes
+
+A device whose APEXes all come from its read-only partitions still mounts
+them in two rounds: apexd-bootstrap mounts the bootstrap APEXes in init's
+bootstrap mount namespace, and apexd mounts every APEX again in the default
+namespace once /data is up. Upstream's single round (mount_before_data)
+serves devices that pin updated APEXes on the /data block device, which
+needs FIEMAP.
+
+A device that sets apexd.config.preinstalled_only, and for which init has
+therefore kept a single mount namespace, now takes that single round
+without pinned APEXes: apexd-bootstrap activates every preinstalled APEX
+without waiting for the /data block device, applying sessions or scanning
+data APEXes, and apexd at post-fs-data only rebuilds its database from the
+mounts and reports its status. Because such a device would never activate
+an installed APEX, apexd refuses staged, stagePackages and rebootless
+installs with an error saying so. It also leaves out the mount_before_data
+marker in /metadata, which records a check of /data apexd did not make.
+Without the property nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ apexd/apexd.cpp      | 31 ++++++++++++++++++++++++++++---
+ apexd/apexd_main.cpp |  9 +++++++++
+ 2 files changed, 37 insertions(+), 3 deletions(-)
+
+diff --git a/apexd/apexd.cpp b/apexd/apexd.cpp
+index 66f9c1b8ba65053038c92134e26c7989a529a03c..dea963a3aae3c68810c53d4713d9369dca98921b 100644
+--- a/apexd/apexd.cpp
++++ b/apexd/apexd.cpp
+@@ -373,6 +373,21 @@ bool IsMountBeforeDataEnabled() { return gConfig->mount_before_data; }
+ 
+ bool UsesPinnedApex() { return gConfig->uses_pinned_apex; }
+ 
++// Mounting APEXes before /data without pinned APEXes means the device has no
++// APEX on /data at all: it activates only its preinstalled APEXes.
++bool IsPreinstalledOnly() {
++  return IsMountBeforeDataEnabled() && !UsesPinnedApex();
++}
++
++// Such a device would never activate an installed APEX, so an install fails
++// at once instead of being dropped at the next boot.
++Result<void> CheckInstallSupported() {
++  if (IsPreinstalledOnly()) {
++    return Error() << "This device activates only its preinstalled APEXes";
++  }
++  return {};
++}
++
+ bool IsFileBackedMountEnabled() { return gConfig->file_backed_mount; }
+ 
+ [[maybe_unused]] bool CanMountBeforeDataOnNextBoot() {
+@@ -2150,6 +2165,7 @@ Result<std::vector<std::string>> StagePackagesImpl(
+ }
+ 
+ Result<void> StagePackages(const std::vector<std::string>& tmp_paths) {
++  OR_RETURN(CheckInstallSupported());
+   OR_RETURN(StagePackagesImpl(tmp_paths));
+   return {};
+ }
+@@ -2477,7 +2493,13 @@ int OnBootstrap() {
+   bool fallback_on_error = false;
+   bool revert_on_error = false;
+ 
+-  if (IsMountBeforeDataEnabled()) {
++  if (IsPreinstalledOnly()) {
++    // No data APEX to scan and no session to apply: activate every
++    // preinstalled APEX now. As with mount-before-data below, an APEX that
++    // fails is logged and left inactive while the others still boot.
++    activation_list = instance.SelectApexForActivation();
++    fallback_on_error = true;
++  } else if (IsMountBeforeDataEnabled()) {
+     // Data APEX is mapped as a dm-linear device on top of the block device
+     // backing /data (e.g. /dev/block/by-name/userdata). Hence, we need to make
+     // sure the block device is ready.
+@@ -2787,8 +2809,9 @@ void OnStart() {
+   if constexpr (flags::mount_before_data()) {
+     // When started with the feature(mount-before-data) enabled, make sure that
+     // the device never goes back to the migration state even if OnStart() fails
+-    // to complete.
+-    if (IsMountBeforeDataEnabled()) {
++    // to complete. A device with only preinstalled APEXes keeps the marker
++    // out, since apexd never checked /data for it.
++    if (IsMountBeforeDataEnabled() && !IsPreinstalledOnly()) {
+       android::apex::TouchFile(gConfig->metadata_config_dir,
+                                "mount_before_data");
+     }
+@@ -2869,6 +2892,7 @@ Result<std::vector<ApexFile>> SubmitStagedSession(
+     const int session_id, const std::vector<int>& child_session_ids,
+     const bool has_rollback_enabled, const bool is_rollback,
+     const int rollback_id) REQUIRES(!gInstallLock) {
++  OR_RETURN(CheckInstallSupported());
+   auto install_guard = std::scoped_lock{gInstallLock};
+   auto event = InstallRequestedEvent(InstallType::Staged, is_rollback);
+ 
+@@ -3607,6 +3631,7 @@ Result<void> LoadApexFromInit(const std::string& apex_name) {
+ 
+ Result<ApexFile> InstallPackage(const std::string& package_path, bool force)
+     REQUIRES(!gInstallLock) {
++  OR_RETURN(CheckInstallSupported());
+   auto install_guard = std::scoped_lock{gInstallLock};
+   auto event = InstallRequestedEvent(InstallType::NonStaged,
+                                      /*is_rollback=*/false);
+diff --git a/apexd/apexd_main.cpp b/apexd/apexd_main.cpp
+index 7d53535388bf010f72ff691461f735bea66f45f7..70ba53ac5efb76edf4083d9e748667b55c57b412 100644
+--- a/apexd/apexd_main.cpp
++++ b/apexd/apexd_main.cpp
+@@ -150,6 +150,15 @@ int main(int argc, char** argv) {
+         config.mount_before_data = true;
+       }
+     }
++    // A device that activates only its preinstalled APEXes pins none, so it
++    // mounts all of them in a single round without FIEMAP once init has
++    // started with a single mount namespace for it.
++    if (android::base::GetBoolProperty("apexd.config.preinstalled_only",
++                                       false) &&
++        android::base::GetIntProperty("ro.init.mnt_ns.count", 2) == 1) {
++      config.uses_pinned_apex = false;
++      config.mount_before_data = true;
++    }
+   }
+   if constexpr (flags::erofs_file_backed_mount()) {
+     config.file_backed_mount = android::apex::GetFileBackedMountEnabled();

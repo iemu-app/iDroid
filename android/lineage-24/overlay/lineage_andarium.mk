@@ -1042,6 +1042,13 @@ PRODUCT_PRODUCT_PROPERTIES += \
 PRODUCT_PRODUCT_PROPERTIES += \
     apexd.config.erofs_file_backed_mount=true
 
+# The guest activates only its preinstalled APEXes, none of them compressed, so
+# init keeps one mount namespace and apexd mounts every APEX once, before /data,
+# and refuses an APEX install (routes p0045 and p0046). The target-files
+# verifier requires the property.
+PRODUCT_PRODUCT_PROPERTIES += \
+    apexd.config.preinstalled_only=true
+
 # lmkd ends the cached app that holds the most host graphics memory when the host
 # reports pressure in /sys/class/drm/card0/gpu_memory_report (route p0027). The code
 # is off unless this is set, and does nothing on a kernel without the file. The

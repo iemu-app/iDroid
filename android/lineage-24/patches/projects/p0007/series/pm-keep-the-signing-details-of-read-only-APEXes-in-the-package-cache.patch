@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:23:41 +0800
+Subject: [PATCH] pm: keep the signing details of read-only APEXes in the
+ package cache
+
+The package settings of APEXes are not persisted, so the boot scan finds
+no setting for any APEX, logs "changed; collecting certs" for each one,
+and reads every APEX file's signature block and certificates on the
+system server's main thread, although a factory APEX on a read-only
+partition is the same file at every boot of a build.
+
+The parallel parse of a factory APEX on one of the system partitions now
+collects its signing details, without verifying the signature, as the
+scan of such a file does not verify it either: the new parse flag
+PARSE_COLLECT_UNVERIFIED_CERTIFICATES asks for that. The package cache
+keeps them with the rest of the parsed package; a cache entry is keyed
+to the file's path and modification time, in a directory named for the
+build's fingerprint. collectCertificatesLI uses the details the parser
+collected when it would not verify the signature and nothing forces a
+collection, as a device upgrade does.
+
+APEXes elsewhere, such as updates in /data/apex and APEXes decompressed
+there, are parsed and their certificates collected as before. A parcel
+keeps no capabilities of past signing certificates, so the scan still
+collects the certificates of an APEX that has a signing lineage.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../pm/pkg/parsing/ParsingPackageUtils.java   | 15 ++++++++++++---
+ .../server/pm/InstallPackageHelper.java       | 19 ++++++++++++++++++-
+ .../android/server/pm/ScanPackageUtils.java   | 12 ++++++++++++
+ 3 files changed, 42 insertions(+), 4 deletions(-)
+
+diff --git a/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java b/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java
+index 4e27a18435eb956c69ef8b3661e5cd2227dbbf4d..81bc163ccc18582ece718559479992f049995825 100644
+--- a/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java
++++ b/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java
+@@ -248,12 +248,20 @@ public class ParsingPackageUtils {
+     public static final int PARSE_IGNORE_OVERLAY_REQUIRED_SYSTEM_PROPERTY = 1 << 7;
+     public static final int PARSE_APK_IN_APEX = 1 << 9;
+     public static final int PARSE_APEX = 1 << 10;
++    /**
++     * Collect the signing details of a single-file package like {@link
++     * #PARSE_COLLECT_CERTIFICATES}, but without verifying its signature. Only for a file on a
++     * read-only system partition, whose signature the system trusts without verifying it. A
++     * cached parse result keeps the signing details.
++     */
++    public static final int PARSE_COLLECT_UNVERIFIED_CERTIFICATES = 1 << 11;
+ 
+     public static final int PARSE_CHATTY = 1 << 31;
+ 
+     @IntDef(flag = true, prefix = { "PARSE_" }, value = {
+             PARSE_CHATTY,
+             PARSE_COLLECT_CERTIFICATES,
++            PARSE_COLLECT_UNVERIFIED_CERTIFICATES,
+             PARSE_ENFORCE_CODE,
+             PARSE_EXTERNAL_STORAGE,
+             PARSE_IGNORE_PROCESSES,
+@@ -655,9 +663,10 @@ public class ParsingPackageUtils {
+ 
+             pkg.setVolumeUuid(volumeUuid);
+ 
+-            if ((flags & PARSE_COLLECT_CERTIFICATES) != 0) {
+-                final ParseResult<SigningDetails> ret =
+-                        getSigningDetails(input, pkg, false /*skipVerify*/);
++            if ((flags & (PARSE_COLLECT_CERTIFICATES | PARSE_COLLECT_UNVERIFIED_CERTIFICATES))
++                    != 0) {
++                final ParseResult<SigningDetails> ret = getSigningDetails(input, pkg,
++                        (flags & PARSE_COLLECT_CERTIFICATES) == 0 /*skipVerify*/);
+                 if (ret.isError()) {
+                     return input.error(ret);
+                 }
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index d23c5d943ff40e46db5ba703a46b8b7e89f82fdb..c392c8de66eacdfdabc07c47b6b17daf13873b1e 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -3891,12 +3891,18 @@ final class InstallPackageHelper {
+         ParallelPackageParser parallelPackageParser =
+                 new ParallelPackageParser(packageParser, executorService);
+         ScanParams scanParams = ScanParams.forApexDirScan(parseFlags, scanFlags);
++        // With no persisted setting to keep an APEX's signing details across boots, the parse of
++        // a factory APEX on a read-only partition collects them, as the scan would, and the
++        // parser's cache keeps them with the parsed package.
++        ScanParams readOnlyScanParams = ScanParams.forApexDirScan(
++                parseFlags | ParsingPackageUtils.PARSE_COLLECT_UNVERIFIED_CERTIFICATES, scanFlags);
+ 
+         // Submit files for parsing in parallel
+         ArrayMap<File, ApexInfo> parsingApexInfo = new ArrayMap<>();
+         for (ApexInfo ai : allPackages) {
+             File apexFile = new File(ai.modulePath);
+-            parallelPackageParser.submit(apexFile, scanParams);
++            parallelPackageParser.submit(apexFile,
++                    ai.isFactory && isOnSystemPartition(apexFile) ? readOnlyScanParams : scanParams);
+             parsingApexInfo.put(apexFile, ai);
+         }
+ 
+@@ -3951,6 +3957,17 @@ final class InstallPackageHelper {
+         return results;
+     }
+ 
++    /** Whether the file is on one of the read-only system partitions, such as /system. */
++    private boolean isOnSystemPartition(File file) {
++        final List<ScanPartition> partitions = mInjector.getSystemPartitions();
++        for (int i = 0; i < partitions.size(); i++) {
++            if (partitions.get(i).containsFile(file)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     @GuardedBy({"mPm.mInstallLock", "mPm.mLock"})
+     public void installPackagesFromDir(File scanDir, int parseFlags,
+             int scanFlags, PackageParser2 packageParser, ExecutorService executorService,
+diff --git a/services/core/java/com/android/server/pm/ScanPackageUtils.java b/services/core/java/com/android/server/pm/ScanPackageUtils.java
+index d51046ef1a1a4475d5e7197a8b56581979f12425..fb62366aa05dd542ce8aedca9fd80d318ed0036a 100644
+--- a/services/core/java/com/android/server/pm/ScanPackageUtils.java
++++ b/services/core/java/com/android/server/pm/ScanPackageUtils.java
+@@ -1034,6 +1034,7 @@ final class ScanPackageUtils {
+         final long lastModifiedTime = isPreNMR1Upgrade
+                 ? new File(parsedPackage.getPath()).lastModified()
+                 : getLastModifiedTime(parsedPackage);
++        final SigningDetails parsedSigningDetails = parsedPackage.getSigningDetails();
+         if (ps != null && !forceCollect
+                 && ps.getPathString().equals(parsedPackage.getPath())
+                 && ps.getLastModifiedTime() == lastModifiedTime
+@@ -1053,6 +1054,17 @@ final class ScanPackageUtils {
+ 
+             Slog.w(TAG, "PackageSetting for " + ps.getPackageName()
+                     + " is missing signatures.  Collecting certs again to recover them.");
++        } else if (!forceCollect && skipVerify
++                && parsedSigningDetails.getSignatures() != null
++                && parsedSigningDetails.getSignatures().length != 0
++                && parsedSigningDetails.getSignatureSchemeVersion()
++                != SigningDetails.SignatureSchemeVersion.UNKNOWN
++                && !parsedSigningDetails.hasPastSigningCertificates()) {
++            // The parser already collected them, as asked to for a file on a read-only partition;
++            // it may have read them from its cache, which keys them to the file's path and
++            // modification time. A cached copy keeps no capabilities of past signing
++            // certificates, so a package with a signing lineage collects them here again.
++            return;
+         } else {
+             Slog.i(TAG, parsedPackage.getPath() + " changed; collecting certs"
+                     + (forceCollect ? " (forced)" : ""));

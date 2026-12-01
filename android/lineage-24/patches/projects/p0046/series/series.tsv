@@ -4,3 +4,4 @@
 patch	apexd-let-the-device-property-enable-file-backed-mounts.patch
 patch	apexd-make-no-devices-ahead-for-APEXes-mounted-from-their-files.patch
 patch	apexd-leave-an-APEX-mounted-from-its-file-to-its-partition-s-verific.patch
+patch	apexd-mount-every-preinstalled-APEX-in-one-round-without-data-APEXes.patch

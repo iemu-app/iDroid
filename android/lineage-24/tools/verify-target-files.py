@@ -6568,6 +6568,9 @@ def check_audio_policy(
         # The host verifies the partitions it serves, so apexd mounts preinstalled EROFS
         # APEXes from their files without dm-verity or a loop device (route p0046).
         "apexd.config.erofs_file_backed_mount": "true",
+        # Only preinstalled APEXes: one mount namespace and one round of APEX mounts
+        # (routes p0045 and p0046).
+        "apexd.config.preinstalled_only": "true",
     }
     for property_name, expected in expected_properties.items():
         values = [

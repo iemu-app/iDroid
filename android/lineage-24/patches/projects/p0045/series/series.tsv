@@ -3,3 +3,4 @@
 # export again; never edit this directory by hand.
 patch	init-start-the-zygote-before-loading-the-BPF-programs.patch
 patch	init-leave-out-steps-a-guest-never-needs.patch
+patch	init-keep-one-mount-namespace-on-a-device-with-only-preinstalled-APE.patch

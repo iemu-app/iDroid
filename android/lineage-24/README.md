@@ -763,7 +763,12 @@ outcomes are known and not defects of the image:
   `apexd.config.erofs_file_backed_mount`, which the product sets because the
   host verifies the partitions it serves, decide without dm-verity. An APEX
   mounted from its file has no vbmeta check, and apexd makes no loop or dm
-  device ahead for it.
+  device ahead for it. The guest activates only its preinstalled APEXes
+  (`apexd.config.preinstalled_only`, routes `p0045` and `p0046`): init keeps one
+  mount namespace, apexd mounts every APEX once, before `/data`, and an APEX
+  install is refused. The package manager keeps the signing details of the
+  preinstalled APEXes in its parse cache, and the WebView provider declares
+  that it needs no RELRO file and no WebView zygote ahead (route `p0007`).
 - Boot readahead uses the platform's prefetch tool
   (`tools/kernarium_prefetch.rc`): the second boot of a build records the pages
   of the read-only partitions and of the APEXes the boot reads, and each later

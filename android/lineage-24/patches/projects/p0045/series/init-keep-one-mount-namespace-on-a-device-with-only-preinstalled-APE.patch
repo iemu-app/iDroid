@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:27:31 +0800
+Subject: [PATCH] init: keep one mount namespace on a device with only
+ preinstalled APEXes
+
+init keeps a bootstrap and a default mount namespace so that APEXes
+activated from /data can replace the preinstalled ones once /data is
+mounted. It keeps a single namespace only when apexd can mount every APEX
+before /data, which upstream decides from FIEMAP support and a marker apexd
+leaves in /metadata.
+
+A device that sets apexd.config.preinstalled_only never activates an APEX
+from /data, so when it also has no compressed APEX, whose decompressed copy
+would live on /data, init now keeps one namespace and reports
+ro.init.mnt_ns.count=1, and apexd-bootstrap mounts every APEX. The APEX
+init scripts are parsed and linkerconfig runs once, at the first
+perform_apex_config; the one at post-fs-data finds that namespace done and
+only creates the APEX data directories and relabels the APEX info list.
+Without the property nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ init/apex_init_util.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/init/apex_init_util.cpp b/init/apex_init_util.cpp
+index 38bbf333b0d903b5b3cfc3dcfda5698fe2faab7b..456e18e5220068a7e537d354854b27678c89540c 100644
+--- a/init/apex_init_util.cpp
++++ b/init/apex_init_util.cpp
+@@ -35,6 +35,7 @@
+ #include "util.h"
+ 
+ static constexpr const char* kCompressedApexSysprop = "apexd.config.compressed_apex";
++static constexpr const char* kPreinstalledOnlyApexSysprop = "apexd.config.preinstalled_only";
+ static constexpr const char* kMetadataApexDir = "/metadata/apex";
+ static constexpr const char* kMetadataApexConfigMountBeforeData =
+         "/metadata/apex/config/mount_before_data";
+@@ -161,6 +162,13 @@ Result<void> ParseRcScriptsFromAllApexes(bool is_default_mnt_ns) {
+ }
+ 
+ bool CanMountApexBeforeData() {
++    // A device that activates only its preinstalled APEXes, none of them compressed, has every
++    // APEX it mounts on a read-only partition, so apexd mounts them all before /data without
++    // FIEMAP.
++    if (base::GetBoolProperty(kPreinstalledOnlyApexSysprop, false)) {
++        return !base::GetBoolProperty(kCompressedApexSysprop, true);
++    }
++
+     // Can't mount APEXes before /data without FIEMAP support
+     if (!base::GetBoolProperty(kApexdUseFiemapProp, true)) {
+         return false;
