@@ -2401,6 +2401,72 @@ def overlay_booleans(
         fail(f"{name} has no readable resource table: {error}")
 
 
+# Features the inherited products declare that the guest takes away again (vendor permissions file,
+# overlay/config/kernarium_excluded_features.xml): LineageOS's Trust interface, whose service warns
+# about a phone's own security state and posts a notification at the first boot.
+EXCLUDED_FEATURES_FILE = "VENDOR/etc/permissions/kernarium_excluded_features.xml"
+EXCLUDED_FEATURES = frozenset({"org.lineageos.trust"})
+# The system UI's default quick settings tiles name none that nothing here serves: the guest is always
+# on the host's network, casts nothing and pays with no NFC.
+SYSTEM_UI_APK = "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk"
+QUICK_SETTINGS_TILE_DEFAULTS = ("quick_settings_tiles_default", "quick_settings_tiles_default_split")
+QUICK_SETTINGS_TILES_LEFT_OUT = frozenset({"internet", "wifi", "cast", "wallet"})
+# A new guest starts with notification cooldown off (route p0007): iOS presents the notifications, and
+# cooldown would post its own explanation at the first burst of them.
+SETTINGS_PROVIDER_OVERLAY = (
+    "PRODUCT/overlay/SettingsProvider__lineage_andarium__auto_generated_rro_product.apk"
+)
+NOTIFICATION_COOLDOWN_DEFAULT = "def_notification_cooldown_enabled"
+
+
+def check_excluded_features(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The vendor permissions take LineageOS's Trust interface away."""
+    info = infos.get(EXCLUDED_FEATURES_FILE)
+    if info is None:
+        fail(f"{EXCLUDED_FEATURES_FILE} is missing")
+    try:
+        root = ET.fromstring(read_small(archive, info))
+    except ET.ParseError as error:
+        fail(f"cannot parse {EXCLUDED_FEATURES_FILE}: {error}")
+    if root.tag != "permissions":
+        fail(f"{EXCLUDED_FEATURES_FILE} has the root element <{root.tag}>, not <permissions>")
+    removed = {element.attrib.get("name") for element in root if element.tag == "unavailable-feature"}
+    missing = sorted(EXCLUDED_FEATURES - removed)
+    if missing:
+        fail(f"{EXCLUDED_FEATURES_FILE} does not take away {', '.join(missing)}")
+
+
+def check_quick_settings_tiles(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The system UI's default tiles leave out the network, cast and wallet tiles."""
+    table = camera_resources(archive, infos, SYSTEM_UI_APK, APK_RESOURCES_LIMIT)
+    try:
+        strings = resource_strings(table)
+    except (ValueError, struct.error, IndexError) as error:
+        fail(f"{SYSTEM_UI_APK} has no readable resource table: {error}")
+    for name in QUICK_SETTINGS_TILE_DEFAULTS:
+        values = strings.get(name)
+        if not values:
+            fail(f"{SYSTEM_UI_APK} has no {name}")
+        for _, value in values:
+            if value is None:
+                fail(f"{SYSTEM_UI_APK} gives {name} a reference, not a list of tiles")
+            tiles = sorted({tile.strip() for tile in value.split(",")} & QUICK_SETTINGS_TILES_LEFT_OUT)
+            if tiles:
+                fail(f"{SYSTEM_UI_APK} gives {name} the {', '.join(tiles)} tile: "
+                     "nothing in the guest serves it (overlay/overlay SystemUI config)")
+
+
+def check_notification_cooldown(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """A new guest's settings start with notification cooldown off."""
+    defaults = overlay_booleans(archive, infos, SETTINGS_PROVIDER_OVERLAY)
+    if NOTIFICATION_COOLDOWN_DEFAULT not in defaults or any(defaults[NOTIFICATION_COOLDOWN_DEFAULT]):
+        fail(
+            f"{SETTINGS_PROVIDER_OVERLAY} does not set {NOTIFICATION_COOLDOWN_DEFAULT} false in every "
+            "definition: a new guest would post the cooldown's explanation at its first burst of "
+            "notifications"
+        )
+
+
 def check_lock_screen(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """No lock screen: the framework disables it for good, and Settings offers none."""
     framework = overlay_booleans(archive, infos, FRAMEWORK_RESOURCES)
@@ -6849,6 +6915,9 @@ def main() -> None:
         check_dalvik_jit(archive, infos)
         check_boot_image_storage(archive, infos)
         check_class_listings(archive, infos)
+        check_excluded_features(archive, infos)
+        check_quick_settings_tiles(archive, infos)
+        check_notification_cooldown(archive, infos)
         check_dexopt_filters(archive, infos)
         check_services_jar(archive, infos)
         check_input_flinger(archive, infos)

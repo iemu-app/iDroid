@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Features the inherited products declare that the guest takes away again; SystemConfig removes
+     them after it has read every permissions file. -->
+<permissions>
+    <!-- LineageOS's Trust interface, whose warnings and first-boot notification concern a phone's
+         own security state. -->
+    <unavailable-feature name="org.lineageos.trust" />
+</permissions>

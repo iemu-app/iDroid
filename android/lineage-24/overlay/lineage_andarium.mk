@@ -574,7 +574,8 @@ PRODUCT_COPY_FILES_EXCLUDE += \
     frameworks/native/data/etc/android.hardware.wifi.passpoint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.passpoint.xml \
     frameworks/native/data/etc/android.software.verified_boot.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.verified_boot.xml
 PRODUCT_COPY_FILES += \
-    device/kernarium/andarium/config/kernarium_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml
+    device/kernarium/andarium/config/kernarium_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
+    device/kernarium/andarium/config/kernarium_excluded_features.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/kernarium_excluded_features.xml
 
 # The default display configuration: when the thermal HAL reports SEVERE (the
 # host is hot) the display's render rate is held to 30 Hz. The framework reads
@@ -822,6 +823,8 @@ PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
     vendor/lineage/overlay/tablet/frameworks/base/core/res/res \
     vendor/lineage/overlay/wifionly/frameworks/base/core/res/res \
     device/kernarium/andarium/overlay/frameworks/base/core/res/res
+# The system UI's values (its quick settings tiles) build into SystemUI the same way.
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += device/kernarium/andarium/overlay/frameworks/base/packages/SystemUI/res
 
 # The host's cameras. The camera device (Virtio ID 65533) gives each camera a V4L2
 # capture node and a metadata node; the emulated camera HAL of hardware/google/camera

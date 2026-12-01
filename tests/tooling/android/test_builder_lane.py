@@ -639,6 +639,29 @@ def tracked_erofs_parameters(android_root: Path) -> tuple[str, str]:
     return found[0], found[1]
 
 
+def zip_bytes(members: dict[str, bytes]) -> bytes:
+    """An archive of the given members."""
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return payload.getvalue()
+
+
+def synthetic_system_ui_apk(manifest: bytes, *, marker: bool = True,
+                            tiles: str = "dnd,airplane,rotation,battery,alarm,controls,screenrecord") -> bytes:
+    """SystemUI's archive: its dex stored uncompressed, with the key the p0033 WifiTrackerLib topic's
+    predicate reads unless `marker` is off, and its default quick settings tiles."""
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w", zipfile.ZIP_STORED) as application:
+        application.writestr("AndroidManifest.xml", manifest)
+        application.writestr("classes.dex", b"dex\n039\x00" + (b"networkProbesAttempted\x00" if marker else b""))
+        application.writestr("resources.arsc", synthetic_resource_table(
+            [], strings=[("quick_settings_tiles_default", tiles),
+                         ("quick_settings_tiles_default_split", tiles)]))
+    return payload.getvalue()
+
+
 def synthetic_resource_table(
     arrays: list[tuple[str, list[str]]], *, utf8: bool = True,
     booleans: list[tuple[str, bool]] = (), compact: bool = False,
@@ -2919,6 +2942,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 def application_payload(apk: str) -> bytes:
                     # Settings and SystemUI store their dex files uncompressed; the key that the p0033
                     # WifiTrackerLib topic's predicate reads is in the bytes.
+                    if apk in wifi_tracker_apks and "/SystemUI/" in apk:
+                        return synthetic_system_ui_apk(
+                            release_manifest, marker=wifi_tracker_variant != "systemui-no-marker")
                     if apk in wifi_tracker_apks:
                         variant = "settings-no-marker" if "/Settings/" in apk else "systemui-no-marker"
                         users = io.BytesIO()
@@ -3349,6 +3375,20 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "<permissions>"
                     + "".join(f'<feature name="{name}"/>' for name in advertised_features)
                     + "</permissions>",
+                )
+                archive.writestr(
+                    "VENDOR/etc/permissions/kernarium_excluded_features.xml",
+                    '<permissions><unavailable-feature name="org.lineageos.trust"/></permissions>',
+                )
+                # A new guest's settings start with notification cooldown off.
+                cooldown_overlay = io.BytesIO()
+                with zipfile.ZipFile(cooldown_overlay, "w") as overlay:
+                    overlay.writestr("AndroidManifest.xml", release_manifest)
+                    overlay.writestr("resources.arsc", synthetic_resource_table(
+                        [], booleans=[("def_notification_cooldown_enabled", False)]))
+                archive.writestr(
+                    "PRODUCT/overlay/SettingsProvider__lineage_andarium__auto_generated_rro_product.apk",
+                    cooldown_overlay.getvalue(),
                 )
                 archive.writestr(
                     "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
@@ -4647,6 +4687,20 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("compressed-boot-image-cause",
              {"entries": {"SYSTEM/framework/arm64/boot-framework.art": art_image_file(4096, 64)}},
              r"SYSTEM/framework/arm64/boot-framework\.art holds a compressed image: 64 bytes for an image of 4096"),
+            ("trust-feature-kept-cause",
+             {"entries": {"VENDOR/etc/permissions/kernarium_excluded_features.xml": b"<permissions/>"}},
+             r"VENDOR/etc/permissions/kernarium_excluded_features\.xml does not take away org\.lineageos\.trust"),
+            ("cast-tile-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
+                          synthetic_system_ui_apk(release_manifest, tiles="internet,cast,dnd")}},
+             r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk gives quick_settings_tiles_default the cast, internet tile"),
+            ("notification-cooldown-cause",
+             {"entries": {"PRODUCT/overlay/SettingsProvider__lineage_andarium__auto_generated_rro_product.apk":
+                          zip_bytes({"AndroidManifest.xml": release_manifest,
+                                     "resources.arsc": synthetic_resource_table(
+                              [], booleans=[("def_notification_cooldown_enabled", True)])})}},
+             r"SettingsProvider__lineage_andarium__auto_generated_rro_product\.apk does not set "
+             r"def_notification_cooldown_enabled false"),
             ("class-listing-without-app-image-cause",
              {"entries": {"SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI.art": None}},
              r"SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI\.art is missing: the class listing of "

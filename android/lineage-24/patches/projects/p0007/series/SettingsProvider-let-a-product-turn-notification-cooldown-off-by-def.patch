@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 07:25:34 +0800
+Subject: [PATCH] SettingsProvider: let a product turn notification cooldown
+ off by default
+
+Notification cooldown lowers the alerts of a burst of notifications and,
+the first time it does, posts its own explanation. A product whose
+notifications another system presents can now leave it off on a new
+device through def_notification_cooldown_enabled; the default keeps it on.
+---
+ packages/SettingsProvider/res/values/defaults.xml              | 3 +++
+ .../src/com/android/providers/settings/DatabaseHelper.java     | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/packages/SettingsProvider/res/values/defaults.xml b/packages/SettingsProvider/res/values/defaults.xml
+index 60a8478b62ea50b40e6702c8417f16effe8f73e6..fdec1149691ba503cfce7aae051dac0a5e98c173 100644
+--- a/packages/SettingsProvider/res/values/defaults.xml
++++ b/packages/SettingsProvider/res/values/defaults.xml
+@@ -140,6 +140,9 @@
+     <!-- Default for UI touch sounds enabled -->
+     <bool name="def_sound_effects_enabled">true</bool>
+ 
++    <!-- Default for notification cooldown, which lowers the alerts of a burst of notifications -->
++    <bool name="def_notification_cooldown_enabled">true</bool>
++
+     <!-- Development settings -->
+     <bool name="def_stay_on_while_plugged_in">false</bool>
+ 
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+index 9e2077bd719b4836046033779d0f484bf9e5f043..4abd01e6cade84d0322e384282a51ce66b179335 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+@@ -2131,6 +2131,9 @@ class DatabaseHelper extends SQLiteOpenHelper {
+             loadBooleanSetting(stmt, Settings.System.NOTIFICATION_LIGHT_PULSE,
+                     R.bool.def_notification_pulse);
+ 
++            loadBooleanSetting(stmt, Settings.System.NOTIFICATION_COOLDOWN_ENABLED,
++                    R.bool.def_notification_cooldown_enabled);
++
+             loadUISoundEffectsSettings(stmt);
+ 
+             loadIntegerSetting(stmt, Settings.System.POINTER_SPEED,

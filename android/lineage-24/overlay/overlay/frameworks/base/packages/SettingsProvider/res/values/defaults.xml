@@ -19,4 +19,7 @@
          debugging with them. adb_enabled has no default here: AdbService writes it at every boot
          from persist.sys.usb.config, which no product property sets. -->
     <bool name="def_development_settings_enabled">false</bool>
+    <!-- Off on a new guest (route p0007): iOS presents the notifications, and cooldown would post
+         its own explanation at the first burst of notifications. -->
+    <bool name="def_notification_cooldown_enabled">false</bool>
 </resources>
