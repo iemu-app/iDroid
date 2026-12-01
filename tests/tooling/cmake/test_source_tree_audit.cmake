@@ -546,6 +546,16 @@ list(APPEND REJECTED
     "Fixture\\.xcodeproj/project\\.xcproj: an Xcode target compiles \\.\\./${FIXTURE_TREE}/platform/apple/andarium_tree\\.mm")
 list(APPEND ACCEPTED "Clean\\.xcodeproj/project\\.xcproj: an Xcode target")
 
+# The architecture guide's links name files that exist; a link may name a
+# section of one.
+file(WRITE "${TEST_ROOT}/docs/fixture-present.md" "# Section\n")
+file(WRITE "${TEST_ROOT}/docs/architecture.md"
+    "# Fixture\n\n[present](fixture-present.md#section)\n\n[absent](fixture-absent.md#section)\n")
+list(APPEND REJECTED
+    "architecture\\.md: broken Markdown path fixture-absent\\.md#section")
+list(APPEND ACCEPTED
+    "architecture\\.md: broken Markdown path fixture-present\\.md")
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${TEST_ROOT}" -P "${AUDIT_SCRIPT}"
     RESULT_VARIABLE AUDIT_RESULT
