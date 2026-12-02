@@ -2967,6 +2967,29 @@
         }
       }
     },
+    "Choose the app to show beside %@" : {
+      "comment" : "What the multitasking cards ask after Split Screen. The argument is the name of the app chosen first.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の横に表示するアプリを選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择要在%@旁边显示的应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇要在%@旁邊顯示的應用程式"
+          }
+        }
+      }
+    },
     "Clear All" : {
       "comment" : "The button under the multitasking cards that removes every recent app.",
       "localizations" : {
@@ -9945,6 +9968,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "排序方式"
+          }
+        }
+      }
+    },
+    "Split Screen" : {
+      "comment" : "The item of a multitasking card's menu that shows its app in Android's split screen, beside the app of the next card chosen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面分割"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分屏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分割畫面"
           }
         }
       }

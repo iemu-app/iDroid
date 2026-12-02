@@ -1098,7 +1098,10 @@ address space holds, so this is a fallback.
   each, the most recent on the right, with the last frame the display showed
   while it was in front (`GuestMetalView.copyShownFrame`, kept in memory for
   the most recent tasks) or its app's icon; a tap brings the task to the front
-  and a swipe up removes it. In three-button navigation Recents opens them and
+  and a swipe up removes it. The two tasks Android's split screen shows share
+  a card, and Split Screen in the menu of a card's icon has Android's split
+  screen show the next card tapped beside it (WM Shell's, for a guest that
+  offers `launcher.split`). In three-button navigation Recents opens them and
   the navigation bar stays Android's. In gesture navigation a touch that
   starts in the bottom gesture inset is the device's alone (`LauncherGesture`),
   and Android gets only its result: up goes Home, up and a pause opens the

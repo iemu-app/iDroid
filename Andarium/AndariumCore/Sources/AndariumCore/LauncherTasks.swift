@@ -9,12 +9,16 @@ public struct LauncherTask: Equatable, Sendable, Identifiable {
     public let component: AndroidComponent?
     public let label: String
     public let user: Int
+    /// The task Android's split screen shows beside this one; nil outside
+    /// split screen (a guest whose `hello` names `launcher.split`).
+    public let split: Int?
 
-    public init(id: Int, component: AndroidComponent?, label: String, user: Int) {
+    public init(id: Int, component: AndroidComponent?, label: String, user: Int, split: Int? = nil) {
         self.id = id
         self.component = component
         self.label = label
         self.user = user
+        self.split = split
     }
 }
 
@@ -58,6 +62,24 @@ public struct LauncherTaskList: Equatable, Sendable {
     /// list follows.
     public func removing(_ id: Int) -> LauncherTaskList {
         LauncherTaskList(tasks: tasks.filter { $0.id != id }, foreground: foreground == id ? nil : foreground)
+    }
+
+    /// The cards, most recent first: one task each, but the two tasks split
+    /// screen shows together share one, at the place of the more recent.
+    public var cards: [[LauncherTask]] {
+        var byID: [Int: LauncherTask] = [:]
+        for task in tasks where byID[task.id] == nil { byID[task.id] = task }
+        var placed = Set<Int>()
+        var cards: [[LauncherTask]] = []
+        for task in tasks where placed.insert(task.id).inserted {
+            if let id = task.split, id != task.id, let partner = byID[id], partner.split == task.id,
+               placed.insert(id).inserted {
+                cards.append([task, partner])
+            } else {
+                cards.append([task])
+            }
+        }
+        return cards
     }
 }
 

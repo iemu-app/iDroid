@@ -5,9 +5,11 @@ import UIKit
 
 /// The multitasking cards: one per recent task, the most recent on the
 /// right, each the last frame shown while its task was in front, or its
-/// app's icon when there is none (after a reboot, say). A tap brings the
-/// task to the front, a swipe up removes it, Clear All removes them all, and
-/// a tap beside the cards goes back to what was shown.
+/// app's icon when there is none (after a reboot, say); the two tasks of a
+/// split screen share one. A tap brings the task to the front, a swipe up
+/// removes it, Clear All removes them all, and a tap beside the cards goes
+/// back to what was shown. The menu of a card's icon splits the screen: the
+/// next card tapped is shown beside it.
 final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     static let cardCorner: CGFloat = 18
     private static let spacing: CGFloat = 22
@@ -19,7 +21,12 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     private let scroll = UIScrollView()
     private let empty = UILabel()
     private let clearAll = UIButton(configuration: .gray())
+    /// What the cards ask while a split screen waits for its second task.
+    private let prompt = UILabel()
     private var cards: [LauncherCardView] = []
+    /// The task whose card's menu chose Split Screen; the next card tapped
+    /// goes beside it.
+    private var splitFirst: LauncherTask?
     private var shownForeground: Int?
     private var placedOnce = false
     /// The guest's screen in this view's superview's points: the cards take its shape.
@@ -50,6 +57,13 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         clearAll.configuration?.cornerStyle = .capsule
         clearAll.addAction(UIAction { [weak self] _ in self?.removeAll() }, for: .primaryActionTriggered)
         addSubview(clearAll)
+        prompt.textColor = .white
+        prompt.font = .preferredFont(forTextStyle: .headline)
+        prompt.adjustsFontForContentSizeCategory = true
+        prompt.textAlignment = .center
+        prompt.numberOfLines = 2
+        prompt.isHidden = true
+        addSubview(prompt)
         overrideUserInterfaceStyle = .dark
         let tap = UITapGestureRecognizer(target: self, action: #selector(tappedBeside(_:)))
         tap.cancelsTouchesInView = false
@@ -69,7 +83,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     func appear() {
         layoutIfNeeded()
         UIView.animate(withDuration: 0.18) { self.alpha = 1 }
-        let focus: UIView = cards.first { $0.task.id == focusID } ?? empty
+        let focus: UIView = cards.first { $0.holds(focusID) } ?? empty
         UIAccessibility.post(notification: .screenChanged, argument: focus)
     }
 
@@ -85,29 +99,36 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         shownForeground = list.foreground
         var kept: [Int: LauncherCardView] = [:]
         for card in cards { kept[card.task.id] = card }
-        cards = list.tasks.map { task in
-            if let card = kept.removeValue(forKey: task.id) {
-                if card.task == task {
-                    card.update(thumbnail: launcher.thumbnail(for: task), icon: launcher.icon(for: task.component))
+        cards = list.cards.map { tasks in
+            let icons = tasks.map { launcher.icon(for: $0.component) }
+            if let card = kept.removeValue(forKey: tasks[0].id) {
+                if card.tasks == tasks {
+                    card.update(thumbnail: thumbnail(of: tasks), icons: icons)
                     return card
                 }
                 card.removeFromSuperview()
             }
-            let card = LauncherCardView(task: task, thumbnail: launcher.thumbnail(for: task),
-                                        icon: launcher.icon(for: task.component))
+            let card = LauncherCardView(tasks: tasks, thumbnail: thumbnail(of: tasks), icons: icons)
             card.selected = { [weak self] card in self?.select(card) }
             card.removed = { [weak self] card in self?.remove(card) }
+            card.splitAction = { [weak self] card in self?.offerSplit(for: card) }
             scroll.addSubview(card)
             return card
         }
         for (_, card) in kept { card.removeFromSuperview() }
+        if let first = splitFirst, !cards.contains(where: { $0.tasks.map(\.id) == [first.id] }) { splitFirst = nil }
         empty.isHidden = !cards.isEmpty
-        clearAll.isHidden = cards.isEmpty
+        updateSplitChoice()
         if placedOnce {
             UIView.animate(withDuration: 0.25) { self.layoutCards() }
         } else {
             setNeedsLayout()
         }
+    }
+
+    /// A card's frame: its first task's, else its other's.
+    private func thumbnail(of tasks: [LauncherTask]) -> UIImage? {
+        tasks.lazy.compactMap { self.launcher?.thumbnail(for: $0) }.first
     }
 
     /// The card first in view: the task in front, else the most recent.
@@ -118,7 +139,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     /// Where the focused card is, in this view's points.
     func focusedCardFrame() -> CGRect? {
         layoutIfNeeded()
-        guard let card = cards.first(where: { $0.task.id == focusID }) else { return nil }
+        guard let card = cards.first(where: { $0.holds(focusID) }) else { return nil }
         return convert(card.imageFrame, from: card)
     }
 
@@ -153,7 +174,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         }
         if !placedOnce, !cards.isEmpty, bounds.width > 0 {
             placedOnce = true
-            let focus = cards.firstIndex { $0.task.id == focusID } ?? 0
+            let focus = cards.firstIndex { $0.holds(focusID) } ?? 0
             scroll.contentOffset = CGPoint(x: CGFloat(cards.count - 1 - focus) * step, y: 0)
         } else if cards.isEmpty {
             placedOnce = true
@@ -164,6 +185,9 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         let button = clearAll.intrinsicContentSize
         clearAll.frame = CGRect(x: (bounds.width - button.width) / 2, y: scroll.frame.maxY + 24,
                                 width: button.width, height: button.height)
+        let promptHeight = prompt.sizeThatFits(CGSize(width: bounds.width - 40, height: 200)).height
+        prompt.frame = CGRect(x: 20, y: max(safeAreaInsets.top + 8, scroll.frame.minY - promptHeight - 16),
+                              width: bounds.width - 40, height: promptHeight)
     }
 
     /// The cards stop with one in the middle.
@@ -181,12 +205,64 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         guard !cards.contains(where: { $0.bounds.contains($0.convert(point, from: self)) }),
               !clearAll.frame.contains(point)
         else { return }
+        // Beside the cards, a split screen waiting for its second task is called off.
+        if splitFirst != nil {
+            splitFirst = nil
+            updateSplitChoice()
+            return
+        }
         dismiss()
     }
 
-    /// The task comes to the front, its card growing into the screen.
+    // MARK: Split screen
+
+    /// Whether a card's menu offers Split Screen: a card of one task, with
+    /// another such card to go beside it.
+    private func offersSplit(for card: LauncherCardView) -> Bool {
+        guard launcher?.offersSplit == true, card.tasks.count == 1 else { return false }
+        return cards.contains { $0 !== card && $0.tasks.count == 1 }
+    }
+
+    private func offerSplit(for card: LauncherCardView) {
+        guard offersSplit(for: card) else { return }
+        splitFirst = card.task
+        updateSplitChoice()
+        UIAccessibility.post(notification: .screenChanged, argument: prompt)
+    }
+
+    /// The cards while a split screen waits for its second task: the first
+    /// one marked, the ones that cannot go beside it dimmed, and the prompt.
+    private func updateSplitChoice() {
+        for card in cards {
+            card.splitAvailable = splitFirst == nil && offersSplit(for: card)
+            card.choice = splitFirst.map { first in
+                card.tasks.map(\.id) == [first.id] ? .first : card.tasks.count == 1 ? .candidate : .unavailable
+            }
+        }
+        if let first = splitFirst {
+            prompt.text = String(localized: "Choose the app to show beside \(first.label)")
+        }
+        prompt.isHidden = splitFirst == nil
+        clearAll.isHidden = cards.isEmpty || splitFirst != nil
+        setNeedsLayout()
+    }
+
+    /// The task comes to the front, its card growing into the screen; while
+    /// a split screen waits for its second task, the card's task goes beside
+    /// the first.
     private func select(_ card: LauncherCardView) {
         guard let launcher else { return }
+        if let first = splitFirst {
+            if card.tasks.map(\.id) == [first.id] {
+                splitFirst = nil
+                updateSplitChoice()
+            } else if card.tasks.count == 1 {
+                splitFirst = nil
+                launcher.split(first, with: card.task)
+                dismiss()
+            }
+            return
+        }
         launcher.bringToFront(card.task)
         shownForeground = card.task.id
         let target = superview.map { convert(guestScreen, from: $0) } ?? bounds
@@ -206,7 +282,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     }
 
     private func remove(_ card: LauncherCardView) {
-        launcher?.remove(card.task)
+        for task in card.tasks { launcher?.remove(task) }
     }
 
     private func removeAll() {
@@ -216,20 +292,58 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     }
 }
 
-/// One task's card: its app's icon and name above the frame.
+/// One task's card, or the card of the two tasks a split screen shows: the
+/// apps' icons and names above the frame. The icon's menu splits the screen.
 final class LauncherCardView: UIView {
-    let task: LauncherTask
+    /// Where a card stands while a split screen waits for its second task.
+    enum Choice {
+        /// The task the split screen was chosen for.
+        case first
+        /// A task that can go beside it.
+        case candidate
+        /// A card that cannot: a split screen's already.
+        case unavailable
+    }
+
+    let tasks: [LauncherTask]
+    /// The card's first task, the one a tap brings to the front.
+    var task: LauncherTask { tasks[0] }
     var selected: ((LauncherCardView) -> Void)?
     var removed: ((LauncherCardView) -> Void)?
+    var splitAction: ((LauncherCardView) -> Void)?
     private let image = UIImageView()
     private let tile = UIImageView()
-    private let icon = UIImageView()
+    private let icon = UIButton(type: .custom)
+    private let secondIcon = UIImageView()
     private let title = UILabel()
     private let header: CGFloat = 34
     private weak var pan: UIPanGestureRecognizer?
 
-    init(task: LauncherTask, thumbnail: UIImage?, icon appIcon: UIImage?) {
-        self.task = task
+    /// Whether the icon's menu offers Split Screen.
+    var splitAvailable = false {
+        didSet {
+            guard splitAvailable != oldValue else { return }
+            updateMenu()
+        }
+    }
+
+    var choice: Choice? {
+        didSet {
+            guard choice != oldValue else { return }
+            image.layer.borderWidth = choice == .first ? 3 : 0
+            image.layer.borderColor = UIColor.white.cgColor
+            alpha = choice == .unavailable ? 0.4 : 1
+            accessibilityTraits = choice == .first ? [.button, .selected] : .button
+        }
+    }
+
+    func holds(_ id: Int?) -> Bool {
+        tasks.contains { $0.id == id }
+    }
+
+    init(tasks: [LauncherTask], thumbnail: UIImage?, icons: [UIImage?]) {
+        precondition(!tasks.isEmpty)
+        self.tasks = tasks
         super.init(frame: .zero)
         image.contentMode = .scaleAspectFill
         image.clipsToBounds = true
@@ -242,30 +356,61 @@ final class LauncherCardView: UIView {
         tile.layer.cornerCurve = .continuous
         tile.clipsToBounds = true
         image.addSubview(tile)
-        icon.contentMode = .scaleAspectFit
+        icon.imageView?.contentMode = .scaleAspectFit
         icon.layer.cornerRadius = 6
         icon.layer.cornerCurve = .continuous
         icon.clipsToBounds = true
+        icon.showsMenuAsPrimaryAction = true
+        icon.isAccessibilityElement = false
         addSubview(icon)
-        title.text = task.label
+        secondIcon.contentMode = .scaleAspectFit
+        secondIcon.layer.cornerRadius = 6
+        secondIcon.layer.cornerCurve = .continuous
+        secondIcon.clipsToBounds = true
+        secondIcon.isHidden = tasks.count < 2
+        addSubview(secondIcon)
+        title.text = tasks.map(\.label).joined(separator: " | ")
         title.textColor = .white
         title.font = .preferredFont(forTextStyle: .subheadline)
         title.adjustsFontForContentSizeCategory = true
         addSubview(title)
-        update(thumbnail: thumbnail, icon: appIcon)
+        update(thumbnail: thumbnail, icons: icons)
+        updateMenu()
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         addGestureRecognizer(tap)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         addGestureRecognizer(pan)
         self.pan = pan
         isAccessibilityElement = true
-        accessibilityLabel = task.label
+        accessibilityLabel = title.text
         accessibilityTraits = .button
-        accessibilityCustomActions = [UIAccessibilityCustomAction(name: String(localized: "Remove")) { [weak self] _ in
+    }
+
+    /// The icon's menu, and the same actions for VoiceOver.
+    private func updateMenu() {
+        var actions = [UIAccessibilityCustomAction(name: String(localized: "Remove")) { [weak self] _ in
             guard let self else { return false }
             self.removed?(self)
             return true
         }]
+        if splitAvailable {
+            let split = String(localized: "Split Screen")
+            icon.menu = UIMenu(children: [
+                UIAction(title: split, image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+                    guard let self else { return }
+                    self.splitAction?(self)
+                },
+            ])
+            actions.append(UIAccessibilityCustomAction(name: split) { [weak self] _ in
+                guard let self else { return false }
+                self.splitAction?(self)
+                return true
+            })
+        } else {
+            icon.menu = nil
+        }
+        icon.isUserInteractionEnabled = icon.menu != nil
+        accessibilityCustomActions = actions
     }
 
     @available(*, unavailable)
@@ -273,9 +418,11 @@ final class LauncherCardView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(thumbnail: UIImage?, icon appIcon: UIImage?) {
+    func update(thumbnail: UIImage?, icons: [UIImage?]) {
+        let appIcon = icons.first ?? nil
         image.image = thumbnail
-        icon.image = appIcon
+        icon.setImage(appIcon, for: .normal)
+        secondIcon.image = icons.count > 1 ? icons[1] : nil
         tile.image = appIcon
         tile.isHidden = thumbnail != nil || appIcon == nil
     }
@@ -302,7 +449,9 @@ final class LauncherCardView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         icon.frame = CGRect(x: 2, y: 3, width: 24, height: 24)
-        title.frame = CGRect(x: 34, y: 0, width: bounds.width - 36, height: 30)
+        secondIcon.frame = CGRect(x: 30, y: 3, width: 24, height: 24)
+        let titleX: CGFloat = tasks.count > 1 ? 62 : 34
+        title.frame = CGRect(x: titleX, y: 0, width: bounds.width - titleX - 2, height: 30)
         image.frame = CGRect(x: 0, y: header, width: bounds.width, height: bounds.height - header)
         let side = min(72, image.bounds.width * 0.4)
         tile.frame = CGRect(x: (image.bounds.width - side) / 2, y: (image.bounds.height - side) / 2,

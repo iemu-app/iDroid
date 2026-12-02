@@ -20,6 +20,7 @@ final class LauncherHost {
     private var offersInfo = false
     private var offersCards = false
     private var homeOffers = LauncherHomeOffers()
+    private var offersSplit = false
     private var active = false
 
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
@@ -41,6 +42,8 @@ final class LauncherHost {
         launcher?.offersInfo = offersInfo
         launcher?.offersCards = offersCards
         launcher?.homeOffers = homeOffers
+        offersSplit = capabilities.contains("launcher.split")
+        launcher?.offersSplit = offersSplit
         launcher?.connected()
     }
 
@@ -75,6 +78,7 @@ final class LauncherHost {
                 NativeLauncher.current = made
                 made.offersCards = offersCards
                 made.homeOffers = homeOffers
+                made.offersSplit = offersSplit
                 made.start()
             } else {
                 launcher?.home = state
@@ -86,7 +90,7 @@ final class LauncherHost {
             launcher?.tasks = list
         case let .overview(action):
             launcher?.overview(action)
-        case .open, .task, .goHome, .cards, .layout, .appearance, .info, .search:
+        case .open, .task, .split, .goHome, .cards, .layout, .appearance, .info, .search:
             break
         }
     }
@@ -177,6 +181,11 @@ final class NativeLauncher {
 
     /// The guest brings its Home to the front while the cards are open.
     var offersCards = false
+
+    /// The guest shows two tasks in Android's split screen.
+    var offersSplit = false {
+        didSet { if offersSplit != oldValue { overlay.tasksChanged() } }
+    }
 
     var active: Bool {
         didSet {
@@ -460,6 +469,13 @@ final class NativeLauncher {
 
     func bringToFront(_ task: LauncherTask) {
         send(.task(id: task.id, action: .front))
+    }
+
+    /// Android's split screen shows `first` on the left (or the top) and
+    /// `second` beside it.
+    func split(_ first: LauncherTask, with second: LauncherTask) {
+        guard offersSplit else { return }
+        send(.split(first: first.id, second: second.id))
     }
 
     func remove(_ task: LauncherTask) {

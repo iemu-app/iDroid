@@ -22,6 +22,9 @@ public enum LauncherMessage: Equatable, Sendable {
     // The host's.
     case open(LauncherAppKey)
     case task(id: Int, action: LauncherTaskAction)
+    /// Android's split screen shows two of the tasks, `first` on the left
+    /// (or the top) (a guest whose `hello` names `launcher.split`).
+    case split(first: Int, second: Int)
     /// Go to Android's Home.
     case goHome
     /// The cards opened or closed (a guest whose `hello` names
@@ -101,6 +104,7 @@ extension LauncherMessage {
             let tasks = list.tasks.map { task -> [String: Any] in
                 var entry: [String: Any] = ["id": task.id, "label": task.label, "user": task.user]
                 if let component = task.component { entry["component"] = component.identifier }
+                if let split = task.split { entry["split"] = split }
                 return entry
             }
             return (["t": "launcher.tasks", "tasks": tasks, "foreground": list.foreground ?? NSNull()], Data())
@@ -110,6 +114,8 @@ extension LauncherMessage {
             return (app("launcher.open", key), Data())
         case let .task(id, action):
             return (["t": "launcher.task", "id": id, "action": action.rawValue], Data())
+        case let .split(first, second):
+            return (["t": "launcher.split", "first": first, "second": second], Data())
         case .goHome:
             return (["t": "launcher.home.go"], Data())
         case let .cards(shown):
@@ -163,7 +169,7 @@ extension LauncherMessage {
                 let component = (entry["component"] as? String).flatMap(AndroidComponent.init(identifier:))
                 tasks.append(LauncherTask(
                     id: id, component: component, label: LauncherJSON.line(entry["label"] as? String ?? ""),
-                    user: LauncherJSON.int(entry["user"]) ?? 0))
+                    user: LauncherJSON.int(entry["user"]) ?? 0, split: LauncherJSON.int(entry["split"])))
             }
             return .tasks(LauncherTaskList(tasks: tasks, foreground: LauncherJSON.int(fields["foreground"])))
         case "launcher.overview":
@@ -176,6 +182,8 @@ extension LauncherMessage {
         case "launcher.task":
             guard let action = (fields["action"] as? String).flatMap(LauncherTaskAction.init) else { throw malformed }
             return .task(id: try int("id"), action: action)
+        case "launcher.split":
+            return .split(first: try int("first"), second: try int("second"))
         case "launcher.home.go":
             return .goHome
         case "launcher.cards":

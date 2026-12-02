@@ -56,6 +56,10 @@ struct LauncherTests {
                 LauncherTask(id: 29, component: nil, label: "", user: 10),
             ], foreground: 31)),
             .tasks(LauncherTaskList(tasks: [], foreground: nil)),
+            .tasks(LauncherTaskList(tasks: [
+                LauncherTask(id: 31, component: Self.mail, label: "Mail", user: 0, split: 30),
+                LauncherTask(id: 30, component: Self.maps, label: "Maps", user: 0, split: 31),
+            ], foreground: 30)),
             .overview(.toggle),
             .overview(.show),
             .overview(.hide),
@@ -63,6 +67,7 @@ struct LauncherTests {
             .open(Self.key(Self.maps, user: 10)),
             .task(id: 31, action: .front),
             .task(id: 29, action: .remove),
+            .split(first: 31, second: 29),
             .goHome,
             .cards(shown: true),
             .cards(shown: false),
@@ -88,6 +93,7 @@ struct LauncherTests {
             == #"{"component":"com.example.maps\/com.example.maps.Maps","t":"launcher.open","user":10}"#)
         #expect(try header(.launcher(.task(id: 4, action: .remove))).0 == #"{"action":"remove","id":4,"t":"launcher.task"}"#)
         #expect(try header(.launcher(.appearance(darkIcons: false))).0 == #"{"darkIcons":false,"t":"launcher.appearance"}"#)
+        #expect(try header(.launcher(.split(first: 7, second: 3))).0 == #"{"first":7,"second":3,"t":"launcher.split"}"#)
         let layout = LauncherLayout(items: [Self.key(Self.mail)], hidden: [])
         let (layoutHeader, body) = try header(.launcher(.layout(layout)))
         #expect(layoutHeader == #"{"t":"launcher.layout"}"#)
@@ -305,6 +311,20 @@ struct LauncherTests {
         #expect(list.target(of: .previous)?.id == 3)
         #expect(list.removing(3) == LauncherTaskList(tasks: Array(tasks.dropFirst()), foreground: 99))
         #expect(LauncherTaskList(tasks: tasks, foreground: 2).removing(2).foreground == nil)
+    }
+
+    @Test func theTwoTasksOfASplitScreenShareACard() {
+        let list = LauncherTaskList(tasks: [
+            LauncherTask(id: 9, component: Self.mail, label: "Mail", user: 0),
+            LauncherTask(id: 8, component: Self.maps, label: "Maps", user: 0, split: 6),
+            LauncherTask(id: 7, component: Self.notes, label: "Notes", user: 0, split: 5),
+            LauncherTask(id: 6, component: Self.clock, label: "Clock", user: 0, split: 8),
+            LauncherTask(id: 5, component: nil, label: "", user: 0),
+        ], foreground: 8)
+        // The pair takes the place of its more recent task; a task that names
+        // a partner who does not name it back has a card of its own.
+        #expect(list.cards.map { $0.map(\.id) } == [[9], [8, 6], [7], [5]])
+        #expect(LauncherTaskList().cards.isEmpty)
     }
 
     @Test func theFramesOfTheMostRecentlyShownTasksAreKept() {
