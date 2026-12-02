@@ -658,7 +658,21 @@ final class GuestWebViews: NSObject {
 }
 
 extension GuestWebViews: WKNavigationDelegate {
+    /// WebKit's allow that does not first offer the link to an app of the
+    /// device's (`_WKNavigationActionPolicyAllowWithoutTryingAppLink`, the
+    /// value after `.download`). With a plain allow, a tapped universal link
+    /// opens the device's app for its site; as in an Android WebView, a link
+    /// here opens in the page, or in an Android app where the Android
+    /// application takes it.
+    static let allowInPage = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
+        -> WKNavigationActionPolicy {
+        let decided = await policy(webView, navigationAction)
+        return decided == .allow ? Self.allowInPage : decided
+    }
+
+    private func policy(_ webView: WKWebView, _ navigationAction: WKNavigationAction) async
         -> WKNavigationActionPolicy {
         guard let entry = entry(of: webView) else {
             // A window the page opened loads while the application decides whether to show it.
