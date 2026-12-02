@@ -5,6 +5,29 @@ if(NOT DEFINED SOURCE_ROOT)
     message(FATAL_ERROR "SOURCE_ROOT is required")
 endif()
 
+# A submodule that .gitmodules lists, such as a kernel line's source, is
+# another repository: no rule here applies to its files.
+set(UML_AUDIT_SUBMODULE_PATTERNS)
+if(EXISTS "${SOURCE_ROOT}/.gitmodules")
+    file(STRINGS "${SOURCE_ROOT}/.gitmodules" _uml_audit_module_lines
+        REGEX "^[ \t]*path[ \t]*=")
+    foreach(_line IN LISTS _uml_audit_module_lines)
+        string(REGEX REPLACE "^[ \t]*path[ \t]*=[ \t]*" "" _module "${_line}")
+        string(STRIP "${_module}" _module)
+        string(REGEX REPLACE "([][+.*()^$?|\\{}])" "\\\\\\1" _module
+            "${SOURCE_ROOT}/${_module}/")
+        list(APPEND UML_AUDIT_SUBMODULE_PATTERNS "^${_module}")
+    endforeach()
+endif()
+
+function(uml_audit_drop_submodule_files LIST_NAME)
+    set(_files ${${LIST_NAME}})
+    foreach(_pattern IN LISTS UML_AUDIT_SUBMODULE_PATTERNS)
+        list(FILTER _files EXCLUDE REGEX "${_pattern}")
+    endforeach()
+    set(${LIST_NAME} "${_files}" PARENT_SCOPE)
+endfunction()
+
 # A darwin/ source that includes a header existing only under tests/ compiles
 # only when a test target adds that directory to its include path.
 function(uml_audit_test_only_includes ROOT OUT_VIOLATIONS)
@@ -133,6 +156,7 @@ function(uml_audit_build_files ROOT OUT_VIOLATIONS)
             "${ROOT}/${_scope}/*CMakeLists.txt" "${ROOT}/${_scope}/*.cmake")
     endforeach()
     file(GLOB_RECURSE _cmake_files LIST_DIRECTORIES false ${_cmake_globs})
+    uml_audit_drop_submodule_files(_cmake_files)
     file(GLOB _root_files LIST_DIRECTORIES false "${ROOT}/CMakeLists.txt")
     foreach(_path IN LISTS _root_files _cmake_files)
         file(RELATIVE_PATH _relative "${ROOT}" "${_path}")
@@ -222,6 +246,7 @@ function(uml_audit_shell_cd ROOT OUT_VIOLATIONS)
         list(APPEND _globs "${ROOT}/${_scope}/*.sh")
     endforeach()
     file(GLOB_RECURSE _scripts LIST_DIRECTORIES false ${_globs})
+    uml_audit_drop_submodule_files(_scripts)
     # A cd command word, its operand and the character that ends it.
     set(_cd "[\n \t;&|(){}!`'\"]cd([ \t][^\n;&|)]*)?[\n;&|)]")
     set(_violations)
@@ -310,6 +335,7 @@ foreach(FIRST_PARTY_SCOPE IN ITEMS
     file(GLOB_RECURSE SCOPED_C_SOURCES LIST_DIRECTORIES false
         "${SOURCE_ROOT}/${FIRST_PARTY_SCOPE}/*.c"
         "${SOURCE_ROOT}/${FIRST_PARTY_SCOPE}/Makefile")
+    uml_audit_drop_submodule_files(SCOPED_C_SOURCES)
     list(APPEND C_SOURCES ${SCOPED_C_SOURCES})
 endforeach()
 list(REMOVE_DUPLICATES C_SOURCES)

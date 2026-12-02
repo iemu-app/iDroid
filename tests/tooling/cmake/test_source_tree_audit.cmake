@@ -546,6 +546,25 @@ list(APPEND REJECTED
     "Fixture\\.xcodeproj/project\\.xcproj: an Xcode target compiles \\.\\./${FIXTURE_TREE}/platform/apple/andarium_tree\\.mm")
 list(APPEND ACCEPTED "Clean\\.xcodeproj/project\\.xcproj: an Xcode target")
 
+# A submodule .gitmodules lists is another repository: its C sources, shell
+# scripts and CMake files break the rules above and are not reported, while
+# the same files beside it are.
+file(WRITE "${TEST_ROOT}/.gitmodules"
+    "[submodule \"kernel/line.1/linux\"]\n\tpath = kernel/line.1/linux\n\turl = https://example.invalid/linux.git\n")
+uml_write_audit_fixture(kernel/line.1/linux/init/submodule_stray.c "int fixture;")
+uml_write_audit_fixture(kernel/line.1/linux/tools/submodule_cd.sh "cd \"\$work\"")
+uml_write_audit_fixture(kernel/line.1/linux/tools/SubmoduleBuild.cmake
+    "add_library(fixture ../${FIXTURE_TREE}/cpu/submodule_owner.cpp)")
+uml_write_audit_fixture(kernel/line.1/stray_beside.c "int fixture;")
+uml_write_audit_fixture(kernel/line.1X/linux/beside_cd.sh "cd \"\$work\"")
+list(APPEND REJECTED
+    "stray_beside\\.c: project C source is not allowed"
+    "beside_cd\\.sh:2: cd \".work\" needs CDPATH= cd --")
+list(APPEND ACCEPTED
+    "submodule_stray\\.c"
+    "submodule_cd\\.sh"
+    "SubmoduleBuild\\.cmake")
+
 # The architecture guide's links name files that exist; a link may name a
 # section of one.
 file(WRITE "${TEST_ROOT}/docs/fixture-present.md" "# Section\n")

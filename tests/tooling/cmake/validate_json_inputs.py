@@ -157,8 +157,13 @@ def maintained_inputs(source_root: Path) -> list[Path]:
                 if name not in EXCLUDED_ROOT_DIRECTORIES
             )
         else:
+            # A directory with its own .git is another repository, such as a
+            # kernel submodule, whose inputs this project does not maintain.
             directories[:] = sorted(
-                name for name in directories if name != "__pycache__"
+                name
+                for name in directories
+                if name != "__pycache__"
+                and not (current / name / ".git").exists()
             )
         for name in sorted(files):
             if Path(name).suffix.lower() in {".json", ".jsonc"}:

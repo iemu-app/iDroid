@@ -93,6 +93,27 @@ def main() -> int:
             f"valid JSONC was rejected:\n{jsonc_result.stdout}",
         )
 
+        # A nested checkout (a kernel submodule) is another repository: a
+        # source-root scan skips it, and still finds the tree's own inputs.
+        tree = root / "tree"
+        checkout = tree / "kernel" / "line" / "linux"
+        (checkout / "tools").mkdir(parents=True)
+        (checkout / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        (checkout / "tools" / "other.json").write_text(
+            '{"plugins": 1, "plugins": 2}\n', encoding="utf-8"
+        )
+        (tree / "kernel" / "own.json").write_text(
+            '{"own": 1, "own": 2}\n', encoding="utf-8"
+        )
+        tree_result = run(arguments.validator, "--source-root", str(tree))
+        require(
+            tree_result.returncode == 1
+            and "own.json: duplicate JSON member at $.own" in tree_result.stdout
+            and "other.json" not in tree_result.stdout,
+            f"a scan entered a nested checkout or missed its own input:\n"
+            f"{tree_result.stdout}",
+        )
+
     print("JSON input duplicate-key policy tests passed")
     return 0
 
