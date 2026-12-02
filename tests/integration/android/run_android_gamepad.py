@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify an Android release's gamepad relay.
 
-The guest is the release on a fresh data disk (or on the instance named by --instance), started with the macOS
+The guest is the release on fresh data (or on the instance named by --instance), started with the macOS
 launcher and ``--vsock-forward=127.0.0.1:0-5558``, so that the runner plays the host application: it creates
 controllers over the forward, sends their reports and answers the drivers' requests. The contract is
 android/lineage-24/README.md ("Game controllers"), the wire is overlay/gamepad/gamepad_protocol.hpp
@@ -1338,8 +1338,7 @@ def start_guest(options: argparse.Namespace, adb: str, private: pathlib.Path) ->
     boot_android.android_instance.apply(instance, identity, decision)
     command = [
         *boot_android.emulator_command(
-            boot_options, release, instance / boot_android.android_instance.DATA_DISK, emulator,
-            boot_android.data_capacity(boot_options, identity)),
+            boot_options, release, instance, emulator),
         f"--vsock-forward=127.0.0.1:0-{wire.PORT}",
     ]
     log = private / "emulator.log"

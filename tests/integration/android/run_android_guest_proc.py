@@ -6,7 +6,7 @@ The command is the one the application sends, taken from its single source
 (Andarium/AndariumCore/Sources/AndariumCore/GuestProcFiles.swift, between the
 `guest-proc-command` markers), and is run the way the application's adb
 channel runs it: as the shell user, through the shell service, with no tty.
-The guest is the release on a fresh data disk, started with the macOS launcher
+The guest is the release on fresh data, started with the macOS launcher
 (tools/boot_android.py), or any running guest named by --serial.
 
 Checked, with every file reported on its own line:

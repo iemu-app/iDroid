@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A guest instance of the Android release: its data disk and what it records.
+"""A guest instance of the Android release: its data and what it records.
 
-An instance is a directory holding the guest's writable disk, `data.img`, and
-`instance.json`, which says which release the disk was last started with, and
-`identity.json`, the installation's serial number and eth0 address, which the
-launcher makes (the emulator, from `--android-identity=`) and this module only
-keeps or deletes with the disk, under the installation's lock (`identity.lock`,
-see `installation_lock`); an instance that keeps /data in a host directory has
-it beside them as `data`, and the disk keeps /metadata. A
+An instance is a directory holding the guest's /data and /metadata as the
+folders `data` and `metadata` (the emulator makes them, and the bootloader
+message `metadata/misc`, at a start), `instance.json`, which says which release
+the data was last started with, and `identity.json`, the installation's serial
+number and eth0 address, which the launcher makes (the emulator, from
+`--android-identity=`) and this module only keeps or deletes with the data,
+under the installation's lock (`identity.lock`, see `installation_lock`). A
 launcher decides before every start whether the release it carries may run on
-that disk (`decide`) and applies the decision (`apply`); the moment it sees the
+that data (`decide`) and applies the decision (`apply`); the moment it sees the
 guest reach `sys.boot_completed` it calls `booted`, which counts a pending
 update as applied, and after the guest has shut down cleanly it calls
 `complete`. The rules are those of
@@ -30,25 +30,32 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 SCHEMA = 1
-DATA_DISK = "data.img"
 STATE_FILE = "instance.json"
-SNAPSHOT_PREFIX = "data.img.pre-"
-# /data in a host directory, beside the data disk, which keeps /metadata; an
-# update snapshots it with the disk, under the disk snapshot's release.
-DATA_DIRECTORY = "data"
-DIRECTORY_SNAPSHOT_PREFIX = "data.pre-"
-# The installation's identity, made beside the data disk by the emulator
+# The guest's /data and /metadata; an update snapshots both, each as an APFS
+# clone named after the release it updates to.
+DATA_FOLDER = "data"
+METADATA_FOLDER = "metadata"
+SNAPSHOT_PREFIX = "data.pre-"
+METADATA_SNAPSHOT_PREFIX = "metadata.pre-"
+# The data layout of every release this tool starts: /data and /metadata in
+# folders. An instance recorded with data layout 1 kept them on a data disk,
+# `data.img` (and, beside it, /data alone in a `data` folder when it was made
+# so), with update snapshots `data.img.pre-<release>`.
+FOLDER_DATA_LAYOUT = 2
+DATA_DISK_LAYOUT = 1
+LEGACY_DATA_DISK = "data.img"
+LEGACY_DISK_SNAPSHOT_PREFIX = "data.img.pre-"
+# The installation's identity, made beside the data folder by the emulator
 # (darwin/device/block/README.md owns the file). It lives and dies with the
-# data disk: an update, a snapshot restore and a guest's own factory reset
-# leave it, a reset or a new data disk ends it. A write of it that a crash cut
-# short leaves a name that starts with the same text.
+# data: an update, a snapshot restore and a guest's own factory reset leave it,
+# a reset or a new data folder ends it. A write of it that a crash cut short
+# leaves a name that starts with the same text.
 IDENTITY_FILE = "identity.json"
 RELEASE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -84,10 +91,7 @@ class Release:
     build_number: int
     security_patch: str
     system_disk_sha256: str
-    data_layout: int
-    minimum_gib: int
-    default_gib: int
-    maximum_gib: int
+    data_layout: int = FOLDER_DATA_LAYOUT
 
     def identity(self) -> dict[str, str]:
         return {
@@ -108,32 +112,34 @@ def _load_json(path: Path, label: str) -> Mapping[str, Any]:
     return value
 
 
+# The partition layout schema of a release whose layout describes the system
+# disk alone; an older one also describes a data disk.
+LAYOUT_SCHEMA = 3
+
+
 def read_release(release: Path) -> Release:
     """The identity of an installed release, from its manifest and layout."""
     manifest = _load_json(release / "release-manifest.json", "release manifest")
     layout = _load_json(release / "guest/partition-layout.json", "partition layout")
+    if "data_disk" in layout or layout.get("schema_version") != LAYOUT_SCHEMA:
+        raise InstanceError(
+            f"Android release {release} is older than this tool: its layout has a "
+            "data disk (layout schema 2), and guests now keep /data and /metadata "
+            f"in folders; use a release of layout schema {LAYOUT_SCHEMA}"
+        )
     try:
         android = manifest["android"]
         system = layout["system_disk"]
-        data = layout["data_disk"]
-        capacity = data["capacity_gib"]
         parsed = Release(
             release_id=manifest["release_id"],
             build_fingerprint=android["fingerprint"],
             build_number=android["build_number"],
             security_patch=android["security_patch"],
             system_disk_sha256=system["sha256"],
-            data_layout=data["layout_version"],
-            minimum_gib=capacity["minimum"],
-            default_gib=capacity["default"],
-            maximum_gib=capacity["maximum"],
         )
     except (KeyError, TypeError) as error:
         raise InstanceError(f"Android release {release} is incomplete: {error}") from error
-    integers = (
-        parsed.build_number, parsed.data_layout, parsed.minimum_gib,
-        parsed.default_gib, parsed.maximum_gib,
-    )
+    integers = (parsed.build_number,)
     if (
         not isinstance(parsed.release_id, str)
         or RELEASE_ID_PATTERN.fullmatch(parsed.release_id) is None
@@ -166,7 +172,7 @@ class State:
 
     data_layout: int
     created_with: str
-    # The release the data disk was last started with.
+    # The release the data was last started with.
     release_id: str
     build_fingerprint: str
     build_incremental: str
@@ -175,7 +181,7 @@ class State:
     # The last start that reached boot_completed and shut down cleanly.
     last_completed: dict[str, str] | None = None
     # An update whose first boot has not reached boot_completed: the identity
-    # the data disk was last started with before it, and the snapshot taken then.
+    # the data was last started with before it, and the snapshot taken then.
     pending_update: dict[str, Any] | None = None
 
     @property
@@ -283,25 +289,27 @@ ACTIONS = (
 
 def decide(
     state: State | None,
-    data_disk_exists: bool,
+    data_exists: bool,
     snapshot_exists: bool,
     release: Release,
     flags: Flags = Flags(),
 ) -> Decision:
     """What to do before starting `release` on an instance.
 
-    `state` is instance.json, or None when there is none. Pure: it looks at
-    nothing else, so every implementation reproduces it from the vectors."""
+    `state` is instance.json, or None when there is none; `data_exists` says
+    whether the instance holds data (`has_data`) and `snapshot_exists` whether
+    an update's snapshot is there (`has_snapshot`). Pure: it looks at nothing
+    else, so every implementation reproduces it from the vectors."""
     selected = [name for name in ("retry", "restore_snapshot", "reset") if getattr(flags, name)]
     if len(selected) > 1:
         return Decision("refuse_conflict", "retry, restore-snapshot and reset exclude each other")
     if flags.reset:
         return Decision("reset", "the instance is deleted and created anew")
     if state is None:
-        if data_disk_exists:
+        if data_exists:
             return Decision(
                 "refuse_conflict",
-                "a data disk has no instance.json to say which release wrote it",
+                "the instance's data has no instance.json to say which release wrote it",
             )
         return Decision("create", "a new instance")
     if state.pending_update is not None:
@@ -311,7 +319,7 @@ def decide(
                 return Decision("refuse_conflict", "the update's snapshot is missing")
             return Decision("restore", "the data the update started from is put back")
         if flags.retry:
-            if release.release_id != pending["to_release_id"] or not data_disk_exists:
+            if release.release_id != pending["to_release_id"] or not data_exists:
                 return Decision(
                     "refuse_conflict",
                     "a retry boots the release whose update did not complete",
@@ -334,17 +342,17 @@ def decide(
         )
     if flags.retry or flags.restore_snapshot:
         return Decision("refuse_conflict", "no update is pending")
-    if not data_disk_exists:
-        return Decision("create", "the instance has no data disk")
+    if not data_exists:
+        return Decision("create", "the instance has no data")
     if release.release_id == state.release_id:
         if release.system_disk_sha256 != state.system_disk_sha256:
             return Decision("refuse_conflict", "one release id names two system disks")
-        return Decision("boot", "the release the data disk was last started with")
+        return Decision("boot", "the release the data was last started with")
     if build_order(release.build_number) < build_order(state.build_number):
         return Decision(
             "refuse_downgrade",
             f"build {release.build_number} is older than build {state.build_number}, "
-            "which the data disk was started with: update the release, or reset",
+            "which the data was started with: update the release, or reset",
         )
     if release.build_number == state.build_number:
         return Decision("refuse_conflict", "two releases share one build number")
@@ -352,48 +360,43 @@ def decide(
         return Decision("update", "a newer release on the same data layout")
     if release.data_layout > state.data_layout:
         return Decision("migrate", "a newer release on a newer data layout")
-    return Decision("refuse_downgrade", "the release's data layout is older than the disk's")
+    return Decision("refuse_downgrade", "the release's data layout is older than the data's")
 
 
 # --- applying it -----------------------------------------------------------------
 
 
+def has_data(instance: Path) -> bool:
+    """Whether the instance holds data, as `decide` reads it: its data folder,
+    or the data disk an instance of data layout 1 kept."""
+    return (instance / DATA_FOLDER).is_dir() or (instance / LEGACY_DATA_DISK).is_file()
+
+
+def has_snapshot(instance: Path) -> bool:
+    """Whether an update's snapshot is there, as `decide` reads it."""
+    return any(instance.glob(SNAPSHOT_PREFIX + "*")) or any(
+        instance.glob(LEGACY_DISK_SNAPSHOT_PREFIX + "*")
+    )
+
+
 def snapshot_name(release_id: str) -> str:
+    """The data folder's snapshot for an update to `release_id`, which
+    instance.json records."""
     return SNAPSHOT_PREFIX + release_id
 
 
-def clone_file(source: Path, destination: Path) -> None:
-    """An APFS clone: instant, and it costs only the blocks that diverge."""
-    result = subprocess.run(
-        ["cp", "-c", str(source), str(destination)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        destination.unlink(missing_ok=True)
-        raise InstanceError(
-            f"cannot clone {source.name} (the instance needs an APFS volume): "
-            f"{result.stderr.strip()}"
-        )
-
-
-def _replace_with_clone(source: Path, destination: Path) -> None:
-    temporary = destination.with_name(destination.name + ".tmp")
-    temporary.unlink(missing_ok=True)
-    clone_file(source, temporary)
-    os.replace(temporary, destination)
-
-
-def directory_snapshot_name(disk_snapshot: str) -> str:
-    """The snapshot of the /data directory taken with a disk snapshot."""
-    return DIRECTORY_SNAPSHOT_PREFIX + disk_snapshot.removeprefix(SNAPSHOT_PREFIX)
+def _snapshot_release(snapshot: str) -> str:
+    """The release a recorded snapshot name is for, a data disk's included."""
+    for prefix in (LEGACY_DISK_SNAPSHOT_PREFIX, SNAPSHOT_PREFIX):
+        if snapshot.startswith(prefix):
+            return snapshot.removeprefix(prefix)
+    raise InstanceError(f"instance.json names an unknown snapshot: {snapshot}")
 
 
 def clone_directory(source: Path, destination: Path) -> None:
     """An APFS clone of a whole directory, its extended attributes (the
-    guest's metadata) included."""
+    guest's metadata) included: instant, and it costs only the blocks that
+    diverge."""
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.clonefile(os.fsencode(source), os.fsencode(destination), 0) != 0:
         error = ctypes.get_errno()
@@ -411,13 +414,44 @@ def _replace_directory_with_clone(source: Path, destination: Path) -> None:
     os.replace(temporary, destination)
 
 
-def _remove_snapshot(instance: Path, disk_snapshot: str) -> None:
-    (instance / disk_snapshot).unlink(missing_ok=True)
-    shutil.rmtree(instance / directory_snapshot_name(disk_snapshot), ignore_errors=True)
+def _take_snapshot(instance: Path, release_id: str) -> str:
+    """Clones both folders for an update to `release_id`; the metadata folder
+    only when there is one. Returns the name instance.json records."""
+    name = snapshot_name(release_id)
+    _replace_directory_with_clone(instance / DATA_FOLDER, instance / name)
+    metadata = instance / METADATA_FOLDER
+    metadata_snapshot = instance / (METADATA_SNAPSHOT_PREFIX + release_id)
+    if metadata.is_dir():
+        _replace_directory_with_clone(metadata, metadata_snapshot)
+    else:
+        shutil.rmtree(metadata_snapshot, ignore_errors=True)
+    return name
+
+
+def _restore_snapshot(instance: Path, snapshot: str) -> None:
+    """Puts both folders back from an update's snapshot. A metadata folder the
+    snapshot has none of (an instance of data layout 1 had none) is removed,
+    and the emulator makes it anew."""
+    release_id = _snapshot_release(snapshot)
+    _replace_directory_with_clone(
+        instance / (SNAPSHOT_PREFIX + release_id), instance / DATA_FOLDER
+    )
+    metadata = instance / (METADATA_SNAPSHOT_PREFIX + release_id)
+    if metadata.is_dir():
+        _replace_directory_with_clone(metadata, instance / METADATA_FOLDER)
+    else:
+        shutil.rmtree(instance / METADATA_FOLDER, ignore_errors=True)
+
+
+def _remove_snapshot(instance: Path, snapshot: str) -> None:
+    release_id = _snapshot_release(snapshot)
+    (instance / (LEGACY_DISK_SNAPSHOT_PREFIX + release_id)).unlink(missing_ok=True)
+    for prefix in (SNAPSHOT_PREFIX, METADATA_SNAPSHOT_PREFIX):
+        shutil.rmtree(instance / (prefix + release_id), ignore_errors=True)
 
 
 # The lock that serializes what changes an installation's identity: a start's
-# preparation of the data disk and of its identity (the emulator takes it) and
+# preparation of the folders and of its identity (the emulator takes it) and
 # this module's reset, restore and create (darwin/device/block/android_identity.hpp
 # owns the file). It is an exclusive flock on `identity.lock`, which is never
 # removed.
@@ -460,7 +494,7 @@ def installation_lock(instance: Path, limit: float = LOCK_SECONDS):
 
 def remove_identity(instance: Path) -> None:
     """Delete the installation's identity and what a cut-short write of it left,
-    so the next start of the data disk makes a new one."""
+    so the next start makes a new one."""
     for entry in instance.glob(IDENTITY_FILE + "*"):
         entry.unlink(missing_ok=True)
 
@@ -475,11 +509,38 @@ def _new_state(release: Release, when: str) -> State:
     )
 
 
-# Migrations of the data disk between layouts, each rewriting the disk's
-# partition table inside the reserved gap, never moving userdata. There is one
-# layout, so there is none; a release with a newer layout and no migration
-# does not start.
-MIGRATIONS: dict[tuple[int, int], Callable[[Path], None]] = {}
+@dataclass(frozen=True)
+class Migration:
+    """A step from one data layout to the next: `check` refuses an instance it
+    cannot migrate before anything changes, `run` migrates it after its
+    snapshot is taken."""
+
+    check: Callable[[Path], None]
+    run: Callable[[Path], None]
+
+
+def _require_data_folder(instance: Path) -> None:
+    if not (instance / DATA_FOLDER).is_dir():
+        raise InstanceError(
+            "this instance keeps its data on a data disk (data.img), which this "
+            "host no longer starts: reset the instance"
+        )
+
+
+def _remove_data_disk(instance: Path) -> None:
+    """An instance of data layout 1 with /data in its folder keeps it; its data
+    disk, which held /metadata and the bootloader message, and the disk's
+    snapshots go, and the emulator makes the metadata folder anew."""
+    (instance / LEGACY_DATA_DISK).unlink(missing_ok=True)
+    for entry in instance.glob(LEGACY_DISK_SNAPSHOT_PREFIX + "*"):
+        entry.unlink(missing_ok=True)
+
+
+# Migrations between data layouts; a release with a newer layout and no
+# migration does not start.
+MIGRATIONS: dict[tuple[int, int], Migration] = {
+    (DATA_DISK_LAYOUT, FOLDER_DATA_LAYOUT): Migration(_require_data_folder, _remove_data_disk),
+}
 
 
 def apply(
@@ -493,12 +554,12 @@ def apply(
 
     Every step leaves the instance in a state `decide` handles: the snapshot
     exists before instance.json records it, and instance.json is replaced
-    atomically. What deletes or replaces the data disk (reset, restore and
-    create) runs under the installation's lock, so that it neither interleaves
-    with a start's preparation of the disk and its identity nor leaves an
-    identity that a start made meanwhile. The decision was made before the
-    lock was taken, so a create or restore is checked again under it: another
-    start may have made what this one would delete."""
+    atomically. What deletes or replaces the data (reset, restore and create)
+    runs under the installation's lock, so that it neither interleaves with a
+    start's preparation of the folders and its identity nor leaves an identity
+    that a start made meanwhile. The decision was made before the lock was
+    taken, so a create or restore is checked again under it: another start may
+    have made what this one would delete."""
     if decision.action in ("reset", "restore", "create"):
         with installation_lock(instance):
             _revalidate(instance, decision)
@@ -510,15 +571,23 @@ def _revalidate(instance: Path, decision: Decision) -> None:
     """Refuse a create or restore whose ground has changed since it was
     decided, before it deletes anything. A reset is the person's explicit
     request and deletes whatever is there."""
-    if decision.action == "create" and (instance / DATA_DISK).is_file():
+    if decision.action == "create" and has_data(instance):
         raise InstanceError(
-            "a data disk appeared while this start waited for the installation "
-            "(another start created it): start again"
+            "the instance's data appeared while this start waited for the "
+            "installation (another start made it): start again"
         )
     if decision.action == "restore":
         state = read_state(instance)
         pending = None if state is None else state.pending_update
-        if pending is None or not (instance / pending["snapshot"]).is_file():
+        release_id = None if pending is None else _snapshot_release(pending["snapshot"])
+        if release_id is not None and not (instance / (SNAPSHOT_PREFIX + release_id)).is_dir() and (
+            instance / (LEGACY_DISK_SNAPSHOT_PREFIX + release_id)
+        ).is_file():
+            raise InstanceError(
+                "the update's snapshot is a data disk, which this host no longer "
+                "starts: reset the instance"
+            )
+        if release_id is None or not (instance / (SNAPSHOT_PREFIX + release_id)).is_dir():
             raise InstanceError(
                 "the unfinished update ended while this start waited for the installation: start again"
             )
@@ -532,25 +601,28 @@ def _apply(
     now: Callable[[], datetime.datetime] | None = None,
 ) -> State:
     when = _timestamp(now)
-    data = instance / DATA_DISK
     action = decision.action
     if action.startswith("refuse"):
         raise InstanceError(decision.reason)
     if action == "reset":
-        for entry in [data, instance / STATE_FILE, *instance.glob(SNAPSHOT_PREFIX + "*")]:
+        for entry in [
+            instance / STATE_FILE, instance / LEGACY_DATA_DISK,
+            *instance.glob(LEGACY_DISK_SNAPSHOT_PREFIX + "*"),
+        ]:
             entry.unlink(missing_ok=True)
-        for entry in [instance / DATA_DIRECTORY, *instance.glob(DIRECTORY_SNAPSHOT_PREFIX + "*")]:
+        for entry in [
+            instance / DATA_FOLDER, instance / METADATA_FOLDER,
+            *instance.glob(SNAPSHOT_PREFIX + "*"),
+            *instance.glob(METADATA_SNAPSHOT_PREFIX + "*"),
+        ]:
             shutil.rmtree(entry, ignore_errors=True)
         remove_identity(instance)
         action = "create"
     if action == "restore":
         state = read_state(instance)
         assert state is not None and state.pending_update is not None
-        snapshot = instance / state.pending_update["snapshot"]
-        _replace_with_clone(snapshot, data)
-        directory_snapshot = instance / directory_snapshot_name(snapshot.name)
-        if directory_snapshot.is_dir():
-            _replace_directory_with_clone(directory_snapshot, instance / DATA_DIRECTORY)
+        snapshot = state.pending_update["snapshot"]
+        _restore_snapshot(instance, snapshot)
         origin = state.pending_update["from"]
         restored = State(
             data_layout=origin["data_layout"],
@@ -564,14 +636,16 @@ def _apply(
             pending_update=None,
         )
         write_state(instance, restored)
-        _remove_snapshot(instance, snapshot.name)
+        _remove_snapshot(instance, snapshot)
         # The data is back; the release now decides afresh.
         again = decide(restored, True, False, release)
         return apply(instance, release, again, now=now)
     if action == "create":
         instance.mkdir(parents=True, exist_ok=True)
-        data.unlink(missing_ok=True)
-        # A disk made at the next start is a new installation, whatever
+        # The emulator makes both folders at the next start; a metadata folder
+        # left without its data belongs to no installation.
+        shutil.rmtree(instance / METADATA_FOLDER, ignore_errors=True)
+        # A data folder made at the next start is a new installation, whatever
         # identity an earlier one left beside it.
         remove_identity(instance)
         state = _new_state(release, when)
@@ -592,12 +666,7 @@ def _apply(
         return apply(
             instance, release, Decision("restore", "restore the data before the unfinished update"), now=now
         )
-    name = snapshot_name(release.release_id)
-    if (instance / DATA_DIRECTORY).is_dir():
-        _replace_directory_with_clone(
-            instance / DATA_DIRECTORY, instance / directory_snapshot_name(name)
-        )
-    _replace_with_clone(data, instance / name)
+    migration = None
     if action == "migrate":
         migration = MIGRATIONS.get((state.data_layout, release.data_layout))
         if migration is None:
@@ -605,6 +674,8 @@ def _apply(
                 f"no migration from data layout {state.data_layout} to "
                 f"{release.data_layout}; reset the instance"
             )
+        migration.check(instance)
+    name = _take_snapshot(instance, release.release_id)
     pending = {
         "to_release_id": release.release_id,
         "snapshot": name,
@@ -626,8 +697,8 @@ def _apply(
         **release.identity(),
     )
     write_state(instance, updated)
-    if action == "migrate":
-        migration(data)
+    if migration is not None:
+        migration.run(instance)
         updated = State(**{**updated.__dict__, "data_layout": release.data_layout})
         write_state(instance, updated)
     return updated

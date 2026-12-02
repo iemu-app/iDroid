@@ -217,9 +217,9 @@ Host directories ([darwinfs](../darwin/README.md#host-directories)) have two
 opt-in runners with the `macos-android17` launcher, each described by its
 `--help`: `tests/integration/darwinfs/run_darwinfs.py` boots a program of its
 own as `/init` that checks a share's semantics and persistence across mounts,
-and `run_android_integrity.py` boots an Android instance that keeps /data in
-its directory several times, checking a stress program's files against its
-model after each reboot and against the host's copies.
+and `run_android_integrity.py` boots an Android instance several times,
+checking a stress program's files in /data against its model after each reboot
+and against the host's copies in the instance's data folder.
 `kernel-darwin-darwinfs-calls` checks the host's side of darwinfs's calls.
 `tests/integration/kernel/run_guest_console_printer.py`, another opt-in runner
 with that launcher, boots its own `/init` on the Android kernel, leaves the
@@ -1131,17 +1131,18 @@ Build-side contracts need no Android build: `lineage24-target-files-fixtures`,
 the producer's verifiers over fixtures, and
 `android-partition-boot-selection`, `android17-instance-rules` and
 `android17-macos-launcher-options` cover the host library and launcher over the
-storage layout (`android17-launcher-arguments`,
-where the Android CLI is built, runs the executable's own argument checks)
-([storage](../android/lineage-24/README.md#static-disk-and-boot-contract),
-[block device](../darwin/device/block/README.md)).
+release's layout, the instance's folders and the bootloader message
+(`android17-launcher-arguments`, where the Android CLI is built, runs the
+executable's own argument checks)
+([storage](../android/lineage-24/README.md#guest-storage),
+[host side](../darwin/device/block/README.md)).
 The target-files verifier also reads the compiled policy for which types may
 create, bind or listen on vsock and who may set adbd's listen address, and the
 compiler filter each odex records; the fixtures of
 `lineage24-target-files-fixtures` and `lineage24-builder-lane` each hold a
 policy or an odex that one of those checks must refuse.
-`guest-android-disks` (integration) boots the Linux test guest on a release
-and a data disk the library created. `gnss-hal-nmea`, `gnss-hal-policy`,
+`guest-android-disks` (integration) boots the Linux test guest on a release's
+system disk as the library checks it. `gnss-hal-nmea`, `gnss-hal-policy`,
 `gnss-hal-engine`, `gnss-hal-entry` and `gnss-hal-callbacks` (unit) compile the
 guest GNSS HAL's headers
 ([Location](../android/lineage-24/README.md#location)) against the host
@@ -1253,7 +1254,7 @@ runner is a VNC client of the launcher's `--hardware-input` display and checks,
 through Android's input dump and the probe's log, that the host's devices
 plug, are configured as the image says, deliver keys, the cursor, buttons and
 wheel, pass pointer capture both ways and unplug; `--instance` names the
-previous release's data disk to check the one-time on-screen keyboard change.
+previous release's instance to check the one-time on-screen keyboard change.
 `android-app-shortcuts` (integration) registers when
 `UML_ANDROID_APP_SHORTCUTS_RELEASE` names a release built with the launcher-application
 command ([README](../android/lineage-24/README.md#launcher-applications)): as the adb shell
@@ -1380,9 +1381,9 @@ the join is first reported, still has the network when the same data starts
 again: it leases within a minute (last observation included), the script logs
 that it left marker 1, and the next boot, after a restart, logs marker 2.
 `UML_ANDROID_WIFI_NETWORK_PREVIOUS_RELEASE` (a `;`-separated list) adds the
-upgrade sections: a data disk on which a release left the network disabled is
+upgrade sections: data on which a release left the network disabled is
 repaired once by the first boot of the release under test and the next boot
-leaves it alone, a disk of a release that never disables the network is left
+leaves it alone, the data of a release that never disables the network is left
 alone, a failed check shows only the warning on both, and Auto-connect turned
 off on either stays off at every later boot.
 `android17-wifi-network-runner` (tooling) runs its parsers, the host's server
@@ -1401,7 +1402,7 @@ power off cleanly (the loop guard, `emulator/src/restart_loop_guard.hpp`).
 names the release: the runner plays the host application over a vsock forward
 and checks the thermal manager, the display manager's vote, SurfaceFlinger's
 render rate and the frame rates at each severity (MODERATE's 60 Hz vote
-included), on a fresh data disk or, with `--instance`, over an older release's.
+included), on fresh data or, with `--instance`, over an older release's.
 `android-orientation` (integration) registers when
 `UML_ANDROID_ORIENTATION_RELEASE` names the release: the runner plays the host
 application over a vsock forward to the motion port with the

@@ -256,8 +256,8 @@ def main() -> int:
         boot_android.android_instance.apply(instance, identity, decision)
         command = [
             *boot_android.emulator_command(
-                options, release, instance / boot_android.android_instance.DATA_DISK,
-                emulator, boot_android.data_capacity(options, identity)),
+                options, release, instance,
+                emulator),
             f"--vsock-forward=127.0.0.1:0-{GUEST_ADB_PORT}",
         ]
         log = private / "emulator.log"

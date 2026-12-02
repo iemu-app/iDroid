@@ -486,8 +486,7 @@ def start_guest(options: argparse.Namespace, adb: str, private: pathlib.Path) ->
     decision = boot_android.plan_start(boot_options, identity, instance)
     boot_android.android_instance.apply(instance, identity, decision)
     command = boot_android.emulator_command(
-        boot_options, release, instance / boot_android.android_instance.DATA_DISK, emulator,
-        boot_android.data_capacity(boot_options, identity))
+        boot_options, release, instance, emulator)
     log = private / "emulator.log"
     activity = private / "video.log"
     environment = {**os.environ, "UML_VIDEO_ACTIVITY_LOG": str(activity), "TMPDIR": str(private),

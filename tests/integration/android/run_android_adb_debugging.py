@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify an Android release's adb debugging setting and adbd's key rule.
 
-The guest is the release on a fresh data disk, started with the macOS launcher
+The guest is the release on fresh data, started with the macOS launcher
 (tools/boot_android.py), or any running guest named by --serial. The contract
 is android/lineage-24/README.md (the p0007 and p0011 adb topics):
 

@@ -5,7 +5,7 @@
 The guest kernel gives every arm64 task a vDSO whose entries are plain system
 calls (the arm64 task interface paragraph of kernel/common/README.md), and
 bionic, which looks the entries up through AT_SYSINFO_EHDR, calls them.  This
-runner boots the release on a fresh data disk with the macOS launcher
+runner boots the release on fresh data with the macOS launcher
 (tools/boot_android.py) and runs the probes the Linux guests run
 (tests/integration/kernel/vdso_probe.cpp, vdso_libc_probe.cpp) as the shell
 user:

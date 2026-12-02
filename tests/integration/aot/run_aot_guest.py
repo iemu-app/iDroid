@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run an Android guest with ahead-of-time code off and on and compare the work.
 
-The guest is the release on a fresh data disk, started with the macOS launcher
+The guest is the release on fresh data, started with the macOS launcher
 (tools/boot_android.py) twice: once as the engine runs it
 (DARWIN_UML_AOT=0), once with the component (DARWIN_UML_AOT=1;
 docs/architecture.md, "Ahead-of-time code"). In each the

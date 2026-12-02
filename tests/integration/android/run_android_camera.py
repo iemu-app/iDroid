@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Smoke-test an Android release's cameras against the launcher's synthetic camera.
 
-The guest is the release on a fresh data disk, started with the macOS launcher, ``--camera=synthetic``
+The guest is the release on fresh data, started with the macOS launcher, ``--camera=synthetic``
 (or ``blocked``) and ``--camera-profile=``, and with the camera layout on the vendor SKU
 (``androidboot.product.vendor.sku=<layout>``), as the host's application composes it. The contract is
 android/lineage-24/README.md ("Camera") and the layout set is android/lineage-24/tools/camera_layouts.py.
@@ -3371,8 +3371,7 @@ def start_guest(options: argparse.Namespace, plan: Plan, adb: str, private: path
     boot_android.android_instance.apply(instance, identity, decision)
     command = [
         *boot_android.emulator_command(
-            boot_options, release, instance / boot_android.android_instance.DATA_DISK, emulator,
-            boot_android.data_capacity(boot_options, identity)),
+            boot_options, release, instance, emulator),
         *launcher_arguments(plan, options.layout == AUTO_LAYOUT, options.calibration_dir),
         *([HARDWARE_INPUT_OPTION] if hardware_input else []),
     ]

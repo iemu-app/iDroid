@@ -1518,7 +1518,6 @@ class QuickStopTests(unittest.TestCase):
                 mock.patch.object(boot, "plan_start", return_value=object()), \
                 mock.patch.object(boot.android_instance, "apply"), \
                 mock.patch.object(boot, "emulator_command", return_value=["emulator"]), \
-                mock.patch.object(boot, "data_capacity", return_value=1), \
                 mock.patch.object(boot, "wait_for_adb"), \
                 mock.patch.object(boot, "wait_for_boot_completed", return_value=True), \
                 mock.patch.object(boot.android_instance, "booted", side_effect=OSError("the instance record")), \

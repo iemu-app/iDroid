@@ -321,9 +321,12 @@ public struct InstanceDecision: Equatable, Sendable {
 }
 
 public enum InstanceRules {
-    /// What to do before starting `release` on an instance. Pure: it looks at
-    /// nothing else, so every implementation reproduces it from the vectors
-    /// (the rule for an unsigned proof, below, is the application's own).
+    /// What to do before starting `release` on an instance. `dataDiskExists`
+    /// says whether the instance holds data (the vectors' `data`: its data
+    /// folder, or the data disk of an instance of data layout 1). Pure: it
+    /// looks at nothing else, so every implementation reproduces it from the
+    /// vectors (the rule for an unsigned proof, below, is the application's
+    /// own).
     public static func decide(
         state: InstanceState?, dataDiskExists: Bool, snapshotExists: Bool,
         release: ReleaseIdentity, flags: InstanceFlags = InstanceFlags()

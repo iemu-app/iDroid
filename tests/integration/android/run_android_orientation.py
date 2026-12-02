@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify an Android release's device-orientation sensor, and the display rotation it drives.
 
-The guest is the release on a fresh data disk, started with the macOS launcher and
+The guest is the release on fresh data, started with the macOS launcher and
 ``--vsock-forward=127.0.0.1:0-5556``, so that the runner plays the host application over the motion
 connection: it reads the guest's control frames and sends the orientation records the application sends from
 the iPhone. The contract is android/lineage-24/README.md ("Motion sensors"); the wire is
@@ -11,7 +11,7 @@ overlay/sensors/motion_protocol.hpp and tests/unit/andarium/fixtures/motion-orie
 ``--expect sensor`` (the default) is a release that lists the sensor when the launch says
 ``androidboot.kernarium.orientation=1``, which the runner passes as the application does. It boots twice:
 
-- early, a fresh data disk with a host that connects at once and sends a value before system_server has
+- early, fresh data with a host that connects at once and sends a value before system_server has
   registered the sensor (the first frame must not yet say it is in use): the image's auto-rotate default;
   the setup wizard must follow the sensor and turn to that value; with the home screen provisioned, Settings
   follows each of the four values (no 180 degree turn on a phone) and holds each; with auto-rotate off the
@@ -1340,8 +1340,7 @@ def start_guest(options: argparse.Namespace, adb: str, private: pathlib.Path, *,
     boot_android.android_instance.apply(instance, identity, decision)
     command = [
         *boot_android.emulator_command(
-            boot_options, release, instance / boot_android.android_instance.DATA_DISK, emulator,
-            boot_android.data_capacity(boot_options, identity)),
+            boot_options, release, instance, emulator),
         f"--vsock-forward=127.0.0.1:0-{MOTION_PORT}",
         *([] if options.no_argument else [ORIENTATION_ARGUMENT]),
         *([COMPASS_ARGUMENT] if getattr(options, "with_compass", False) else []),

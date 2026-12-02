@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify an Android release's side of the host's hardware keyboard and mouse.
 
-The guest is the release on a fresh data disk (or on the instance named by --instance, for example the
-previous release's data disk), started with the macOS launcher on a loopback VNC display and
+The guest is the release on fresh data (or on the instance named by --instance, for example the
+previous release's instance), started with the macOS launcher on a loopback VNC display and
 ``--hardware-input``, so that the runner plays the display's user: a VNC client whose first key plugs the
 guest's hardware keyboard, whose pointer plugs the mouse and the pointer, and whose disconnect unplugs them
 (darwin/device/input/README.md). The contract is android/lineage-24/README.md ("Keyboard and mouse"). The
@@ -21,7 +21,7 @@ delivers to it; build its APK and name it with --probe-apk. The runner checks:
   codes;
 - Caps Lock reaches the keyboard's LED and the host hears it;
 - the on-screen keyboard: ``show_ime_with_hard_keyboard`` is 0, the one-time change of
-  ``kernarium_keyboard_default`` logged what it did (``--keyboard-default updated`` for a data disk that held
+  ``kernarium_keyboard_default`` logged what it did (``--keyboard-default updated`` for data that held
   the old default, as the previous release made it), and a later boot leaves a person's choice alone;
 - a pointer event plugs "Kernarium Mouse" and "Kernarium Pointer": the cursor lands under the VNC pointer,
   and a click, a right click, a middle click and the wheel reach the probe;
@@ -712,7 +712,7 @@ def check_keyboard_default(guest: Guest, expectation: str) -> None:
     logged = guest.shell(f"logcat -d -s {KEYBOARD_DEFAULT_TAG}:I")
     if KEYBOARD_DEFAULT_LOGS[expectation] not in logged:
         raise Failure(f"the on-screen keyboard script did not log {KEYBOARD_DEFAULT_LOGS[expectation]!r} "
-                      f"(expected for a {expectation} data disk): {logged.strip()[-400:]!r}")
+                      f"(expected for a {expectation} data): {logged.strip()[-400:]!r}")
     print(f"on-screen keyboard: {KEYBOARD_SETTING} is 0 and the one-time change logged "
           f"{KEYBOARD_DEFAULT_LOGS[expectation]!r}")
 
@@ -970,8 +970,7 @@ def start_guest(options: argparse.Namespace, adb: str, private: pathlib.Path) ->
     boot_android.android_instance.apply(instance, identity, decision)
     command = [
         *boot_android.emulator_command(
-            boot_options, release, instance / boot_android.android_instance.DATA_DISK, emulator,
-            boot_android.data_capacity(boot_options, identity)),
+            boot_options, release, instance, emulator),
         HARDWARE_INPUT_OPTION,
     ]
     log = private / "emulator.log"
@@ -1007,12 +1006,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the macos-android17 uml-darwin-android17 (the launcher's default)")
     parser.add_argument("--release", type=pathlib.Path, help="installed Android release (default: accepted)")
     parser.add_argument("--instance", type=pathlib.Path,
-                        help="an existing instance to boot (for example the previous release's data disk, "
+                        help="an existing instance to boot (for example the previous release's instance, "
                         "with --keyboard-default updated); the default is a fresh one that is removed at the end")
     parser.add_argument("--probe-apk", type=pathlib.Path,
                         help="the AndariumKeyMouseProbe APK (tests/integration/android/keymouse); required")
     parser.add_argument("--keyboard-default", choices=sorted(KEYBOARD_DEFAULT_LOGS),
-                        help="what the one-time on-screen keyboard change finds: fresh (a new data disk, "
+                        help="what the one-time on-screen keyboard change finds: fresh (new data, "
                         "already the default) or updated (a disk that held the previous release's default 1); "
                         "default: fresh, or updated with --instance")
     parser.add_argument("--adb", default="adb", help="adb client to use")

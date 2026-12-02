@@ -56,7 +56,7 @@ python3 tests/perf/run_ios_device_android.py --device DEVICE-UDID \
 ```
 
 An Android guest on a device is provisioned after boot when `--erase` starts
-a fresh data disk, so the Setup Wizard is not part of the measurement;
+from fresh data, so the Setup Wizard is not part of the measurement;
 `--keep-setup-wizard` measures it. The Steam bench keeps the user-data disk of
 a run that does not reach Big Picture (the journal and Steam logs live there)
 and reports the first boot's total together with the download window and the

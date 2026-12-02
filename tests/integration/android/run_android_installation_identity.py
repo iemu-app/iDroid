@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify the installation identity of an Android guest.
 
-Every installation (one instance directory, one data disk) gives the guest its
+Every installation (one instance directory, one data folder) gives the guest its
 own serial number and its own eth0 address instead of the release's fixed ones;
-the host keeps them in `identity.json` beside the data disk
+the host keeps them in `identity.json` beside the data folder
 (darwin/device/block/android_identity.hpp). The guest is the release started
 with the macOS launcher (tools/boot_android.py), and the runner checks that:
 

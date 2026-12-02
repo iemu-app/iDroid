@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Boot the accepted Android guest on macOS and manage its ADB transport.
 
-The guest has the release's read-only system disk and one writable data disk,
-which lives in an instance directory beside `instance.json`. Before each start
-the launcher checks, with `tools/android_instance.py`, that the release may run
-on that disk: a newer release is snapshotted and started, an older one is
-refused. The moment a start reaches `sys.boot_completed` the update it began
-counts as applied and its snapshot is dropped; after that start shuts down
-cleanly the launcher records the completion.
+The guest has the release's read-only system disk and keeps its /data and
+/metadata in the folders `data` and `metadata` of an instance directory, beside
+`instance.json`. Before each start the launcher checks, with
+`tools/android_instance.py`, that the release may run on that data: a newer
+release is snapshotted and started, an older one is refused. The moment a start
+reaches `sys.boot_completed` the update it began counts as applied and its
+snapshot is dropped; after that start shuts down cleanly the launcher records
+the completion.
 """
 
 from __future__ import annotations
@@ -187,9 +188,9 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         "--instance",
         type=Path,
         help=(
-            "directory of the guest instance: its data.img, instance.json, "
-            "identity.json and update snapshot (default: android-17 below "
-            ".build/android/instances)"
+            "directory of the guest instance: its data and metadata folders, "
+            "instance.json, identity.json and update snapshots (default: "
+            "android-17 below .build/android/instances)"
         ),
     )
     parser.add_argument(
@@ -212,16 +213,6 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
             "identity file"
         ),
     )
-    parser.add_argument(
-        "--data-gib",
-        type=positive_integer,
-        help=(
-            "capacity of the data disk in GiB: a new disk is created at it, an "
-            "existing one grown to it, and a larger one is kept, never shrunk "
-            "(default: the release's default for a new disk, otherwise "
-            "unchanged)"
-        ),
-    )
     update = parser.add_mutually_exclusive_group()
     update.add_argument(
         "--retry",
@@ -242,7 +233,7 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
     update.add_argument(
         "--reset",
         action="store_true",
-        help="delete the instance (data disk, state, identity, snapshots) and create it anew",
+        help="delete the instance (data, state, identity, snapshots) and create it anew",
     )
     parser.add_argument(
         "--emulator",
@@ -360,19 +351,18 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         "--host-media",
         type=Path,
         help=(
-            "a directory of the Mac, on a case-sensitive volume, that backs the "
-            "guest's shared storage (/sdcard) in place of the data disk "
-            "(darwinfs); its files are the Mac's files"
+            "a directory of the Mac that backs the guest's shared storage "
+            "(/sdcard) in place of the instance's data folder (darwinfs); its "
+            "files are the Mac's files"
         ),
     )
     parser.add_argument(
-        "--host-data",
+        "--rescue-erase",
         action="store_true",
         help=(
-            "a new instance keeps the guest's /data in its directory (`data`, "
-            "darwinfs, fstab.uml_hostdata) in place of the data disk's userdata "
-            "partition; the instance must be on a case-sensitive volume. An "
-            "instance that has one always uses it"
+            "when the guest asks to wipe its data after failing to boot several "
+            "times (RescueParty), wipe it; without it the request is cleared "
+            "and the guest boots again with its data"
         ),
     )
     parser.add_argument(
@@ -421,29 +411,12 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
             "the app that runs this script (default: silent)"
         ),
     )
-    boot_mode = parser.add_mutually_exclusive_group()
-    boot_mode.add_argument(
-        "--boot-mode",
-        choices=("auto", "normal", "recovery"),
-        default="auto",
-        help=(
-            "which ramdisk the first boot uses: auto follows the disk's "
-            "bootloader message, as every restart does (default: auto)"
-        ),
-    )
-    boot_mode.add_argument(
-        "--recovery",
-        action="store_const",
-        const="recovery",
-        dest="boot_mode",
-        help="boot the accepted release into recovery once, as a first-boot override",
-    )
     parser.add_argument(
         "--root",
         action="store_true",
         help=(
             "boot the release's Magisk-patched ramdisk in place of its own "
-            "(only a release that carries root/ has one; recovery keeps its own)"
+            "(only a release that carries root/ has one)"
         ),
     )
     parser.add_argument(
@@ -515,19 +488,6 @@ def instance_path(requested: Path | None) -> Path:
     return candidate.resolve(strict=False)
 
 
-def data_capacity(options: argparse.Namespace, release: android_instance.Release) -> int | None:
-    """The capacity to ask the emulator for, checked against the release's range."""
-    requested = options.data_gib
-    if requested is None:
-        return None
-    if not release.minimum_gib <= requested <= release.maximum_gib:
-        raise LauncherError(
-            f"--data-gib must be {release.minimum_gib} through "
-            f"{release.maximum_gib} GiB for this release"
-        )
-    return requested
-
-
 def resolve_executable(value: str | Path, *, sdk_fallback: bool = False) -> Path:
     text = os.fspath(value)
     expanded = Path(text).expanduser()
@@ -554,33 +514,33 @@ def build_commands(cmake: Path) -> list[list[str]]:
     ]
 
 
-def identity_arguments(options: argparse.Namespace, data_disk: Path) -> list[str]:
+def identity_arguments(options: argparse.Namespace, instance: Path) -> list[str]:
     """What tells this installation from another: the identity file beside its
-    data disk, which the emulator makes when it is absent and when the data disk
-    is new, or the values a run states for itself, which exclude the file."""
+    data folder, which the emulator makes when it is absent and when the data
+    folder is new, or the values a run states for itself, which exclude the
+    file."""
     stated = [
         *([f"--android-serialno={options.serialno}"] if options.serialno else []),
         *([f"--net-mac={options.eth_mac}"] if options.eth_mac else []),
     ]
     if stated:
         return stated
-    return [f"--android-identity={data_disk.parent / android_instance.IDENTITY_FILE}"]
+    return [f"--android-identity={instance / android_instance.IDENTITY_FILE}"]
 
 
 def emulator_command(
     options: argparse.Namespace,
     release: Path,
-    data_disk: Path,
+    instance: Path,
     emulator: Path,
-    data_gib: int | None = None,
 ) -> list[str]:
     return [
         str(emulator),
         f"--android-release={release}",
-        f"--android-data-disk={data_disk}",
-        *([f"--android-data-gib={data_gib}"] if data_gib is not None else []),
-        *identity_arguments(options, data_disk),
-        f"--android-boot-mode={options.boot_mode}",
+        f"--android-data-folder={instance / android_instance.DATA_FOLDER}",
+        f"--android-metadata-folder={instance / android_instance.METADATA_FOLDER}",
+        *identity_arguments(options, instance),
+        *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
         *(["--android-root"] if getattr(options, "root", False) else []),
         # The guest mirrors the Mac's network: its sockets are the Mac's, and
         # its listeners stay on the Mac's loopback, since this launcher turns
@@ -612,13 +572,8 @@ def emulator_command(
         f"--execution-engine={options.engine}",
         *[f"--vsock-forward=127.0.0.1:{forward}"
           for forward in options.vsock_forward],
-        *([f"--host-directory=media={options.host_media.resolve()}",
-           "androidboot.kernarium.host_media=1"]
+        *([f"--android-media-folder={options.host_media.resolve()}"]
           if options.host_media else []),
-        # The emulator drops the release's fstab suffix for this one.
-        *([f"--host-directory=hostdata={data_disk.with_name(android_instance.DATA_DIRECTORY)}",
-           "androidboot.fstab_suffix=uml_hostdata"]
-          if options.host_data else []),
         *[f"androidboot.{boot_property}" for boot_property in options.boot_property],
     ]
 
@@ -679,8 +634,7 @@ def wait_for_adb(
                 timeout=10,
                 check=False,
             )
-            # Recovery's adbd reports the state "recovery" instead of "device".
-            if state.returncode == 0 and state.stdout.strip() in ("device", "recovery"):
+            if state.returncode == 0 and state.stdout.strip() == "device":
                 return
         except subprocess.TimeoutExpired:
             last_response = "ADB command timed out"
@@ -786,16 +740,14 @@ def plan_start(
     instance: Path,
 ) -> android_instance.Decision:
     """What the instance needs before this release starts on it."""
-    data = instance / android_instance.DATA_DISK
     try:
         state = android_instance.read_state(instance)
     except android_instance.InstanceError as error:
         raise LauncherError(str(error)) from error
-    snapshot_exists = any(instance.glob(android_instance.SNAPSHOT_PREFIX + "*"))
     return android_instance.decide(
         state,
-        data.is_file(),
-        snapshot_exists,
+        android_instance.has_data(instance),
+        android_instance.has_snapshot(instance),
         release,
         android_instance.Flags(
             retry=options.retry,
@@ -814,23 +766,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         except android_instance.InstanceError as error:
             raise LauncherError(str(error)) from error
         instance = instance_path(options.instance)
-        data_disk = instance / android_instance.DATA_DISK
-        capacity = data_capacity(options, identity)
         decision = plan_start(options, identity, instance)
-        directory = instance / android_instance.DATA_DIRECTORY
-        if directory.is_dir() and decision.action not in ("create", "reset"):
-            options.host_data = True
-        elif options.host_data and decision.action not in ("create", "reset"):
-            raise LauncherError(
-                "this instance keeps /data on its data disk; --host-data needs a new instance"
-            )
         adb = resolve_executable(options.adb, sdk_fallback=True)
         commands: list[list[str]] = []
         if options.build:
             commands = build_commands(resolve_executable("cmake"))
-        guest_command = emulator_command(
-            options, release, data_disk, options.emulator, capacity
-        )
+        guest_command = emulator_command(options, release, instance, options.emulator)
         serial = f"127.0.0.1:{options.adb_port}"
         if options.dry_run:
             print(f"instance {instance}: {decision.action} ({decision.reason})")
@@ -851,9 +792,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             android_instance.apply(instance, identity, decision)
         except android_instance.InstanceError as error:
             raise LauncherError(str(error)) from error
-        if options.host_data:
-            directory.mkdir(exist_ok=True)
-        guest_command = emulator_command(options, release, data_disk, emulator, capacity)
+        guest_command = emulator_command(options, release, instance, emulator)
         ensure_loopback_port_available(options.adb_port)
         disconnect_adb(adb, serial)
         print(f"Booting accepted Android release {release.name}.", file=sys.stderr)
@@ -873,22 +812,20 @@ def main(arguments: Sequence[str] | None = None) -> int:
         try:
             wait_for_adb(adb, serial, guest, options.adb_timeout)
             print(f"ADB connected: {adb} -s {serial} shell", file=sys.stderr)
-            # Recovery never publishes sys.boot_completed.
-            if options.boot_mode != "recovery":
-                booted = wait_for_boot_completed(
-                    adb, serial, guest, options.boot_timeout
-                )
-                if booted:
-                    print("Android reached sys.boot_completed.", file=sys.stderr)
-                    # A pending update counts as applied from this moment, so
-                    # whatever ends the run after it, the next release updates
-                    # from this data rather than restoring the snapshot.
-                    android_instance.booted(instance, identity)
-                    if options.provision:
-                        provision_guest(adb, serial)
-                else:
-                    print("Android did not reach sys.boot_completed.",
-                          file=sys.stderr)
+            booted = wait_for_boot_completed(
+                adb, serial, guest, options.boot_timeout
+            )
+            if booted:
+                print("Android reached sys.boot_completed.", file=sys.stderr)
+                # A pending update counts as applied from this moment, so
+                # whatever ends the run after it, the next release updates
+                # from this data rather than restoring the snapshot.
+                android_instance.booted(instance, identity)
+                if options.provision:
+                    provision_guest(adb, serial)
+            else:
+                print("Android did not reach sys.boot_completed.",
+                      file=sys.stderr)
             # A guest that restarts itself (adb reboot, a power-menu restart,
             # a tradefed reboot) boots again inside this process, on the same
             # ADB serial, so one wait covers every boot until it powers off.

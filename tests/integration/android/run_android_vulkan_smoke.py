@@ -29,7 +29,7 @@ The runner reads the tool's lines and fails when:
   line before the fd cases (a crash in the fd cases must leave the hardware
   verdict printed).
 
-The guest is the release on a fresh data disk, started with the macOS launcher
+The guest is the release on fresh data, started with the macOS launcher
 (tools/boot_android.py), or any running guest named by --serial. Every wait has
 a deadline and the launcher is stopped through its own process on any exit.
 """

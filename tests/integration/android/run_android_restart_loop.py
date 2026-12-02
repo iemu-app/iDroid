@@ -156,8 +156,7 @@ def launch(options: argparse.Namespace, adb: str, private: pathlib.Path, name: s
     decision = boot_android.plan_start(boot_options, identity, instance)
     boot_android.android_instance.apply(instance, identity, decision)
     command = boot_android.emulator_command(
-        boot_options, release_directory, instance / boot_android.android_instance.DATA_DISK, emulator,
-        boot_android.data_capacity(boot_options, identity))
+        boot_options, release_directory, instance, emulator)
     log = private / f"launcher-{name}.log"
     stream = log.open("wb")
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream,

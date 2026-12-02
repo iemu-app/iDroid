@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify an Android release's thermal HAL and the 30 fps cap it brings.
 
-The guest is the release on a fresh data disk (or on the instance named by --instance, for example an
-older release's data disk), started with the macOS launcher and ``--vsock-forward=127.0.0.1:0-5559``, so
+The guest is the release on fresh data (or on the instance named by --instance, for example an
+older release's instance), started with the macOS launcher and ``--vsock-forward=127.0.0.1:0-5559``, so
 that the runner plays the host application: it sends the HAL's records over the forward. The contract is
 android/lineage-24/README.md ("Thermal"), and the wire is overlay/thermal/thermal_protocol.hpp:
 
@@ -567,8 +567,7 @@ def start_guest(options: argparse.Namespace, adb: str, private: pathlib.Path) ->
     boot_android.android_instance.apply(instance, identity, decision)
     command = [
         *boot_android.emulator_command(
-            boot_options, release, instance / boot_android.android_instance.DATA_DISK, emulator,
-            boot_android.data_capacity(boot_options, identity)),
+            boot_options, release, instance, emulator),
         f"--vsock-forward=127.0.0.1:0-{THERMAL_PORT}",
     ]
     log = private / "emulator.log"
@@ -605,7 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the macos-android17 uml-darwin-android17 (the launcher's default)")
     parser.add_argument("--release", type=pathlib.Path, help="installed Android release (default: accepted)")
     parser.add_argument("--instance", type=pathlib.Path,
-                        help="an existing instance to boot (for example an older release's data disk); "
+                        help="an existing instance to boot (for example an older release's instance); "
                         "the default is a fresh one that is removed at the end")
     parser.add_argument("--adb", default="adb", help="adb client to use")
     parser.add_argument("--adb-port", type=int, default=slot_ports.slot_port(slot_ports.ADB_OFFSET, DEFAULT_ADB_PORT),

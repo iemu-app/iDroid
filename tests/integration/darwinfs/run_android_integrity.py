@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check that an Android guest's /data on darwinfs keeps what it is given.
 
-The runner clones a prepared instance that keeps /data in its directory
-(boot_android.py --host-data), then boots it --rounds times. In every boot it
+The runner clones a prepared instance (its data and metadata folders), then
+boots it --rounds times. In every boot it
 runs darwinfs_stress.cpp as the shell user in /data/local/tmp: the program
 first checks the files the last round left against that round's manifest,
 then changes them under concurrent readers, checks them against its model,
@@ -61,16 +61,15 @@ def build_stress(cxx: str, work: pathlib.Path) -> pathlib.Path:
 
 
 def clone_instance(source: pathlib.Path, work: pathlib.Path) -> None:
-    if not (source / "data").is_dir():
-        raise SystemExit(f"{source} keeps no /data in its directory")
+    folders = ("data", "metadata")
+    if not all((source / folder).is_dir() for folder in folders):
+        raise SystemExit(f"{source} has no data and metadata folders")
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    subprocess.run(["cp", "-c", str(source / "data.img"), str(work / "data.img")],
-                   check=True, stdin=subprocess.DEVNULL)
-    (work / "data.img").chmod(0o600)
-    subprocess.run(["cp", "-c", "-R", "-p", str(source / "data"), str(work / "data")],
-                   check=True, stdin=subprocess.DEVNULL)
+    for folder in folders:
+        subprocess.run(["cp", "-c", "-R", "-p", str(source / folder), str(work / folder)],
+                       check=True, stdin=subprocess.DEVNULL)
     shutil.copyfile(source / "instance.json", work / "instance.json")
 
 
@@ -243,7 +242,7 @@ def main() -> int:
     parser.add_argument("--emulator", type=pathlib.Path, required=True)
     parser.add_argument("--release", type=pathlib.Path, required=True)
     parser.add_argument("--source-instance", type=pathlib.Path, required=True,
-                        help="a prepared instance that keeps /data on the host; "
+                        help="a prepared instance (data and metadata folders); "
                              "never written")
     parser.add_argument("--work-instance", type=pathlib.Path, required=True,
                         help="the instance the runner recreates and boots")

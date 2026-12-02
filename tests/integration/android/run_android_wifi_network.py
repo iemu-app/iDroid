@@ -90,7 +90,7 @@ show Android's own Wi-Fi mark. The runner shows all of it:
   the station joined and a request working within a bounded time, or retried and
   joined, never joined by its own report with no working network, and the guest
   kernel's console shows no `WARNING:` and no call trace;
-- upgrade (only with --previous-release, once for each release): the data disk
+- upgrade (only with --previous-release, once for each release): the data
   of a release whose platform disables the network for lack of internet (the
   stock rules), on which the probes and a forgotten and saved network disable
   VirtWifi and which holds the network disabled, with the station away from it,
@@ -101,7 +101,7 @@ show Android's own Wi-Fi mark. The runner shows all of it:
   Auto-connect from the Wi-Fi service's dump and logs that it left the network
   alone (the line also proves its own domain reads the dump). The setting is the
   one the dump prints under VirtWifi's own configuration, which it must show,
-  and the script's service must have ended on that boot. The data disk of
+  and the script's service must have ended on that boot. The data of
   a release that never disables the network, with the network joined, the
   user's metered setting and the probes at a black hole, boots the release under
   test: nothing saves the network again, the setting and the join are kept, a
@@ -1638,8 +1638,7 @@ def start_guest(options: argparse.Namespace, adb: str, private: pathlib.Path, re
     decision = boot_android.plan_start(boot_options, identity, instance)
     boot_android.android_instance.apply(instance, identity, decision)
     command = boot_android.emulator_command(
-        boot_options, release_directory, instance / boot_android.android_instance.DATA_DISK, emulator,
-        boot_android.data_capacity(boot_options, identity))
+        boot_options, release_directory, instance, emulator)
     command.append(f"--net-forward=tcp:127.0.0.1:{options.forward_port}-{GUEST_WIFI_ADDRESS}:{ECHO_PORT}")
     log = private / f"emulator-{instance.name}-{int(time.time())}.log"
     with log.open("wb") as stream:
@@ -3128,7 +3127,7 @@ def warning_sections(guest: Guest, server: "ProbeServer", report: "Report") -> N
 
 
 def fresh(options: argparse.Namespace, adb: str, private: pathlib.Path, report: Report, waits: Waits) -> None:
-    print("fresh data disk")
+    print("fresh data")
     guest = start_guest(options, adb, private, options.release, private / "fresh", provision=True, watched=True)
     server: ProbeServer | None = None
     try:
@@ -3156,9 +3155,9 @@ def fresh(options: argparse.Namespace, adb: str, private: pathlib.Path, report: 
 
 
 def wake_only(options: argparse.Namespace, adb: str, private: pathlib.Path, report: Report) -> None:
-    """The sections that judge a suspend and wake, on a fresh data disk: the warning of a failed check on the network
+    """The sections that judge a suspend and wake, on fresh data: the warning of a failed check on the network
     that a wake keeps, and the three stays."""
-    print("fresh data disk (a suspend and wake only)")
+    print("fresh data (a suspend and wake only)")
     guest = start_guest(options, adb, private, options.release, private / "fresh", provision=True, watched=True)
     try:
         report.section("VirtWifi is saved and joined at the first boot", guest, lambda: check_saved_and_joined(guest))
@@ -3187,7 +3186,7 @@ def check_repaired(guest: Guest, waits: Waits) -> str | None:
     # The script has polled the station by now.
     guest.read_denials()
     if state != "NETWORK_SELECTION_PERMANENTLY_DISABLED" and not logged:
-        raise Failure(f"the data disk holds the network {state}, not disabled: the previous release's disabled "
+        raise Failure(f"the data holds the network {state}, not disabled: the previous release's disabled "
                       "state did not reach the disk, so no repair is shown")
 
     def joined() -> str | None:
@@ -3306,7 +3305,7 @@ def check_warning_on_disk(guest: Guest) -> str | None:
     """The probe settings the disk holds fail the check of the network the station joined at this boot."""
     lost = [key for key, value in CHECK_SETTINGS.items() if guest.read_setting(key) != value]
     if lost:
-        raise Failure(f"the data disk lost the probe settings {lost}")
+        raise Failure(f"the data lost the probe settings {lost}")
     pin = pin_network(guest)
     warning_shown(guest, True, WARNING_HOLD_SECONDS, "the failed check shows only the warning on the upgraded disk",
                   pin)
@@ -3323,7 +3322,7 @@ QUICK_TRIGGERS = {
 
 def stop_when(options: argparse.Namespace, adb: str, private: pathlib.Path, instance: pathlib.Path,
               trigger: str) -> None:
-    """Boots a fresh data disk and stops the guest the moment the trigger holds: the Wi-Fi service lists VirtWifi
+    """Boots fresh data and stops the guest the moment the trigger holds: the Wi-Fi service lists VirtWifi
     (the boot script saved it a moment before) or the station reports the join."""
     guest = start_guest(options, adb, private, options.release, instance, provision=False)
     try:
@@ -3451,7 +3450,7 @@ def upgrade(options: argparse.Namespace, adb: str, private: pathlib.Path, report
 
 def upgrade_from(options: argparse.Namespace, adb: str, private: pathlib.Path, report: Report, waits: Waits,
                  previous: pathlib.Path, current: pathlib.Path, instance: pathlib.Path) -> None:
-    print(f"upgrade: a data disk of {previous.name} booted by {current.name}")
+    print(f"upgrade: the data of {previous.name} booted by {current.name}")
     guest = start_guest(options, adb, private, previous, instance, provision=True)
     prepared = False
     try:
@@ -3520,7 +3519,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the macos-android17 uml-darwin-android17 (the launcher's default)")
     parser.add_argument("--release", type=pathlib.Path, help="installed Android release under test (default: accepted)")
     parser.add_argument("--previous-release", type=pathlib.Path, action="append",
-                        help="installed release whose data disk the upgrade section boots first (the section "
+                        help="installed release whose data the upgrade section boots first (the section "
                         "runs only when this is given; give the option once for each release)")
     parser.add_argument("--quick-stop-only", action="store_true",
                         help="run the quick-stop case alone (a short run that shows an image's defect or fix)")

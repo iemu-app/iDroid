@@ -82,7 +82,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--start", choices=andarium.START_MODES,
                         default="normal", help="ANDARIUM_START")
     parser.add_argument("--erase", action="store_true",
-                        help="start from a fresh data disk (ANDARIUM_ERASE); "
+                        help="start from fresh data (ANDARIUM_ERASE); "
                         "the guest is then provisioned over adb after the boot, "
                         "so the workload does not land in Setup Wizard")
     parser.add_argument("--keep-setup-wizard", action="store_true",

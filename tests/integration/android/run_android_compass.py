@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify an Android release's magnetometer and the compass feature it declares from the launch.
 
-The guest is the release on a fresh data disk, started with the macOS launcher and
+The guest is the release on fresh data, started with the macOS launcher and
 ``--vsock-forward=127.0.0.1:0-5556``, so that the runner plays the host application over the motion
 connection: it reads the guest's control frames ("ANC1", "ANC2" and the 20-byte "ANC3") and sends the
 records the application sends from the iPhone, the magnetic field among them. The contract is

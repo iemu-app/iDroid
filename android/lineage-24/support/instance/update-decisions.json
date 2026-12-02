@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Decisions an Android launcher makes before starting a release on an instance, and what it records when a start reaches sys.boot_completed (android/lineage-24/README.md#guest-instance-storage). Build numbers compare as integers, except that every number in legacy_build_numbers, the range of the counter the first public releases were built with, is older than every number outside it. Each implementation must reproduce every case and every transition.",
+  "description": "Decisions an Android launcher makes before starting a release on an instance, and what it records when a start reaches sys.boot_completed (android/lineage-24/README.md#guest-instance-storage). Build numbers compare as integers, except that every number in legacy_build_numbers, the range of the counter the first public releases were built with, is older than every number outside it. `data` says whether the instance holds data: its data folder, or the data disk (data.img) of an instance of data layout 1. Every release of partition layout schema 3 has data layout 2, /data and /metadata in folders; the one migration, from layout 1 to 2, keeps an instance's data folder and removes its data disk, and refuses an instance that has only a data disk. Each implementation must reproduce every case and every transition.",
   "legacy_build_numbers": {
     "first": 2026110800,
     "last": 2026110899
@@ -9,47 +9,47 @@
     {
       "name": "a new instance is created",
       "instance": null,
-      "data_disk": false,
+      "data": false,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "create"
     },
     {
-      "name": "a data disk without instance.json is not adopted",
+      "name": "data without instance.json is not adopted",
       "instance": null,
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_conflict"
     },
     {
-      "name": "an instance whose data disk is gone starts over",
+      "name": "an instance whose data is gone starts over",
       "instance": {
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": false,
+      "data": false,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "create"
@@ -60,16 +60,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "boot"
@@ -80,16 +80,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_conflict"
@@ -100,16 +100,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -120,10 +120,30 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "data_layout": 2,
+        "pending_to_release_id": null
+      },
+      "data": true,
+      "snapshot": false,
+      "release": {
+        "release_id": "rel-b",
+        "build_number": 200,
+        "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "data_layout": 3
+      },
+      "flags": [],
+      "expect": "migrate"
+    },
+    {
+      "name": "an instance of data layout 1 migrates to the folders",
+      "instance": {
+        "release_id": "rel-a",
+        "build_number": 100,
+        "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "data_layout": 1,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
@@ -140,16 +160,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 2,
+        "data_layout": 3,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -160,16 +180,16 @@
         "release_id": "rel-c",
         "build_number": 300,
         "system_disk_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -180,16 +200,16 @@
         "release_id": "rel-c",
         "build_number": 201,
         "system_disk_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -200,16 +220,16 @@
         "release_id": "rel-c",
         "build_number": 200,
         "system_disk_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_conflict"
@@ -220,16 +240,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_pending"
@@ -240,16 +260,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-d",
         "build_number": 300,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -260,16 +280,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "retry"
@@ -282,16 +302,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-x"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "retry"
@@ -299,21 +319,21 @@
       "expect": "refuse_conflict"
     },
     {
-      "name": "retry without a data disk is refused",
+      "name": "retry without data is refused",
       "instance": {
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": false,
+      "data": false,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "retry"
@@ -326,16 +346,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "restore_snapshot"
@@ -348,16 +368,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "restore_snapshot"
@@ -370,16 +390,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "retry"
@@ -392,16 +412,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "restore_snapshot"
@@ -414,16 +434,16 @@
         "release_id": "rel-c",
         "build_number": 300,
         "system_disk_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "reset"
@@ -436,16 +456,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "reset"
@@ -455,13 +475,13 @@
     {
       "name": "reset of nothing is a reset",
       "instance": null,
-      "data_disk": false,
+      "data": false,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "reset"
@@ -474,16 +494,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "reset",
@@ -497,16 +517,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [
         "retry",
@@ -520,16 +540,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-d",
         "build_number": 300,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_conflict"
@@ -540,16 +560,16 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-d",
         "build_number": 300,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 2
+        "data_layout": 3
       },
       "flags": [],
       "expect": "migrate"
@@ -560,16 +580,16 @@
         "release_id": "rel-a",
         "build_number": 100,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-d",
         "build_number": 10000,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -580,16 +600,16 @@
         "release_id": "rel-a",
         "build_number": 2026110817,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 26,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -600,16 +620,16 @@
         "release_id": "rel-b",
         "build_number": 26,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-a",
         "build_number": 2026110817,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -620,16 +640,16 @@
         "release_id": "rel-a",
         "build_number": 26,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 27,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -640,16 +660,16 @@
         "release_id": "rel-b",
         "build_number": 27,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-a",
         "build_number": 26,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -660,16 +680,16 @@
         "release_id": "rel-a",
         "build_number": 2026110805,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 2026110817,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -680,16 +700,16 @@
         "release_id": "rel-b",
         "build_number": 2026110817,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-a",
         "build_number": 2026110805,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -700,16 +720,16 @@
         "release_id": "rel-a",
         "build_number": 2026110800,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 26,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -720,16 +740,16 @@
         "release_id": "rel-a",
         "build_number": 2026110800,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 2026110799,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -740,16 +760,16 @@
         "release_id": "rel-b",
         "build_number": 2026110799,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-a",
         "build_number": 2026110800,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -760,16 +780,16 @@
         "release_id": "rel-a",
         "build_number": 2026110899,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 26,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -780,16 +800,16 @@
         "release_id": "rel-a",
         "build_number": 2026110899,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 2026110900,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -800,16 +820,16 @@
         "release_id": "rel-b",
         "build_number": 2026110900,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-a",
         "build_number": 2026110899,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -820,16 +840,16 @@
         "release_id": "rel-a",
         "build_number": 26,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-b",
         "build_number": 2026110900,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -840,16 +860,16 @@
         "release_id": "rel-b",
         "build_number": 2026110900,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": false,
       "release": {
         "release_id": "rel-a",
         "build_number": 26,
         "system_disk_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_downgrade"
@@ -860,16 +880,16 @@
         "release_id": "rel-b",
         "build_number": 2026110817,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-d",
         "build_number": 26,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "update"
@@ -880,16 +900,16 @@
         "release_id": "rel-b",
         "build_number": 26,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
-      "data_disk": true,
+      "data": true,
       "snapshot": true,
       "release": {
         "release_id": "rel-d",
         "build_number": 2026110817,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 1
+        "data_layout": 2
       },
       "flags": [],
       "expect": "refuse_pending"
@@ -903,7 +923,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
       "snapshot": true,
@@ -911,7 +931,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "expect": {
         "pending_to_release_id": null,
@@ -925,7 +945,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": null
       },
       "snapshot": false,
@@ -933,7 +953,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "expect": {
         "pending_to_release_id": null,
@@ -947,7 +967,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
       "snapshot": true,
@@ -955,7 +975,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "expect": {
         "pending_to_release_id": "rel-b",
@@ -969,7 +989,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1,
+        "data_layout": 2,
         "pending_to_release_id": "rel-b"
       },
       "snapshot": true,
@@ -977,7 +997,7 @@
         "release_id": "rel-d",
         "build_number": 300,
         "system_disk_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "data_layout": 1
+        "data_layout": 2
       },
       "expect": "refused"
     },
@@ -990,7 +1010,7 @@
         "release_id": "rel-b",
         "build_number": 200,
         "system_disk_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "data_layout": 1
+        "data_layout": 2
       },
       "expect": "refused"
     }

@@ -117,7 +117,6 @@ class Family:
             mock.patch.object(boot, "plan_start", return_value={}),
             mock.patch.object(boot.android_instance, "apply"),
             mock.patch.object(boot.android_instance, "booted"),
-            mock.patch.object(boot, "data_capacity", return_value=0),
             mock.patch.object(boot, "emulator_command", side_effect=lambda *_a, **_k: ["unused"]),
             mock.patch.object(boot, "provision_guest"),
             mock.patch.object(boot, "disconnect_adb",

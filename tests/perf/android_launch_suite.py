@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Time cold application launches in one Android guest boot.
 
-The guest boots from a copy-on-write clone of a source instance's data disk,
-so every run starts from the same installed and optimized state and the source
-is never written. Each round launches every selected application from cold (force
+The guest boots from copy-on-write clones of a source instance's data and
+metadata folders, so every run starts from the same installed and optimized
+state and the source is never written. Each round launches every selected application from cold (force
 stopped, after an idle interval) and times it from the activity manager's
 START line to the first logcat line matching the application's completion
 pattern, both by the guest's own logcat timestamps. The patterns live in android_launch_apps.tsv; pick one
@@ -31,7 +31,7 @@ time and score), plus the emulator CPU time spent. Taps are in guest display
 pixels, so a scenario that taps belongs to one display size.
 
 The guest is provisioned after its boot (boot_android.py --provision), so a
-source instance prepared on an erased disk, which the product starts in Setup
+source instance prepared from erased data, which the product starts in Setup
 Wizard, is measured on the launcher; a provisioned source is left as it is, and
 --keep-setup-wizard measures a source in the wizard.
 
@@ -565,25 +565,23 @@ def run(arguments: argparse.Namespace) -> int:
         print(f"{arguments.source_instance} does not name release {identity} "
               "as a settled start", file=sys.stderr)
         return 1
-    # A clone shares the source's blocks until the guest writes, so each run
-    # starts from the source's state without copying it.
+    folders = ("data", "metadata")
+    if not all((arguments.source_instance / folder).is_dir() for folder in folders):
+        print(f"{arguments.source_instance} has no data and metadata folders: "
+              "prepare it again with a release that keeps them", file=sys.stderr)
+        return 1
+    # Each folder is cloned file by file with its extended attributes, which
+    # hold the guest's metadata. A clone shares the source's blocks until the
+    # guest writes, so each run starts from the source's state without
+    # copying it.
     work = arguments.work_instance
     work.mkdir(parents=True, exist_ok=True)
     for stale in [*work.glob("data.img*"), work / "instance.json"]:
         stale.unlink(missing_ok=True)
-    staging = work / "data.img.new"
-    subprocess.run(["cp", "-c", str(arguments.source_instance / "data.img"),
-                    str(staging)], check=True, stdin=subprocess.DEVNULL)
-    # The source may be read-only to stay unchanged; the guest writes its clone.
-    staging.chmod(staging.stat().st_mode | 0o200)
-    staging.replace(work / "data.img")
-    # A source that keeps /data in its directory (boot_android.py --host-data)
-    # is cloned file by file with its extended attributes, which hold the
-    # guest's metadata; boot_android.py then mounts the clone the same way.
-    shutil.rmtree(work / "data", ignore_errors=True)
-    if (arguments.source_instance / "data").is_dir():
-        subprocess.run(["cp", "-c", "-R", "-p", str(arguments.source_instance / "data"),
-                        str(work / "data")], check=True, stdin=subprocess.DEVNULL)
+    for folder in folders:
+        shutil.rmtree(work / folder, ignore_errors=True)
+        subprocess.run(["cp", "-c", "-R", "-p", str(arguments.source_instance / folder),
+                        str(work / folder)], check=True, stdin=subprocess.DEVNULL)
     shutil.copyfile(arguments.source_instance / "instance.json",
                     work / "instance.json")
 
@@ -660,9 +658,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--emulator", type=pathlib.Path)
     parser.add_argument("--release", type=pathlib.Path)
     parser.add_argument("--source-instance", type=pathlib.Path,
-                        help="a prepared instance directory (data.img, "
-                             "instance.json and, for one that keeps /data on "
-                             "the host, its data folder) that is never written")
+                        help="a prepared instance directory (its data and "
+                             "metadata folders and instance.json) that is "
+                             "never written")
     parser.add_argument("--work-instance", type=pathlib.Path,
                         help="the instance directory this run boots, "
                              "recreated from the source")

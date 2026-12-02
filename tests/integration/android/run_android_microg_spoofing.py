@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Qualify that an Android release presents Google's certificate for microG's own packages only.
 
-The guest is the release on a fresh data disk, started with the macOS launcher (tools/boot_android.py), or any
+The guest is the release on fresh data, started with the macOS launcher (tools/boot_android.py), or any
 running guest named by --serial. The contract is android/lineage-24/README.md (the restricted signature spoofing
 of route p0007): `com.google.android.gms` and `com.android.vending` present Google's certificate, in both
 `signatures` and `signingInfo`, only when they are signed by microG's own key and carry that certificate as their

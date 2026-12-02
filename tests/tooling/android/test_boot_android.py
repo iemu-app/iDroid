@@ -27,6 +27,16 @@ boot_android = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(boot_android)
 
 
+def write_data(instance: Path, content: bytes) -> None:
+    """The guest's /data as the emulator leaves it: one file in the folder."""
+    (instance / "data").mkdir(parents=True, exist_ok=True)
+    (instance / "data" / "packages.xml").write_bytes(content)
+
+
+def read_data(folder: Path) -> bytes:
+    return (folder / "packages.xml").read_bytes()
+
+
 class BootAndroidTests(unittest.TestCase):
     def installed_release(
         self,
@@ -34,7 +44,6 @@ class BootAndroidTests(unittest.TestCase):
         name: str = "accepted-1",
         *,
         build: int = 100,
-        data_layout: int = 1,
     ) -> Path:
         release = root / name
         (release / "boot").mkdir(parents=True)
@@ -52,11 +61,8 @@ class BootAndroidTests(unittest.TestCase):
         )
         (release / "guest/partition-layout.json").write_text(
             json.dumps({
+                "schema_version": 3,
                 "system_disk": {"sha256": f"{build:064x}"},
-                "data_disk": {
-                    "layout_version": data_layout,
-                    "capacity_gib": {"minimum": 4, "default": 8, "maximum": 64},
-                },
             }) + "\n",
             encoding="utf-8",
         )
@@ -73,7 +79,7 @@ class BootAndroidTests(unittest.TestCase):
         command = boot_android.emulator_command(
             options,
             Path("/tmp/release"),
-            Path("/tmp/instance/data.img"),
+            Path("/tmp/instance"),
             Path("/tmp/uml-darwin-android17"),
         )
         self.assertIn("--gpu-width=1179", command)
@@ -95,7 +101,7 @@ class BootAndroidTests(unittest.TestCase):
         command = boot_android.emulator_command(
             options,
             Path("/tmp/release"),
-            Path("/tmp/instance/data.img"),
+            Path("/tmp/instance"),
             Path("/tmp/uml-darwin-android17"),
         )
         self.assertIn("--gpu-display=native", command)
@@ -107,18 +113,15 @@ class BootAndroidTests(unittest.TestCase):
         self.assertIn("--video-encoder", command)
         self.assertIn("ncpus=10", command)
         self.assertIn("mem=8G", command)
-        self.assertIn("--android-boot-mode=auto", command)
-        self.assertIn("--android-data-disk=/tmp/instance/data.img", command)
-        self.assertFalse(any(value.startswith("--android-disk") for value in command))
-        self.assertFalse(any("android-data-gib" in value for value in command))
-        grown = boot_android.emulator_command(
-            options,
-            Path("/tmp/release"),
-            Path("/tmp/instance/data.img"),
-            Path("/tmp/uml-darwin-android17"),
-            12,
-        )
-        self.assertIn("--android-data-gib=12", grown)
+        self.assertIn("--android-data-folder=/tmp/instance/data", command)
+        self.assertIn("--android-metadata-folder=/tmp/instance/metadata", command)
+        self.assertFalse(any(
+            value.startswith(("--android-disk", "--android-data-disk", "--android-data-gib",
+                              "--android-boot-mode", "--android-media-folder",
+                              "--android-rescue-erase", "--host-directory"))
+            or "fstab_suffix" in value or "host_media" in value
+            for value in command
+        ))
         self.assertFalse(options.build)
         self.assertTrue(boot_android.parse_arguments(["--build"]).build)
 
@@ -127,11 +130,11 @@ class BootAndroidTests(unittest.TestCase):
         return boot_android.emulator_command(
             options,
             Path("/tmp/release"),
-            Path("/tmp/instance/data.img"),
+            Path("/tmp/instance"),
             Path("/tmp/uml-darwin-android17"),
         )
 
-    def test_an_installation_has_an_identity_file_beside_its_data_disk(self) -> None:
+    def test_an_installation_has_an_identity_file_beside_its_data_folder(self) -> None:
         command = self.command_for()
         self.assertIn("--android-identity=/tmp/instance/identity.json", command)
         # The command names the file and never a value of the installation.
@@ -279,17 +282,23 @@ class BootAndroidTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--host-sockets", "network"])
 
-    def test_host_data_shares_the_directory_and_selects_its_fstab(self) -> None:
-        plain = boot_android.emulator_command(
-            boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")
+    def test_shared_storage_and_the_rescue_answer_are_the_emulators_options(self) -> None:
+        options = boot_android.parse_arguments(["--host-media", "/m", "--rescue-erase"])
+        command = boot_android.emulator_command(options, Path("/r"), Path("/i"), Path("/e"))
+        self.assertIn(f"--android-media-folder={Path('/m').resolve()}", command)
+        self.assertEqual(command.count("--android-rescue-erase"), 1)
+        # Options a runner builds by hand, which have no rescue member, ask for none.
+        plain = boot_android.parse_arguments([])
+        by_hand = argparse.Namespace(**{k: v for k, v in vars(plain).items() if k != "rescue_erase"})
+        self.assertNotIn(
+            "--android-rescue-erase",
+            boot_android.emulator_command(by_hand, Path("/r"), Path("/i"), Path("/e")),
         )
-        self.assertFalse(any("fstab_suffix" in argument for argument in plain))
-        options = boot_android.parse_arguments(["--host-data"])
-        command = boot_android.emulator_command(
-            options, Path("/r"), Path("/i/data.img"), Path("/e")
-        )
-        self.assertIn("--host-directory=hostdata=/i/data", command)
-        self.assertIn("androidboot.fstab_suffix=uml_hostdata", command)
+        for removed in (["--host-data"], ["--data-gib", "8"], ["--boot-mode", "normal"],
+                        ["--recovery"]):
+            with self.subTest(removed=removed), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                boot_android.parse_arguments(removed)
 
     def test_a_boot_property_reaches_the_guest_command_line(self) -> None:
         options = boot_android.parse_arguments(
@@ -301,17 +310,6 @@ class BootAndroidTests(unittest.TestCase):
         for wrong in ("kernarium.art_option", "=x", "kernarium.art_option=-a -b"):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 boot_android.parse_arguments(["--boot-property", wrong])
-
-    def test_boot_mode_defaults_to_auto_and_stays_an_override(self) -> None:
-        # A restart in place picks its ramdisk in auto mode whatever the first
-        # boot was given, so the launcher's own default is auto too.
-        self.assertEqual(boot_android.parse_arguments([]).boot_mode, "auto")
-        for mode in ("auto", "normal", "recovery"):
-            options = boot_android.parse_arguments([f"--boot-mode={mode}"])
-            command = boot_android.emulator_command(
-                options, Path("/r"), Path("/i"), Path("/e")
-            )
-            self.assertIn(f"--android-boot-mode={mode}", command)
 
     def test_root_asks_for_the_releases_root_ramdisk_and_is_off_by_default(self) -> None:
         plain = boot_android.parse_arguments([])
@@ -330,20 +328,10 @@ class BootAndroidTests(unittest.TestCase):
         command = boot_android.emulator_command(options, Path("/r"), Path("/i"), Path("/e"))
         self.assertTrue(options.root)
         self.assertEqual(command.count("--android-root"), 1)
-        # It rides beside the boot mode and never names a file: the ramdisk is the release's.
+        # It never names a file: the ramdisk is the release's.
         self.assertFalse(any(argument.startswith("--android-root=") for argument in command))
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--root=/some/boot.img"])
-
-    def test_recovery_flag_selects_recovery_boot(self) -> None:
-        options = boot_android.parse_arguments(["--recovery"])
-        command = boot_android.emulator_command(
-            options, Path("/r"), Path("/i"), Path("/e")
-        )
-        self.assertEqual(options.boot_mode, "recovery")
-        self.assertIn("--android-boot-mode=recovery", command)
-        with self.assertRaises(SystemExit):
-            boot_android.parse_arguments(["--recovery", "--boot-mode=auto"])
 
     def test_accepted_descriptor_selects_installed_release(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
@@ -444,21 +432,19 @@ class BootAndroidTests(unittest.TestCase):
             instance.parent, boot_android.INSTANCES_ROOT.resolve(strict=False)
         )
 
-    def test_data_capacity_stays_inside_the_releases_range(self) -> None:
+    def test_a_release_with_a_data_disk_is_refused_before_anything_starts(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
-            release = boot_android.android_instance.read_release(
-                self.installed_release(Path(temporary))
-            )
-        self.assertIsNone(
-            boot_android.data_capacity(boot_android.parse_arguments([]), release)
-        )
-        for gib, accepted in ((3, False), (4, True), (64, True), (65, False)):
-            options = boot_android.parse_arguments(["--data-gib", str(gib)])
-            if accepted:
-                self.assertEqual(boot_android.data_capacity(options, release), gib)
-            else:
-                with self.assertRaises(boot_android.LauncherError):
-                    boot_android.data_capacity(options, release)
+            root = Path(temporary)
+            release = self.installed_release(root / "releases")
+            layout = release / "guest/partition-layout.json"
+            layout.write_text(json.dumps({
+                "schema_version": 2, "system_disk": {"sha256": "1" * 64},
+                "data_disk": {"layout_version": 1},
+            }) + "\n", encoding="utf-8")
+            result, _guest, popen = self.run_main(root, release, root / "instance")
+            self.assertEqual(result, 1)
+            popen.assert_not_called()
+            self.assertFalse((root / "instance").exists())
 
     def test_update_flags_exclude_each_other(self) -> None:
         for arguments in (
@@ -496,17 +482,17 @@ class BootAndroidTests(unittest.TestCase):
             ],
         )
 
-    def test_adb_is_ready_in_the_device_or_recovery_state(self) -> None:
+    def test_adb_is_ready_in_the_device_state(self) -> None:
         guest = mock.Mock()
         guest.poll.return_value = None
-        for state in ("device", "recovery"):
+        for state in ("device",):
             def run(command, **_kwargs):
                 text = state if "get-state" in command else "connected"
                 return subprocess.CompletedProcess(command, 0, stdout=text + "\n")
 
             with mock.patch.object(boot_android.subprocess, "run", side_effect=run):
                 boot_android.wait_for_adb(Path("adb"), "127.0.0.1:5555", guest, 5)
-        for state in ("offline", "unauthorized"):
+        for state in ("offline", "unauthorized", "recovery"):
             def refuse(command, **_kwargs):
                 text = state if "get-state" in command else "connected"
                 return subprocess.CompletedProcess(command, 0, stdout=text + "\n")
@@ -616,7 +602,11 @@ class BootAndroidTests(unittest.TestCase):
             )
             command = popen.call_args.args[0]
             self.assertIn(
-                f"--android-data-disk={(root / 'instance').resolve()}/data.img",
+                f"--android-data-folder={(root / 'instance').resolve()}/data",
+                command,
+            )
+            self.assertIn(
+                f"--android-metadata-folder={(root / 'instance').resolve()}/metadata",
                 command,
             )
 
@@ -676,7 +666,6 @@ class BootAndroidTests(unittest.TestCase):
             popen.assert_called_once()
             popen.wait_for_adb.assert_called_once()
             self.assertEqual(guest.waits, 1)
-            self.assertIn("--android-boot-mode=auto", popen.call_args.args[0])
 
     def test_a_new_instance_records_the_release_and_completes(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
@@ -691,10 +680,10 @@ class BootAndroidTests(unittest.TestCase):
             self.assertEqual(state["build_incremental"], "100")
             self.assertEqual(state["last_completed"]["release_id"], "rel-a")
             self.assertIsNone(state["pending_update"])
-            # A new disk asks for no capacity: the release's default applies.
-            self.assertFalse(
-                any("android-data-gib" in argument for argument in popen.call_args.args[0])
-            )
+            self.assertEqual(state["data_layout"], 2)
+            # The emulator makes the folders: the launcher leaves them to it.
+            self.assertFalse((instance / "data").exists() or (instance / "metadata").exists())
+            self.assertIn(f"--android-data-folder={instance.resolve()}/data", popen.call_args.args[0])
 
     def test_a_start_that_never_booted_or_died_is_not_complete(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
@@ -723,7 +712,7 @@ class BootAndroidTests(unittest.TestCase):
             second = self.installed_release(releases, "rel-b", build=200)
             instance = root / "instance"
             self.run_main(root, first, instance)
-            (instance / "data.img").write_bytes(b"guest data")
+            write_data(instance, b"guest data")
 
             # The second release's first boot does not complete.
             result, _guest, _popen = self.run_main(
@@ -734,8 +723,8 @@ class BootAndroidTests(unittest.TestCase):
             self.assertEqual(state["release_id"], "rel-b")
             self.assertEqual(state["pending_update"]["to_release_id"], "rel-b")
             self.assertEqual(state["pending_update"]["from"]["release_id"], "rel-a")
-            snapshot = instance / "data.img.pre-rel-b"
-            self.assertEqual(snapshot.read_bytes(), b"guest data")
+            snapshot = instance / "data.pre-rel-b"
+            self.assertEqual(read_data(snapshot), b"guest data")
 
             # Nothing starts until the user decides.
             blocked, _guest, popen = self.run_main(root, second, instance)
@@ -743,7 +732,7 @@ class BootAndroidTests(unittest.TestCase):
             popen.assert_not_called()
 
             # Restoring puts back the data the update started from.
-            (instance / "data.img").write_bytes(b"damaged by the update")
+            write_data(instance, b"damaged by the update")
             result, _guest, _popen = self.run_main(
                 root, second, instance, ["--restore-snapshot"]
             )
@@ -751,7 +740,7 @@ class BootAndroidTests(unittest.TestCase):
             state = json.loads((instance / "instance.json").read_text())
             self.assertIsNone(state["pending_update"])
             self.assertEqual(state["last_completed"]["release_id"], "rel-b")
-            self.assertEqual((instance / "data.img").read_bytes(), b"guest data")
+            self.assertEqual(read_data(instance / "data"), b"guest data")
             self.assertFalse(snapshot.exists())
 
     def test_an_update_that_booted_is_not_rolled_back_by_the_next_release(
@@ -765,7 +754,7 @@ class BootAndroidTests(unittest.TestCase):
             third = self.installed_release(releases, "rel-c", build=300)
             instance = root / "instance"
             self.run_main(root, first, instance)
-            (instance / "data.img").write_bytes(b"guest data")
+            write_data(instance, b"guest data")
 
             # The update boots, then the run ends without a clean shutdown
             # (the host application was killed): the update still counts.
@@ -777,10 +766,10 @@ class BootAndroidTests(unittest.TestCase):
             self.assertIsNone(state["pending_update"])
             # Not a clean end: the last completed start is still rel-a's.
             self.assertEqual(state["last_completed"]["release_id"], "rel-a")
-            self.assertFalse((instance / "data.img.pre-rel-b").exists())
+            self.assertFalse((instance / "data.pre-rel-b").exists())
 
             # The data has moved on; the next release updates from it.
-            (instance / "data.img").write_bytes(b"data of the booted update")
+            write_data(instance, b"data of the booted update")
             result, _guest, _popen = self.run_main(
                 root, third, instance, booted=False
             )
@@ -789,12 +778,12 @@ class BootAndroidTests(unittest.TestCase):
             self.assertEqual(state["pending_update"]["to_release_id"], "rel-c")
             self.assertEqual(state["pending_update"]["from"]["release_id"], "rel-b")
             self.assertEqual(
-                (instance / "data.img").read_bytes(), b"data of the booted update"
+                read_data(instance / "data"), b"data of the booted update"
             )
             self.assertEqual(
-                (instance / "data.img.pre-rel-c").read_bytes(), b"data of the booted update"
+                read_data(instance / "data.pre-rel-c"), b"data of the booted update"
             )
-            self.assertFalse((instance / "data.img.pre-rel-b").exists())
+            self.assertFalse((instance / "data.pre-rel-b").exists())
 
     def test_retry_keeps_the_snapshot_until_a_clean_boot(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
@@ -804,9 +793,9 @@ class BootAndroidTests(unittest.TestCase):
             second = self.installed_release(releases, "rel-b", build=200)
             instance = root / "instance"
             self.run_main(root, first, instance)
-            (instance / "data.img").write_bytes(b"guest data")
+            write_data(instance, b"guest data")
             self.run_main(root, second, instance, booted=False)
-            snapshot = instance / "data.img.pre-rel-b"
+            snapshot = instance / "data.pre-rel-b"
             self.run_main(root, second, instance, ["--retry"], booted=False)
             self.assertTrue(snapshot.exists())
             self.run_main(root, second, instance, ["--retry"])
@@ -822,13 +811,13 @@ class BootAndroidTests(unittest.TestCase):
             older = self.installed_release(releases, "rel-a", build=100)
             instance = root / "instance"
             self.run_main(root, newer, instance)
-            (instance / "data.img").write_bytes(b"guest data")
+            write_data(instance, b"guest data")
             before = (instance / "instance.json").read_bytes()
             result, _guest, popen = self.run_main(root, older, instance)
             self.assertEqual(result, 1)
             popen.assert_not_called()
             self.assertEqual((instance / "instance.json").read_bytes(), before)
-            self.assertEqual((instance / "data.img").read_bytes(), b"guest data")
+            self.assertEqual(read_data(instance / "data"), b"guest data")
             dry = boot_android.main([
                 "--release", str(older), "--instance", str(instance), "--dry-run",
                 "--adb", str(self.fake_tools(root)[1]),
@@ -842,7 +831,7 @@ class BootAndroidTests(unittest.TestCase):
             self.assertEqual(result, 0)
             state = json.loads((instance / "instance.json").read_text())
             self.assertEqual(state["release_id"], "rel-a")
-            self.assertFalse((instance / "data.img").exists())
+            self.assertFalse((instance / "data").exists())
 
     def test_a_release_number_updates_data_of_the_old_counter_and_not_back(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
@@ -852,7 +841,7 @@ class BootAndroidTests(unittest.TestCase):
             numbered = self.installed_release(releases, "rel-b", build=26)
             instance = root / "instance"
             self.run_main(root, old, instance)
-            (instance / "data.img").write_bytes(b"guest data")
+            write_data(instance, b"guest data")
 
             result, _guest, popen = self.run_main(root, numbered, instance, booted=False)
             self.assertEqual(result, 0)
@@ -862,13 +851,13 @@ class BootAndroidTests(unittest.TestCase):
             self.assertEqual(state["build_incremental"], "26")
             self.assertEqual(state["pending_update"]["to_release_id"], "rel-b")
             self.assertEqual(state["pending_update"]["from"]["build_incremental"], "2026110817")
-            self.assertEqual((instance / "data.img.pre-rel-b").read_bytes(), b"guest data")
+            self.assertEqual(read_data(instance / "data.pre-rel-b"), b"guest data")
 
             # A start that reaches boot_completed finishes the update.
             self.run_main(root, numbered, instance, ["--retry"])
             state = json.loads((instance / "instance.json").read_text())
             self.assertIsNone(state["pending_update"])
-            self.assertFalse((instance / "data.img.pre-rel-b").exists())
+            self.assertFalse((instance / "data.pre-rel-b").exists())
 
             # The old counter is older than the release number, so there is no way back.
             before = (instance / "instance.json").read_bytes()

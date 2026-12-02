@@ -49,14 +49,15 @@ struct DecisionVectorTests {
         }
         var name: String
         var instance: Instance?
-        var dataDisk: Bool
+        /// Whether the instance holds data: its data folder, or the data disk
+        /// of an instance of data layout 1.
+        var data: Bool
         var snapshot: Bool
         var release: Release
         var flags: [String]
         var expect: String
         enum CodingKeys: String, CodingKey {
-            case name, instance, release, flags, expect, snapshot
-            case dataDisk = "data_disk"
+            case name, instance, release, flags, expect, snapshot, data
         }
     }
 
@@ -192,7 +193,7 @@ struct DecisionVectorTests {
 
     @Test func everyVectorIsReproduced() throws {
         let cases = try Self.vectors()
-        #expect(cases.count == 44)
+        #expect(cases.count == 45)
         for vector in cases {
             let state = vector.instance.map { instance in
                 var state = InstanceState(
@@ -221,7 +222,7 @@ struct DecisionVectorTests {
                 sha: vector.release.systemDiskSHA256
             )
             let decision = InstanceRules.decide(
-                state: state, dataDiskExists: vector.dataDisk, snapshotExists: vector.snapshot, release: target, flags: flags
+                state: state, dataDiskExists: vector.data, snapshotExists: vector.snapshot, release: target, flags: flags
             )
             #expect(decision.action.rawValue == vector.expect, "\(vector.name)")
         }
