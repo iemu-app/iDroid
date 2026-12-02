@@ -712,6 +712,12 @@ PRODUCT_PACKAGES += kernarium_reclaim_boot_apps_script
 PRODUCT_COPY_FILES += \
     device/kernarium/andarium/config/kernarium_boot_components.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/kernarium_boot_components.xml
 
+# The Settings entries of the LineageOS services the vendor permissions take
+# away are disabled by default, since LineageParts' boot receiver, which would
+# disable the LiveDisplay one, does not run.
+PRODUCT_COPY_FILES += \
+    device/kernarium/andarium/config/kernarium_left_out_settings.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/kernarium_left_out_settings.xml
+
 # A new guest starts on GMT and Android's automatic time zone has no source in
 # it, so the host application passes its own time zone at every start
 # (ro.boot.kernarium.timezone). Once boot completes this script applies it

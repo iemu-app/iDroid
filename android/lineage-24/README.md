@@ -788,7 +788,9 @@ outcomes are known and not defects of the image:
   --boot-property` passes such a property.
 - LineageOS's Trust, LiveDisplay, Profiles and Health interfaces and SIP calling
   are taken away (`config/kernarium_excluded_features.xml`, `unavailable-feature`
-  elements), and Settings offers no LiveDisplay entry. A new guest starts with
+  elements). Settings lists none of their LineageParts pages
+  (`config/kernarium_left_out_settings.xml`), and LineageParts treats a part
+  whose service is absent as unavailable (route `p0025`). A new guest starts with
   notification cooldown off (`def_notification_cooldown_enabled`, route
   `p0007`), and the quick settings offer do not disturb, rotation and the next
   alarm only (a SystemUI overlay built into the app). Safety Center, the virtual

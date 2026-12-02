@@ -2233,6 +2233,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     archive.writestr(
                         "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml", boot_components
                     )
+                # The left-out services' Settings entries, disabled by the tracked file.
+                archive.writestr(
+                    "SYSTEM_EXT/etc/sysconfig/kernarium_left_out_settings.xml",
+                    (verifier.parents[1] / "overlay/config/kernarium_left_out_settings.xml").read_text(),
+                )
                 # The script that applies the host's time zone, with its init file: the tracked ones,
                 # and the ways each can go wrong.
                 time_zone_script = (
@@ -2963,7 +2968,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     if apk not in statistics_apks:
                         return release_apk
                     marker = ""
-                    dex = b"dex\n035\0 neutral"
+                    dex = b"dex\n035\0 neutral Lorg/lineageos/lineageparts/PartFeatures;"
                     table = b"\x00config_fixture\x00"
                     catalogue = "parts_catalog"
                     if statistics_variant == "parts-manifest":
@@ -4711,6 +4716,20 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                  "resources.arsc": synthetic_resource_table([], booleans=[("config_enableLiveDisplay", True)])})}},
              r"org\.lineageos\.platform-res\.apk does not set config_enableLiveDisplay false"),
 
+            ("left-out-settings-entry-cause",
+             {"entries": {"SYSTEM_EXT/etc/sysconfig/kernarium_left_out_settings.xml": (
+                 b'<config><component-override package="org.lineageos.lineageparts">'
+                 b'<component class="org.lineageos.lineageparts.trust.TrustPreferences" enabled="false" />'
+                 b'</component-override></config>')}},
+             r"kernarium_left_out_settings\.xml disables .*TrustPreferences.*\], not the left-out "
+             r"services' Settings entries"),
+            ("left-out-settings-missing-cause",
+             {"entries": {"SYSTEM_EXT/etc/sysconfig/kernarium_left_out_settings.xml": None}},
+             r"required entries are missing: .*SYSTEM_EXT/etc/sysconfig/kernarium_left_out_settings\.xml"),
+            ("parts-without-part-features-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk": zip_bytes({
+                 "AndroidManifest.xml": release_manifest, "classes.dex": b"dex\n035\0 neutral"})}},
+             r"LineageParts\.apk has no PartFeatures \(route p0025\)"),
             ("cast-tile-cause",
              {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk": synthetic_system_ui_apk(
                  release_manifest, tiles={"quick_settings_tiles_default_split": "internet,cast,dnd"})}},

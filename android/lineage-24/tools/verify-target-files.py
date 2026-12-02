@@ -298,6 +298,7 @@ REQUIRED_ENTRIES = {
     "SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh",
     "SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc",
     "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml",
+    "SYSTEM_EXT/etc/sysconfig/kernarium_left_out_settings.xml",
     "SYSTEM_EXT/bin/kernarium_time_zone.sh",
     "SYSTEM_EXT/etc/init/kernarium_time_zone.rc",
     "SYSTEM_EXT/bin/kernarium_keyboard_default.sh",
@@ -2409,6 +2410,17 @@ EXCLUDED_FEATURES = frozenset({
     "org.lineageos.trust", "org.lineageos.livedisplay", "org.lineageos.profiles",
     "org.lineageos.health", "android.software.sip", "android.software.sip.voip",
 })
+# Their Settings entries are disabled by default (overlay/config/kernarium_left_out_settings.xml), and
+# LineageParts holds route p0025's PartFeatures, which keeps their parts from opening, search and
+# summaries.
+LEFT_OUT_SETTINGS_FILE = "SYSTEM_EXT/etc/sysconfig/kernarium_left_out_settings.xml"
+LEFT_OUT_SETTINGS = (
+    ("org.lineageos.lineageparts", "org.lineageos.lineageparts.livedisplay.LiveDisplaySettings"),
+    ("org.lineageos.lineageparts", "org.lineageos.lineageparts.profiles.ProfilesSettings"),
+    ("org.lineageos.lineageparts", "org.lineageos.lineageparts.trust.TrustPreferences"),
+)
+LINEAGE_PARTS_APK = "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk"
+PART_FEATURES_CLASS = b"Lorg/lineageos/lineageparts/PartFeatures;"
 # No permissions file takes network location away: the host's location is the guest's network
 # provider (the lineage overlay's idroid_location.xml declares it).
 NETWORK_LOCATION_FEATURE = "android.hardware.location.network"
@@ -2493,6 +2505,25 @@ def check_left_out_services(archive: zipfile.ZipFile, infos: dict[str, zipfile.Z
         fail(f"VENDOR/build.prop sets {LEGACY_DRM_PROPERTY}: init would start the legacy DRM service")
     if MEMTRACK_APEX in infos:
         fail(f"{MEMTRACK_APEX} is in the image: the memory-tracking HAL reports nothing here")
+
+
+def check_left_out_settings(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The left-out services' Settings entries are disabled, and LineageParts knows their parts are
+    unavailable."""
+    found = disabled_components(archive, infos, LEFT_OUT_SETTINGS_FILE)
+    if found != LEFT_OUT_SETTINGS:
+        fail(f"{LEFT_OUT_SETTINGS_FILE} disables {list(found)}, not the left-out services' Settings "
+             f"entries {list(LEFT_OUT_SETTINGS)}")
+    try:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, infos[LINEAGE_PARTS_APK],
+                                                   STATISTICS_APK_LIMIT))) as apk:
+            held = any(PART_FEATURES_CLASS in apk.read(name) for name in apk.namelist()
+                       if name.startswith("classes") and name.endswith(".dex"))
+    except (OSError, zipfile.BadZipFile) as error:
+        fail(f"{LINEAGE_PARTS_APK} is not a readable application archive: {error}")
+    if not held:
+        fail(f"{LINEAGE_PARTS_APK} has no PartFeatures (route p0025): its LiveDisplay, profiles, Trust "
+             "and charging parts would open, list and summarise without their services")
 
 
 def check_quick_settings_tiles(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -5987,21 +6018,29 @@ DALVIK_HEAP_PROPERTIES = {
 }
 
 
-def check_boot_components(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The reviewed boot receivers are disabled by default, and nothing else is overridden."""
+def disabled_components(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo],
+                        name: str) -> tuple[tuple[str | None, str | None], ...]:
+    """The package and class of each component a sysconfig file disables, in its order; the file does
+    nothing else."""
     try:
-        root = ET.fromstring(read_small(archive, infos[BOOT_COMPONENTS_FILE]))
+        root = ET.fromstring(read_small(archive, infos[name]))
     except ET.ParseError as parse_error:
-        fail(f"{BOOT_COMPONENTS_FILE} is not XML: {parse_error}")
+        fail(f"{name} is not XML: {parse_error}")
     found = []
     for override in root:
         if override.tag != "component-override":
-            fail(f"{BOOT_COMPONENTS_FILE} holds <{override.tag}>, not only component overrides")
+            fail(f"{name} holds <{override.tag}>, not only component overrides")
         for component in override:
             if component.tag != "component" or component.get("enabled") != "false":
-                fail(f"{BOOT_COMPONENTS_FILE} does more than disable a component")
+                fail(f"{name} does more than disable a component")
             found.append((override.get("package"), component.get("class")))
-    if tuple(found) != BOOT_COMPONENTS:
+    return tuple(found)
+
+
+def check_boot_components(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The reviewed boot receivers are disabled by default, and nothing else is overridden."""
+    found = disabled_components(archive, infos, BOOT_COMPONENTS_FILE)
+    if found != BOOT_COMPONENTS:
         fail(
             f"{BOOT_COMPONENTS_FILE} disables {found}, not the reviewed receivers "
             f"{BOOT_COMPONENTS}: a change to the list is a reviewed change to this verifier too"
@@ -6976,6 +7015,7 @@ def main() -> None:
         check_class_listings(archive, infos)
         check_excluded_features(archive, infos)
         check_left_out_services(archive, infos)
+        check_left_out_settings(archive, infos)
         check_quick_settings_tiles(archive, infos)
         check_notification_cooldown(archive, infos)
         check_dexopt_filters(archive, infos)

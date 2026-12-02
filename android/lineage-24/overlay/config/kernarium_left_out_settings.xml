@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Settings entries of the LineageOS services the product leaves out (kernarium_excluded_features.xml):
+     LineageParts' LiveDisplay, profiles and Trust pages, which Settings would otherwise list. Route
+     p0025 keeps LineageParts from opening, searching or summarising those parts. -->
+<config>
+    <component-override package="org.lineageos.lineageparts">
+        <component class="org.lineageos.lineageparts.livedisplay.LiveDisplaySettings" enabled="false" />
+        <component class="org.lineageos.lineageparts.profiles.ProfilesSettings" enabled="false" />
+        <component class="org.lineageos.lineageparts.trust.TrustPreferences" enabled="false" />
+    </component-override>
+</config>

@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 11:55:04 +0800
+Subject: [PATCH] LineageParts: leave out the parts of services the device
+ leaves out
+
+A device may declare no org.lineageos.livedisplay, profiles, trust or
+health feature, and then the service behind the feature does not run.
+LineageParts' screens, summaries and search providers for those parts
+need the service and fail on a null manager or configuration.
+
+A part whose service's feature the device does not declare is now
+unavailable: the summary updater reports it so, which hides its entry
+in Settings, search leaves it out, and the parts activity does not
+open it.
+---
+ .../lineageos/lineageparts/PartFeatures.java  | 39 +++++++++++++++++++
+ .../lineageos/lineageparts/PartsActivity.java |  8 ++++
+ .../lineageos/lineageparts/PartsUpdater.java  |  3 +-
+ .../LineagePartsSearchIndexablesProvider.java |  7 ++--
+ 4 files changed, 53 insertions(+), 4 deletions(-)
+ create mode 100644 src/org/lineageos/lineageparts/PartFeatures.java
+
+diff --git a/src/org/lineageos/lineageparts/PartFeatures.java b/src/org/lineageos/lineageparts/PartFeatures.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f0a0bf0c04487d63b8fcf1bc2d5dd2096b889b5
+--- /dev/null
++++ b/src/org/lineageos/lineageparts/PartFeatures.java
+@@ -0,0 +1,39 @@
++/*
++ * SPDX-FileCopyrightText: The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.lineageparts;
++
++import android.content.Context;
++
++import lineageos.app.LineageContextConstants;
++import lineageos.preference.PartInfo;
++
++import java.util.Map;
++
++/**
++ * The parts that belong to a LineageOS service a device can leave out. A part whose service's
++ * feature the device does not declare is unavailable: Settings hides its entry, search leaves it
++ * out and it does not open, since its screens and summaries need the service.
++ */
++public final class PartFeatures {
++
++    private static final Map<String, String> FEATURES = Map.of(
++            "charging_control", LineageContextConstants.Features.HEALTH,
++            "livedisplay", LineageContextConstants.Features.LIVEDISPLAY,
++            "live_display_color_profile", LineageContextConstants.Features.LIVEDISPLAY,
++            "profiles_settings", LineageContextConstants.Features.PROFILES,
++            "trust_interface", LineageContextConstants.Features.TRUST);
++
++    private PartFeatures() {
++    }
++
++    public static boolean isAvailable(Context context, PartInfo part) {
++        if (!part.isAvailable()) {
++            return false;
++        }
++        final String feature = FEATURES.get(part.getName());
++        return feature == null || context.getPackageManager().hasSystemFeature(feature);
++    }
++}
+diff --git a/src/org/lineageos/lineageparts/PartsActivity.java b/src/org/lineageos/lineageparts/PartsActivity.java
+index 9830f6c0e22c09dea10ee3b9eee0d2103c3b5b86..b0e7e1cdc6cd005028b1eaeaf21e237792dd9db8 100644
+--- a/src/org/lineageos/lineageparts/PartsActivity.java
++++ b/src/org/lineageos/lineageparts/PartsActivity.java
+@@ -103,6 +103,14 @@ public class PartsActivity extends CollapsingToolbarBaseActivity implements
+                     "Unable to get fragment class: " + getIntent().toString());
+         }
+ 
++        final PartInfo part = info != null ? info
++                : PartsList.get(this).getPartInfoForClass(fragmentClass);
++        if (part != null && !PartFeatures.isAvailable(this, part)) {
++            Log.w(TAG, "Part is not available on this device: " + part.getName());
++            finish();
++            return;
++        }
++
+         setTitleFromIntent(getIntent(), info);
+ 
+         switchToFragment(fragmentClass, initialArgs, -1, mInitialTitle);
+diff --git a/src/org/lineageos/lineageparts/PartsUpdater.java b/src/org/lineageos/lineageparts/PartsUpdater.java
+index d69195456b5c7a744dd2df627251f3a52e14c947..618f82ceafdd9a788575b4db6ce195bfc30aadd2 100644
+--- a/src/org/lineageos/lineageparts/PartsUpdater.java
++++ b/src/org/lineageos/lineageparts/PartsUpdater.java
+@@ -74,7 +74,8 @@ public class PartsUpdater extends RemotePreferenceUpdater {
+ 
+         bundle.putString(EXTRA_KEY, key);
+ 
+-        final Refreshable.SummaryProvider si = getPartSummary(pi);
++        pi.setAvailable(PartFeatures.isAvailable(context, pi));
++        final Refreshable.SummaryProvider si = pi.isAvailable() ? getPartSummary(pi) : null;
+         if (si != null) {
+             pi.setSummary(si.getSummary(context, key));
+             bundle.putString(EXTRA_SUMMARY, pi.getSummary());
+diff --git a/src/org/lineageos/lineageparts/search/LineagePartsSearchIndexablesProvider.java b/src/org/lineageos/lineageparts/search/LineagePartsSearchIndexablesProvider.java
+index 25015cda3744f2bae59e6ea4b933ab56ccefdd17..b7c8864203283bdd8156862f302f1786737d5cdf 100644
+--- a/src/org/lineageos/lineageparts/search/LineagePartsSearchIndexablesProvider.java
++++ b/src/org/lineageos/lineageparts/search/LineagePartsSearchIndexablesProvider.java
+@@ -44,6 +44,7 @@ import android.util.Log;
+ import lineageos.preference.PartInfo;
+ import lineageos.preference.PartsList;
+ 
++import org.lineageos.lineageparts.PartFeatures;
+ import org.lineageos.lineageparts.search.Searchable.SearchIndexProvider;
+ import org.lineageos.platform.internal.R;
+ 
+@@ -71,7 +72,7 @@ public class LineagePartsSearchIndexablesProvider extends SearchIndexablesProvid
+         // from parts_catalog.xml for indexing
+         for (String key : keys) {
+             PartInfo i = PartsList.get(getContext()).getPartInfo(key);
+-            if (i == null || i.getXmlRes() <= 0 || !i.isAvailable()) {
++            if (i == null || i.getXmlRes() <= 0 || !PartFeatures.isAvailable(getContext(), i)) {
+                 continue;
+             }
+ 
+@@ -99,7 +100,7 @@ public class LineagePartsSearchIndexablesProvider extends SearchIndexablesProvid
+         // which don't have an associated XML resource
+         for (String key : keys) {
+             PartInfo i = PartsList.get(getContext()).getPartInfo(key);
+-            if (i == null || !i.isAvailable()) {
++            if (i == null || !PartFeatures.isAvailable(getContext(), i)) {
+                 continue;
+             }
+ 
+@@ -160,7 +161,7 @@ public class LineagePartsSearchIndexablesProvider extends SearchIndexablesProvid
+ 
+         for (String key : keys) {
+             PartInfo i = PartsList.get(getContext()).getPartInfo(key);
+-            if (i == null || !i.isAvailable()) {
++            if (i == null || !PartFeatures.isAvailable(getContext(), i)) {
+                 continue;
+             }
+ 
