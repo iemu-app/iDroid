@@ -8,32 +8,34 @@ import UIKit
 
 // MARK: The runtime's end
 
-/// The guest's hardware keyboard and mouse as the runtime offers them
-/// (`kernarium_runtime_set_input_connected` and the entries after it). A fake
-/// stands in for the runtime in the tests.
+/// The guest's hardware keyboard, mouse and stylus as the runtime offers them
+/// (`kernarium_runtime_set_input_connected`, the entries after it and
+/// `send_stylus`). A fake stands in for the runtime in the tests.
 @MainActor
 protocol HardwareInputRuntime: AnyObject {
-    /// Plugs or unplugs the keyboard or the mouse; true when the runtime took
-    /// the request, which it does not between runs.
+    /// Plugs or unplugs the keyboard, the mouse or the stylus; true when the
+    /// runtime took the request, which it does not between runs.
     func setConnected(_ device: HardwareInputDevice, _ connected: Bool) -> Bool
     func sendKey(usage: UInt32, pressed: Bool)
     func sendPointer(_ report: PointerReport)
     func sendMouse(dx: Int32, dy: Int32, buttons: UInt32, wheel: Int32, horizontalWheel: Int32)
+    func sendStylus(_ report: StylusReport)
     /// What Android tells the host: the keyboard's lights and a capture of the
     /// pointer. The handler is called on the main actor.
     func setStatusHandler(_ handler: (@MainActor (HardwareInputStatus, Bool) -> Void)?)
 }
 
 enum HardwareInputDevice: Equatable, Sendable {
-    case keyboard, mouse
+    case keyboard, mouse, stylus
 }
 
 enum HardwareInputStatus: Equatable, Sendable {
     case numLock, capsLock, scrollLock, pointerCapture
-    /// The guest registered its keyboard, or its pointer (the mouse and the
-    /// absolute pointer both), or lost it: the guest has the device only from
-    /// then on, and a kernel without the hot-plug topic never says it.
-    case keyboardRegistered, pointerRegistered
+    /// The guest registered its keyboard, its pointer (the mouse and the
+    /// absolute pointer both) or its stylus, or lost it: the guest has the
+    /// device only from then on, and a kernel without the hot-plug topic never
+    /// says it.
+    case keyboardRegistered, pointerRegistered, stylusRegistered
 }
 
 /// The loader's entries, the runtime of the device application.
@@ -43,6 +45,7 @@ final class LoaderHardwareInputRuntime: HardwareInputRuntime {
         let number = switch device {
         case .keyboard: Int32(KERNARIUM_RUNTIME_INPUT_KEYBOARD)
         case .mouse: Int32(KERNARIUM_RUNTIME_INPUT_MOUSE)
+        case .stylus: Int32(KERNARIUM_RUNTIME_INPUT_STYLUS)
         }
         return kernarium_runtime_loader_set_input_connected(number, connected) == 0
     }
@@ -57,6 +60,19 @@ final class LoaderHardwareInputRuntime: HardwareInputRuntime {
 
     func sendMouse(dx: Int32, dy: Int32, buttons: UInt32, wheel: Int32, horizontalWheel: Int32) {
         _ = kernarium_runtime_loader_send_mouse(dx, dy, buttons, wheel, horizontalWheel)
+    }
+
+    func sendStylus(_ report: StylusReport) {
+        let state: Int32 = switch report.state {
+        case .outOfRange: Int32(KERNARIUM_RUNTIME_STYLUS_OUT_OF_RANGE)
+        case .hovering: Int32(KERNARIUM_RUNTIME_STYLUS_HOVERING)
+        case .touching: Int32(KERNARIUM_RUNTIME_STYLUS_TOUCHING)
+        }
+        var sent = kernarium_runtime_stylus_state(
+            struct_size: UInt32(MemoryLayout<kernarium_runtime_stylus_state>.size), state: UInt32(state),
+            x: report.x, y: report.y, pressure: Float(report.pressure), distance: Float(report.distance),
+            altitude: Float(report.altitude), azimuth: Float(report.azimuth), buttons: report.buttons)
+        _ = kernarium_runtime_loader_send_stylus(&sent)
     }
 
     func setStatusHandler(_ handler: (@MainActor (HardwareInputStatus, Bool) -> Void)?) {
@@ -75,6 +91,7 @@ final class LoaderHardwareInputRuntime: HardwareInputRuntime {
             case KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_CAPTURE: known = .pointerCapture
             case KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED: known = .keyboardRegistered
             case KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED: known = .pointerRegistered
+            case KERNARIUM_RUNTIME_INPUT_STATUS_STYLUS_REGISTERED: known = .stylusRegistered
             default: return
             }
             MainActor.assumeIsolated { handler(known, on) }
@@ -195,7 +212,8 @@ final class GameControllerHardware: HardwarePresence, RawMouseSource {
 
 // MARK: The session
 
-/// The guest's hardware keyboard and mouse while a run goes on.
+/// The guest's hardware keyboard and mouse while a run goes on, and its
+/// stylus (`PencilSession`), which shares their runtime and their run.
 ///
 /// The guest has them from boot, unplugged; this plugs them while iOS has the
 /// hardware (`HardwareInputPolicy`), sends the keys the guest view takes as
@@ -208,6 +226,8 @@ final class GameControllerHardware: HardwarePresence, RawMouseSource {
 final class KeyboardMouse: GuestHardwareSink {
     /// What the guest view hands its events to.
     let input: GuestHardwareInput
+    /// The Apple Pencil.
+    let pencil: PencilSession
 
     private let runtime: any HardwareInputRuntime
     private let presence: any HardwarePresence
@@ -240,12 +260,14 @@ final class KeyboardMouse: GuestHardwareSink {
         clock: @escaping () -> Double = { MonotonicClock.continuousSeconds() },
         wantsLock: @escaping (Bool) -> Void = { _ in }
     ) {
-        self.runtime = runtime ?? LoaderHardwareInputRuntime()
+        let runtime = runtime ?? LoaderHardwareInputRuntime()
+        self.runtime = runtime
         self.presence = presence
         self.rawMouse = rawMouse
         self.clock = clock
         self.wantsLock = wantsLock
         input = GuestHardwareInput(clock: clock)
+        pencil = PencilSession(runtime: runtime)
         policy.supportsMouse = supportsMouse
         input.sink = self
         presence.changed = { [weak self] in self?.presenceChanged() }
@@ -299,6 +321,7 @@ final class KeyboardMouse: GuestHardwareSink {
             }
         }
         input.isActive = inFront
+        pencil.update(running: running, foreground: foreground)
         applyCapture(capture.inFront(inFront && !overlaid))
         evaluate()
     }
@@ -312,6 +335,7 @@ final class KeyboardMouse: GuestHardwareSink {
         keysDown.removeAll()
         input.keyboardPlugged()
         pointerRegistered = false
+        pencil.guestRestarted()
         applyCapture(capture.androidCaptured(false))
         evaluate()
     }
@@ -453,6 +477,8 @@ final class KeyboardMouse: GuestHardwareSink {
         case .pointerRegistered:
             pointerRegistered = on
             evaluate()
+        case .stylusRegistered:
+            pencil.guestRegistered(on)
         case .keyboardRegistered:
             // Keys wait in the runtime until the keyboard is registered, so
             // there is nothing for the application to hold back.
@@ -536,18 +562,31 @@ enum HardwareInputEvent: Equatable {
     case key(usage: UInt32, pressed: Bool)
     case pointer(PointerReport)
     case mouse(dx: Int32, dy: Int32, buttons: UInt32, wheel: Int32, horizontalWheel: Int32)
+    case stylus(StylusReport)
 
     /// One line of the probe's log.
     var line: String {
         switch self {
         case let .connect(device, connected):
-            "connect \(device == .keyboard ? "keyboard" : "mouse") \(connected ? 1 : 0)"
+            "connect \(device.name) \(connected ? 1 : 0)"
         case let .key(usage, pressed):
             "key 0x\(String(usage, radix: 16)) \(pressed ? "down" : "up")"
         case let .pointer(report):
             "pointer \(report.x) \(report.y) b\(report.buttons) \(report.inRange ? "in" : "out")"
         case let .mouse(dx, dy, buttons, wheel, horizontalWheel):
             "mouse \(dx) \(dy) b\(buttons) w\(wheel) h\(horizontalWheel)"
+        case let .stylus(report):
+            "stylus \(report.state) \(report.x) \(report.y) b\(report.buttons)"
+        }
+    }
+}
+
+private extension HardwareInputDevice {
+    var name: String {
+        switch self {
+        case .keyboard: "keyboard"
+        case .mouse: "mouse"
+        case .stylus: "stylus"
         }
     }
 }
@@ -579,7 +618,11 @@ final class RecordingHardwareInputRuntime: HardwareInputRuntime {
         record(.connect(device, connected))
         if registers {
             // The guest's driver answers after the plug, not within it.
-            let status: HardwareInputStatus = device == .keyboard ? .keyboardRegistered : .pointerRegistered
+            let status: HardwareInputStatus = switch device {
+            case .keyboard: .keyboardRegistered
+            case .mouse: .pointerRegistered
+            case .stylus: .stylusRegistered
+            }
             Task { @MainActor [weak self] in self?.androidSays(status, connected) }
         }
         return true
@@ -595,6 +638,10 @@ final class RecordingHardwareInputRuntime: HardwareInputRuntime {
 
     func sendMouse(dx: Int32, dy: Int32, buttons: UInt32, wheel: Int32, horizontalWheel: Int32) {
         record(.mouse(dx: dx, dy: dy, buttons: buttons, wheel: wheel, horizontalWheel: horizontalWheel))
+    }
+
+    func sendStylus(_ report: StylusReport) {
+        record(.stylus(report))
     }
 
     func setStatusHandler(_ handler: (@MainActor (HardwareInputStatus, Bool) -> Void)?) {

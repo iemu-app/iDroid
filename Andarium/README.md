@@ -853,6 +853,19 @@ address space holds, so this is a fallback.
   a key when iOS's state differs from the light Android reports
   (`CapsLockReconciler`). Android hides its on-screen keyboard while it has a
   hardware keyboard.
+- **Apple Pencil.** The guest has a stylus (a virtio-input device, plugged at
+  run time) that Android sees as a pen: its strokes with the pencil's
+  pressure, tilt and orientation, its hover where the iPad reports one, the
+  squeeze as the primary stylus button held and a double tap as a click of the
+  secondary one, unless the person set that pencil action to nothing in iOS
+  Settings. Finger touches stay touches, so an Android application tells the
+  pen from a palm by its tool type. The first touch or hover of a pencil over
+  the display plugs the stylus, which stays for the run, as iOS says nothing
+  of a pencil that goes; the pencil is the stylus once the guest has
+  registered it (runtime API 50), and until then, and for good on a kernel
+  that never registers it, its touches are a finger's (`PencilSession`,
+  `GuestStylusInput`). A stroke that leaves the display, the front, a restart
+  or the run's end takes the pen out of range.
 - **Resolution.** Home's Guest system section has a Resolution row: the pixels
   the guest's display will have, and the end's name where the choice is an
   end (Native, Fastest), with Change opening the list of every choice with its

@@ -91,6 +91,8 @@ struct GuestLayer: View {
             // keys and the system pointer, except while a sheet or an
             // alert needs them.
             hardwareInput: (model.driver as? LiveRuntime)?.keyboardMouse.input,
+            // The Apple Pencil, once the guest has its stylus.
+            stylusInput: (model.driver as? LiveRuntime)?.keyboardMouse.pencil.input,
             hardwareFocus: model.guestHasKeys
         ) { view, geometry in
             (model.driver as? LiveRuntime)?.viewDidLayout(view, geometry)

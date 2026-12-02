@@ -196,6 +196,10 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     /// scroll; a display without leaves them to the system, as Kernarium's
     /// does.
     var hardwareInput: GuestHardwareInput?
+    /// The Apple Pencil: a display with one gives it the pencil's touches,
+    /// hover, squeeze and double tap; a display without leaves the pencil's
+    /// touches to the touchscreen, as a finger's.
+    var stylusInput: GuestStylusInput?
     /// Whether the display holds the keyboard focus the hardware keys need:
     /// the application says no while a sheet or an alert has the keys.
     var hardwareFocus = false
@@ -221,6 +225,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.autoResizeDrawable = false
         view.isMultipleTouchEnabled = true
         view.hardwareInput = hardwareInput
+        view.stylusInput = stylusInput
         view.applyAccessibility(accessibility)
         let controller = GuestDisplayViewController(metalView: view)
         controller.displayLayerView = displayLayerView
@@ -239,6 +244,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.contactDidChange = contactDidChange
         view.scale = scale
         view.hardwareInput = hardwareInput
+        view.stylusInput = stylusInput
         view.applyAccessibility(accessibility)
         if let keyboardVisible {
             view.setKeyboardVisible(keyboardVisible.wrappedValue)
@@ -256,6 +262,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         controller.metalView.finishHostResize()
         controller.metalView.stopDisplayLayers()
         controller.metalView.hardwareInput = nil
+        controller.metalView.stylusInput = nil
         controller.metalView.resignFirstResponder()
     }
 }
@@ -502,6 +509,16 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
             } else {
                 removePointerRecognizers()
             }
+        }
+    }
+
+    /// The Apple Pencil this view hands its touches, hover and buttons to.
+    /// Setting another, or none, takes the pen out of range.
+    var stylusInput: GuestStylusInput? {
+        didSet {
+            guard stylusInput !== oldValue else { return }
+            oldValue?.detach(from: self)
+            stylusInput?.attach(to: self) { [weak self] in self?.pointerMapping() }
         }
     }
 
@@ -810,6 +827,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
         reclaimHardwareFocus()
+        let touches = stylusInput?.take(touches, .began, event: event, in: self) ?? touches
         let (pointerTouches, fingers) = split(touches, beginning: true)
         for touch in fingers where touch.type == .indirectPointer {
             hardwareInput?.pointerTouchBeganUnrouted()
@@ -827,6 +845,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesMoved(touches, with: event)
+        let touches = stylusInput?.take(touches, .moved, event: event, in: self) ?? touches
         let (pointerTouches, fingers) = split(touches, beginning: false)
         for touch in fingers {
             let coalesced = (event?.coalescedTouches(for: touch) ?? []).map {
@@ -846,6 +865,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
+        let touches = stylusInput?.take(touches, .ended, event: event, in: self) ?? touches
         let (pointerTouches, fingers) = split(touches, beginning: false)
         for touch in fingers {
             sendTouchEvents(touchContacts.end(
@@ -863,6 +883,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         with event: UIEvent?
     ) {
         super.touchesCancelled(touches, with: event)
+        let touches = stylusInput?.take(touches, .cancelled, event: event, in: self) ?? touches
         let (pointerTouches, fingers) = split(touches, beginning: false)
         for touch in fingers {
             sendTouchEvents(touchContacts.cancel(ObjectIdentifier(touch)))
@@ -949,6 +970,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     func cancelTrackedTouches() {
         sendTouchEvents(touchContacts.cancelAll())
         pointerTouchIDs.removeAll()
+        stylusInput?.cancel(in: self)
     }
 
     override func didMoveToWindow() {

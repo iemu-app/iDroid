@@ -21,9 +21,11 @@ Core/                                  GuestHostCore, a Swift package both
                                        (RunSpace), the start check's text
                                        (StartSpace), and the pause for space
                                        (SpacePauser, SuspensionCheck,
-                                       SpacePause), and the hardware keyboard and
-                                       pointer (the keys held down, Caps Lock, the
-                                       pointer's position, buttons and scroll), and
+                                       SpacePause), and the hardware keyboard,
+                                       pointer and stylus (the keys held down, Caps
+                                       Lock, the pointer's position, buttons and
+                                       scroll, the pencil's strokes, hover and
+                                       buttons), and
                                        the display's scale: guest pixels to a point,
                                        or native, with the pixels and density it
                                        gives a view, the host's stop of a run
@@ -49,6 +51,9 @@ Sources/GuestInput.swift               touch and pointer mapping onto the guest'
 Sources/GuestHardwareInput.swift       what the display does with hardware keys and
                                        the system pointer, between UIKit's events and
                                        the application's sink
+Sources/GuestStylusInput.swift         what the display does with an Apple Pencil
+                                       (touches, hover, squeeze, double tap), between
+                                       UIKit's events and the application's sink
 Sources/GuestResizeHold.swift          when the guest keeps its display mode while the
                                        host view changes size
 Sources/SceneCoverage.swift            whether a window scene fills its screen
