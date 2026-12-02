@@ -146,25 +146,25 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu shares this device's location with the virtual machine when you turn on Location, and with the apps in Android that you let use it, while iDroid Emu is open."
+            "value" : "iDroid Emu shares this device's location with the virtual machine when you turn on Location, and with the apps in Android that you let use it, while iDroid Emu is open. The weather widget, once you add it to Android's Home, sends an approximate location to Open-Meteo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emuは、“位置情報”をオンにしたとき、iDroid Emuを開いている間、このデバイスの位置情報を仮想マシンと、使用を許可したAndroid内のアプリに共有します。"
+            "value" : "iDroid Emuは、“位置情報”をオンにしたとき、iDroid Emuを開いている間、このデバイスの位置情報を仮想マシンと、使用を許可したAndroid内のアプリに共有します。Androidのホームに天気ウィジェットを追加すると、おおよその位置情報がOpen-Meteoに送信されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启“位置”后，iDroid Emu会在打开期间将此设备的位置共享给虚拟机，以及你允许使用位置的Android应用。"
+            "value" : "开启“位置”后，iDroid Emu会在打开期间将此设备的位置共享给虚拟机，以及你允许使用位置的Android应用。你在Android主屏幕添加天气小组件后，它会将大致位置发送给Open-Meteo。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟「位置」後，iDroid Emu會在開啟期間將此裝置的位置分享給虛擬機器，以及你允許使用位置的Android應用程式。"
+            "value" : "開啟「位置」後，iDroid Emu會在開啟期間將此裝置的位置分享給虛擬機器，以及你允許使用位置的Android應用程式。你在Android主畫面加入天氣小工具後，它會將大概位置傳送給Open-Meteo。"
           }
         }
       }

@@ -68,8 +68,14 @@ struct LauncherTests {
             .cards(shown: false),
             .layout(layout),
             .layout(LauncherLayout()),
+            .layout(LauncherLayout(pages: [[
+                .app(Self.key(Self.mail)),
+                .folder(LauncherFolder(id: "f1", name: "Work", apps: [Self.key(Self.maps), Self.key(Self.notes)])),
+                .widget(LauncherWidget(id: "w1", kind: .clock, span: LauncherSpan(columns: 2, rows: 2))),
+            ]], hidden: [Self.key(Self.clock)])),
             .appearance(darkIcons: true),
             .info(Self.key(Self.notes)),
+            .search(query: "weather in Taipei"),
         ]
         for message in messages {
             #expect(try roundTrip(.launcher(message)) == .launcher(message))
@@ -88,6 +94,19 @@ struct LauncherTests {
         #expect(String(decoding: body, as: UTF8.self)
             == #"{"hidden":[],"items":[{"component":"com.example.mail\/com.example.mail.MainActivity","user":0}],"version":1}"#)
         #expect(HostServicesStream.capabilities.contains("launcher"))
+        #expect(try header(.launcher(.search(query: "café"))).0 == #"{"query":"café","t":"launcher.search"}"#)
+        let pages = LauncherLayout(pages: [[
+            .app(Self.key(Self.mail)),
+            .folder(LauncherFolder(id: "f1", name: "Work", apps: [Self.key(Self.maps, user: 10)])),
+            .widget(LauncherWidget(id: "w1", kind: .android, span: LauncherSpan(columns: 4, rows: 2),
+                                   provider: Self.key(Self.clock))),
+        ]])
+        let expected = #"{"hidden":[],"pages":[[{"component":"com.example.mail\/com.example.mail.MainActivity","#
+            + #""type":"app","user":0},{"apps":[{"component":"com.example.maps\/com.example.maps.Maps","user":10}],"#
+            + #""id":"f1","name":"Work","type":"folder"},{"id":"w1","kind":"android","#
+            + #""provider":"com.example.clock\/com.example.clock.Clock","span":[4,2],"type":"widget","user":0}]],"#
+            + #""version":2}"#
+        #expect(String(decoding: try header(.launcher(.layout(pages))).1, as: UTF8.self) == expected)
     }
 
     @Test func theGuestsMessagesAreReadStrictly() throws {
@@ -184,7 +203,7 @@ struct LauncherTests {
     @Test func aLayoutSurvivesItsFile() throws {
         let layout = LauncherLayout(items: [Self.key(Self.maps), Self.key(Self.mail, user: 10)], hidden: [Self.key(Self.notes)])
         #expect(try LauncherLayout.decode(layout.encoded()) == layout)
-        #expect(try LauncherLayout.decode(Data(#"{"version":1}"#.utf8)) == LauncherLayout())
+        #expect(try LauncherLayout.decode(Data(#"{"version":1}"#.utf8)) == LauncherLayout(items: []))
         #expect(throws: LauncherFileError.malformed) {
             try LauncherLayout.decode(Data(#"{"version":1,"items":[{"component":"a.b/a.b.C"}]}"#.utf8))
         }
@@ -254,49 +273,6 @@ struct LauncherTests {
     }
 
     // MARK: Home
-
-    @Test func homeFollowsTheLayoutThenTheLaunchersOrder() {
-        let apps = [Self.app(Self.mail, "Mail"), Self.app(Self.maps, "Maps"), Self.app(Self.notes, "Notes"),
-                    Self.app(Self.clock, "Clock")]
-        let layout = LauncherLayout(
-            items: [Self.key(Self.notes), Self.key(Self.clock, user: 10), Self.key(Self.mail), Self.key(Self.notes)],
-            hidden: [Self.key(Self.maps)])
-        #expect(LauncherArrangement.apps(apps, layout: layout).map(\.label) == ["Notes", "Mail", "Clock"])
-        #expect(LauncherArrangement.apps(apps, layout: LauncherLayout()).map(\.label) == ["Mail", "Maps", "Notes", "Clock"])
-    }
-
-    @Test func anEditWritesHomesWholeOrderAndKeepsWhatIsNotShown() {
-        let apps = [Self.app(Self.mail, "Mail"), Self.app(Self.maps, "Maps"), Self.app(Self.notes, "Notes")]
-        let absent = Self.key(Self.clock, user: 10)
-        let layout = LauncherLayout(items: [absent, Self.key(Self.maps)], hidden: [])
-        let shown = LauncherArrangement.apps(apps, layout: layout)
-        #expect(shown.map(\.label) == ["Maps", "Mail", "Notes"])
-
-        let removed = LauncherArrangement.removing(Self.key(Self.mail), shown: shown, layout: layout)
-        #expect(removed == LauncherLayout(items: [Self.key(Self.maps), Self.key(Self.notes), absent],
-                                          hidden: [Self.key(Self.mail)]))
-        #expect(LauncherArrangement.apps(apps, layout: removed).map(\.label) == ["Maps", "Notes"])
-
-        let restored = LauncherArrangement.restoringHidden(layout: removed)
-        #expect(LauncherArrangement.apps(apps, layout: restored).map(\.label) == ["Maps", "Notes", "Mail"])
-    }
-
-    @Test func aMovedAppTakesItsTargetsPlace() {
-        let apps = [Self.app(Self.mail, "Mail"), Self.app(Self.maps, "Maps"), Self.app(Self.notes, "Notes"),
-                    Self.app(Self.clock, "Clock")]
-        let shown = LauncherArrangement.apps(apps, layout: LauncherLayout())
-        func order(_ layout: LauncherLayout) -> [String] { LauncherArrangement.apps(apps, layout: layout).map(\.label) }
-        let forward = LauncherArrangement.moving(Self.key(Self.mail), to: Self.key(Self.notes), shown: shown,
-                                                 layout: LauncherLayout())
-        #expect(order(forward) == ["Maps", "Notes", "Mail", "Clock"])
-        let back = LauncherArrangement.moving(Self.key(Self.clock), to: Self.key(Self.maps), shown: shown,
-                                              layout: LauncherLayout())
-        #expect(order(back) == ["Mail", "Clock", "Maps", "Notes"])
-        let end = LauncherArrangement.moving(Self.key(Self.mail), to: nil, shown: shown, layout: LauncherLayout())
-        #expect(order(end) == ["Maps", "Notes", "Clock", "Mail"])
-        let same = LauncherLayout(items: [Self.key(Self.maps)])
-        #expect(LauncherArrangement.moving(Self.key(Self.maps), to: Self.key(Self.maps), shown: shown, layout: same) == same)
-    }
 
     @Test func theStatusBarIconsAreDarkOverALightHome() {
         #expect(abs(LauncherAppearance.luminance(red: 1, green: 1, blue: 1) - 1) < 1e-9)

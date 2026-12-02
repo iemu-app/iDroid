@@ -196,6 +196,7 @@ final class LauncherOverlayView: UIView {
         }
         switch outcome {
         case .home where launcher.home.visible:
+            launcher.closeHomePanels()
             drag?.restore()
         case .home:
             launcher.goHome()

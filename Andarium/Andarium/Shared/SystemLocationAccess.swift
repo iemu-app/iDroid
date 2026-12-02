@@ -4,10 +4,11 @@ import AndariumCore
 import CoreLocation
 import Foundation
 
-/// What iOS says about Andarium's location access, through the process's one
-/// location manager. The device application's `HostLocation` reads positions
-/// through it as well; the Simulator preview uses it alone, to run the
-/// Location switch against the Simulator's own permission.
+/// What iOS says about Andarium's location access, through the location
+/// manager of the guest's location. The device application's `HostLocation`
+/// reads positions through it as well (the native Home's weather widget has
+/// its own, at reduced accuracy); the Simulator preview uses it alone, to run
+/// the Location switch against the Simulator's own permission.
 ///
 /// Creating the manager, reading the access and asking never use the
 /// location, and only a call to `request` can show iOS's question.

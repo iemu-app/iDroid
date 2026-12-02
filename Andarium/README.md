@@ -1068,15 +1068,32 @@ address space holds, so this is a fallback.
   guest's host services offer `launcher`, the device draws Home and the
   multitasking cards (`NativeLauncher`; the frames are `LauncherMessage`). It
   is made at the run's first visible Home and released when another app takes
-  the Home role or the run ends. Home is a grid of the launcher's apps in the
-  display-layer region its HomeActivity leaves, under Android's status bar,
-  shade, dialogs and keyboard; it is read from the launcher's files in the
-  instance's data folder, which the guest alone writes (`LauncherFiles`:
-  lowercase names, no symbolic link, bounded, strictly decoded, the last good
-  copy kept). A tap opens an app, a long press offers its details and takes
-  it off Home or puts the removed apps back, and an icon dragged onto another
-  moves there; each edit goes to the guest as the whole new layout, which the
-  launcher writes. The status bar's icons over Home are dark where its
+  the Home role or the run ends. Home is pages of the launcher's apps, folders
+  and widgets in the display-layer region its HomeActivity leaves, under
+  Android's status bar, shade, dialogs and keyboard; it is read from the
+  launcher's files in the instance's data folder, which the guest alone writes
+  (`LauncherFiles`: lowercase names, no symbolic link, bounded, strictly
+  decoded, the last good copy kept). The layout (`LauncherLayout`) holds each
+  page's items in order; `LauncherArrangement` puts the apps it neither places
+  nor hides at the end of the last page, lays each page out on screens of a
+  grid that fits the region, and makes every edit. A tap opens an app or a
+  folder; a long press offers an app's details and its removal from Home,
+  renames or removes a folder, removes a widget, or on an empty place opens
+  the widget picker; an app dragged onto another makes a folder, onto a
+  folder joins it, and anything dragged elsewhere moves there, a drag held at
+  a side turning the page; a folder left with one app becomes that app. Each
+  edit goes to the guest as the whole new layout, which the launcher writes;
+  a guest whose `hello` does not name `launcher.layout2` takes version 1, one
+  list of apps, and gets no folder or widget. A swipe up on Home, or its
+  button, opens the drawer of every app by name, where an app off Home stays
+  (`LauncherDrawer`: its search ignores case, diacritics and width), and for a
+  guest that names `launcher.search` a web search Android performs. The
+  widgets are the host's own: a clock, a search box that opens the drawer's
+  search, and the weather (`LauncherWeather`: Open-Meteo's current conditions
+  for the location at reduced accuracy rounded to 0.1°, read at most every 30
+  minutes and only while Home shows; the location is asked for when the
+  widget is added). An Android widget in the layout shows as a placeholder:
+  nothing hosts Android's widgets. The status bar's icons over Home are dark where its
   background is light (`LauncherAppearance`). The cards show one recent task
   each, the most recent on the right, with the last frame the display showed
   while it was in front (`GuestMetalView.copyShownFrame`, kept in memory for

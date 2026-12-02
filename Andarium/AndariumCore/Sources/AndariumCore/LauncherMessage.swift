@@ -36,6 +36,14 @@ public enum LauncherMessage: Equatable, Sendable {
     /// Opens Android's details of the app's package (a guest whose `hello`
     /// names `launcher.info`).
     case info(LauncherAppKey)
+    /// A web search Android performs (a guest whose `hello` names
+    /// `launcher.search`).
+    case search(query: String)
+}
+
+extension LauncherMessage {
+    /// The longest query of `search`, in UTF-16 code units.
+    public static let longestQuery = 1024
 }
 
 /// iDroidLauncher's Home: shown or not, the display-layer region its window
@@ -112,6 +120,8 @@ extension LauncherMessage {
             return (["t": "launcher.appearance", "darkIcons": darkIcons], Data())
         case let .info(key):
             return (app("launcher.info", key), Data())
+        case let .search(query):
+            return (["t": "launcher.search", "query": query], Data())
         }
     }
 
@@ -177,6 +187,9 @@ extension LauncherMessage {
             return .appearance(darkIcons: try bool("darkIcons"))
         case "launcher.info":
             return .info(try app())
+        case "launcher.search":
+            guard let query = fields["query"] as? String else { throw malformed }
+            return .search(query: query)
         default:
             return nil
         }

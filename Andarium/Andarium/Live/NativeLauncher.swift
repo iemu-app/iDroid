@@ -19,6 +19,7 @@ final class LauncherHost {
     private var tasks = LauncherTaskList()
     private var offersInfo = false
     private var offersCards = false
+    private var homeOffers = LauncherHomeOffers()
     private var active = false
 
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
@@ -36,8 +37,10 @@ final class LauncherHost {
     func connected(capabilities: Set<String>) {
         offersInfo = capabilities.contains("launcher.info")
         offersCards = capabilities.contains("launcher.cards")
+        homeOffers = LauncherHomeOffers(capabilities: capabilities)
         launcher?.offersInfo = offersInfo
         launcher?.offersCards = offersCards
+        launcher?.homeOffers = homeOffers
         launcher?.connected()
     }
 
@@ -71,6 +74,7 @@ final class LauncherHost {
                 launcher = made
                 NativeLauncher.current = made
                 made.offersCards = offersCards
+                made.homeOffers = homeOffers
                 made.start()
             } else {
                 launcher?.home = state
@@ -82,7 +86,7 @@ final class LauncherHost {
             launcher?.tasks = list
         case let .overview(action):
             launcher?.overview(action)
-        case .open, .task, .goHome, .cards, .layout, .appearance, .info:
+        case .open, .task, .goHome, .cards, .layout, .appearance, .info, .search:
             break
         }
     }
@@ -144,6 +148,8 @@ final class NativeLauncher {
             updateCapture()
             // Android went Home over the cards; a guest that takes `cards` says so itself.
             if home.visible, !oldValue.visible, overviewShown, !offersCards { overlay.hideOverview(animated: true) }
+            if !home.visible, oldValue.visible { homeModel.closePanels() }
+            updateShown()
         }
     }
 
@@ -160,6 +166,15 @@ final class NativeLauncher {
         didSet { homeModel.offersInfo = offersInfo }
     }
 
+    /// What the guest's launcher takes beyond version 1: pages, folders and
+    /// widgets, and the web search.
+    var homeOffers = LauncherHomeOffers() {
+        didSet {
+            homeModel.rich = homeOffers.layout2
+            homeModel.offersSearch = homeOffers.search
+        }
+    }
+
     /// The guest brings its Home to the front while the cards are open.
     var offersCards = false
 
@@ -169,6 +184,7 @@ final class NativeLauncher {
             // What shows as Andarium leaves is the task's last frame.
             if !active, let id = captureTarget(active: true) { capture(id) }
             updateCapture()
+            updateShown()
         }
     }
 
@@ -183,16 +199,13 @@ final class NativeLauncher {
         self.active = active
         homeModel.offersInfo = offersInfo
         homeModel.open = { [weak self] app in self?.send(.open(app.key)) }
-        homeModel.info = { [weak self] app in self?.send(.info(app.key)) }
-        homeModel.remove = { [weak self] app in
-            self?.edit { LauncherArrangement.removing(app.key, shown: $1, layout: $0) }
+        homeModel.info = { [weak self] key in self?.send(.info(key)) }
+        homeModel.edit = { [weak self] change in self?.edit(change) }
+        homeModel.search = { [weak self] query in
+            guard self?.homeOffers.search == true else { return }
+            self?.send(.search(query: LauncherArrangement.clip(query, utf16: LauncherMessage.longestQuery)))
         }
-        homeModel.move = { [weak self] key, target in
-            self?.edit { LauncherArrangement.moving(key, to: target, shown: $1, layout: $0) }
-        }
-        homeModel.restore = { [weak self] in
-            self?.edit { layout, _ in LauncherArrangement.restoringHidden(layout: layout) }
-        }
+        updateShown()
     }
 
     /// Reads the files, puts Home in its region and the overlay over the display.
@@ -332,21 +345,35 @@ final class NativeLauncher {
     }
 
     private func arrange() {
-        let shown = LauncherArrangement.apps(apps.apps, layout: layout)
-        if homeModel.apps != shown { homeModel.apps = shown }
+        if homeModel.apps != apps.apps { homeModel.apps = apps.apps }
+        let effective = LauncherArrangement.effective(layout, apps: apps.apps)
+        if homeModel.layout != effective { homeModel.layout = effective }
         if homeModel.icons != icons { homeModel.icons = icons }
-        if homeModel.hiddenCount != layout.hidden.count { homeModel.hiddenCount = layout.hidden.count }
         overlay.tasksChanged()
     }
 
-    /// An edit of Home: the guest writes the new layout, and Home shows it
-    /// at once.
-    private func edit(_ change: (LauncherLayout, [LauncherApp]) -> LauncherLayout) {
-        let edited = change(layout, homeModel.apps)
-        guard edited != layout, connectedNow else { return }
+    /// An edit of Home, from the layout it shows: the guest writes the new
+    /// layout, in the version it takes, and Home shows it at once.
+    private func edit(_ change: (LauncherLayout) -> LauncherLayout) {
+        let current = LauncherArrangement.effective(layout, apps: apps.apps)
+        var edited = LauncherArrangement.normalized(change(current))
+        if !homeOffers.layout2 { edited = edited.flattened() }
+        edited.version = homeOffers.layout2 ? LauncherLayout.version : 1
+        guard connectedNow, !edited.arranges(like: LauncherArrangement.normalized(current)) else { return }
         layout = edited
         arrange()
         send(.layout(edited))
+    }
+
+    /// Whether Home shows with Andarium in front, for what reads only then.
+    private func updateShown() {
+        let shown = home.visible && active && !overviewShown
+        if homeModel.shown != shown { homeModel.shown = shown }
+    }
+
+    /// Android's Home gesture over Home: its panels close.
+    func closeHomePanels() {
+        homeModel.closePanels()
     }
 
     /// An app's icon, by its component.
@@ -417,6 +444,7 @@ final class NativeLauncher {
 
     func overviewDidChange(shown: Bool) {
         overviewShown = shown
+        updateShown()
         homeContainer.dimmed = shown
         if !shown {
             returnTask = nil

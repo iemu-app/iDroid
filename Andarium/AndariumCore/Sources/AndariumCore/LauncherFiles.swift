@@ -89,53 +89,6 @@ public struct LauncherApps: Equatable, Sendable {
     }
 }
 
-/// The launcher's `layout.json`: Home as the person arranged it. The host
-/// never writes it; an edit goes to the guest as `launcher.layout` with the
-/// whole new file, which the launcher validates and writes.
-public struct LauncherLayout: Equatable, Sendable {
-    public static let version = 1
-    public static let maximumBytes = 256 << 10
-    public static let maximumEntries = 4000
-
-    /// Home in order, row by row from the top left.
-    public var items: [LauncherAppKey]
-    /// Apps removed from Home.
-    public var hidden: [LauncherAppKey]
-
-    public init(items: [LauncherAppKey] = [], hidden: [LauncherAppKey] = []) {
-        self.items = items
-        self.hidden = hidden
-    }
-
-    public static func decode(_ data: Data) throws -> LauncherLayout {
-        guard data.count <= maximumBytes else { throw LauncherFileError.tooLarge }
-        let fields = try LauncherJSON.object(data)
-        try LauncherJSON.checkVersion(fields)
-        func keys(_ name: String) throws -> [LauncherAppKey] {
-            guard let value = fields[name] else { return [] }
-            guard let entries = value as? [Any], entries.count <= maximumEntries else {
-                throw LauncherFileError.malformed
-            }
-            return try entries.map {
-                guard let entry = $0 as? [String: Any], let key = LauncherJSON.key(entry) else {
-                    throw LauncherFileError.malformed
-                }
-                return key
-            }
-        }
-        return LauncherLayout(items: try keys("items"), hidden: try keys("hidden"))
-    }
-
-    /// The file's bytes, keys sorted.
-    public func encoded() -> Data {
-        func entries(_ keys: [LauncherAppKey]) -> [[String: Any]] {
-            keys.map { ["component": $0.component.identifier, "user": $0.user] }
-        }
-        let fields: [String: Any] = ["version": Self.version, "items": entries(items), "hidden": entries(hidden)]
-        return (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data()
-    }
-}
-
 /// Where iDroidLauncher keeps the files the host reads, and how the host
 /// reads them from the instance's data folder (the guest's /data, which
 /// darwinfs keeps as a host folder and the guest alone writes while it runs).
