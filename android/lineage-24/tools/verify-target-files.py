@@ -2427,6 +2427,7 @@ MEMTRACK_APEX = "VENDOR/apex/com.android.hardware.memtrack.apex"
 # The system UI's default quick settings tiles are do not disturb, rotation and the next alarm: the
 # guest is always on the host's network, casts nothing, pays with no NFC and runs on the host's power,
 # and iOS has its own airplane mode, home controls and screen recording.
+# SystemUI's resource shrinking drops the list its fixed internet tile flag does not read.
 SYSTEM_UI_APK = "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk"
 QUICK_SETTINGS_TILE_DEFAULTS = ("quick_settings_tiles_default", "quick_settings_tiles_default_split")
 QUICK_SETTINGS_TILES_LEFT_OUT = frozenset({
@@ -2501,11 +2502,11 @@ def check_quick_settings_tiles(archive: zipfile.ZipFile, infos: dict[str, zipfil
         strings = resource_strings(table)
     except (ValueError, struct.error, IndexError) as error:
         fail(f"{SYSTEM_UI_APK} has no readable resource table: {error}")
-    for name in QUICK_SETTINGS_TILE_DEFAULTS:
-        values = strings.get(name)
-        if not values:
-            fail(f"{SYSTEM_UI_APK} has no {name}")
-        for _, value in values:
+    present = [name for name in QUICK_SETTINGS_TILE_DEFAULTS if strings.get(name)]
+    if not present:
+        fail(f"{SYSTEM_UI_APK} has none of {', '.join(QUICK_SETTINGS_TILE_DEFAULTS)}")
+    for name in present:
+        for _, value in strings[name]:
             if value is None:
                 fail(f"{SYSTEM_UI_APK} gives {name} a reference, not a list of tiles")
             tiles = sorted({tile.strip() for tile in value.split(",")} & QUICK_SETTINGS_TILES_LEFT_OUT)

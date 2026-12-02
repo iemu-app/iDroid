@@ -649,16 +649,17 @@ def zip_bytes(members: dict[str, bytes]) -> bytes:
 
 
 def synthetic_system_ui_apk(manifest: bytes, *, marker: bool = True,
-                            tiles: str = "dnd,rotation,alarm") -> bytes:
+                            tiles: dict[str, str] | None = None) -> bytes:
     """SystemUI's archive: its dex stored uncompressed, with the key the p0033 WifiTrackerLib topic's
-    predicate reads unless `marker` is off, and its default quick settings tiles."""
+    predicate reads unless `marker` is off, and its default quick settings tiles. Like the shrunk
+    build, it holds only the split list unless `tiles` names the lists."""
+    if tiles is None:
+        tiles = {"quick_settings_tiles_default_split": "dnd,rotation,alarm"}
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w", zipfile.ZIP_STORED) as application:
         application.writestr("AndroidManifest.xml", manifest)
         application.writestr("classes.dex", b"dex\n039\x00" + (b"networkProbesAttempted\x00" if marker else b""))
-        application.writestr("resources.arsc", synthetic_resource_table(
-            [], strings=[("quick_settings_tiles_default", tiles),
-                         ("quick_settings_tiles_default_split", tiles)]))
+        application.writestr("resources.arsc", synthetic_resource_table([], strings=list(tiles.items())))
     return payload.getvalue()
 
 
@@ -4711,14 +4712,21 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              r"org\.lineageos\.platform-res\.apk does not set config_enableLiveDisplay false"),
 
             ("cast-tile-cause",
-             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
-                          synthetic_system_ui_apk(release_manifest, tiles="internet,cast,dnd")}},
-             r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk gives quick_settings_tiles_default the cast, internet tile"),
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk": synthetic_system_ui_apk(
+                 release_manifest, tiles={"quick_settings_tiles_default_split": "internet,cast,dnd"})}},
+             r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk gives quick_settings_tiles_default_split the cast, "
+             r"internet tile"),
             ("screen-record-tile-cause",
-             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
-                          synthetic_system_ui_apk(release_manifest, tiles="dnd, airplane,screenrecord")}},
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk": synthetic_system_ui_apk(
+                 release_manifest, tiles={"quick_settings_tiles_default": "dnd, airplane,screenrecord",
+                                          "quick_settings_tiles_default_split": "dnd,rotation,alarm"})}},
              r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk gives quick_settings_tiles_default the airplane, "
              r"screenrecord tile"),
+            ("no-tile-list-cause",
+             {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
+                          synthetic_system_ui_apk(release_manifest, tiles={})}},
+             r"SYSTEM_EXT/priv-app/SystemUI/SystemUI\.apk has none of quick_settings_tiles_default, "
+             r"quick_settings_tiles_default_split"),
             ("notification-cooldown-cause",
              {"entries": {"PRODUCT/overlay/SettingsProvider__lineage_andarium__auto_generated_rro_product.apk":
                           zip_bytes({"AndroidManifest.xml": release_manifest,
