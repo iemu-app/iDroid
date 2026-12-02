@@ -3,7 +3,7 @@
 import Foundation
 
 /// A start the device has too little free space for, as the screen says it.
-/// The guest's disk grows as it writes, so a start needs room for the
+/// The guest's storage grows as it writes, so a start needs room for the
 /// guest's own first writes (`RunSpace.startReserveBytes`, more for the first
 /// start of Android).
 public struct StartSpace: Equatable, Sendable {

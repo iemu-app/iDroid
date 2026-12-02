@@ -4,14 +4,16 @@ import Foundation
 
 /// Decides when a running guest is paused for want of space on the device.
 ///
-/// A guest's disk is a sparse file that grows as the guest writes. A write the
-/// device cannot take is held, with the guest's other disk I/O, until the
-/// device has room (the kernel's UBD hold). The start check covers only the
-/// first writes, so while the guest runs the application reads the space a
-/// write can use (`HostStorage`, the one figure every screen shows too) and
-/// pauses the guest before the disk can fail to grow. The runtime's
-/// suspension does the pausing (`SpacePauser`); this type holds the numbers
-/// and the rules that follow from them. "Free space" below is that figure.
+/// A guest's storage grows as the guest writes: a Linux guest's overlay disk,
+/// a sparse file whose writes the device cannot take are held with the
+/// guest's other disk I/O until the device has room (the kernel's UBD hold),
+/// and an Android guest's data and metadata folders, where such a write fails
+/// in the guest as a full volume. The start check covers only the first
+/// writes, so while the guest runs the application reads the space a write
+/// can use (`HostStorage`, the one figure every screen shows too) and pauses
+/// the guest before its writes run out of room. The runtime's suspension does
+/// the pausing (`SpacePauser`); this type holds the numbers and the rules that
+/// follow from them. "Free space" below is that figure.
 public enum RunSpace {
     public enum Verdict: Equatable, Sendable {
         case keepRunning
@@ -22,7 +24,7 @@ public enum RunSpace {
     /// Free space any start needs for the guest's own writes.
     public static let startReserveBytes: UInt64 = Bytes.gib * 3 / 2
     /// Free space the first start of an Android guest needs, which writes its
-    /// first setup into a data disk that does not exist yet.
+    /// first setup into data folders that hold nothing yet.
     public static let firstStartReserveBytes: UInt64 = Bytes.gib * 3
     /// Free space below which a running guest is paused: what its storage
     /// may still grow by before it cannot, less what the pause itself
