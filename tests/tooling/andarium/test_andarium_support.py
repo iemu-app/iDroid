@@ -71,23 +71,24 @@ class SettingsTests(unittest.TestCase):
 
     def test_the_optional_knobs_are_set_only_when_asked_for(self) -> None:
         asked = settings(
-            start="recovery", erase=True, disk_size_gib=8, extra={"KERNARIUM_FOOTPRINT_LOG_MS": "1000"},
+            erase=True, extra={"KERNARIUM_FOOTPRINT_LOG_MS": "1000"},
         )
-        self.assertEqual(asked["ANDARIUM_START"], "recovery")
+        self.assertEqual(asked["ANDARIUM_START"], "normal")
         self.assertEqual(asked["ANDARIUM_ERASE"], "1")
-        self.assertEqual(asked["KERNARIUM_ANDROID_DISK_SIZE_GIB"], "8")
         self.assertEqual(asked["KERNARIUM_FOOTPRINT_LOG_MS"], "1000")
+        self.assertNotIn("ANDARIUM_ERASE", settings())
 
     def test_a_setting_the_application_would_refuse_is_refused_here(
         self
     ) -> None:
         for keywords in (
-            {"start": "auto"}, {"memory_mib": 512}, {"memory_mib": 8192},
+            {"start": "auto"}, {"start": "recovery"},
+            {"memory_mib": 512}, {"memory_mib": 8192},
             {"memory_mib": 1500}, {"cpus": 0}, {"host_port": 80},
             {"host_port": 65535},
             {"extra": {"PATH": "/usr/bin"}},
             {"extra": {"KERNARIUM_ANDROID_ADB_AUTH": "1"}},
-            {"extra": {"ANDARIUM_START": "recovery"}},
+            {"extra": {"ANDARIUM_START": "normal"}},
         ):
             with self.subTest(keywords=keywords):
                 with self.assertRaises(andarium.AndariumError):

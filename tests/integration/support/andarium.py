@@ -50,7 +50,7 @@ ANDROID_RUNTIME_FRAMEWORKS = ("KRuntime_Android_6_18_4K",)
 # its ruler spans.
 MEMORY_MIB_RANGE = (1024, 4096)
 MEMORY_MIB_STEP = 64
-START_MODES = ("normal", "recovery")
+START_MODES = ("normal",)
 SETTING_NAME = re.compile(r"(?:KERNARIUM|ANDARIUM)_[A-Z0-9_]+")
 # "0" runs the launch as if the person's Haptics switch were off; the
 # application's own switch is the setting's absence.
@@ -126,7 +126,6 @@ def settings_for(
     memory_mib: int,
     engine: str,
     host_port: int,
-    disk_size_gib: int | None = None,
     haptics: bool = False,
     extra: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
@@ -164,8 +163,6 @@ def settings_for(
         settings["ANDARIUM_JIT"] = "1"
     if erase:
         settings["ANDARIUM_ERASE"] = "1"
-    if disk_size_gib is not None:
-        settings["KERNARIUM_ANDROID_DISK_SIZE_GIB"] = str(disk_size_gib)
     if not haptics:
         settings[HAPTICS_SETTING] = HAPTICS_OFF
     for name, value in (extra or {}).items():

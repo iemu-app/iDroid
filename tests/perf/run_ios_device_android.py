@@ -105,8 +105,6 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         "stand-in with --engine gadgets shows the application letting an "
         "attached debugger go when the JIT is off",
     )
-    parser.add_argument("--disk-size-gib", type=int,
-                        help="the guest storage capacity")
     parser.add_argument(
         "--haptics", action="store_true",
         help="this run tests haptics: the launch states no haptics setting, "
@@ -801,7 +799,6 @@ def main(argv: list[str] | None = None) -> int:
             memory_mib=options.memory_mib,
             engine=options.engine,
             host_port=host_port,
-            disk_size_gib=options.disk_size_gib,
             haptics=options.haptics,
             extra=parse_settings(options.setting),
         )
