@@ -182,8 +182,13 @@ BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE := 8388608
 # kernel.
 BOARD_INIT_BOOT_HEADER_VERSION := 4
 BOARD_BOOT_HEADER_VERSION := 4
-# There is no recovery: the host answers the bootloader message itself.
+# There is no recovery: the host answers the bootloader message itself. The
+# product keeps TARGET_DEDICATED_RECOVERY so that the inherited configuration
+# moves no recovery resources into vendor_boot, and clears what it sets for a
+# recovery image.
 TARGET_NO_RECOVERY := true
+BOARD_EXCLUDE_KERNEL_FROM_RECOVERY_IMAGE :=
+BOARD_RECOVERYIMAGE_PARTITION_SIZE :=
 
 BOARD_SUPER_PARTITION_SIZE :=
 BOARD_SUPER_PARTITION_GROUPS :=
