@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- No LiveDisplay entry in Settings: the product takes the feature away
+         (config/kernarium_excluded_features.xml). -->
+    <bool name="config_enableLiveDisplay">false</bool>
+</resources>

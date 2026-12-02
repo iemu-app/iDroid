@@ -54,6 +54,14 @@
     <bool name="config_enableNetworkWatchlist">false</bool>
     <bool name="config_enableBinaryTransparency">false</bool>
 
+    <!-- No Safety Center (Settings keeps its security and privacy pages), no virtual devices for
+         streaming to other devices, and no power-key gestures: the guest has no power key. -->
+    <bool name="config_enableSafetyCenter">false</bool>
+    <bool name="config_enableVirtualDeviceManager">false</bool>
+    <bool name="config_cameraDoubleTapPowerGestureEnabled">false</bool>
+    <bool name="config_emergencyGestureEnabled">false</bool>
+    <integer name="config_doubleTapPowerGestureMode">0</integer>
+
     <!-- The services the product leaves out are absent by design: the system server logs a
          lookup of one as a warning, not as a terrible failure with a DropBox report (route
          p0007). The lookup returns null either way. -->

@@ -2405,7 +2405,25 @@ def overlay_booleans(
 # overlay/config/kernarium_excluded_features.xml): LineageOS's Trust interface, whose service warns
 # about a phone's own security state and posts a notification at the first boot.
 EXCLUDED_FEATURES_FILE = "VENDOR/etc/permissions/kernarium_excluded_features.xml"
-EXCLUDED_FEATURES = frozenset({"org.lineageos.trust"})
+EXCLUDED_FEATURES = frozenset({
+    "org.lineageos.trust", "org.lineageos.livedisplay", "org.lineageos.profiles",
+    "org.lineageos.health", "android.software.sip", "android.software.sip.voip",
+})
+# No permissions file takes network location away: the host's location is the guest's network
+# provider (the lineage overlay's idroid_location.xml declares it).
+NETWORK_LOCATION_FEATURE = "android.hardware.location.network"
+# Services and HALs the guest leaves out: Safety Center, virtual devices and the power-key gestures
+# (framework values), LineageOS's LiveDisplay entry in Settings, the legacy DRM service and the
+# memory-tracking HAL.
+LEFT_OUT_FRAMEWORK_BOOLEANS = (
+    "config_enableSafetyCenter", "config_enableVirtualDeviceManager",
+    "config_cameraDoubleTapPowerGestureEnabled", "config_emergencyGestureEnabled",
+)
+DOUBLE_TAP_POWER_GESTURE_MODE = "config_doubleTapPowerGestureMode"
+LINEAGE_PLATFORM_RESOURCES = "SYSTEM/framework/org.lineageos.platform-res.apk"
+LIVE_DISPLAY_ENTRY = "config_enableLiveDisplay"
+LEGACY_DRM_PROPERTY = "drm.service.enabled"
+MEMTRACK_APEX = "VENDOR/apex/com.android.hardware.memtrack.apex"
 # The system UI's default quick settings tiles are do not disturb, rotation and the next alarm: the
 # guest is always on the host's network, casts nothing, pays with no NFC and runs on the host's power,
 # and iOS has its own airplane mode, home controls and screen recording.
@@ -2437,6 +2455,43 @@ def check_excluded_features(archive: zipfile.ZipFile, infos: dict[str, zipfile.Z
     missing = sorted(EXCLUDED_FEATURES - removed)
     if missing:
         fail(f"{EXCLUDED_FEATURES_FILE} does not take away {', '.join(missing)}")
+    for name, file_info in sorted(infos.items()):
+        path = PurePosixPath(name)
+        if file_info.is_dir() or path.suffix != ".xml" or "permissions" not in path.parts:
+            continue
+        try:
+            permissions = ET.fromstring(read_small(archive, file_info))
+        except ET.ParseError as error:
+            fail(f"cannot parse {name}: {error}")
+        if any(element.tag == "unavailable-feature"
+               and element.attrib.get("name") == NETWORK_LOCATION_FEATURE for element in permissions):
+            fail(f"{name} takes {NETWORK_LOCATION_FEATURE} away: the host's location is the guest's "
+                 "network provider")
+
+
+def check_left_out_services(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """Safety Center, virtual devices, the power-key gestures, the LiveDisplay entry, the legacy DRM
+    service and the memory-tracking HAL are left out."""
+    table = camera_resources(archive, infos, FRAMEWORK_RESOURCES, APK_RESOURCES_LIMIT)
+    try:
+        booleans, integers = resource_booleans(table), resource_integers(table)
+    except (ValueError, struct.error, IndexError) as error:
+        fail(f"{FRAMEWORK_RESOURCES} has no readable resource table: {error}")
+    for name in LEFT_OUT_FRAMEWORK_BOOLEANS:
+        if name not in booleans or any(booleans[name]):
+            fail(f"{FRAMEWORK_RESOURCES} does not set {name} false in every definition")
+    modes = integers.get(DOUBLE_TAP_POWER_GESTURE_MODE)
+    if not modes or any(modes):
+        fail(f"{FRAMEWORK_RESOURCES} does not set {DOUBLE_TAP_POWER_GESTURE_MODE} to 0 in every definition")
+    lineage = overlay_booleans(archive, infos, LINEAGE_PLATFORM_RESOURCES)
+    if LIVE_DISPLAY_ENTRY not in lineage or any(lineage[LIVE_DISPLAY_ENTRY]):
+        fail(f"{LINEAGE_PLATFORM_RESOURCES} does not set {LIVE_DISPLAY_ENTRY} false in every definition: "
+             "Settings would offer LiveDisplay, whose service the product takes away")
+    vendor = read_small(archive, infos["VENDOR/build.prop"]).decode("utf-8", errors="strict")
+    if any(line.partition("=")[0] == LEGACY_DRM_PROPERTY for line in vendor.splitlines()):
+        fail(f"VENDOR/build.prop sets {LEGACY_DRM_PROPERTY}: init would start the legacy DRM service")
+    if MEMTRACK_APEX in infos:
+        fail(f"{MEMTRACK_APEX} is in the image: the memory-tracking HAL reports nothing here")
 
 
 def check_quick_settings_tiles(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
@@ -6919,6 +6974,7 @@ def main() -> None:
         check_boot_image_storage(archive, infos)
         check_class_listings(archive, infos)
         check_excluded_features(archive, infos)
+        check_left_out_services(archive, infos)
         check_quick_settings_tiles(archive, infos)
         check_notification_cooldown(archive, infos)
         check_dexopt_filters(archive, infos)

@@ -105,6 +105,13 @@ endif
 # listed here and no other. The target-files verifier reads the built framework resources for the result.
 PRODUCT_PACKAGE_OVERLAYS += device/kernarium/andarium/overlay-priority
 
+# The first PRODUCT_COPY_FILES entry for a destination wins, and the inherited entries follow this
+# point: the inherited phone product's file that takes network location away is replaced by one that
+# takes nothing away. The clear-key DRM service starts when a player asks for it.
+PRODUCT_COPY_FILES += \
+    device/kernarium/andarium/config/aosp_excluded_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/aosp_excluded_hardware.xml
+TARGET_USE_LAZY_CLEARKEY := true
+
 $(call inherit-product, device/google/cuttlefish/vsoc_arm64_pgagnostic/phone/aosp_cf.mk)
 $(call inherit-product, hardware/interfaces/audio/aidl/default/audio_effects.mk)
 $(call inherit-product, vendor/lineage/config/common_full_tablet_wifionly.mk)
@@ -823,8 +830,11 @@ PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
     vendor/lineage/overlay/tablet/frameworks/base/core/res/res \
     vendor/lineage/overlay/wifionly/frameworks/base/core/res/res \
     device/kernarium/andarium/overlay/frameworks/base/core/res/res
-# The system UI's values (its quick settings tiles) build into SystemUI the same way.
-PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += device/kernarium/andarium/overlay/frameworks/base/packages/SystemUI/res
+# The system UI's values (its quick settings tiles) and LineageOS's platform values build into their
+# packages the same way.
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
+    device/kernarium/andarium/overlay/frameworks/base/packages/SystemUI/res \
+    device/kernarium/andarium/overlay/lineage-sdk/lineage/res/res
 
 # The host's cameras. The camera device (Virtio ID 65533) gives each camera a V4L2
 # capture node and a metadata node; the emulated camera HAL of hardware/google/camera
@@ -874,6 +884,10 @@ PRODUCT_VENDOR_PROPERTY_BLACKLIST += ro.vendor.hwc.drm.present_fence_not_reliabl
 # virtual CPU's. The target-files verifier requires the odm values and no
 # ro.soc.* in the vendor build.prop, so that each property has one source.
 PRODUCT_VENDOR_PROPERTY_BLACKLIST += ro.soc.manufacturer ro.soc.model
+# Nor the legacy android.drm service (drmserver), whose forward-lock plugin protects nothing here:
+# clients fall back to a no-op manager. Nor the memory-tracking HAL, an example that reports nothing.
+PRODUCT_VENDOR_PROPERTY_BLACKLIST += drm.service.enabled
+PRODUCT_PACKAGES_EXCLUDE += com.android.hardware.memtrack
 
 # ADB reaches the guest over vsock (and over TCP when the launch has a host
 # forward) even though this machine has no USB controller. A user build retains

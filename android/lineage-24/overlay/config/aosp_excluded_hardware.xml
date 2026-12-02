@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Takes the place of the platform's file of the same name, which takes network location away from
+     AOSP products: the guest's network provider is the host's location (idroid_location.xml). -->
+<permissions />

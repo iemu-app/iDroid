@@ -3250,9 +3250,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         # The fingerprint HAL owns its enrollments.
                         + [("config_fingerprintHalOwnsEnrollments",
                             fingerprint_sensor_variant != "framework-owned")]
-                        + [("config_supportsHardwareCamToggle", value) for value in toggle_values],
+                        + [("config_supportsHardwareCamToggle", value) for value in toggle_values]
+                        # Safety Center, virtual devices and the power-key gestures are left out.
+                        + [(name, False) for name in listing_tool.LEFT_OUT_FRAMEWORK_BOOLEANS],
                         # PinnerService locks none of the home app's files.
-                        integers=[("config_pinnerHomePinBytes", 56623104 if home_pin_variant == "kept" else 0)],
+                        integers=[("config_pinnerHomePinBytes", 56623104 if home_pin_variant == "kept" else 0),
+                                  (listing_tool.DOUBLE_TAP_POWER_GESTURE_MODE, 0)],
                         compact=flip_variant == "compact",
                         qualified=frozenset({"config_supportsHardwareCamToggle"})
                         if camera_variant == "toggle-only-qualified"
@@ -3279,6 +3282,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             "PRODUCT/overlay/Settings__lineage_andarium__auto_generated_rro_product.apk",
                             settings_apk.getvalue(),
                         )
+                # LineageOS's platform values offer no LiveDisplay entry.
+                archive.writestr(listing_tool.LINEAGE_PLATFORM_RESOURCES, zip_bytes({
+                    "AndroidManifest.xml": release_manifest,
+                    "resources.arsc": synthetic_resource_table(
+                        [], booleans=[(listing_tool.LIVE_DISPLAY_ENTRY, False)])}))
                 # The WebView providers, LineageOS's unless a case names others: each is
                 # preoptimized for the product's one ISA.
                 providers = (webview_provider_apks[0],) if webview_providers is None else webview_providers
@@ -3378,7 +3386,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 )
                 archive.writestr(
                     "VENDOR/etc/permissions/kernarium_excluded_features.xml",
-                    '<permissions><unavailable-feature name="org.lineageos.trust"/></permissions>',
+                    "<permissions>" + "".join(f'<unavailable-feature name="{name}"/>'
+                                              for name in sorted(listing_tool.EXCLUDED_FEATURES))
+                    + "</permissions>",
                 )
                 # A new guest's settings start with notification cooldown off.
                 cooldown_overlay = io.BytesIO()
@@ -4689,7 +4699,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              r"SYSTEM/framework/arm64/boot-framework\.art holds a compressed image: 64 bytes for an image of 4096"),
             ("trust-feature-kept-cause",
              {"entries": {"VENDOR/etc/permissions/kernarium_excluded_features.xml": b"<permissions/>"}},
-             r"VENDOR/etc/permissions/kernarium_excluded_features\.xml does not take away org\.lineageos\.trust"),
+             r"VENDOR/etc/permissions/kernarium_excluded_features\.xml does not take away .*org\.lineageos\.trust"),
+            ("network-location-taken-away-cause",
+             {"entries": {"VENDOR/etc/permissions/aosp_excluded_hardware.xml":
+                          b'<permissions><unavailable-feature name="android.hardware.location.network"/></permissions>'}},
+             r"VENDOR/etc/permissions/aosp_excluded_hardware\.xml takes android\.hardware\.location\.network away"),
+            ("live-display-entry-cause",
+             {"entries": {"SYSTEM/framework/org.lineageos.platform-res.apk": zip_bytes({
+                 "AndroidManifest.xml": release_manifest,
+                 "resources.arsc": synthetic_resource_table([], booleans=[("config_enableLiveDisplay", True)])})}},
+             r"org\.lineageos\.platform-res\.apk does not set config_enableLiveDisplay false"),
+
             ("cast-tile-cause",
              {"entries": {"SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk":
                           synthetic_system_ui_apk(release_manifest, tiles="internet,cast,dnd")}},

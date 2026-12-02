@@ -786,11 +786,17 @@ outcomes are known and not defects of the image:
   (`androidboot.kernarium.art_option`) and the size of its readahead of odex and
   vdex files (`androidboot.kernarium.art_madvise`); `tools/boot_android.py
   --boot-property` passes such a property.
-- LineageOS's Trust interface is taken away (`config/kernarium_excluded_features.xml`,
-  an `unavailable-feature`), a new guest starts with notification cooldown off
-  (`def_notification_cooldown_enabled`, route `p0007`), and the quick settings
-  offer do not disturb, rotation and the next alarm only (a SystemUI overlay
-  built into the app); the verifier checks all three.
+- LineageOS's Trust, LiveDisplay, Profiles and Health interfaces and SIP calling
+  are taken away (`config/kernarium_excluded_features.xml`, `unavailable-feature`
+  elements), and Settings offers no LiveDisplay entry. A new guest starts with
+  notification cooldown off (`def_notification_cooldown_enabled`, route
+  `p0007`), and the quick settings offer do not disturb, rotation and the next
+  alarm only (a SystemUI overlay built into the app). Safety Center, the virtual
+  device manager and the power-key gestures are off (framework values), the
+  legacy DRM service (`drm.service.enabled`) and the memory-tracking HAL are
+  left out, and the clear-key DRM HAL starts on demand. Network location stays
+  declared: the product replaces the platform's `aosp_excluded_hardware.xml`.
+  The verifier checks these.
 - The guest has one user and no profiles, and no notification assistant. The
   system server leaves out the network watchlist and binary transparency
   services (`config_enableNetworkWatchlist`, `config_enableBinaryTransparency`,

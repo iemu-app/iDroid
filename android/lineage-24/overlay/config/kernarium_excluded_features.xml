@@ -6,4 +6,12 @@
     <!-- LineageOS's Trust interface, whose warnings and first-boot notification concern a phone's
          own security state. -->
     <unavailable-feature name="org.lineageos.trust" />
+    <!-- LineageOS's display, profile and battery-health services, which drive panel, sensor and
+         charger hardware the guest lacks, and whose applications the product leaves out. -->
+    <unavailable-feature name="org.lineageos.livedisplay" />
+    <unavailable-feature name="org.lineageos.profiles" />
+    <unavailable-feature name="org.lineageos.health" />
+    <!-- SIP calling: the guest has no SIP service, so every SipManager call fails. -->
+    <unavailable-feature name="android.software.sip" />
+    <unavailable-feature name="android.software.sip.voip" />
 </permissions>
