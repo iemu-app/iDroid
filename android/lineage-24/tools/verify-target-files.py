@@ -1939,7 +1939,10 @@ def check_first_boot_provisioning(infos: dict[str, zipfile.ZipInfo]) -> None:
 
 
 # The navigation mode is the platform's. A fresh guest runs the framework's default, three buttons,
-# and Settings can switch it either way: both mode overlays stay in the image. No overlay
+# and Settings can switch it to gestures when the home screen answers them: both mode overlays are
+# then in the image, and without such a home screen the gestural one is not. Trebuchet answers them,
+# and so does iDroid's home screen when the service SystemUI binds for recents (QUICKSTEP_SERVICE)
+# declares it, as the host recognises the gestures over its native launcher. No overlay
 # configuration enables a mode overlay, and no property enables one at boot, which would override
 # the default.
 NAVIGATION_OVERLAY_DIRECTORIES = (
@@ -1947,6 +1950,9 @@ NAVIGATION_OVERLAY_DIRECTORIES = (
     "PRODUCT/overlay/NavigationBarModeGestural/",
 )
 NAVIGATION_OVERLAY_PACKAGES = "com.android.internal.systemui.navbar."
+IDROID_LAUNCHER_APK = HOME_APKS[1]
+QUICKSTEP_SERVICE_ACTION = "android.intent.action.QUICKSTEP_SERVICE"
+RECENTS_GESTURES_METADATA = "app.iemu.idroid.launcher.gestures"
 OVERLAY_CONFIGURATION = re.compile(r"[A-Z_]+/overlay/config/[^/]+\.xml")
 OVERLAY_THEME_PROPERTY = "ro.boot.vendor.overlay.theme"
 
@@ -2004,17 +2010,53 @@ def check_accessibility(infos: dict[str, zipfile.ZipInfo]) -> None:
             fail(f"{module}.apk is missing from the image: the image build supplies TalkBack (external/talkback)")
 
 
+def recents_answer_gestures(manifest: bytes) -> bool:
+    """Whether a compiled manifest has a service, with an intent filter for QUICKSTEP_SERVICE, whose
+    meta-data declares that it answers gesture navigation (a literal true)."""
+    elements = manifest_tree(manifest)
+    for index, (depth, name, _) in enumerate(elements):
+        if name != "service":
+            continue
+        quickstep = gestures = False
+        for inner_depth, inner_name, attributes in elements[index + 1:]:
+            if inner_depth <= depth:
+                break
+            if inner_name == "action" and attributes.get("name") == QUICKSTEP_SERVICE_ACTION:
+                quickstep = True
+            if (inner_name == "meta-data" and inner_depth == depth + 1
+                    and attributes.get("name") == RECENTS_GESTURES_METADATA and attributes.get("value") is True):
+                gestures = True
+        if quickstep and gestures:
+            return True
+    return False
+
+
+def home_answers_gestures(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> bool:
+    """Whether a home screen of the image answers gesture navigation: Trebuchet, or iDroid's when its
+    recents service declares it."""
+    if LAUNCHER3_APK in infos:
+        return True
+    info = infos.get(IDROID_LAUNCHER_APK)
+    if info is None:
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(read_small(archive, info, 64 << 20))) as apk:
+            return recents_answer_gestures(apk.read("AndroidManifest.xml"))
+    except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as problem:
+        fail(f"{IDROID_LAUNCHER_APK} has no readable manifest: {problem}")
+
+
 def check_navigation_mode(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """Both navigation modes stay available with Trebuchet, three buttons alone with iDroid's home
-    screen (which has no gestures), and no overlay configuration picks one."""
-    directories = NAVIGATION_OVERLAY_DIRECTORIES if LAUNCHER3_APK in infos else NAVIGATION_OVERLAY_DIRECTORIES[:1]
+    """Both navigation modes stay available with a home screen that answers gestures, three buttons
+    alone with one that does not, and no overlay configuration picks one."""
+    gestures = home_answers_gestures(archive, infos)
+    directories = NAVIGATION_OVERLAY_DIRECTORIES if gestures else NAVIGATION_OVERLAY_DIRECTORIES[:1]
     for directory in directories:
         if not any(name.startswith(directory) and name.endswith(".apk") for name in infos):
             fail(f"the navigation mode overlay under {directory} is missing: Settings could not switch modes")
-    if LAUNCHER3_APK not in infos and any(
-            name.startswith(NAVIGATION_OVERLAY_DIRECTORIES[1]) for name in infos):
-        fail(f"{NAVIGATION_OVERLAY_DIRECTORIES[1]} is in an image without Trebuchet: no home screen "
-             "would answer its gestures")
+    if not gestures and any(name.startswith(NAVIGATION_OVERLAY_DIRECTORIES[1]) for name in infos):
+        fail(f"{NAVIGATION_OVERLAY_DIRECTORIES[1]} is in an image whose home screen does not answer gestures "
+             f"(Trebuchet, or a recents service of iDroid's that declares {RECENTS_GESTURES_METADATA})")
     for name in sorted(infos):
         if OVERLAY_CONFIGURATION.fullmatch(name) is None:
             continue
@@ -2744,6 +2786,7 @@ ATTR_DEBUGGABLE = 0x0101000F
 ATTR_NAME = 0x01010003
 AXML_STRING_POOL = 0x0001
 AXML_START_ELEMENT = 0x0102
+AXML_END_ELEMENT = 0x0103
 AXML_RESOURCE_MAP = 0x0180
 AXML_REFERENCE_TYPE = 0x01
 AXML_STRING_TYPE = 0x03
@@ -5289,10 +5332,17 @@ ICONS_ABSENT_ATTRIBUTES = {
 def manifest_elements(manifest: bytes) -> list[tuple[str, dict[str, str | int | bool | None]]]:
     """Every element of a compiled manifest in document order, with its attributes by name, typed as
     manifest_element_attributes gives them."""
+    return [(name, attributes) for _, name, attributes in manifest_tree(manifest)]
+
+
+def manifest_tree(manifest: bytes) -> list[tuple[int, str, dict[str, str | int | bool | None]]]:
+    """Every element of a compiled manifest in document order, as manifest_elements gives them, each
+    after its depth (the root element's is 0)."""
     if len(manifest) < 8 or struct.unpack_from("<HH", manifest, 0)[0] != 0x0003:
         raise ValueError("not a compiled XML file")
     strings: list[str] = []
-    elements: list[tuple[str, dict[str, str | int | bool | None]]] = []
+    elements: list[tuple[int, str, dict[str, str | int | bool | None]]] = []
+    depth = 0
     offset = struct.unpack_from("<H", manifest, 2)[0]
     while offset + 8 <= len(manifest):
         kind, header, size = struct.unpack_from("<HHI", manifest, offset)
@@ -5300,6 +5350,10 @@ def manifest_elements(manifest: bytes) -> list[tuple[str, dict[str, str | int | 
             raise ValueError("truncated compiled XML chunk")
         if kind == AXML_STRING_POOL:
             strings = axml_strings(manifest, offset)
+        elif kind == AXML_END_ELEMENT:
+            depth -= 1
+            if depth < 0:
+                raise ValueError("an element ends that never started")
         elif kind == AXML_START_ELEMENT:
             body = offset + header
             element = struct.unpack_from("<I", manifest, body + 4)[0]
@@ -5322,7 +5376,8 @@ def manifest_elements(manifest: bytes) -> list[tuple[str, dict[str, str | int | 
                     attributes[strings[name]] = data != 0
                 else:
                     attributes[strings[name]] = None
-            elements.append((strings[element], attributes))
+            elements.append((depth, strings[element], attributes))
+            depth += 1
         offset += size
     return elements
 

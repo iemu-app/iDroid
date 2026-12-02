@@ -152,8 +152,13 @@ image.
 
 The home screen is Trebuchet (Launcher3QuickStep), whose taskbar draws the
 navigation bar, or a home screen that an overlay of the product puts in its
-place (iDroid's), with SystemUI's three-button navigation bar; the verifier
-takes either. Trebuchet's is one empty page with a dock of Files and Settings: no
+place (iDroid's), with SystemUI's navigation bar; the verifier takes either.
+Settings offers gesture navigation beside three buttons when the home screen
+answers gestures: Trebuchet does, and iDroid's does when the service SystemUI
+binds for recents declares `app.iemu.idroid.launcher.gestures` (its host
+recognises the gestures). The image then carries both navigation mode
+overlays, and otherwise the three-button one alone, as the verifier requires.
+Trebuchet's is one empty page with a dock of Files and Settings: no
 widget, no second page and no other item; the app drawer lists the same two. The Launcher3 resource
 overlay owns the layouts and the verifier requires them. The launcher reads its
 layout once, so a guest created earlier keeps its home screen. An item the

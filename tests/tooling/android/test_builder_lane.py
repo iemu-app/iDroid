@@ -492,10 +492,8 @@ ICONS_SEAPP_PLAT = (
 )
 
 
-def icons_fixture(verifier: Path, variant: str | None) -> dict:
-    """The icon renderer's part of a target-files fixture: its package with a compiled manifest, its line of the
-    package signing table and the seapp_contexts lines its processes meet. A variant breaks one thing, in the way
-    the verifier's check must catch: the baseline is the application as overlay/app_icons builds it."""
+def binary_xml_writer(verifier: Path):
+    """The orientation probe's module, whose encode_manifest writes Android's binary XML."""
     global _ORIENTATION_PROBE
     if _ORIENTATION_PROBE is None:
         path = verifier.parents[3] / "tests" / "integration" / "android" / "orientation_probe_apk.py"
@@ -503,7 +501,53 @@ def icons_fixture(verifier: Path, variant: str | None) -> dict:
         _ORIENTATION_PROBE = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = _ORIENTATION_PROBE  # its dataclasses look their module up by name
         spec.loader.exec_module(_ORIENTATION_PROBE)
-    binary_xml = _ORIENTATION_PROBE
+    return _ORIENTATION_PROBE
+
+
+# android.R.attr ids of iDroid's home screen's manifest attributes beyond the writer's own table.
+IDROID_LAUNCHER_ATTRIBUTE_IDS = {"permission": 0x01010006, "value": 0x01010024}
+
+
+def idroid_launcher_manifest(verifier: Path, variant: str | None = None) -> bytes:
+    """iDroid's home screen's compiled manifest: the service SystemUI binds for recents, whose meta-data declares
+    that it answers gesture navigation. A variant declares it where the verifier must not count it, or not at all."""
+    binary_xml = binary_xml_writer(verifier)
+    element = binary_xml.Element
+    gestures = element("meta-data", (("name", "app.iemu.idroid.launcher.gestures"), ("value", True)))
+    quickstep = element("intent-filter", (), (element("action", (("name", "android.intent.action.QUICKSTEP_SERVICE"),)),))
+    service_children = {
+        None: (quickstep, gestures),
+        "no-declaration": (quickstep,),
+        "declared-false": (quickstep, element(
+            "meta-data", (("name", "app.iemu.idroid.launcher.gestures"), ("value", False)))),
+        "declared-as-text": (quickstep, element(
+            "meta-data", (("name", "app.iemu.idroid.launcher.gestures"), ("value", "true")))),
+        "service-without-quickstep": (gestures,),
+        "declared-by-the-application": (quickstep,),
+    }[variant]
+    application_children = (
+        element("activity", (("name", "app.iemu.idroid.launcher.HomeActivity"),), (element("intent-filter", (), (
+            element("action", (("name", "android.intent.action.MAIN"),)),
+            element("category", (("name", "android.intent.category.HOME"),)))),)),
+        element("service", (("name", "app.iemu.idroid.launcher.RecentsService"),
+                            ("permission", "android.permission.STATUS_BAR_SERVICE"), ("exported", True)),
+                service_children),
+    )
+    if variant == "declared-by-the-application":
+        application_children += (gestures,)
+    ids = dict(binary_xml.ATTRIBUTES)
+    ids.update(IDROID_LAUNCHER_ATTRIBUTE_IDS)
+    tree = element("manifest", (("package", "app.iemu.idroid.launcher"),), (
+        element("uses-sdk", (("minSdkVersion", 37), ("targetSdkVersion", 37))),
+        element("application", (("label", "Home"),), application_children)))
+    return binary_xml.encode_manifest(tree, ids)
+
+
+def icons_fixture(verifier: Path, variant: str | None) -> dict:
+    """The icon renderer's part of a target-files fixture: its package with a compiled manifest, its line of the
+    package signing table and the seapp_contexts lines its processes meet. A variant breaks one thing, in the way
+    the verifier's check must catch: the baseline is the application as overlay/app_icons builds it."""
+    binary_xml = binary_xml_writer(verifier)
     element = binary_xml.Element
     reference = binary_xml.Reference
     manifest = {"package": "com.kernarium.icons", "versionCode": 1}
@@ -3901,6 +3945,20 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         result = run_tool(verifier, "--target-files", fixture, "--build-variant", tracked_variant, *kernel_options)
         if result.returncode != 0:
             fail(f"a build with iDroid's home screen in place of Trebuchet failed: {result.stdout}")
+        # ... and with both navigation mode overlays when its recents service declares that it answers gestures.
+        fixture = root / "with-the-idroid-home-and-gestures.zip"
+        write_fixture(fixture, build_variant=tracked_variant, homes=(home_apks[1],),
+                      entries={home_apks[1]: zip_bytes({"AndroidManifest.xml": idroid_launcher_manifest(verifier)})})
+        result = run_tool(verifier, "--target-files", fixture, "--build-variant", tracked_variant, *kernel_options)
+        if result.returncode != 0:
+            fail(f"a build with iDroid's home screen answering gestures failed: {result.stdout}")
+        # The declaration counts on the recents service alone, as a literal true.
+        for variant, answers in (
+            (None, True), ("no-declaration", False), ("declared-false", False), ("declared-as-text", False),
+            ("service-without-quickstep", False), ("declared-by-the-application", False),
+        ):
+            if tool.recents_answer_gestures(idroid_launcher_manifest(verifier, variant)) != answers:
+                fail(f"the recents gesture declaration reader answers {not answers} for the {variant} manifest")
 
         # iDroid's WebView provider stands in for LineageOS's.
         fixture = root / "with-the-idroid-webview.zip"
@@ -4363,6 +4421,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "VENDOR/overlay/cuttlefish_overlay_frameworks_base_core.apk": b"apk"}}),
             ("pinner-overlay", {"entries": {"VENDOR/overlay/KernariumPinnerOverlay.apk": b"apk"}}),
             ("missing-gestural-navigation-overlay", {"navigation_variant": "no-gestural-overlay"}),
+            ("gestural-navigation-overlay-without-a-home-answering-gestures", {"homes": (home_apks[1],)}),
             ("missing-three-button-navigation-overlay", {"navigation_variant": "no-3button-overlay"}),
             ("overlay-configuration-enables-gestural", {"navigation_variant": "config-enables-gestural"}),
             ("overlay-configuration-enables-three-button",
@@ -5557,6 +5616,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-provision-cause", {"entries": {"SYSTEM_EXT/priv-app/Provision/Provision.apk": None}},
              "required entries are missing: SYSTEM_EXT/priv-app/Provision/Provision.apk"),
             ("missing-gestural-navigation-overlay-cause", {"navigation_variant": "no-gestural-overlay"},
+             "overlay under PRODUCT/overlay/NavigationBarModeGestural/ is missing"),
+            ("gestural-navigation-overlay-without-a-home-answering-gestures-cause", {"homes": (home_apks[1],)},
+             "PRODUCT/overlay/NavigationBarModeGestural/ is in an image whose home screen does not answer gestures"),
+            ("missing-gestural-navigation-overlay-with-the-idroid-home-cause",
+             {"homes": (home_apks[1],), "navigation_variant": "no-gestural-overlay",
+              "entries": {home_apks[1]: zip_bytes({"AndroidManifest.xml": idroid_launcher_manifest(verifier)})}},
              "overlay under PRODUCT/overlay/NavigationBarModeGestural/ is missing"),
             ("missing-three-button-navigation-overlay-cause", {"navigation_variant": "no-3button-overlay"},
              "overlay under PRODUCT/overlay/NavigationBarMode3Button/ is missing"),
