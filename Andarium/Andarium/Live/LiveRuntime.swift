@@ -710,6 +710,7 @@ final class LiveRuntime: RuntimeDriver {
         }
         hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         hostServices.dataFolder = URL(fileURLWithPath: dataFolderPath, isDirectory: true)
+        hostServices.pcModeChoiceChanged = { [weak self] offered in self?.model?.guestOffersPCMode = offered }
         reachedBootCompleted = false
         normalRun = run.mode == .normal
         beginPartialSweep()

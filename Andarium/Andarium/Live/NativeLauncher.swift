@@ -29,6 +29,11 @@ final class LauncherHost {
     private var active = false
 
     private var defaultsObserver: NSObjectProtocol?
+    /// Whether the running guest's screen offers tablet and PC mode
+    /// (`LauncherMode.offersChoice`), as last told.
+    private var choiceOffered = false
+    /// The running guest's screen came to offer the choice of PC mode, or no longer does.
+    var choiceChanged: (Bool) -> Void = { _ in }
 
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
          dataFolder: @escaping () -> URL?) {
@@ -64,6 +69,7 @@ final class LauncherHost {
         launcher?.homeOffers = homeOffers
         launcher?.offersSplit = offersSplit
         launcher?.connected()
+        updateChoice()
     }
 
     /// Nothing the person does on the cards or the gesture bar can reach the
@@ -84,6 +90,15 @@ final class LauncherHost {
         tasks = LauncherTaskList()
         bar = nil
         sentMode = nil
+        offersDesktop = false
+        updateChoice()
+    }
+
+    private func updateChoice() {
+        let offered = LauncherMode.offersChoice(smallestWidth: bar?.smallestWidth ?? 0, desktopOffered: offersDesktop)
+        guard offered != choiceOffered else { return }
+        choiceOffered = offered
+        choiceChanged(offered)
     }
 
     func handle(_ message: LauncherMessage) {
@@ -117,6 +132,7 @@ final class LauncherHost {
             bar = state
             launcher?.bar = state
             sendMode()
+            updateChoice()
         case .open, .task, .split, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search:
             break
         }

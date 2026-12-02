@@ -1119,8 +1119,9 @@ address space holds, so this is a fallback.
   display while the guest says it shows (`LauncherBarView`): Back (Android's,
   through SystemUI), Home and Recents in three-button navigation, the pill in
   gesture navigation. A tablet's mode is PC mode where the person turns it on
-  on Home (`LauncherDesktopRow`, the defaults' `LauncherMode.desktopKey`, at
-  once in a running guest) and the guest offers `launcher.desktop`: Android
+  on Home (`LauncherDesktopRow`, the defaults' `LauncherMode.desktopKey`) or in
+  a running guest's Settings, which switches it at once, and the guest offers
+  `launcher.desktop`: Android
   opens its apps as desktop windows (freeform, with Android's own caption
   bars), and the bar is a taskbar (`LauncherTaskbarView`, made only in PC
   mode) with Back, Home and Recents, the menu of every app, the open windows

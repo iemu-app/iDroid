@@ -144,6 +144,13 @@ public enum LauncherMode: String, Sendable {
         guard smallestWidth >= largeScreenWidth else { return .phone }
         return desktopChosen && desktopOffered ? .pc : .tablet
     }
+
+    /// Whether the person may switch between tablet and PC mode: a tablet's
+    /// screen (its smallest width, from its resolution and density) and a
+    /// guest with desktop windows. A phone's screen has the phone's mode alone.
+    public static func offersChoice(smallestWidth: Int, desktopOffered: Bool) -> Bool {
+        smallestWidth >= largeScreenWidth && desktopOffered
+    }
 }
 
 /// SystemUI's panels, which PC mode's taskbar opens.

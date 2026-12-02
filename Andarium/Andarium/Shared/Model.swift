@@ -609,6 +609,10 @@ final class AppModel {
     /// was moved aside.
     @ObservationIgnored
     var previousBootRamdisk: SessionRecord.BootRamdisk?
+    /// The running guest's screen is a tablet's, by its resolution and
+    /// density, and its launcher opens desktop windows
+    /// (`LauncherMode.offersChoice`): its Settings switch tablet and PC mode.
+    var guestOffersPCMode = false
     /// Settings' "Use the pointer as touch": the system pointer's clicks are the
     /// guest's touches and the guest has no mouse. Kept for the install
     /// (`PointerPreference`); off, Android sees a mouse with its own cursor.

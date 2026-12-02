@@ -183,6 +183,10 @@ struct LauncherTests {
         #expect(LauncherMode.of(smallestWidth: 820, desktopChosen: true, desktopOffered: true) == .pc)
         #expect(LauncherMode.of(smallestWidth: 820, desktopChosen: true, desktopOffered: false) == .tablet)
         #expect(LauncherMode.of(smallestWidth: 820, desktopChosen: false, desktopOffered: true) == .tablet)
+        // Only a tablet's screen offers the choice, and only with desktop windows.
+        #expect(LauncherMode.offersChoice(smallestWidth: 834, desktopOffered: true))
+        #expect(!LauncherMode.offersChoice(smallestWidth: 599, desktopOffered: true))
+        #expect(!LauncherMode.offersChoice(smallestWidth: 834, desktopOffered: false))
     }
 
     @Test func theTaskbarShowsTheOpenWindowsInTheOrderTheyOpened() throws {

@@ -6,8 +6,9 @@ import SwiftUI
 /// PC mode, a tablet's choice (`LauncherMode`): Android's apps open as
 /// desktop windows over a taskbar the device draws, instead of filling the
 /// screen. It is kept for the install, off at first, and reaches a running
-/// guest at once; a phone's screen is a phone's, so the row shows only where
-/// the guest's display is 600 points across or more.
+/// guest at once, whose Settings switch it too; a phone's screen is a
+/// phone's, so the row shows only where the guest's display is 600 points
+/// across or more.
 struct LauncherDesktopRow: View {
     @AppStorage(LauncherMode.desktopKey) private var desktop = false
 

@@ -41,6 +41,9 @@ final class HostServices {
     /// Tells the events of a stopped stream from the current one's.
     private var generation = 0
     private(set) var capabilities: Set<String> = []
+    /// The running guest's screen came to offer tablet and PC mode, or no
+    /// longer does (`LauncherMode.offersChoice`).
+    var pcModeChoiceChanged: (Bool) -> Void = { _ in }
     private var connected = false
     private var active = false
     private var pasteboardSeen: Int?
@@ -59,9 +62,13 @@ final class HostServices {
     /// The guest's /data as a folder of the device, for a guest that keeps it
     /// there; set before each run. The native launcher reads its files there.
     var dataFolder: URL?
-    private lazy var launcher = LauncherHost(
-        send: { [weak self] message in self?.stream?.send(.launcher(message)) },
-        screen: { [weak self] in self?.screen }, dataFolder: { [weak self] in self?.dataFolder })
+    private lazy var launcher: LauncherHost = {
+        let made = LauncherHost(
+            send: { [weak self] message in self?.stream?.send(.launcher(message)) },
+            screen: { [weak self] in self?.screen }, dataFolder: { [weak self] in self?.dataFolder })
+        made.choiceChanged = { [weak self] offered in self?.pcModeChoiceChanged(offered) }
+        return made
+    }()
     private lazy var photos = PhotoLibraryBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         isActive: { [weak self] in self?.active ?? false })

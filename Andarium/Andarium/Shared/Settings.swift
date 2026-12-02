@@ -22,6 +22,7 @@ struct SessionSettingsSheet: View {
     @State private var detent: PresentationDetent
     /// The Add to Home Screen page is pushed.
     @State private var addToHomeOpen = false
+    @AppStorage(LauncherMode.desktopKey) private var pcModeOn = false
 
     init(large: Bool) {
         _detent = State(initialValue: large ? .large : .medium)
@@ -36,6 +37,7 @@ struct SessionSettingsSheet: View {
                     if normalSession, model.capabilities.guestFiles, model.fileBrowser != nil { files }
                     if model.capabilities.statistics { stats(session) }
                     if normalSession { PerformanceSection() }
+                    if normalSession, model.guestOffersPCMode { pcMode }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
                     if normalSession, model.capabilities.adbOverNetwork { adbOverNetwork(session) }
@@ -368,6 +370,19 @@ struct SessionSettingsSheet: View {
 
     /// Off, Android sees a mouse with its own cursor; on, the pointer's clicks
     /// are touches, as a game that only understands touch needs.
+    /// PC mode, switched while the guest runs: its windows become full-screen
+    /// apps again, or the app in front a window (`LauncherDesktopRow`).
+    private var pcMode: some View {
+        Section {
+            Toggle(isOn: $pcModeOn) {
+                rowLabel("PC Mode", symbol: "macwindow.on.rectangle")
+            }
+            .accessibilityIdentifier("session-pc-mode-switch")
+        } footer: {
+            Text("Apps open in windows over a taskbar.")
+        }
+    }
+
     private var pointer: some View {
         Section {
             Toggle(isOn: Binding(get: { model.pointerAsTouch }, set: { model.setPointerAsTouch($0) })) {
