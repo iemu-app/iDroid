@@ -151,6 +151,13 @@ struct GuestKeyboardTests {
         #expect(mirror.select(0..<1).isEmpty)
     }
 
+    @Test func theTextAroundTheSelectionBoundsTheArrows() {
+        let mirror = editing("ab👋", " c")
+        #expect(mirror.charactersAround == (3, 2))
+        #expect(!mirror.multiLine)
+        #expect(editing(type: 0x20001).multiLine)
+    }
+
     @Test func theSelectionStaysWhileTextIsComposedOrNoEditorIsOpen() {
         var mirror = editing("ab")
         _ = mirror.setMarked("ㄋ", selected: 1..<1)

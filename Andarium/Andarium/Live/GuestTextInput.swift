@@ -246,23 +246,27 @@ final class GuestTextInputView: UIView, UITextInput {
 
     // MARK: The space bar's trackpad
 
-    /// Where the floating cursor started and how many arrow presses its
-    /// moves have sent each way since.
-    private var floating: (origin: CGPoint, columns: Int, rows: Int)?
+    /// Where the floating cursor started, how many arrow presses its moves
+    /// have sent each way since, and how far across the text lets it go.
+    private var floating: (origin: CGPoint, columns: Int, rows: Int, range: ClosedRange<Int>)?
 
     func beginFloatingCursor(at point: CGPoint) {
-        floating = (point, 0, 0)
+        let around = mirror.charactersAround
+        floating = (point, 0, 0, -around.before...around.after)
     }
 
     /// The mirror has no layout to place the floating cursor in, so its moves
-    /// go to Android as arrow presses: one a character, about half the
-    /// caret's height, across, and one a line, the caret's height, up or down.
+    /// go to Android as arrow presses: one a character, about four fifths of
+    /// the caret's height, across, within the text, and in an editor of more
+    /// than one line one a line, the caret's height, up or down. An arrow
+    /// past the text would move Android's focus out of the editor.
     func updateFloatingCursor(at point: CGPoint) {
         guard var moved = floating else { return }
-        let column = min(max(caret.height / 2, 6), 20)
+        let column = min(max(caret.height * 0.8, 6), 24)
         let row = min(max(caret.height, 12), 40)
-        let columns = Int(((point.x - moved.origin.x) / column).rounded(.towardZero))
-        let rows = Int(((point.y - moved.origin.y) / row).rounded(.towardZero))
+        let across = Int(((point.x - moved.origin.x) / column).rounded(.towardZero))
+        let columns = min(max(across, moved.range.lowerBound), moved.range.upperBound)
+        let rows = mirror.multiLine ? Int(((point.y - moved.origin.y) / row).rounded(.towardZero)) : 0
         for _ in 0..<abs(columns - moved.columns) {
             edit { $0.key(code: columns < moved.columns ? 21 : 22, meta: 0) }
         }

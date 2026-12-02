@@ -207,6 +207,19 @@ public struct GuestTextMirror: Equatable, Sendable {
 
     private static let left = 21, right = 22, shift = 0x41
 
+    /// The characters before the selection and after it: as many arrow
+    /// presses as the editor's text can take before one leaves the editor.
+    public var charactersAround: (before: Int, after: Int) {
+        (characters(0, selection.lowerBound), characters(selection.upperBound, units.count))
+    }
+
+    /// Whether the editor takes more than one line, where up and down move
+    /// the cursor rather than the focus.
+    public var multiLine: Bool {
+        guard let editor else { return false }
+        return editor.inputType & 0xf == 1 && editor.inputType & 0x20000 != 0
+    }
+
     /// The characters (grapheme clusters) between two offsets.
     private func characters(_ from: Int, _ to: Int) -> Int {
         let range = min(from, to)..<max(from, to)
