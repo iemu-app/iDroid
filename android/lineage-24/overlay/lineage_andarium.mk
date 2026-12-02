@@ -894,6 +894,10 @@ PRODUCT_VENDOR_PROPERTY_BLACKLIST += ro.soc.manufacturer ro.soc.model
 # clients fall back to a no-op manager. Nor the memory-tracking HAL, an example that reports nothing.
 PRODUCT_VENDOR_PROPERTY_BLACKLIST += drm.service.enabled
 PRODUCT_PACKAGES_EXCLUDE += com.android.hardware.memtrack
+# Nor the power and power statistics HALs, Cuttlefish's examples: the power HAL takes the
+# framework's boosts and per-frame hint sessions and does nothing with them, and the statistics
+# HAL's made-up energy readings were logged every few minutes.
+PRODUCT_PACKAGES_EXCLUDE += com.android.hardware.power
 
 # ADB reaches the guest over vsock (and over TCP when the launch has a host
 # forward) even though this machine has no USB controller. A user build retains
