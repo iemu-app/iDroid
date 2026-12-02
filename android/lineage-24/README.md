@@ -1183,63 +1183,49 @@ host requests through the management console still suspends the guest.
 
 ## Static disk and boot contract
 
-The guest sees exactly two disks; a third would stall boot, because first-stage
-init mounts a partition by name from any Android GPT disk it finds.
+The guest has exactly one disk, the release's read-only **system disk**,
+`guest/system.img`, attached raw as `ubd0r`, and the kernel command line names
+it as the one boot device (`androidboot.boot_devices=uml-blkdev.0`); a second
+Android GPT disk would stall boot, because first-stage init mounts a partition
+by name from any one it finds. One GPT holds `init_boot` and the five EROFS
+partitions (`system`, `system_ext`, `product`, `vendor`, `odm`), each exactly
+its image rounded up to 4 KiB and packed back to back. `/metadata` and `/data`
+are directories the host shares, not disks.
 
-- The **system disk**, `guest/system.img`, is read-only and ships with the
-  release. One GPT holds `init_boot`, `recovery`, and the five EROFS partitions
-  (`system`, `system_ext`, `product`, `vendor`, `odm`), each exactly its image
-  rounded up to 4 KiB and packed back to back. The disk is raw and attached as
-  `ubd0r`.
-- The **data disk** is the guest instance's writable disk, a sparse GPT the host
-  creates (see [`darwin/device/block`](../../darwin/device/block/README.md)):
-  `misc`, `metadata`, a reserved gap, and `userdata` to the last MiB. The host
-  writes no filesystem: first-stage init formats metadata and userdata on first
-  boot. It is attached as `ubd1`, with discard.
-
-`support/image/disk-policy.json` is the tracked policy: partition names, GUIDs,
-packing rules, and the data disk template with its capacity range (4 through
-128 GiB, 8 by default). `tools/ubd-disk.py assemble` turns it and the built
-images into `system.img` and the release's `partition-layout.json` (schema 2).
-The host reads only that file, never the policy, so a layout is a release
-property: changing a size or an offset needs no host change. The host does not
-hash at boot; the installer verifies a release once.
-
-The data disk only grows: the host raises its size and rewrites its GPT, and
-Android grows the mounted `userdata` filesystem online at every boot. Recovery
-does not grow userdata, and neither guest rewrites a live partition table. There
-is no `super`, dynamic partition, Virtual A/B, AVB, OTA slot, or DLKM partition.
+`support/image/disk-policy.json` is the tracked policy: partition names, GUIDs
+and packing rules. `tools/ubd-disk.py assemble` turns it and the built images
+into `system.img` and the release's `partition-layout.json` (schema 3). The host
+reads only that file, never the policy, so a layout is a release property:
+changing a size or an offset needs no host change. A layout that describes a
+data disk is an older release's, and the host and the release tools refuse it.
+The host does not hash at boot; the installer verifies a release once. There is
+no `super`, dynamic partition, Virtual A/B, AVB, OTA slot, DLKM or recovery
+partition.
 
 The five read-only partitions are compressed EROFS (Zstandard level 15, 16 KiB
 physical clusters on 4 KiB blocks), and so is every APEX payload. The
 parameters are written once as
 `UML_ANDROID_EROFS_COMPRESSOR` and `UML_ANDROID_EROFS_PCLUSTER_SIZE` in
 `overlay/lineage_andarium.mk`, and routes `p0023` and `p0013` give AOSP's EROFS
-tools Zstandard support. `userdata` is an ordinary unencrypted ext4 filesystem:
-the emulator exposes no hardware-backed KeyMint and the host application sandbox
-protects the bundle.
+tools Zstandard support.
 
-`init_boot` and `recovery` are kernel-less boot-image-v4 ramdisks from the signed
-AOSP target files; `recovery` is the stock LineageOS recovery adapted to the
-virtual hardware (`overlay/recovery/`, route `p0016`). The kernel stays outside
-the disk in the selected runtime artifact. Boot mode `auto` follows the standard
-command in the writable `misc` partition and is the launcher default.
+`init_boot` is a kernel-less boot-image-v4 ramdisk from the signed AOSP target
+files. The kernel stays outside the disk in the selected runtime artifact.
 
-A guest reboot restarts the guest in the same host process, so `adb reboot`,
-`adb reboot recovery` and `adb reboot bootloader` all return to a running guest.
-Every restart reads `misc` again: `boot-recovery` boots recovery, which clears
-it, and no command boots Android. There is no bootloader, so the launcher
-behaves as a bootloader that continues and clears a `bootonce-bootloader`
-command. A guest that restarts five times in a row within 15 s of booting, or
-eight times in a row each within 15 s or before its boot had finished
-(`sys.boot_completed`, recovery's start or apexd's `markBootCompleted()` on the
-console, once init's output was seen there), ends the launch with exit status 3;
-restarts after a finished boot that lasted 15 s or more are not limited. A
-recovery that restarts after that window while `misc` still asks for recovery
-is not ended by the guard, because recovery's start counts as a finished boot.
+A guest reboot restarts the guest in the same host process, so `adb reboot`
+and `adb reboot bootloader` return to a running guest. There is no bootloader
+and no recovery to boot: before every start the host reads the bootloader
+message in `/misc`, clears a `bootonce-bootloader` command and starts Android,
+and answers a `boot-recovery` command itself, a factory reset and RescueParty's
+request among them ([`darwin/device/block`](../../darwin/device/block/README.md)).
+A guest that restarts five times in a row within 15 s of booting, or eight
+times in a row each within 15 s or before its boot had finished
+(`sys.boot_completed` or apexd's `markBootCompleted()` on the console, once
+init's output was seen there), ends the launch with exit status 3; restarts
+after a finished boot that lasted 15 s or more are not limited.
 
 `build/assemble-image.sh` owns ramdisk composition, system disk assembly and
-verification, and `tools/verify-lineage-recovery.py` checks the recovery image.
+verification.
 
 ## Release installation
 

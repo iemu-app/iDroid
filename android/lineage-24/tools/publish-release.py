@@ -597,7 +597,6 @@ def main() -> None:
                         "verified standalone Android kernel build",
                         "verified AOSP target files",
                         "verified partition-backed UML initramfs",
-                        "verified kernel-less LineageOS recovery partition",
                         "verified exact-fit read-only system disk",
                         "explicit Darwin SDK",
                         "explicit pinned Clang",

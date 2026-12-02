@@ -49,16 +49,13 @@ files.
 Run locally on the x86_64 Linux builder after build-aosp.sh. The target-files
 staging directory must remain beside its .zip archive. The generic and UML
 first-stage ramdisks are composed into one raw newc ramdisk, wrapped in a
-kernelless boot-image v4 init_boot partition. The target files' own LineageOS
-recovery image, verified here, is the recovery partition. Those two boot
-partitions and the five read-only EROFS images (sparse in the signed target
-files, expanded here) are packed, each exactly its raw image rounded up to
-4 KiB, into one raw GPT disk, system.img, and described by
-partition-layout.json beside it, with a SHA-256 for every partition and the
-data disk template the host turns into each guest's writable disk. Neither the
-seed userdata and metadata images nor a misc partition are assembled: the app
-creates the writable disk. The output directory receives the two files (and
-root/ with --magisk-apk); an existing file is never replaced.
+kernelless boot-image v4 init_boot partition. That partition and the five
+read-only EROFS images (sparse in the signed target files, expanded here) are
+packed, each exactly its raw image rounded up to 4 KiB, into one raw GPT disk,
+system.img, the guest's only disk, and described by partition-layout.json
+beside it, with a SHA-256 for every partition. /metadata and /data are folders
+the host shares. The output directory receives the two files (and root/ with
+--magisk-apk); an existing file is never replaced.
 EOF
 }
 
@@ -220,10 +217,6 @@ DISK="$OUTPUT_DIR/system.img"
 "$DISK_TOOL" verify --layout "$LAYOUT" --disk "$DISK" --hash
 "$BOOT_IMAGE_TOOL" verify --layout "$LAYOUT" --disk "$DISK" \
 	--partition init_boot --ramdisk "$RAMDISK"
-"$BOOT_IMAGE_TOOL" verify --layout "$LAYOUT" --disk "$DISK" \
-	--partition recovery
-"$RECOVERY_VERIFIER" --android-root "$ANDROID_ROOT" \
-	--layout "$LAYOUT" --disk "$DISK"
 if [[ -n "$MAGISK_APK" ]]; then
 	ROOT_DIR="$OUTPUT_DIR/root"
 	"$MAGISK_BOOT_TOOL" patch --magisk-apk "$MAGISK_APK" \

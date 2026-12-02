@@ -3,15 +3,14 @@
 """Assemble and verify the Android 17 read-only system disk.
 
 The system disk is one raw GPT image that ships with the app and is attached
-read-only. It holds the boot ramdisk containers and the five read-only
-filesystems, each partition exactly its image rounded up to the alignment, so
-no byte of the disk is slack. `assemble` packs the images, expanding the
-Android sparse images the signed target files carry into the raw bytes the
-guest reads, and writes the release's partition-layout.json beside the disk:
-the system disk's exact partitions with a SHA-256 each, and the data disk's
-template, which the host turns into the writable disk of each guest instance.
-`verify` checks a disk against that file. The host validates the same geometry
-before it boots.
+read-only; it is the guest's only disk. It holds the init_boot ramdisk
+container and the five read-only filesystems, each partition exactly its image
+rounded up to the alignment, so no byte of the disk is slack. `assemble` packs
+the images, expanding the Android sparse images the signed target files carry
+into the raw bytes the guest reads, and writes the release's
+partition-layout.json beside the disk: the system disk's exact partitions with
+a SHA-256 each. `verify` checks a disk against that file. The host validates
+the same geometry before it boots.
 """
 
 from __future__ import annotations
@@ -45,15 +44,15 @@ SPARSE_DONT_CARE = 0xCAC3
 SPARSE_CRC32 = 0xCAC4
 COPY_CHUNK = 1024 * 1024
 SECTOR_SIZE = 512
-POLICY_SCHEMA_VERSION = 1
-LAYOUT_SCHEMA_VERSION = 2
+POLICY_SCHEMA_VERSION = 2
+# Schema 2 also described the writable data disk of an older release.
+LAYOUT_SCHEMA_VERSION = 3
 SYSTEM_DISK_FILE = "system.img"
 LAYOUT_FILE = "partition-layout.json"
 NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,35}")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
-# The partitions the guest and the host address by name.
-BOOT_PARTITION_NAMES = ("init_boot", "recovery")
-DATA_PARTITION_NAMES = ("misc", "metadata", "userdata")
+# The partition the host addresses by name.
+BOOT_PARTITION_NAMES = ("init_boot",)
 GIB = 1024**3
 # An expanded image larger than this is a corrupt or hostile sparse header, not
 # a partition; the largest read-only partition is under a gibibyte.
@@ -373,12 +372,9 @@ class Policy:
 
 def load_policy(path: Path) -> Policy:
     document = read_json(path, "disk policy")
-    require_keys(
-        document, {"schema_version", "sector_size", "system_disk", "data_disk"},
-        "disk policy",
-    )
+    require_keys(document, {"schema_version", "sector_size", "system_disk"}, "disk policy")
     if require_int(document, "schema_version") != POLICY_SCHEMA_VERSION:
-        raise DiskError("only disk policy schema version 1 is supported")
+        raise DiskError(f"only disk policy schema version {POLICY_SCHEMA_VERSION} is supported")
     if require_int(document, "sector_size") != SECTOR_SIZE:
         raise DiskError("GPT sector size must be exactly 512 bytes")
     system = require_object(document, "system_disk")
@@ -423,73 +419,8 @@ def load_policy(path: Path) -> Policy:
             seen_guids.add(unique)
         groups.append(tuple(entries))
     if tuple(entry["name"] for entry in groups[0]) != BOOT_PARTITION_NAMES:
-        raise DiskError("boot partitions must be exactly init_boot and recovery")
-    validate_data_disk(require_object(document, "data_disk"), seen_names)
+        raise DiskError("the boot partitions must be exactly init_boot")
     return Policy(document, groups[0], groups[1])
-
-
-def validate_data_disk(data: dict[str, object], system_names: set[str]) -> None:
-    """The data disk template: a fixed head and a userdata that fills the rest."""
-    require_keys(
-        data,
-        {
-            "layout_version", "alignment_bytes", "partition_entry_count",
-            "disk_guid", "trailing_free_bytes", "capacity_gib", "partitions",
-        },
-        "data disk",
-    )
-    require_int(data, "layout_version", minimum=1)
-    alignment = require_int(data, "alignment_bytes", minimum=4096)
-    if alignment % 4096:
-        raise DiskError("data disk alignment must be a multiple of 4 KiB")
-    check_entry_count(require_int(data, "partition_entry_count", minimum=1))
-    parse_guid(data, "disk_guid")
-    trailing = require_int(data, "trailing_free_bytes", minimum=1)
-    if trailing % alignment:
-        raise DiskError("data disk trailing space must be aligned")
-    capacity = require_object(data, "capacity_gib")
-    require_keys(capacity, {"minimum", "default", "maximum"}, "data disk capacity")
-    minimum = require_int(capacity, "minimum", minimum=1)
-    default = require_int(capacity, "default", minimum=minimum)
-    require_int(capacity, "maximum", minimum=default)
-    partitions = data["partitions"]
-    if not isinstance(partitions, list) or len(partitions) != len(DATA_PARTITION_NAMES):
-        raise DiskError("data disk partitions must be misc, metadata and userdata")
-    previous_end = 0
-    seen_guids: set[uuid.UUID] = set()
-    for index, (item, expected) in enumerate(zip(partitions, DATA_PARTITION_NAMES)):
-        if not isinstance(item, dict):
-            raise DiskError(f"data partition {index} must be an object")
-        require_keys(
-            item, {"name", "start_bytes", "size_bytes", "type_guid", "unique_guid"},
-            f"data partition {index}",
-        )
-        name = partition_name(item)
-        if name != expected:
-            raise DiskError(f"data partition {index} must be {expected}")
-        if name in system_names:
-            raise DiskError(f"data partition {name} repeats a system disk name")
-        start = require_int(item, "start_bytes", minimum=alignment)
-        last = expected == DATA_PARTITION_NAMES[-1]
-        size = 0
-        if last:
-            if item["size_bytes"] is not None:
-                raise DiskError("the last data partition must fill the disk")
-        else:
-            size = require_int(item, "size_bytes", minimum=1)
-            if size % alignment:
-                raise DiskError(f"data partition {name} is not aligned")
-        if start % alignment or start < previous_end:
-            raise DiskError(f"data partition {name} is misaligned or out of order")
-        previous_end = start + size
-        parse_guid(item, "type_guid")
-        unique = parse_guid(item, "unique_guid")
-        if unique in seen_guids:
-            raise DiskError(f"data partition {name} duplicates a unique GUID")
-        seen_guids.add(unique)
-    user_start = partitions[-1]["start_bytes"]
-    if user_start + trailing >= minimum * GIB:
-        raise DiskError("the smallest data disk leaves userdata no room")
 
 
 # --- the release layout: what one build produced -----------------------------
@@ -509,15 +440,18 @@ class SystemLayout:
 @dataclass(frozen=True)
 class Layout:
     system: SystemLayout
-    data: dict[str, object]
 
 
 def load_layout(path: Path) -> Layout:
     document = read_json(path, "partition layout")
-    require_keys(document, {"schema_version", "sector_size", "system_disk", "data_disk"},
-                 "partition layout")
+    if "data_disk" in document:
+        raise DiskError(
+            "the partition layout describes a data disk: it is an older release's, whose "
+            "/metadata and /data were on a disk; this release keeps them in host folders"
+        )
+    require_keys(document, {"schema_version", "sector_size", "system_disk"}, "partition layout")
     if require_int(document, "schema_version") != LAYOUT_SCHEMA_VERSION:
-        raise DiskError("only partition layout schema version 2 is supported")
+        raise DiskError(f"only partition layout schema version {LAYOUT_SCHEMA_VERSION} is supported")
     if require_int(document, "sector_size") != SECTOR_SIZE:
         raise DiskError("GPT sector size must be exactly 512 bytes")
     system = require_object(document, "system_disk")
@@ -593,14 +527,11 @@ def load_layout(path: Path) -> Layout:
     for required in BOOT_PARTITION_NAMES:
         if required not in names:
             raise DiskError(f"system disk lacks {required}")
-    data = require_object(document, "data_disk")
-    validate_data_disk(data, names)
     return Layout(
         SystemLayout(
             geometry, alignment, parse_guid(system, "disk_guid"), tuple(partitions),
             hashes, image_bytes, disk_sha256,
         ),
-        data,
     )
 
 
@@ -893,7 +824,6 @@ def assemble(
                     for item in placed
                 ],
             },
-            "data_disk": policy.document["data_disk"],
         }
         layout_temporary.write_text(
             json.dumps(layout, indent=2) + "\n", encoding="utf-8"
@@ -934,64 +864,10 @@ def verify_layout_and_disk(layout: Layout, disk_path: Path, *, check_hashes: boo
         raise DiskError("system disk differs from its recorded sha256")
 
 
-def data_disk_gpt(
-    layout: Layout, capacity_gib: int
-) -> tuple[Geometry, uuid.UUID, tuple[Partition, ...]]:
-    """The metadata of a data disk of `capacity_gib` GiB, as the host builds it."""
-    data = layout.data
-    capacity = data["capacity_gib"]
-    if not capacity["minimum"] <= capacity_gib <= capacity["maximum"]:
-        raise DiskError(
-            f"data disk capacity must be {capacity['minimum']} through "
-            f"{capacity['maximum']} GiB"
-        )
-    size = capacity_gib * GIB
-    geometry = Geometry(size, data["partition_entry_count"])
-    partitions = tuple(
-        Partition(
-            item["name"],
-            item["start_bytes"],
-            item["size_bytes"]
-            if item["size_bytes"] is not None
-            else size - data["trailing_free_bytes"] - item["start_bytes"],
-            uuid.UUID(item["type_guid"]),
-            uuid.UUID(item["unique_guid"]),
-        )
-        for item in data["partitions"]
-    )
-    return geometry, uuid.UUID(data["disk_guid"]), partitions
-
-
-def create_data_disk(layout_path: Path, capacity_gib: int | None, output: Path) -> None:
-    """A sparse data disk with only its partition tables written. The host
-    creates the same bytes for each instance; this is the reference."""
-    layout = load_layout(layout_path)
-    gib = capacity_gib if capacity_gib is not None else layout.data["capacity_gib"]["default"]
-    geometry, disk_guid, partitions = data_disk_gpt(layout, gib)
-    with output.open("xb") as disk:
-        disk.truncate(geometry.disk_size_bytes)
-        write_gpt(disk, geometry, disk_guid, partitions)
-    print(f"created data disk: {gib} GiB, {output}")
-
-
-def verify_data_disk(layout_path: Path, disk_path: Path) -> None:
-    layout = load_layout(layout_path)
-    if disk_path.is_symlink() or not disk_path.is_file():
-        raise DiskError(f"disk image must be a regular non-symlink file: {disk_path}")
-    size = disk_path.stat().st_size
-    if size % GIB:
-        raise DiskError("data disk is not a whole number of GiB")
-    geometry, disk_guid, partitions = data_disk_gpt(layout, size // GIB)
-    verify_gpt(disk_path, geometry, disk_guid, partitions)
-    print(f"verified data disk: {size // GIB} GiB")
-
-
 def check_against_policy(layout: Layout, policy: Policy) -> None:
     """A release's layout is what the tracked policy produces: the same
-    identities for every partition and the same data disk template."""
+    identities for every partition."""
     system = policy.document["system_disk"]
-    if layout.data != policy.document["data_disk"]:
-        raise DiskError("the data disk template differs from the tracked policy")
     if (
         layout.system.disk_guid != uuid.UUID(system["disk_guid"])
         or layout.system.alignment_bytes != system["alignment_bytes"]
@@ -1043,17 +919,6 @@ def main() -> None:
     assemble_parser.add_argument("--images-dir", type=Path, required=True)
     assemble_parser.add_argument("--output-dir", type=Path, required=True)
     assemble_parser.add_argument("--image", action="append", default=[])
-    data_parser = subparsers.add_parser(
-        "data", help="create a sparse data disk (the reference for the host's)"
-    )
-    data_parser.add_argument("--layout", type=Path, required=True)
-    data_parser.add_argument("--capacity-gib", type=int)
-    data_parser.add_argument("--output", type=Path, required=True)
-    verify_data_parser = subparsers.add_parser(
-        "verify-data", help="check a data disk against the layout's template"
-    )
-    verify_data_parser.add_argument("--layout", type=Path, required=True)
-    verify_data_parser.add_argument("--disk", type=Path, required=True)
     verify_parser = subparsers.add_parser("verify")
     verify_parser.add_argument("--layout", type=Path, required=True)
     verify_parser.add_argument("--disk", type=Path, required=True)
@@ -1080,10 +945,6 @@ def main() -> None:
                 args.output_dir.resolve(),
                 args.image,
             )
-        elif args.command == "data":
-            create_data_disk(args.layout.resolve(), args.capacity_gib, args.output.resolve())
-        elif args.command == "verify-data":
-            verify_data_disk(args.layout.resolve(), args.disk.resolve())
         else:
             verify(
                 args.layout.resolve(), args.disk.resolve(), args.hash,

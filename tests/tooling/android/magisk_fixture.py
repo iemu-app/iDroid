@@ -355,18 +355,18 @@ class Fixture:
         self.disk = directory / "system.img"
         self.layout = directory / "partition-layout.json"
         start = 8192
-        recovery = 4096
-        disk = bytes(start) + self.stock_image + bytes(recovery)
+        tail = 4096
+        disk = bytes(start) + self.stock_image + bytes(tail)
         self.disk.write_bytes(disk)
         names = ["misc", "metadata"] + (["userdata"] if userdata else [])
         self.layout.write_text(json.dumps({
-            "schema_version": 2,
+            "schema_version": 3,
             "sector_size": 512,
             "system_disk": {
                 "size_bytes": len(disk),
                 "partitions": [
                     {"name": "init_boot", "start_bytes": start, "size_bytes": len(self.stock_image)},
-                    {"name": "recovery", "start_bytes": start + len(self.stock_image), "size_bytes": recovery},
+                    {"name": "system", "start_bytes": start + len(self.stock_image), "size_bytes": tail},
                 ],
             },
             "data_disk": {"partitions": [{"name": name} for name in names]},

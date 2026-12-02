@@ -382,7 +382,7 @@ def partition_range_in(
         document = json.loads(text.decode("utf-8"))
     except (OSError, ValueError) as failure:
         raise error(f"cannot read partition layout: {failure}") from failure
-    if not isinstance(document, dict) or document.get("schema_version") != 2:
+    if not isinstance(document, dict) or document.get("schema_version") != 3:
         raise error("partition layout schema is invalid")
     system = document.get("system_disk")
     if not isinstance(system, dict):

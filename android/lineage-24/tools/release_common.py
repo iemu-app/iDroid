@@ -746,17 +746,16 @@ def verify_disk_boot_payloads(
     structural: bool,
 ) -> None:
     boot_tool = android_root / "tools/boot-image.py"
-    for partition in ("init_boot", "recovery"):
-        run_checked([
-            str(boot_tool),
-            "verify",
-            "--layout",
-            str(layout),
-            "--disk",
-            str(disk),
-            "--partition",
-            partition,
-        ])
+    run_checked([
+        str(boot_tool),
+        "verify",
+        "--layout",
+        str(layout),
+        "--disk",
+        str(disk),
+        "--partition",
+        "init_boot",
+    ])
     raw_range = run_checked_capture([
         str(boot_tool),
         "range",
@@ -787,15 +786,6 @@ def verify_disk_boot_payloads(
         arguments.append("--structural")
     arguments.extend(["--offset", str(offset), "--size", str(size), str(disk)])
     run_checked(arguments)
-    run_checked([
-        str(android_root / "tools/verify-lineage-recovery.py"),
-        "--android-root",
-        str(android_root),
-        "--layout",
-        str(layout),
-        "--disk",
-        str(disk),
-    ])
 
 
 def verify_root(release_root: Path, manifest: dict, *, pin: Path | None) -> None:

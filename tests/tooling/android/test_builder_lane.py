@@ -10471,7 +10471,6 @@ def verify_ubd_disk_fixtures(tool: Path, production_policy: Path) -> None:
         images.mkdir()
         sizes = {
             "init_boot": 5000,
-            "recovery": 4096,
             "system": 3 * 4096 + 1,
             "system_ext": 4096 * 5,
             "product": 4096 * 2 + 17,
@@ -10496,11 +10495,11 @@ def verify_ubd_disk_fixtures(tool: Path, production_policy: Path) -> None:
         layout = json.loads(layout_path.read_text())
         listed = layout["system_disk"]["partitions"]
         names = [item["name"] for item in listed]
-        if names[:2] != ["init_boot", "recovery"] or sorted(names[2:]) != sorted(
+        if names[:1] != ["init_boot"] or sorted(names[1:]) != sorted(
             entry["name"] for entry in system["filesystem_partitions"]
         ):
             fail(f"system disk partition order is wrong: {names}")
-        filesystem_sizes = [item["size_bytes"] for item in listed[2:]]
+        filesystem_sizes = [item["size_bytes"] for item in listed[1:]]
         if filesystem_sizes != sorted(filesystem_sizes, reverse=True):
             fail("the read-only filesystems are not packed largest first")
         end = 0
@@ -10528,44 +10527,28 @@ def verify_ubd_disk_fixtures(tool: Path, production_policy: Path) -> None:
                     images / next(e["image"] for e in entries if e["name"] == item["name"])
                 ).read_bytes():
                     fail(f"partition {item['name']} payload is not at its offset")
-        if layout["data_disk"] != policy["data_disk"]:
-            fail("the layout does not carry the data disk template")
-
-        # The data disk is the reference the host's own builder is held to.
-        data_disk = root / "data.img"
-        run_tool(
-            tool, "data", "--layout", layout_path, "--capacity-gib", "4",
-            "--output", data_disk, check=True,
-        )
-        run_tool(tool, "verify-data", "--layout", layout_path, "--disk", data_disk, check=True)
-        if data_disk.stat().st_size != 4 << 30:
-            fail("the data disk has the wrong size")
-        with data_disk.open("rb") as image:
-            image.seek(1 << 20)
-            if image.read(2048) != b"\0" * 2048:
-                fail("misc is not zero")
-            image.seek(64 << 20)
-            if image.read(4096) != b"\0" * 4096:
-                fail("userdata is not zero")
-        if data_disk.stat().st_blocks * 512 > 1 << 20:
-            fail("the data disk is not sparse")
-        for capacity in ("3", "129"):
-            if run_tool(
-                tool, "data", "--layout", layout_path, "--capacity-gib", capacity,
-                "--output", root / f"data-{capacity}.img",
-            ).returncode == 0:
-                fail("the data disk accepted a capacity outside the template's range")
-        if run_tool(
-            tool, "data", "--layout", layout_path, "--output", data_disk
-        ).returncode == 0:
-            fail("the data disk tool replaced an existing disk")
-        with data_disk.open("r+b") as image:
-            image.seek(512 + 20)
-            image.write(b"\xff")
-        if run_tool(
-            tool, "verify-data", "--layout", layout_path, "--disk", data_disk
-        ).returncode == 0:
-            fail("the data disk verifier accepted a corrupted table")
+        if sorted(layout) != ["schema_version", "sector_size", "system_disk"] or (
+            layout["schema_version"] != 3
+        ):
+            fail(f"the layout is not a schema 3 layout of the system disk alone: {sorted(layout)}")
+        # The data disk is gone: the tool makes none, and a layout that describes one, an
+        # older release's, is refused by name.
+        for command in ("data", "verify-data"):
+            if run_tool(tool, command, "--layout", layout_path, "--output", root / "data.img",
+                        "--disk", disk).returncode == 0:
+                fail(f"the disk tool still has a {command} command")
+        older = json.loads(layout_path.read_text())
+        older["data_disk"] = {"layout_version": 1, "partitions": []}
+        older_path = root / "older-layout.json"
+        older_path.write_text(json.dumps(older))
+        refused = run_tool(tool, "verify", "--layout", older_path, "--disk", disk)
+        if refused.returncode == 0 or "describes a data disk" not in refused.stdout:
+            fail(f"the verifier did not refuse an older release's layout by name: {refused.stdout}")
+        older = json.loads(layout_path.read_text())
+        older["schema_version"] = 2
+        older_path.write_text(json.dumps(older))
+        if run_tool(tool, "verify", "--layout", older_path, "--disk", disk).returncode == 0:
+            fail("the verifier accepted a schema 2 layout")
 
         existing = run_tool(
             tool, "assemble", "--policy", production_policy,
@@ -10612,14 +10595,14 @@ def verify_ubd_disk_fixtures(tool: Path, production_policy: Path) -> None:
 
         # A layout that is not what the tracked policy produces is refused.
         tampered = json.loads(layout_path.read_text())
-        tampered["data_disk"]["capacity_gib"]["maximum"] += 1
+        tampered["system_disk"]["partitions"][0]["unique_guid"] = "00000000-0000-4000-8000-000000000001"
         tampered_path = root / "tampered-layout.json"
         tampered_path.write_text(json.dumps(tampered))
         if run_tool(
             tool, "verify", "--layout", tampered_path, "--disk", disk,
             "--policy", production_policy,
         ).returncode == 0:
-            fail("the verifier accepted a data disk template the policy does not produce")
+            fail("the verifier accepted a partition identity the policy does not produce")
 
         # An unpacked layout (a partition that leaves room) is not exact fit.
         loose = json.loads(layout_path.read_text())
@@ -10629,22 +10612,21 @@ def verify_ubd_disk_fixtures(tool: Path, production_policy: Path) -> None:
         if run_tool(tool, "verify", "--layout", loose_path, "--disk", disk).returncode == 0:
             fail("the verifier accepted a layout that is not exact fit")
 
-        # A data disk partition may not share a name with a system partition,
-        # because first-stage init takes a name from any attached disk.
-        clash = json.loads(production_policy.read_text())
-        clash["system_disk"]["filesystem_partitions"][4]["name"] = "misc"
-        clash_path = root / "clash-policy.json"
-        clash_path.write_text(json.dumps(clash))
-        if run_tool(tool, "validate", "--policy", clash_path).returncode == 0:
-            fail("the policy accepted a data partition that repeats a system name")
-
-        # userdata must fill the disk: a fixed size is refused.
-        fixed = json.loads(production_policy.read_text())
-        fixed["data_disk"]["partitions"][2]["size_bytes"] = 1 << 30
-        fixed_path = root / "fixed-policy.json"
-        fixed_path.write_text(json.dumps(fixed))
-        if run_tool(tool, "validate", "--policy", fixed_path).returncode == 0:
-            fail("the policy accepted a fixed-size userdata partition")
+        # The policy has one boot partition and no data disk: a recovery partition or a
+        # data disk template, an older policy's, is refused.
+        with_recovery = json.loads(production_policy.read_text())
+        with_recovery["system_disk"]["boot_partitions"].append({
+            "name": "recovery", "image": "recovery.img",
+            "type_guid": "0fc63daf-8483-4772-8e79-3d69d8477de4",
+            "unique_guid": "63b8ab73-87d1-5eb2-9fee-e1c4fd574d36",
+        })
+        with_data = json.loads(production_policy.read_text())
+        with_data["data_disk"] = {}
+        for label, document in (("a recovery partition", with_recovery), ("a data disk", with_data)):
+            edited = root / "edited-policy.json"
+            edited.write_text(json.dumps(document))
+            if run_tool(tool, "validate", "--policy", edited).returncode == 0:
+                fail(f"the policy accepted {label}")
 
 
 def verify_pin_manifest(tool: Path) -> None:

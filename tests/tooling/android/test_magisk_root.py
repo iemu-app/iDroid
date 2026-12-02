@@ -245,7 +245,7 @@ class FormatTests(unittest.TestCase):
             handle.truncate(size)
         layout = directory / "partition-layout.json"
         layout.write_text(json.dumps({
-            "schema_version": 2,
+            "schema_version": 3,
             "system_disk": {"size_bytes": size, "partitions": [
                 {"name": "init_boot", "start_bytes": 4096, "size_bytes": size - 8192}]},
         }))
