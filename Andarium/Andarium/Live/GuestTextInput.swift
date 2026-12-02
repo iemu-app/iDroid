@@ -244,6 +244,40 @@ final class GuestTextInputView: UIView, UITextInput {
 
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
+    // MARK: The space bar's trackpad
+
+    /// Where the floating cursor started and how many arrow presses its
+    /// moves have sent each way since.
+    private var floating: (origin: CGPoint, columns: Int, rows: Int)?
+
+    func beginFloatingCursor(at point: CGPoint) {
+        floating = (point, 0, 0)
+    }
+
+    /// The mirror has no layout to place the floating cursor in, so its moves
+    /// go to Android as arrow presses: one a character, about half the
+    /// caret's height, across, and one a line, the caret's height, up or down.
+    func updateFloatingCursor(at point: CGPoint) {
+        guard var moved = floating else { return }
+        let column = min(max(caret.height / 2, 6), 20)
+        let row = min(max(caret.height, 12), 40)
+        let columns = Int(((point.x - moved.origin.x) / column).rounded(.towardZero))
+        let rows = Int(((point.y - moved.origin.y) / row).rounded(.towardZero))
+        for _ in 0..<abs(columns - moved.columns) {
+            edit { $0.key(code: columns < moved.columns ? 21 : 22, meta: 0) }
+        }
+        for _ in 0..<abs(rows - moved.rows) {
+            edit { $0.key(code: rows < moved.rows ? 19 : 20, meta: 0) }
+        }
+        moved.columns = columns
+        moved.rows = rows
+        floating = moved
+    }
+
+    func endFloatingCursor() {
+        floating = nil
+    }
+
     func firstRect(for range: UITextRange) -> CGRect { caret }
     func caretRect(for position: UITextPosition) -> CGRect { caret }
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
