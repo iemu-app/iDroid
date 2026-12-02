@@ -5038,7 +5038,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("wifi-overlay-poll-missing-cause", {"wifi_overlay_variant": "poll-missing"},
              "KernariumWifiOverlay.apk does not set config_wifiPollRssiIntervalMilliseconds"),
             ("wifi-overlay-poll-stock-cause", {"wifi_overlay_variant": "poll-stock"},
-             "config_wifiPollRssiIntervalMilliseconds is below 60000 ms in .*KernariumWifiOverlay"),
+             "config_wifiPollRssiIntervalMilliseconds is below 86400000 ms in .*KernariumWifiOverlay"),
             ("wifi-overlay-scans-missing-cause", {"wifi_overlay_variant": "scans-missing"},
              "KernariumWifiOverlay.apk does not set config_wifiConnectedScanIntervalScheduleSec"),
             ("wifi-overlay-scans-stock-cause", {"wifi_overlay_variant": "scans-stock"},

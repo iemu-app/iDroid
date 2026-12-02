@@ -900,10 +900,12 @@ WIFI_NO_INTERNET_THRESHOLDS = (
 )
 WIFI_NEVER_DISABLED_THRESHOLD = (1 << 31) - 1
 # The one network's signal does not change and there is no other network to move to: the
-# station reads the signal at most once a minute while the screen is on (the stock value is
-# every 3 s), and a joined station scans at most once an hour (stock: 20 s, doubling to 160 s).
+# station reads the signal when the screen turns on and then at most once a day (the stock value
+# is every 3 s while the screen is on), and a joined station scans at most once an hour (stock:
+# 20 s, doubling to 160 s). The Wi-Fi service adds a margin to the poll interval, so the value
+# stays well below the largest integer.
 WIFI_RSSI_POLL = "config_wifiPollRssiIntervalMilliseconds"
-WIFI_RSSI_POLL_MIN_MS = 60_000
+WIFI_RSSI_POLL_MIN_MS = 86_400_000
 WIFI_CONNECTED_SCANS = "config_wifiConnectedScanIntervalScheduleSec"
 WIFI_CONNECTED_SCAN_MIN_SEC = 3600
 WIFI_NETWORK_SCRIPT_FORBIDDEN = (

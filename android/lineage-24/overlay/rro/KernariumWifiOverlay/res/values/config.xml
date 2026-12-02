@@ -38,9 +38,9 @@
     <integer name="config_wifiDisableReasonNoInternetTemporaryThreshold">2147483647</integer>
 
     <!-- The one network's signal does not change and there is no other network
-         to move to: the station reads the signal once a minute while the screen
-         is on, and a joined station scans once an hour. -->
-    <integer name="config_wifiPollRssiIntervalMilliseconds">60000</integer>
+         to move to: the station reads the signal when the screen turns on and
+         then once a day, and a joined station scans once an hour. -->
+    <integer name="config_wifiPollRssiIntervalMilliseconds">86400000</integer>
     <integer-array translatable="false" name="config_wifiConnectedScanIntervalScheduleSec">
         <item>3600</item>
     </integer-array>
