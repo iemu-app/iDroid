@@ -349,11 +349,11 @@ enum {
     KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED = -101,
     /* The guest restarted itself five times in a row within 15 seconds of its
      * boot, or, for Android, eight times in a row each within 15 seconds or
-     * before its boot had finished (init processed sys.boot_completed=1,
-     * started recovery or apexd marked the boot completed, on a console that
-     * showed init's output), so the runtime stopped booting it. A restart
-     * after a finished boot that lasted 15 seconds or more never counts. It is
-     * outside the range of the negated uml_emulator errors (-1 through -4). */
+     * before its boot had finished (init processed sys.boot_completed=1 or
+     * apexd marked the boot completed, on a console that showed init's
+     * output), so the runtime stopped booting it. A restart after a finished
+     * boot that lasted 15 seconds or more never counts. It is outside the
+     * range of the negated uml_emulator errors (-1 through -4). */
     KERNARIUM_RUNTIME_RESULT_RESTART_LOOP = -100,
     /* An Android guest's bootloader message holds RescueParty's request to
      * ask the person whether to try again or wipe the data (runtime API 49),

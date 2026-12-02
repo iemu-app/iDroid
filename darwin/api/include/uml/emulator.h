@@ -73,14 +73,14 @@ struct uml_emulator_run_end {
 	char restart_command[256];
 	/* 1 when the guest's console said, during this run, that the guest
 	 * finished booting: an Android guest's init processed
-	 * sys.boot_completed=1 or started its recovery, or apexd logged that
-	 * the system booted. 0 otherwise, for a guest that restarted or ended
-	 * before it got there and also for a guest whose console never says
-	 * so, such as a Linux desktop: a caller that wants the answer knows
-	 * which guest it runs. The host reads the console where the kernel
-	 * writes it (stdout, stderr and the descriptors the console arguments
-	 * name with fd:), so the answer holds for every end kind; a console
-	 * that goes anywhere else shows nothing. A run that is resumed from a
+	 * sys.boot_completed=1, or apexd logged that the system booted. 0
+	 * otherwise, for a guest that restarted or ended before it got there
+	 * and also for a guest whose console never says so, such as a Linux
+	 * desktop: a caller that wants the answer knows which guest it runs.
+	 * The host reads the console where the kernel writes it (stdout,
+	 * stderr and the descriptors the console arguments name with fd:), so
+	 * the answer holds for every end kind; a console that goes anywhere
+	 * else shows nothing. A run that is resumed from a
 	 * hibernation keeps what the run had seen before it was suspended. */
 	uint32_t boot_completed;
 	/* 1 when init's output reached the host's reading of the console during

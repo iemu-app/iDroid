@@ -48,22 +48,21 @@ struct Marker final {
  * What the console of an Android guest says of its boot.
  *
  * Android's init logs `processing action (sys.boot_completed=1)` when the
- * system is up, and `starting service 'recovery'` when the recovery image is.
- * Both are the moments Andarium's boot screen ends at, so they are what the
- * host calls a completed boot (ConsoleScanner in AndariumCore reads the same
- * two lines). apexd logs `markBootCompleted() received by ApexService` when
- * the system reports that it booted, a moment before init's action runs: a
- * restart asked for in between leaves init's line unwritten, and apexd's is
- * a second mark of the same boot. A Linux desktop guest's console says
- * nothing of the kind.
+ * system is up, the moment Andarium's boot screen ends at, so it is what the
+ * host calls a completed boot. apexd logs `markBootCompleted() received by
+ * ApexService` when the system reports that it booted, a moment before init's
+ * action runs: a restart asked for in between leaves init's line unwritten,
+ * and apexd's is a second mark of the same boot (ConsoleScanner in
+ * AndariumCore reads the same two lines). A Linux desktop guest's console
+ * says nothing of the kind.
  *
  * A boot that has not completed is only known to be unfinished if init's
  * output reaches the signal at all: a console on a descriptor the record does
  * not keep (ssl0=null, a pty), or one turned down to the kernel's own lines,
  * shows no completion on a healthy boot either. `init_observed` is whether
  * init's earliest line, `init first stage started!`, has been seen, which
- * every boot of the user image prints, system and recovery alike; a boot with
- * neither that nor a completion is unobserved, not unfinished.
+ * every boot of the user image prints; a boot with neither that nor a
+ * completion is unobserved, not unfinished.
  *
  * The signal reads the bytes the kernel writes to its console, as they pass
  * through kernel_write (session_record.hpp), so a marker that a write splits
@@ -85,8 +84,6 @@ public:
 		"processing action (sys.boot_completed=1)"};
 	static constexpr std::string_view apex_marker{
 		"apexd: markBootCompleted() received by ApexService"};
-	static constexpr std::string_view recovery_marker{
-		"init: starting service 'recovery'"};
 	static constexpr std::string_view init_marker{
 		"init: init first stage started!"};
 
@@ -131,20 +128,18 @@ public:
 private:
 	static constexpr detail::Marker completed_line{boot_completed_marker};
 	static constexpr detail::Marker apex_line{apex_marker};
-	static constexpr detail::Marker recovery_line{recovery_marker};
 	static constexpr detail::Marker init_line{init_marker};
 	static_assert(boot_completed_marker.size() < 64 &&
-		apex_marker.size() < 64 && recovery_marker.size() < 64 &&
-		init_marker.size() < 64, "a marker's progress outgrew its byte");
+		apex_marker.size() < 64 && init_marker.size() < 64,
+		"a marker's progress outgrew its byte");
 	static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 		"the signal is fed where no lock may be taken");
 
 	/* The state: how much of each marker matches at the end of what was read
 	 * (a byte each), whether init's first line was seen, and whether any
 	 * line that ends the boot was. */
-	static constexpr unsigned recovery_shift = 8;
-	static constexpr unsigned apex_shift = 16;
-	static constexpr unsigned init_shift = 24;
+	static constexpr unsigned apex_shift = 8;
+	static constexpr unsigned init_shift = 16;
 	static constexpr std::uint64_t observed_bit = std::uint64_t{1} << 62;
 	static constexpr std::uint64_t completed_bit = std::uint64_t{1} << 63;
 
@@ -152,17 +147,14 @@ private:
 		const unsigned char *bytes, std::size_t length) noexcept
 	{
 		unsigned boot = state & 0xffU;
-		unsigned recovery = (state >> recovery_shift) & 0xffU;
 		unsigned apex = (state >> apex_shift) & 0xffU;
 		unsigned init = (state >> init_shift) & 0xffU;
 		bool observed = (state & observed_bit) != 0;
 		for (std::size_t index = 0; index < length; ++index) {
 			const char byte = static_cast<char>(bytes[index]);
 			boot = completed_line.advance(boot, byte);
-			recovery = recovery_line.advance(recovery, byte);
 			apex = apex_line.advance(apex, byte);
 			if (boot == completed_line.text.size() ||
-			    recovery == recovery_line.text.size() ||
 			    apex == apex_line.text.size())
 				return completed_bit | observed_bit;
 			if (!observed) {
@@ -173,8 +165,7 @@ private:
 				}
 			}
 		}
-		return boot | (std::uint64_t{recovery} << recovery_shift) |
-			(std::uint64_t{apex} << apex_shift) |
+		return boot | (std::uint64_t{apex} << apex_shift) |
 			(std::uint64_t{init} << init_shift) |
 			(observed ? observed_bit : 0);
 	}

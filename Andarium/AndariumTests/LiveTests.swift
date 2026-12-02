@@ -80,12 +80,9 @@ struct ConsoleSinkTests {
         #expect(collector.bootCompletions == 0)
     }
 
-    @Test func onlyAndroidBootingIsABootCompletion() {
+    @Test func androidFinishingItsBootIsABootCompletion() {
         let collector = Collector()
         let sink = ConsoleSink { collector.add($0, $1) }
-        // The system has no recovery image: a service of that name is nothing.
-        sink.feed(Data("init: starting service 'recovery'...\n".utf8))
-        #expect(collector.milestones.isEmpty && collector.bootCompletions == 0)
         sink.feed(Data("init: processing action (sys.boot_completed=1) from (/x:1)\n".utf8))
         #expect(collector.milestones == [.ready] && collector.bootCompletions == 1)
     }

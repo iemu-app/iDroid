@@ -17,9 +17,8 @@ struct ConsoleScannerTests {
         #expect(scanner.feed(text) == [.kernelRunning, .androidStarting, .screenStarting, .ready])
     }
 
-    @Test func onlyAndroidItselfCompletesABoot() {
+    @Test func everyCompletionLineOfInitCountsABoot() {
         var scanner = ConsoleScanner()
-        _ = scanner.feed("[    0.8] init: starting service 'recovery'...\n")
         #expect(scanner.bootCompletedCount == 0)
         _ = scanner.feed("[   22.9] init: processing action (sys.boot_completed=1) from (/x:1)\n")
         #expect(scanner.bootCompletedCount == 1)
@@ -75,16 +74,6 @@ struct ConsoleScannerTests {
             "init: init first stage started!\napexd: markBootCompleted() received by ApexService\n")
         for milestone in seen { tracker.reach(milestone, atSeconds: 25) }
         #expect(tracker.isReady && scanner.bootCompletedCount == 1)
-    }
-
-    /// The system has no recovery image: a service of that name finishes no
-    /// boot, and only Android's own completion does.
-    @Test func aRecoveryServiceIsNoMilestone() {
-        var scanner = ConsoleScanner()
-        #expect(scanner.feed("[    0.8] init: starting service 'recovery'...\n").isEmpty)
-        #expect(scanner.bootCompletedCount == 0)
-        _ = scanner.feed("[   22.9] init: processing action (sys.boot_completed=1) from (/x:1)\n")
-        #expect(scanner.bootCompletedCount == 1)
     }
 
     @Test func aLineSplitAcrossChunksIsStillFound() {

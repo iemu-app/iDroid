@@ -288,12 +288,6 @@ void test_the_console_says_when_the_boot_finished()
 	require(end.boot_completed == 0U && end.init_observed == 0U,
 		"a console with no init output was taken for init's");
 
-	/* Recovery is up: that is a finished boot too. */
-	end = run_saying(emulator.get(),
-		"init: starting service 'recovery'...\n", restart);
-	require(end.boot_completed == 1U && end.init_observed == 1U,
-		"recovery's start was not a finished boot");
-
 	/* apexd says the system booted a moment before init's action runs; a
 	 * restart in between leaves only this line. */
 	end = run_saying(emulator.get(),

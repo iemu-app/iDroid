@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * What the console says of an Android guest's boot: init's processing of
- * sys.boot_completed=1, its start of recovery, or apexd's word that the system
- * booted end the boot, and init's first line shows that init's output is read
- * at all. The signal reads the console's bytes in whatever chunks the kernel
+ * sys.boot_completed=1 or apexd's word that the system booted end the boot,
+ * and init's first line shows that init's output is read at all. The signal reads the console's bytes in whatever chunks the kernel
  * writes them, finds a marker that a write splits, takes near-misses for
  * nothing, and loses no chunk to a race.
  */
@@ -27,7 +26,6 @@ using uml::testing::require;
 constexpr std::string_view line =
 	"[    9.2] init: processing action (sys.boot_completed=1) from "
 	"(/system/etc/init/hw/init.rc:1)\n";
-constexpr std::string_view recovery = "init: starting service 'recovery'...\n";
 constexpr std::string_view apex =
 	"[   37.0][  T388] apexd: markBootCompleted() received by ApexService\n";
 constexpr std::string_view first_stage =
@@ -46,13 +44,6 @@ void test_a_line_in_one_write_completes()
 	require(!signal.completed(), "an unrelated line completed");
 	feed(signal, line);
 	require(signal.completed(), "the boot's line did not complete");
-}
-
-void test_recovery_completes()
-{
-	ConsoleBootSignal signal;
-	feed(signal, recovery);
-	require(signal.completed(), "recovery's start did not complete");
 }
 
 void test_apexds_word_completes()
@@ -106,7 +97,7 @@ void test_init_observed_follows_init_output()
 
 void test_a_marker_split_anywhere_is_found()
 {
-	for (const auto text : {line, recovery, apex}) {
+	for (const auto text : {line, apex}) {
 		for (std::size_t cut = 0; cut <= text.size(); ++cut) {
 			ConsoleBootSignal signal;
 			feed(signal, text.substr(0, cut));
@@ -126,8 +117,6 @@ void test_near_misses_complete_nothing()
 	feed(signal, "init: processing action (sys.boot_completed=0) from x\n");
 	feed(signal, "init: processing action (sys.boot_completed\n");
 	feed(signal, "processing action (sys.boot_complete=1)\n");
-	feed(signal, "starting service 'recovery'\n");
-	feed(signal, "init: starting service 'recoveryd'\n");
 	feed(signal, "sys.boot_completed=1\n");
 	require(!signal.completed(), "a near miss completed");
 	/* A prefix repeated before the real marker does not hide it. */
@@ -162,7 +151,7 @@ void test_a_completed_signal_latches_until_reset()
 	signal.reset();
 	feed(signal, "leted=1)");
 	require(!signal.completed(), "a reset kept half a marker");
-	feed(signal, recovery);
+	feed(signal, apex);
 	require(signal.completed(), "the boot after a reset did not complete");
 }
 
@@ -241,7 +230,6 @@ void test_a_slow_feeder_cannot_undo_a_completion()
 int main()
 {
 	test_a_line_in_one_write_completes();
-	test_recovery_completes();
 	test_apexds_word_completes();
 	test_init_observed_follows_init_output();
 	test_a_marker_split_anywhere_is_found();
