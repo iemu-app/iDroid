@@ -1518,7 +1518,6 @@ std::size_t format_state(char *buffer, char *scratch, SessionEnd end,
 		switch (boot_ramdisk.load(std::memory_order_relaxed)) {
 		case BootRamdisk::stock: record.text("\nramdisk stock"); break;
 		case BootRamdisk::root: record.text("\nramdisk root"); break;
-		case BootRamdisk::recovery: record.text("\nramdisk recovery"); break;
 		case BootRamdisk::unreported: break;
 		}
 	}
