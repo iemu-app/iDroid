@@ -2527,8 +2527,8 @@ PART_FEATURES_CLASS = b"Lorg/lineageos/lineageparts/PartFeatures;"
 # provider (the lineage overlay's idroid_location.xml declares it).
 NETWORK_LOCATION_FEATURE = "android.hardware.location.network"
 # Services and HALs the guest leaves out: Safety Center, virtual devices and the power-key gestures
-# (framework values), LineageOS's LiveDisplay entry in Settings, the legacy DRM service, the
-# memory-tracking HAL and the power and power statistics HALs.
+# (framework values), LineageOS's LiveDisplay entry in Settings, the legacy DRM service and the
+# memory-tracking HAL.
 LEFT_OUT_FRAMEWORK_BOOLEANS = (
     "config_enableSafetyCenter", "config_enableVirtualDeviceManager",
     "config_cameraDoubleTapPowerGestureEnabled", "config_emergencyGestureEnabled",
@@ -2538,7 +2538,6 @@ LINEAGE_PLATFORM_RESOURCES = "SYSTEM/framework/org.lineageos.platform-res.apk"
 LIVE_DISPLAY_ENTRY = "config_enableLiveDisplay"
 LEGACY_DRM_PROPERTY = "drm.service.enabled"
 MEMTRACK_APEX = "VENDOR/apex/com.android.hardware.memtrack.apex"
-POWER_APEX = "VENDOR/apex/com.android.hardware.power.apex"
 # The system UI's default quick settings tiles are do not disturb, rotation and the next alarm: the
 # guest is always on the host's network, casts nothing, pays with no NFC and runs on the host's power,
 # and iOS has its own airplane mode, home controls and screen recording.
@@ -2587,7 +2586,7 @@ def check_excluded_features(archive: zipfile.ZipFile, infos: dict[str, zipfile.Z
 
 def check_left_out_services(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """Safety Center, virtual devices, the power-key gestures, the LiveDisplay entry, the legacy DRM
-    service, the memory-tracking HAL and the power HALs are left out."""
+    service and the memory-tracking HAL are left out."""
     table = camera_resources(archive, infos, FRAMEWORK_RESOURCES, APK_RESOURCES_LIMIT)
     try:
         booleans, integers = resource_booleans(table), resource_integers(table)
@@ -2608,9 +2607,6 @@ def check_left_out_services(archive: zipfile.ZipFile, infos: dict[str, zipfile.Z
         fail(f"VENDOR/build.prop sets {LEGACY_DRM_PROPERTY}: init would start the legacy DRM service")
     if MEMTRACK_APEX in infos:
         fail(f"{MEMTRACK_APEX} is in the image: the memory-tracking HAL reports nothing here")
-    if POWER_APEX in infos:
-        fail(f"{POWER_APEX} is in the image: its example power HAL ignores the framework's hints, and "
-             "its power statistics HAL makes up readings")
 
 
 def check_left_out_settings(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:

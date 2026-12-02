@@ -796,9 +796,8 @@ outcomes are known and not defects of the image:
   `p0007`), and the quick settings offer do not disturb, rotation and the next
   alarm only (a SystemUI overlay built into the app). Safety Center, the virtual
   device manager and the power-key gestures are off (framework values), the
-  legacy DRM service (`drm.service.enabled`), the memory-tracking HAL and the
-  example power and power statistics HALs are left out, and the clear-key DRM
-  HAL starts on demand. Network location stays
+  legacy DRM service (`drm.service.enabled`) and the memory-tracking HAL are
+  left out, and the clear-key DRM HAL starts on demand. Network location stays
   declared: the product replaces the platform's `aosp_excluded_hardware.xml`.
   The verifier checks these.
 - The guest has one user and no profiles, and no notification assistant. The
