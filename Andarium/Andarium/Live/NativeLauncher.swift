@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import AndariumCore
+import ImageIO
+import UIKit
+
+/// The host services' end of the native launcher (capability `launcher`):
+/// it keeps what the guest last said and makes the run's `NativeLauncher`
+/// when iDroidLauncher's Home first shows, and releases it when another app
+/// takes Android's Home role or the run ends.
+@MainActor
+final class LauncherHost {
+    private let send: (LauncherMessage) -> Void
+    private let screen: () -> GuestMetalView?
+    private let dataFolder: () -> URL?
+    private var launcher: NativeLauncher?
+    /// Whether iDroidLauncher holds the Home role, until the guest says otherwise.
+    private var holdsHome = true
+    private var tasks = LauncherTaskList()
+    private var offersInfo = false
+    private var active = false
+
+    init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
+         dataFolder: @escaping () -> URL?) {
+        self.send = send
+        self.screen = screen
+        self.dataFolder = dataFolder
+    }
+
+    /// The display's view is another one now.
+    func attach(_ screen: GuestMetalView) {
+        launcher?.attach(screen)
+    }
+
+    func connected(capabilities: Set<String>) {
+        offersInfo = capabilities.contains("launcher.info")
+        launcher?.offersInfo = offersInfo
+        launcher?.connected()
+    }
+
+    /// Nothing the person does on the cards or the gesture bar can reach the
+    /// guest until it greets again, which tells the state anew.
+    func disconnected() {
+        launcher?.disconnected()
+    }
+
+    func update(active: Bool) {
+        self.active = active
+        launcher?.active = active
+    }
+
+    /// The run is over.
+    func end() {
+        release()
+        holdsHome = true
+        tasks = LauncherTaskList()
+    }
+
+    func handle(_ message: LauncherMessage) {
+        switch message {
+        case let .role(home):
+            holdsHome = home
+            if !home { release() }
+        case let .home(state):
+            if launcher == nil, state.visible, holdsHome, let screen = screen() {
+                let made = NativeLauncher(send: send, screen: screen, dataFolder: dataFolder(), home: state,
+                                          tasks: tasks, offersInfo: offersInfo, active: active)
+                launcher = made
+                NativeLauncher.current = made
+                made.start()
+            } else {
+                launcher?.home = state
+            }
+        case let .files(changed, _):
+            launcher?.reload(Set(changed))
+        case let .tasks(list):
+            tasks = list
+            launcher?.tasks = list
+        case let .overview(action):
+            launcher?.overview(action)
+        case .open, .task, .goHome, .layout, .appearance, .info:
+            break
+        }
+    }
+
+    private func release() {
+        guard let launcher else { return }
+        self.launcher = nil
+        if NativeLauncher.current === launcher { NativeLauncher.current = nil }
+        launcher.stop()
+    }
+}
+
+/// The native launcher of a run: Home in iDroidLauncher's display-layer
+/// region (`LauncherHomeContainer`), drawn from the launcher's files in the
+/// instance's data folder, and the multitasking cards and the gesture bar
+/// over the guest's display (`LauncherOverlayView`). Android keeps its own
+/// status bar, shade, dialogs and keyboard over Home; the person's actions
+/// go to the guest as `LauncherMessage`s.
+@MainActor
+final class NativeLauncher {
+    /// The run's launcher, for the display's region views.
+    static weak var current: NativeLauncher?
+
+    /// The view for display-layer region `id`, if it is Home's.
+    static func regionView(_ id: Int) -> UIView? {
+        guard let current, current.home.region == id else { return nil }
+        return current.homeContainer
+    }
+
+    private let send: (LauncherMessage) -> Void
+    private weak var screen: GuestMetalView?
+    private let dataFolder: URL?
+    private let homeModel = LauncherHomeModel()
+    private lazy var homeContainer = LauncherHomeContainer(model: homeModel) { [weak self] in self?.homeLaidOut() }
+    private lazy var overlay = LauncherOverlayView(launcher: self)
+    private var connectedNow = true
+    private var apps = LauncherApps(generation: 0, apps: [])
+    private var layout = LauncherLayout()
+    private var icons: [String: UIImage] = [:]
+    private var thumbnails = LauncherThumbnails<UIImage>()
+    private var sentDarkIcons: Bool?
+    /// Tell a read of a file that a later one replaced it.
+    private var appsReads = 0
+    private var layoutReads = 0
+    private var captureTask: Task<Void, Never>?
+    private var capturing: Int?
+    private(set) var overviewShown = false
+    private(set) var gestureMoving = false
+
+    var home: LauncherHomeState {
+        didSet {
+            guard home != oldValue else { return }
+            if home.region != oldValue.region { screen?.reloadDisplayLayerViews() }
+            updateInsets()
+            overlay.stateChanged()
+            updateCapture()
+        }
+    }
+
+    var tasks: LauncherTaskList {
+        didSet {
+            guard tasks != oldValue else { return }
+            thumbnails.retain(Set(tasks.tasks.map(\.id)))
+            overlay.tasksChanged()
+            updateCapture()
+        }
+    }
+
+    var offersInfo: Bool {
+        didSet { homeModel.offersInfo = offersInfo }
+    }
+
+    var active: Bool {
+        didSet {
+            guard active != oldValue else { return }
+            // What shows as Andarium leaves is the task's last frame.
+            if !active, let id = captureTarget(active: true) { capture(id) }
+            updateCapture()
+        }
+    }
+
+    init(send: @escaping (LauncherMessage) -> Void, screen: GuestMetalView, dataFolder: URL?, home: LauncherHomeState,
+         tasks: LauncherTaskList, offersInfo: Bool, active: Bool) {
+        self.send = send
+        self.screen = screen
+        self.dataFolder = dataFolder
+        self.home = home
+        self.tasks = tasks
+        self.offersInfo = offersInfo
+        self.active = active
+        homeModel.offersInfo = offersInfo
+        homeModel.open = { [weak self] app in self?.send(.open(app.key)) }
+        homeModel.info = { [weak self] app in self?.send(.info(app.key)) }
+        homeModel.remove = { [weak self] app in
+            self?.edit { LauncherArrangement.removing(app.key, shown: $1, layout: $0) }
+        }
+        homeModel.move = { [weak self] key, target in
+            self?.edit { LauncherArrangement.moving(key, to: target, shown: $1, layout: $0) }
+        }
+        homeModel.restore = { [weak self] in
+            self?.edit { layout, _ in LauncherArrangement.restoringHidden(layout: layout) }
+        }
+    }
+
+    /// Reads the files, puts Home in its region and the overlay over the display.
+    func start() {
+        if dataFolder == nil { print("Andarium: the guest's data is in no folder; the native launcher has no apps") }
+        reload(["apps", "layout"])
+        if let screen {
+            overlay.frame = screen.bounds
+            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            screen.addSubview(overlay)
+            screen.reloadDisplayLayerViews()
+        }
+        updateInsets()
+        sendAppearance()
+        updateCapture()
+    }
+
+    /// Moves the overlay to the display's new view.
+    func attach(_ screen: GuestMetalView) {
+        guard screen !== self.screen else { return }
+        self.screen?.reservedTouchRects = []
+        overlay.removeFromSuperview()
+        self.screen = screen
+        overlay.frame = screen.bounds
+        screen.addSubview(overlay)
+        screen.reloadDisplayLayerViews()
+        overlay.stateChanged()
+    }
+
+    /// Takes everything off the display; the region shows nothing of the launcher's.
+    func stop() {
+        captureTask?.cancel()
+        captureTask = nil
+        overlay.removeFromSuperview()
+        screen?.reservedTouchRects = []
+        homeContainer.removeFromSuperview()
+        screen?.reloadDisplayLayerViews()
+        thumbnails.removeAll()
+    }
+
+    func connected() {
+        connectedNow = true
+        sentDarkIcons = nil
+        sendAppearance()
+        overlay.stateChanged()
+    }
+
+    func disconnected() {
+        connectedNow = false
+        overlay.connectionLost()
+        overlay.stateChanged()
+    }
+
+    // MARK: Files
+
+    /// Reads again the files the launcher named (`apps`, `icons`, `layout`),
+    /// off the main thread; a later read of a file replaces an earlier one
+    /// still going.
+    func reload(_ changed: Set<String>) {
+        guard let dataFolder else { return }
+        let readsApps = changed.contains("apps") || changed.contains("icons")
+        let readsLayout = changed.contains("layout")
+        guard readsApps || readsLayout else { return }
+        if readsApps { appsReads += 1 }
+        if readsLayout { layoutReads += 1 }
+        let appsRead = readsApps ? appsReads : nil
+        let layoutRead = readsLayout ? layoutReads : nil
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let read = Self.read(dataFolder, apps: readsApps, layout: readsLayout)
+            await self?.loaded(read, apps: appsRead, layout: layoutRead)
+        }
+    }
+
+    private nonisolated struct Read: Sendable {
+        var apps: LauncherApps?
+        var layout: LauncherLayout?
+        var icons: [String: UIImage]?
+    }
+
+    /// The files' content; a file that is refused or malformed leaves what
+    /// was read before (nil), and a missing layout is an empty one.
+    private nonisolated static func read(_ root: URL, apps readsApps: Bool, layout readsLayout: Bool) -> Read {
+        var read = Read()
+        if readsApps {
+            do {
+                let apps = try LauncherApps.decode(
+                    try LauncherFiles.read([LauncherFiles.apps], in: root, limit: LauncherApps.maximumBytes))
+                read.apps = apps
+                read.icons = icons(for: apps, in: root)
+            } catch {
+                print("Andarium: the launcher's apps were not read: \(error)")
+            }
+        }
+        if readsLayout {
+            do {
+                read.layout = try LauncherLayout.decode(
+                    try LauncherFiles.read([LauncherFiles.layout], in: root, limit: LauncherLayout.maximumBytes))
+            } catch LauncherFileError.missing {
+                read.layout = LauncherLayout()
+            } catch {
+                print("Andarium: the launcher's layout was not read: \(error)")
+            }
+        }
+        return read
+    }
+
+    /// The icons of the first apps, decoded at the size Home draws them.
+    private nonisolated static func icons(for apps: LauncherApps, in root: URL) -> [String: UIImage] {
+        var icons: [String: UIImage] = [:]
+        for app in apps.apps.prefix(Self.mostIcons) where icons[app.component.identifier] == nil {
+            let name = LauncherFiles.iconName(for: app.component)
+            guard let data = try? LauncherFiles.read([LauncherFiles.icons, name], in: root,
+                                                     limit: LauncherFiles.maximumIconBytes),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceThumbnailMaxPixelSize: Self.iconPixels,
+                      kCGImageSourceShouldCacheImmediately: true,
+                  ] as CFDictionary)
+            else { continue }
+            icons[app.component.identifier] = UIImage(cgImage: image)
+        }
+        return icons
+    }
+
+    /// The most icons decoded, and their size in pixels.
+    private nonisolated static let mostIcons = 400
+    private nonisolated static let iconPixels = 192
+
+    private func loaded(_ read: Read, apps appsRead: Int?, layout layoutRead: Int?) {
+        if appsRead == appsReads, let apps = read.apps {
+            self.apps = apps
+            icons = read.icons ?? [:]
+        }
+        if layoutRead == layoutReads, let layout = read.layout { self.layout = layout }
+        arrange()
+    }
+
+    private func arrange() {
+        let shown = LauncherArrangement.apps(apps.apps, layout: layout)
+        if homeModel.apps != shown { homeModel.apps = shown }
+        if homeModel.icons != icons { homeModel.icons = icons }
+        if homeModel.hiddenCount != layout.hidden.count { homeModel.hiddenCount = layout.hidden.count }
+        overlay.tasksChanged()
+    }
+
+    /// An edit of Home: the guest writes the new layout, and Home shows it
+    /// at once.
+    private func edit(_ change: (LauncherLayout, [LauncherApp]) -> LauncherLayout) {
+        let edited = change(layout, homeModel.apps)
+        guard edited != layout, connectedNow else { return }
+        layout = edited
+        arrange()
+        send(.layout(edited))
+    }
+
+    /// An app's icon, by its component.
+    func icon(for component: AndroidComponent?) -> UIImage? {
+        component.flatMap { icons[$0.identifier] }
+    }
+
+    // MARK: Home
+
+    private func homeLaidOut() {
+        updateInsets()
+        sendAppearance()
+    }
+
+    /// Home keeps clear of Android's status bar and of the navigation bar or
+    /// gesture inset.
+    private func updateInsets() {
+        let window = homeContainer.window ?? screen?.window
+        let top = max(window?.safeAreaInsets.top ?? 0, 28) + 8
+        let insets = UIEdgeInsets(top: top, left: 0, bottom: bottomInset + 8, right: 0)
+        if homeModel.insets != insets { homeModel.insets = insets }
+    }
+
+    /// The bottom gesture inset in the view's points.
+    var bottomInset: CGFloat {
+        guard home.gestureInset > 0,
+              let rect = screen?.viewRect(forGuestPixels: CGRect(x: 0, y: 0, width: 1, height: home.gestureInset))
+        else { return 0 }
+        return rect.height
+    }
+
+    /// Light or dark status bar icons over Home's background.
+    private func sendAppearance() {
+        guard connectedNow else { return }
+        let traits = homeContainer.window?.traitCollection ?? screen?.traitCollection ?? UITraitCollection.current
+        let dark = LauncherBackground.darkIcons(for: traits)
+        guard dark != sentDarkIcons else { return }
+        sentDarkIcons = dark
+        send(.appearance(darkIcons: dark))
+    }
+
+    // MARK: Tasks and the cards
+
+    func overview(_ action: LauncherOverviewAction) {
+        switch action {
+        case .show: showOverview()
+        case .hide: overlay.hideOverview(animated: true)
+        case .toggle: if overviewShown { overlay.hideOverview(animated: true) } else { showOverview() }
+        }
+    }
+
+    func showOverview() {
+        guard !overviewShown else { return }
+        if let id = captureTarget(active: active) { capture(id) }
+        overlay.showOverview()
+    }
+
+    func overviewDidChange(shown: Bool) {
+        overviewShown = shown
+        updateCapture()
+    }
+
+    func gestureDidChange(moving: Bool) {
+        gestureMoving = moving
+        updateCapture()
+    }
+
+    func bringToFront(_ task: LauncherTask) {
+        send(.task(id: task.id, action: .front))
+    }
+
+    func remove(_ task: LauncherTask) {
+        send(.task(id: task.id, action: .remove))
+        tasks = tasks.removing(task.id)
+    }
+
+    func removeAll() {
+        for task in tasks.tasks { send(.task(id: task.id, action: .remove)) }
+        tasks = LauncherTaskList()
+        goHome()
+    }
+
+    func goHome() {
+        send(.goHome)
+    }
+
+    var connectedToGuest: Bool { connectedNow }
+
+    var displayView: GuestMetalView? { screen }
+
+    func thumbnail(for task: LauncherTask) -> UIImage? {
+        thumbnails[task.id]
+    }
+
+    /// The task whose frame shows now, when it is one.
+    private func captureTarget(active: Bool) -> Int? {
+        LauncherCapture.task(tasks, homeVisible: home.visible, overviewShown: overviewShown, active: active,
+                             gesture: gestureMoving)
+    }
+
+    /// Copies the frame shown for task `id`.
+    func capture(_ id: Int) {
+        guard let image = screen?.copyShownFrame(pixelWidth: LauncherCapture.pixelWidth) else { return }
+        thumbnails.record(image, for: id)
+    }
+
+    /// The frame of the task in front is copied a moment after it comes to
+    /// the front and then every few seconds while it stays.
+    private func updateCapture() {
+        let target = captureTarget(active: active)
+        guard target != capturing else { return }
+        captureTask?.cancel()
+        captureTask = nil
+        capturing = target
+        guard let target else { return }
+        captureTask = Task { [weak self] in
+            try? await Task.sleep(for: LauncherCapture.firstDelay)
+            while !Task.isCancelled, self?.captureStep(target) == true {
+                try? await Task.sleep(for: LauncherCapture.interval)
+            }
+        }
+    }
+
+    /// Copies the frame of task `target` if it is still the one in front.
+    private func captureStep(_ target: Int) -> Bool {
+        guard capturing == target else { return false }
+        capture(target)
+        return true
+    }
+}

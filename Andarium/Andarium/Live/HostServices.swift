@@ -23,7 +23,9 @@ private nonisolated struct HostServicesConnector: GuestStreamOpener {
 /// in the device's Messages, Phone and Mail, the device's voices are Android's
 /// text-to-speech engine (`SpeechBridge`), and the device's keyboard types
 /// into Android's editors (`GuestTextInputView`), whose window Android keeps
-/// as tall as the part of its screen the keyboard covers.
+/// as tall as the part of its screen the keyboard covers. While iDroidLauncher
+/// is Android's Home, the device draws Home and the multitasking cards
+/// (`LauncherHost`).
 ///
 /// The connection exists while a normal boot runs past sys.boot_completed. A
 /// system image without the service refuses it, and the stream tries again
@@ -54,6 +56,12 @@ final class HostServices {
     /// Android's shared storage as a folder of the device, for a guest that
     /// keeps it there; set before each run.
     var sharedStorage: URL?
+    /// The guest's /data as a folder of the device, for a guest that keeps it
+    /// there; set before each run. The native launcher reads its files there.
+    var dataFolder: URL?
+    private lazy var launcher = LauncherHost(
+        send: { [weak self] message in self?.stream?.send(.launcher(message)) },
+        screen: { [weak self] in self?.screen }, dataFolder: { [weak self] in self?.dataFolder })
     private lazy var photos = PhotoLibraryBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         isActive: { [weak self] in self?.active ?? false })
@@ -107,6 +115,7 @@ final class HostServices {
     func attach(_ screen: GuestMetalView) {
         guard self.screen !== screen else { return }
         self.screen = screen
+        launcher.attach(screen)
         input.removeFromSuperview()
         input.frame = screen.bounds
         input.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -116,6 +125,7 @@ final class HostServices {
     func update(running: Bool, active: Bool) {
         let becameActive = active && !self.active
         self.active = active
+        launcher.update(active: active)
         if running, stream == nil {
             generation += 1
             let epoch = generation
@@ -135,6 +145,7 @@ final class HostServices {
             endEditing()
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
+            launcher.end()
             watcher?.stop()
             watcher = nil
             export?.stop()
@@ -166,6 +177,7 @@ final class HostServices {
             }
             GuestWebViews.shared.send = capabilities.contains("webview")
                 ? { [weak self] message in self?.stream?.send(.webView(message)) } : nil
+            launcher.connected(capabilities: self.capabilities)
             synchronize()
             deliverShares()
         case .disconnected:
@@ -187,6 +199,7 @@ final class HostServices {
             networkPath = nil
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
+            launcher.disconnected()
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -255,6 +268,9 @@ final class HostServices {
         case let .message(.webView(message)):
             guard capabilities.contains("webview") else { return }
             GuestWebViews.shared.handle(message)
+        case let .message(.launcher(message)):
+            guard capabilities.contains("launcher") else { return }
+            launcher.handle(message)
         case let .message(.open(url, callbackScheme)):
             open(url, callbackScheme: callbackScheme)
         case let .message(.link(link)):

@@ -709,6 +709,7 @@ final class LiveRuntime: RuntimeDriver {
             sharedStoragePath = nil
         }
         hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        hostServices.dataFolder = URL(fileURLWithPath: dataFolderPath, isDirectory: true)
         reachedBootCompleted = false
         normalRun = run.mode == .normal
         beginPartialSweep()

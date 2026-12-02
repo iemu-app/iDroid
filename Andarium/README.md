@@ -1051,6 +1051,29 @@ address space holds, so this is a fallback.
   Android keeps its keyboard window as tall as the part of its screen the
   device's keyboard covers. An image without the service refuses the
   connection, which is tried again at most every 30 s.
+- **Native launcher.** While iDroidLauncher holds Android's Home role and the
+  guest's host services offer `launcher`, the device draws Home and the
+  multitasking cards (`NativeLauncher`; the frames are `LauncherMessage`). It
+  is made at the run's first visible Home and released when another app takes
+  the Home role or the run ends. Home is a grid of the launcher's apps in the
+  display-layer region its HomeActivity leaves, under Android's status bar,
+  shade, dialogs and keyboard; it is read from the launcher's files in the
+  instance's data folder, which the guest alone writes (`LauncherFiles`:
+  lowercase names, no symbolic link, bounded, strictly decoded, the last good
+  copy kept). A tap opens an app, a long press offers its details and takes
+  it off Home or puts the removed apps back, and an icon dragged onto another
+  moves there; each edit goes to the guest as the whole new layout, which the
+  launcher writes. The status bar's icons over Home are dark where its
+  background is light (`LauncherAppearance`). The cards show one recent task
+  each, the most recent on the right, with the last frame the display showed
+  while it was in front (`GuestMetalView.copyShownFrame`, kept in memory for
+  the most recent tasks) or its app's icon; a tap brings the task to the front
+  and a swipe up removes it. In three-button navigation Recents opens them and
+  the navigation bar stays Android's. In gesture navigation a touch that
+  starts in the bottom gesture inset is the device's alone (`LauncherGesture`),
+  and Android gets only its result: up goes Home, up and a pause opens the
+  cards with the frame shrinking into its card, and sideways brings the
+  previous or next task to the front. The screen edges' deferral is unchanged.
 - **Free space.** Free space is the space a write can use (`HostStorage`,
   `statfs(2)`), the one figure the watch, the start and transfer checks and
   every screen use; it leaves out the purgeable space iOS Settings counts, so
