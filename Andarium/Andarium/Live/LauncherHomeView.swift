@@ -63,13 +63,21 @@ final class LauncherHomeModel {
 
     /// The screen the pager shows.
     var page: Int? = 0
-    var drawerOpen = false
+    var drawerOpen = false {
+        didSet { if drawerOpen != oldValue { panelChanged() } }
+    }
     var query = ""
     /// The drawer's search field takes the keyboard as it opens.
     var searchOnOpen = false
-    var openFolder: String?
+    var openFolder: String? {
+        didSet { if (openFolder != nil) != (oldValue != nil) { panelChanged() } }
+    }
     var renaming = false
-    var pickerOpen = false
+    var pickerOpen = false {
+        didSet { if pickerOpen != oldValue { panelChanged() } }
+    }
+    /// Whether a panel is over Home's screens: the drawer, a folder or the widget picker.
+    var panelOpen: Bool { drawerOpen || openFolder != nil || pickerOpen }
     /// A drag is over Home: a new page follows the last.
     var dragging = false
     /// The dragged app left the open folder, which hides until the drop.
@@ -94,6 +102,8 @@ final class LauncherHomeModel {
     /// Applies an edit to Home's layout (`LauncherArrangement`).
     @ObservationIgnored var edit: ((LauncherLayout) -> LauncherLayout) -> Void = { _ in }
     @ObservationIgnored var search: (String) -> Void = { _ in }
+    /// A panel opened over Home, or the last one closed (`panelOpen`).
+    @ObservationIgnored var panelChanged: () -> Void = {}
 
     // MARK: What shows
 
@@ -158,6 +168,20 @@ final class LauncherHomeModel {
         if drawerOpen { closeDrawer() }
         if openFolder != nil { closeFolder() }
         pickerOpen = false
+    }
+
+    /// Android's Back over Home: the panel in front closes. False when none is open.
+    func closeFrontPanel() -> Bool {
+        if pickerOpen {
+            pickerOpen = false
+        } else if openFolder != nil {
+            closeFolder()
+        } else if drawerOpen {
+            closeDrawer()
+        } else {
+            return false
+        }
+        return true
     }
 
     /// The drawer's search, submitted: the first app found, or a web search.

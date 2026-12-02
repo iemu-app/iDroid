@@ -1087,7 +1087,9 @@ address space holds, so this is a fallback.
   list of apps, and gets no folder or widget. A swipe up on Home, or its
   button, opens the drawer of every app by name, where an app off Home stays
   (`LauncherDrawer`: its search ignores case, diacritics and width), and for a
-  guest that names `launcher.search` a web search Android performs. The
+  guest that names `launcher.search` a web search Android performs. Android's
+  Back closes the drawer, a folder or the widget picker, and its Home closes
+  them all (`launcher.cards` while one is open). The
   widgets are the host's own: a clock, a search box that opens the drawer's
   search, and the weather (`LauncherWeather`: Open-Meteo's current conditions
   for the location at reduced accuracy rounded to 0.1°, read at most every 30

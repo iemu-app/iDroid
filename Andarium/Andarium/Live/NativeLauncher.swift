@@ -181,6 +181,9 @@ final class NativeLauncher {
     /// The task in front when the cards opened, which Back over them and the
     /// Recents button return to.
     private var returnTask: Int?
+    /// Whether the guest's Home hands Android's Back and Home to the host
+    /// (`launcher.cards`): while the cards or a panel of Home show.
+    private var holdsBack = false
     private(set) var gestureMoving = false
 
     var home: LauncherHomeState {
@@ -193,6 +196,7 @@ final class NativeLauncher {
             // Android went Home over the cards; a guest that takes `cards` says so itself.
             if home.visible, !oldValue.visible, overviewShown, !offersCards { overlay.hideOverview(animated: true) }
             if !home.visible, oldValue.visible { homeModel.closePanels() }
+            updateHeldBack()
             updateShown()
         }
     }
@@ -260,6 +264,7 @@ final class NativeLauncher {
             guard self?.homeOffers.search == true else { return }
             self?.send(.search(query: LauncherArrangement.clip(query, utf16: LauncherMessage.longestQuery)))
         }
+        homeModel.panelChanged = { [weak self] in self?.updateHeldBack() }
         updateShown()
     }
 
@@ -479,10 +484,18 @@ final class NativeLauncher {
     func overview(_ action: LauncherOverviewAction) {
         switch action {
         case .show: showOverview()
-        case .hide: overlay.hideOverview(animated: true)
+        case .hide:
+            // Android's Home: the guest let go of Back and Home, and the cards and Home's panels close.
+            holdsBack = false
+            overlay.hideOverview(animated: true)
+            homeModel.closePanels()
+            updateHeldBack()
         // As under Launcher3: Recents again switches to the last task.
         case .toggle: if overviewShown { leaveOverview(to: returnTask ?? tasks.tasks.first?.id) } else { showOverview() }
-        case .back: leaveOverview(to: returnTask)
+        case .back:
+            holdsBack = false
+            if overviewShown { leaveOverview(to: returnTask) } else { _ = homeModel.closeFrontPanel() }
+            updateHeldBack()
         }
     }
 
@@ -492,7 +505,17 @@ final class NativeLauncher {
         returnTask = home.visible ? nil : tasks.foregroundTask?.id
         overlay.showOverview()
         // Android's Home comes to the front under the cards, its frame copied above.
-        if offersCards { send(.cards(shown: true)) }
+        updateHeldBack(cards: true)
+    }
+
+    /// Tells the guest whether Android's Back and Home over its Home come to
+    /// the host: while the cards show (`cards`, before the overlay says so)
+    /// or a panel is open over a Home that shows.
+    private func updateHeldBack(cards: Bool? = nil) {
+        let held = (cards ?? overviewShown) || (home.visible && homeModel.panelOpen)
+        guard held != holdsBack else { return }
+        holdsBack = held
+        if offersCards { send(.cards(shown: held)) }
     }
 
     /// Closes the cards and brings task `id` to the front, or stays Home.
@@ -505,10 +528,8 @@ final class NativeLauncher {
         overviewShown = shown
         updateShown()
         homeContainer.dimmed = shown
-        if !shown {
-            returnTask = nil
-            if offersCards { send(.cards(shown: false)) }
-        }
+        if !shown { returnTask = nil }
+        updateHeldBack()
         updateCapture()
     }
 
@@ -543,14 +564,16 @@ final class NativeLauncher {
         send(.goHome)
     }
 
-    /// The bar's Home: the cards close too.
+    /// The bar's Home: the cards and Home's panels close too.
     func pressHome() {
         if overviewShown { overlay.hideOverview(animated: true) }
+        homeModel.closePanels()
         goHome()
     }
 
-    /// Android's Back.
+    /// Android's Back; over Home, it closes the panel in front first.
     func back() {
+        if home.visible, !overviewShown, homeModel.closeFrontPanel() { return }
         send(.back)
     }
 
