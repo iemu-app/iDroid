@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- A large screen's shade (tablet and PC mode): notifications from the top left, quick
+         settings from the top right. -->
+    <bool name="config_dualShadeEnabledByDefault">true</bool>
+</resources>

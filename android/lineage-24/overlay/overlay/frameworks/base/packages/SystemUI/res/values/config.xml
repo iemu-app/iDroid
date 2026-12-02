@@ -11,4 +11,6 @@
     <string name="quick_settings_tiles_default_split" translatable="false">
         dnd,rotation,alarm
     </string>
+    <!-- A phone's shade is one, pulled from the top; Dual Shade stays its setting. -->
+    <bool name="config_dualShadeEnabledByDefault">false</bool>
 </resources>

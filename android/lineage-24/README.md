@@ -804,7 +804,10 @@ outcomes are known and not defects of the image:
   whose service is absent as unavailable (route `p0025`). A new guest starts with
   notification cooldown off (`def_notification_cooldown_enabled`, route
   `p0007`), and the quick settings offer do not disturb, rotation and the next
-  alarm only (a SystemUI overlay built into the app). Safety Center, the virtual
+  alarm only (a SystemUI overlay built into the app). The shade is SystemUI's
+  scene container with Dual Shade (the lineage overlay's `release/` values): on a screen
+  600 dp wide or more, notifications come from the top left and quick settings
+  from the top right; a phone keeps one shade unless its setting says Dual. Safety Center, the virtual
   device manager and the power-key gestures are off (framework values), the
   legacy DRM service (`drm.service.enabled`) and the memory-tracking HAL are
   left out, and the clear-key DRM HAL starts on demand. Network location stays
