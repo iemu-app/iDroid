@@ -19,6 +19,9 @@ public enum LauncherMessage: Equatable, Sendable {
     /// The navigation bar's Recents button; for a guest that takes `cards`,
     /// Android's Home or Back over the cards.
     case overview(LauncherOverviewAction)
+    /// The guest's smallest width and the navigation bar the host draws on
+    /// a large screen (a guest whose `hello` names `launcher.bar`).
+    case bar(LauncherBar)
     // The host's.
     case open(LauncherAppKey)
     case task(id: Int, action: LauncherTaskAction)
@@ -27,6 +30,12 @@ public enum LauncherMessage: Equatable, Sendable {
     case split(first: Int, second: Int)
     /// Go to Android's Home.
     case goHome
+    /// The mode the guest's screen is used in, which the host decides from
+    /// its smallest width; the host draws a large screen's navigation bar
+    /// once it said one.
+    case mode(LauncherMode)
+    /// Android's Back.
+    case back
     /// The cards opened or closed (a guest whose `hello` names
     /// `launcher.cards`): while they are open Android's Home is in front, as
     /// it is under Launcher3's overview, so Android's Home and Back act on
@@ -73,6 +82,56 @@ public struct LauncherHomeState: Equatable, Sendable {
     }
 }
 
+/// The navigation bar of a large screen, where SystemUI draws none and the
+/// host draws it over the guest's display: what to draw, whether it shows
+/// now, and its height at the bottom of the screen in guest pixels.
+public struct LauncherBar: Equatable, Sendable {
+    public enum Kind: String, Sendable {
+        /// A phone's screen, whose bar is SystemUI's.
+        case none
+        /// Back, Home and Recents.
+        case buttons
+        /// The gesture pill.
+        case gestures
+    }
+
+    /// The guest's smallest width, in dp (Android's 160 per inch, an iOS point).
+    public var smallestWidth: Int
+    public var kind: Kind
+    public var shown: Bool
+    public var height: Int
+    /// Dark buttons, over a light application.
+    public var dark: Bool
+    /// The keyboard is up: Back puts it away.
+    public var keyboard: Bool
+
+    public init(smallestWidth: Int, kind: Kind, shown: Bool, height: Int, dark: Bool = false, keyboard: Bool = false) {
+        self.smallestWidth = smallestWidth
+        self.kind = kind
+        self.shown = shown
+        self.height = height
+        self.dark = dark
+        self.keyboard = keyboard
+    }
+
+    /// Whether the host draws the bar now.
+    public var drawn: Bool { shown && kind != .none && height > 0 }
+}
+
+/// What the guest's screen is used as: a phone (a smallest width under
+/// 600 dp, Android's large-screen line), or a tablet.
+public enum LauncherMode: String, Sendable {
+    case phone
+    case tablet
+
+    /// Android's large screens begin here (`Utilities.isLargeScreen`).
+    public static let largeScreenWidth = 600
+
+    public static func of(smallestWidth: Int) -> LauncherMode {
+        smallestWidth < largeScreenWidth ? .phone : .tablet
+    }
+}
+
 public enum LauncherOverviewAction: String, Sendable {
     case toggle, show, hide
     /// Back over the cards: they close and the task they opened over returns.
@@ -110,6 +169,9 @@ extension LauncherMessage {
             return (["t": "launcher.tasks", "tasks": tasks, "foreground": list.foreground ?? NSNull()], Data())
         case let .overview(action):
             return (["t": "launcher.overview", "action": action.rawValue], Data())
+        case let .bar(bar):
+            return (["t": "launcher.bar", "sw": bar.smallestWidth, "kind": bar.kind.rawValue, "shown": bar.shown,
+                     "height": bar.height, "dark": bar.dark, "ime": bar.keyboard], Data())
         case let .open(key):
             return (app("launcher.open", key), Data())
         case let .task(id, action):
@@ -118,6 +180,10 @@ extension LauncherMessage {
             return (["t": "launcher.split", "first": first, "second": second], Data())
         case .goHome:
             return (["t": "launcher.home.go"], Data())
+        case let .mode(mode):
+            return (["t": "launcher.mode", "mode": mode.rawValue], Data())
+        case .back:
+            return (["t": "launcher.back"], Data())
         case let .cards(shown):
             return (["t": "launcher.cards", "shown": shown], Data())
         case let .layout(layout):
@@ -177,6 +243,14 @@ extension LauncherMessage {
                 throw malformed
             }
             return .overview(action)
+        case "launcher.bar":
+            // A bar this side does not know is one it does not draw.
+            let kind = (fields["kind"] as? String).flatMap(LauncherBar.Kind.init) ?? .none
+            let height = LauncherJSON.int(fields["height"]) ?? 0
+            return .bar(LauncherBar(
+                smallestWidth: try int("sw"), kind: kind, shown: try bool("shown"),
+                height: min(max(height, 0), LauncherHomeState.largestInset),
+                dark: LauncherJSON.bool(fields["dark"]) ?? false, keyboard: LauncherJSON.bool(fields["ime"]) ?? false))
         case "launcher.open":
             return .open(try app())
         case "launcher.task":
@@ -186,6 +260,11 @@ extension LauncherMessage {
             return .split(first: try int("first"), second: try int("second"))
         case "launcher.home.go":
             return .goHome
+        case "launcher.mode":
+            guard let mode = (fields["mode"] as? String).flatMap(LauncherMode.init) else { throw malformed }
+            return .mode(mode)
+        case "launcher.back":
+            return .back
         case "launcher.cards":
             return .cards(shown: try bool("shown"))
         case "launcher.layout":

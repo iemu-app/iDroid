@@ -6,11 +6,12 @@ import UIKit
 /// The native launcher's views over the guest's display, a subview of it
 /// that covers it and takes no touch of its own but these: in gesture
 /// navigation, every touch that starts in the bottom gesture inset, which
-/// Android never sees (`LauncherGesture`); and the multitasking cards while
-/// they show (`LauncherOverviewView`). In three-button navigation the cards
-/// leave the navigation bar to Android. The parts it takes are reserved on
-/// the display, so a region showing through the frame there does not take
-/// them instead.
+/// Android never sees (`LauncherGesture`); the multitasking cards while
+/// they show (`LauncherOverviewView`); and a large screen's navigation bar,
+/// which it draws (`LauncherBarView`). In three-button navigation the cards
+/// leave the navigation bar to Android, or to the bar drawn here. The parts it
+/// takes are reserved on the display, so a region showing through the frame
+/// there does not take them instead.
 final class LauncherOverlayView: UIView {
     private weak var launcher: NativeLauncher?
     private var gesture = LauncherGesture()
@@ -18,6 +19,7 @@ final class LauncherOverlayView: UIView {
     private var ticker: CADisplayLink?
     private var drag: LauncherFrameDrag?
     private var overview: LauncherOverviewView?
+    private var barView: LauncherBarView?
     /// The bottom gesture inset, in this view's points.
     private var band = CGRect.zero
 
@@ -50,7 +52,7 @@ final class LauncherOverlayView: UIView {
         let inset = max(launcher.bottomInset, Self.leastBand)
         band = CGRect(x: guest.minX, y: guest.maxY - inset, width: guest.width, height: inset)
         if let overview {
-            // The cards leave the navigation bar of three buttons to Android.
+            // The cards leave the bar of three buttons (Android's, or one drawn here).
             overview.frame = gestures ? bounds : CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
                                                        height: max(0, band.minY - bounds.minY))
             overview.guestScreen = guest
@@ -59,7 +61,27 @@ final class LauncherOverlayView: UIView {
         var reserved: [CGRect] = []
         if gestures { reserved.append(band) }
         if let overview { reserved.append(overview.frame) }
+        if let bar = placeBar(in: guest, screen: screen), bar.takesTouches { reserved.append(bar.frame) }
         screen.reservedTouchRects = reserved.map { screen.convert($0, from: self) }
+    }
+
+    /// The navigation bar the guest leaves to the host, at the bottom of its
+    /// screen, while it shows; nil while there is none.
+    private func placeBar(in guest: CGRect, screen: GuestMetalView) -> LauncherBarView? {
+        guard let launcher, let bar = launcher.bar, bar.drawn, launcher.connectedToGuest,
+              let height = screen.viewRect(forGuestPixels: CGRect(x: 0, y: 0, width: 1, height: bar.height))?.height
+        else {
+            barView?.removeFromSuperview()
+            barView = nil
+            return nil
+        }
+        let view = barView ?? LauncherBarView(launcher: launcher)
+        if view.superview !== self { addSubview(view) }
+        barView = view
+        view.frame = CGRect(x: guest.minX, y: guest.maxY - height, width: guest.width, height: height)
+        view.bar = bar
+        view.overCards = overview != nil
+        return view
     }
 
     /// The thinnest band the bar takes, in points.
@@ -76,6 +98,9 @@ final class LauncherOverlayView: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if gestures, band.contains(point) { return self }
+        if let barView, barView.frame.contains(point), let hit = barView.hitTest(convert(point, to: barView), with: event) {
+            return hit
+        }
         if let overview, overview.frame.contains(point) {
             return overview.hitTest(convert(point, to: overview), with: event) ?? overview
         }

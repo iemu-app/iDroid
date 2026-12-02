@@ -1102,11 +1102,18 @@ address space holds, so this is a fallback.
   a card, and Split Screen in the menu of a card's icon has Android's split
   screen show the next card tapped beside it (WM Shell's, for a guest that
   offers `launcher.split`). In three-button navigation Recents opens them and
-  the navigation bar stays Android's. In gesture navigation a touch that
+  they leave the navigation bar uncovered. In gesture navigation a touch that
   starts in the bottom gesture inset is the device's alone (`LauncherGesture`),
   and Android gets only its result: up goes Home, up and a pause opens the
   cards with the frame shrinking into its card, and sideways brings the
   previous or next task to the front. The screen edges' deferral is unchanged.
+  On a large screen (a smallest width of 600 dp or more) SystemUI draws no
+  navigation bar: iDroidLauncher's window gives Android its insets, and once
+  the device has told the guest its mode (`LauncherMode`, from the smallest
+  width the guest reports) the device draws the bar over the bottom of the
+  display while the guest says it shows (`LauncherBarView`): Back (Android's,
+  through SystemUI), Home and Recents in three-button navigation, the pill in
+  gesture navigation.
 - **Free space.** Free space is the space a write can use (`HostStorage`,
   `statfs(2)`), the one figure the watch, the start and transfer checks and
   every screen use; it leaves out the purgeable space iOS Settings counts, so

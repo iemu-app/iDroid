@@ -3289,6 +3289,29 @@
         }
       }
     },
+    "Recent Apps" : {
+      "comment" : "What VoiceOver says for the Recents button of the navigation bar the app draws for Android on a large screen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使ったアプリ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使用的应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使用的應用程式"
+          }
+        }
+      }
+    },
     "No Results" : {
       "comment" : "The app drawer of the native Home when no app's name holds what was typed.",
       "localizations" : {

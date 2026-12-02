@@ -64,11 +64,16 @@ struct LauncherTests {
             .overview(.show),
             .overview(.hide),
             .overview(.back),
+            .bar(LauncherBar(smallestWidth: 820, kind: .buttons, shown: true, height: 96, dark: true, keyboard: true)),
+            .bar(LauncherBar(smallestWidth: 393, kind: .none, shown: false, height: 0)),
             .open(Self.key(Self.maps, user: 10)),
             .task(id: 31, action: .front),
             .task(id: 29, action: .remove),
             .split(first: 31, second: 29),
             .goHome,
+            .mode(.phone),
+            .mode(.tablet),
+            .back,
             .cards(shown: true),
             .cards(shown: false),
             .layout(layout),
@@ -94,6 +99,8 @@ struct LauncherTests {
         #expect(try header(.launcher(.task(id: 4, action: .remove))).0 == #"{"action":"remove","id":4,"t":"launcher.task"}"#)
         #expect(try header(.launcher(.appearance(darkIcons: false))).0 == #"{"darkIcons":false,"t":"launcher.appearance"}"#)
         #expect(try header(.launcher(.split(first: 7, second: 3))).0 == #"{"first":7,"second":3,"t":"launcher.split"}"#)
+        #expect(try header(.launcher(.mode(.tablet))).0 == #"{"mode":"tablet","t":"launcher.mode"}"#)
+        #expect(try header(.launcher(.back)).0 == #"{"t":"launcher.back"}"#)
         let layout = LauncherLayout(items: [Self.key(Self.mail)], hidden: [])
         let (layoutHeader, body) = try header(.launcher(.layout(layout)))
         #expect(layoutHeader == #"{"t":"launcher.layout"}"#)
@@ -140,6 +147,26 @@ struct LauncherTests {
         #expect(huge == .launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .gestures,
                                                            gestureInset: LauncherHomeState.largestInset))))
         #expect(try decode(#"{"t":"launcher.spin"}"#) == .unknown(type: "launcher.spin"))
+    }
+
+    @Test func aBarThisSideDoesNotKnowIsNotDrawn() throws {
+        let bar = try decode(#"{"t":"launcher.bar","sw":834,"kind":"pie","shown":true,"height":-3,"dark":1}"#)
+        #expect(bar == .launcher(.bar(LauncherBar(smallestWidth: 834, kind: .none, shown: true, height: 0))))
+        guard case let .launcher(.bar(state)) = bar else { return }
+        #expect(!state.drawn)
+        #expect(LauncherBar(smallestWidth: 834, kind: .gestures, shown: true, height: 48).drawn)
+        #expect(!LauncherBar(smallestWidth: 834, kind: .gestures, shown: false, height: 48).drawn)
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.bar","kind":"buttons","shown":true,"height":96}"#)
+        }
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decode(#"{"t":"launcher.mode","mode":"watch"}"#) }
+    }
+
+    @Test func aScreenUnder600dpIsAPhones() {
+        #expect(LauncherMode.of(smallestWidth: 393) == .phone)
+        #expect(LauncherMode.of(smallestWidth: 599) == .phone)
+        #expect(LauncherMode.of(smallestWidth: 600) == .tablet)
+        #expect(LauncherMode.of(smallestWidth: 1024) == .tablet)
     }
 
     @Test func aTaskWithoutAComponentKeepsItsLabelAndTheListIsBounded() throws {

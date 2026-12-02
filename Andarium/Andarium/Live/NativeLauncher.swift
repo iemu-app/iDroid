@@ -21,6 +21,10 @@ final class LauncherHost {
     private var offersCards = false
     private var homeOffers = LauncherHomeOffers()
     private var offersSplit = false
+    private var offersBar = false
+    /// The guest's last `launcher.bar`, and the mode last sent for it.
+    private var bar: LauncherBar?
+    private var sentMode: LauncherMode?
     private var active = false
 
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
@@ -39,10 +43,15 @@ final class LauncherHost {
         offersInfo = capabilities.contains("launcher.info")
         offersCards = capabilities.contains("launcher.cards")
         homeOffers = LauncherHomeOffers(capabilities: capabilities)
+        offersSplit = capabilities.contains("launcher.split")
+        offersBar = capabilities.contains("launcher.bar")
+        // The guest says its bar again, and hears its mode again.
+        bar = nil
+        sentMode = nil
+        launcher?.bar = nil
         launcher?.offersInfo = offersInfo
         launcher?.offersCards = offersCards
         launcher?.homeOffers = homeOffers
-        offersSplit = capabilities.contains("launcher.split")
         launcher?.offersSplit = offersSplit
         launcher?.connected()
     }
@@ -63,6 +72,8 @@ final class LauncherHost {
         release()
         holdsHome = true
         tasks = LauncherTaskList()
+        bar = nil
+        sentMode = nil
     }
 
     func handle(_ message: LauncherMessage) {
@@ -79,7 +90,9 @@ final class LauncherHost {
                 made.offersCards = offersCards
                 made.homeOffers = homeOffers
                 made.offersSplit = offersSplit
+                made.bar = bar
                 made.start()
+                sendMode()
             } else {
                 launcher?.home = state
             }
@@ -90,12 +103,27 @@ final class LauncherHost {
             launcher?.tasks = list
         case let .overview(action):
             launcher?.overview(action)
-        case .open, .task, .split, .goHome, .cards, .layout, .appearance, .info, .search:
+        case let .bar(state):
+            bar = state
+            launcher?.bar = state
+            sendMode()
+        case .open, .task, .split, .goHome, .mode, .back, .cards, .layout, .appearance, .info, .search:
             break
         }
     }
 
+    /// The mode of the guest's screen, from its smallest width. It is sent
+    /// once the launcher is there to draw the bar it hands the host.
+    private func sendMode() {
+        guard offersBar, launcher != nil, let bar else { return }
+        let mode = LauncherMode.of(smallestWidth: bar.smallestWidth)
+        guard mode != sentMode else { return }
+        sentMode = mode
+        send(.mode(mode))
+    }
+
     private func release() {
+        sentMode = nil
         guard let launcher else { return }
         self.launcher = nil
         if NativeLauncher.current === launcher { NativeLauncher.current = nil }
@@ -185,6 +213,12 @@ final class NativeLauncher {
     /// The guest shows two tasks in Android's split screen.
     var offersSplit = false {
         didSet { if offersSplit != oldValue { overlay.tasksChanged() } }
+    }
+
+    /// The navigation bar of a large screen, which the host draws
+    /// (`LauncherBarView`); nil on a phone's, or before the guest says.
+    var bar: LauncherBar? {
+        didSet { if bar != oldValue { overlay.stateChanged() } }
     }
 
     var active: Bool {
@@ -491,6 +525,17 @@ final class NativeLauncher {
 
     func goHome() {
         send(.goHome)
+    }
+
+    /// The bar's Home: the cards close too.
+    func pressHome() {
+        if overviewShown { overlay.hideOverview(animated: true) }
+        goHome()
+    }
+
+    /// Android's Back.
+    func back() {
+        send(.back)
     }
 
     var connectedToGuest: Bool { connectedNow }
