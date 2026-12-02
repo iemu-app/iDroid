@@ -39,11 +39,11 @@ public enum LauncherMessage: Equatable, Sendable {
     /// Opens SystemUI's notifications or quick settings (a guest whose
     /// `hello` names `launcher.desktop`).
     case panel(LauncherPanel)
-    /// The cards, or a panel over Home (the drawer, a folder, the widget
-    /// picker), opened or closed (a guest whose `hello` names
-    /// `launcher.cards`): while they are open Android's Home is in front, as
-    /// it is under Launcher3's overview, so Android's Home and Back act on
-    /// them.
+    /// The cards opened or closed (a guest whose `hello` names
+    /// `launcher.cards`), or a panel over Home (the drawer, a folder, the
+    /// widget picker; a guest that names `launcher.panels`): while they are
+    /// open Android's Home is in front, as it is under Launcher3's overview,
+    /// so Android's Home and Back act on them.
     case cards(shown: Bool)
     /// The whole new `layout.json`, which the launcher validates and writes.
     case layout(LauncherLayout)

@@ -492,13 +492,18 @@ public struct LauncherHomeOffers: Equatable, Sendable {
     public static let layoutCapability = "launcher.layout2"
     /// `launcher.search`, a web search Android performs.
     public static let searchCapability = "launcher.search"
+    /// `launcher.cards` while a panel is open over Home: a Home in front
+    /// stays where it is, and Android's Back and Home come to the host.
+    public static let panelsCapability = "launcher.panels"
 
     public var layout2: Bool
     public var search: Bool
+    public var panels: Bool
 
     public init(capabilities: Set<String> = []) {
         layout2 = capabilities.contains(Self.layoutCapability)
         search = capabilities.contains(Self.searchCapability)
+        panels = capabilities.contains(Self.panelsCapability)
     }
 }
 

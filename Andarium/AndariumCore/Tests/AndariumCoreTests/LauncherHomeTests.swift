@@ -378,7 +378,8 @@ struct LauncherHomeTests {
     @Test func theGuestsHelloSaysWhatItsLauncherTakes() {
         #expect(LauncherHomeOffers() == LauncherHomeOffers(capabilities: ["launcher", "launcher.info"]))
         let offers = LauncherHomeOffers(capabilities: ["launcher", "launcher.layout2", "launcher.search"])
-        #expect(offers.layout2 && offers.search)
+        #expect(offers.layout2 && offers.search && !offers.panels)
+        #expect(LauncherHomeOffers(capabilities: ["launcher", "launcher.cards", "launcher.panels"]).panels)
     }
 
     // MARK: Weather

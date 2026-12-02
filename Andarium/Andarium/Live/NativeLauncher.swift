@@ -510,9 +510,10 @@ final class NativeLauncher {
 
     /// Tells the guest whether Android's Back and Home over its Home come to
     /// the host: while the cards show (`cards`, before the overlay says so)
-    /// or a panel is open over a Home that shows.
+    /// or, for a guest that names `launcher.panels`, a panel is open over a
+    /// Home that shows.
     private func updateHeldBack(cards: Bool? = nil) {
-        let held = (cards ?? overviewShown) || (home.visible && homeModel.panelOpen)
+        let held = (cards ?? overviewShown) || (homeOffers.panels && home.visible && homeModel.panelOpen)
         guard held != holdsBack else { return }
         holdsBack = held
         if offersCards { send(.cards(shown: held)) }
