@@ -1490,6 +1490,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           missing_microphone_feature: bool = False,
                           missing_companion_feature: bool = False,
                           missing_midi_feature: bool = False,
+                          missing_freeform_feature: bool = False,
                           missing_mic_policy: bool = False,
                           extra_input_device: bool = False,
                           wrong_kernel_config: bool = False,
@@ -3433,6 +3434,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     advertised_features.append("android.software.companion_device_setup")
                 if not missing_midi_feature:
                     advertised_features.append("android.software.midi")
+                if not missing_freeform_feature:
+                    advertised_features.append("android.software.freeform_window_management")
                 if unsupported_feature:
                     advertised_features.append("android.hardware.camera")
                 # The virtual Wi-Fi's feature declaration, a file of the platform's own.
@@ -4175,6 +4178,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-microphone-feature", {"missing_microphone_feature": True}),
             ("missing-companion-feature", {"missing_companion_feature": True}),
             ("missing-midi-feature", {"missing_midi_feature": True}),
+            ("missing-freeform-feature", {"missing_freeform_feature": True}),
             ("missing-mic-policy", {"missing_mic_policy": True}),
             ("extra-input-device", {"extra_input_device": True}),
             ("kernel-config", {"wrong_kernel_config": True}),
@@ -5997,6 +6001,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "feature is not declared: android.software.companion_device_setup"),
             ("missing-midi-feature-cause", {"missing_midi_feature": True},
              "feature is not declared: android.software.midi"),
+            ("missing-freeform-feature-cause", {"missing_freeform_feature": True},
+             "feature is not declared: android.software.freeform_window_management"),
             ("camera-feature-cause", {"unsupported_feature": True},
              "a camera feature is declared outside the camera layouts.*android.hardware.camera"),
             ("missing-mic-policy-cause", {"missing_mic_policy": True},

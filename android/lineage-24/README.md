@@ -158,6 +158,9 @@ answers gestures: Trebuchet does, and iDroid's does when the service SystemUI
 binds for recents declares `app.iemu.idroid.launcher.gestures` (its host
 recognises the gestures). The image then carries both navigation mode
 overlays, and otherwise the three-button one alone, as the verifier requires.
+The product declares `android.software.freeform_window_management`, which
+Android's desktop windows need; the overlay that puts iDroid's home screen in
+place turns them on for large screens (a smallest width of 600 dp or more).
 Trebuchet's is one empty page with a dock of Files and Settings: no
 widget, no second page and no other item; the app drawer lists the same two. The Launcher3 resource
 overlay owns the layouts and the verifier requires them. The launcher reads its

@@ -667,6 +667,9 @@ FORBIDDEN_FEATURE_DECLARATIONS = {
 # need no hardware transport, so the declaration adds no USB or Bluetooth MIDI.
 # FingerprintService starts only with android.hardware.fingerprint, and the
 # sensor is the host's biometrics (overlay/fingerprint).
+# Android's desktop windows (a large screen's PC mode) are freeform tasks, which
+# the activity manager and WM Shell allow only with
+# android.software.freeform_window_management.
 REQUIRED_FEATURE_NAMES = {
     "android.hardware.location",
     "android.hardware.location.gps",
@@ -682,6 +685,7 @@ REQUIRED_FEATURE_NAMES = {
     "android.software.midi",
     "android.hardware.opengles.aep",
     "android.hardware.fingerprint",
+    "android.software.freeform_window_management",
 }
 # The camera features are the host's to decide (overlay/camera): only the permission file of a
 # camera layout may declare one, and check_camera compares those files with the generator's.
