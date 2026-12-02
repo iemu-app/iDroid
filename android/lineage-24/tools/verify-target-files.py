@@ -533,6 +533,7 @@ FORBIDDEN_EXECUTABLE_FILENAMES = {
     "incident",
     "incident_helper",
     "incidentd",
+    "kcmdlinectrl",
     "misctrl",
     "pmgd",
     "snapshotctl",

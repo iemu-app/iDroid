@@ -332,7 +332,9 @@ PRODUCT_COPY_FILES += \
 #
 # Daemons that start at every boot for what this machine does not offer go as
 # well: incident reports, Perfetto's trace service and probes, the USB HAL's
-# setup, the identity credential store (its HAL is not here) and misctrl.
+# setup, the identity credential store (its HAL is not here), and misctrl and
+# kcmdlinectrl, which keep settings in the bootloader message for a bootloader
+# the host does not have.
 # LineageOS's SimpleSettingsConfig, which applies an empty settings list at
 # every boot, goes too. No filesystem the guest mounts is ext4, so the ext4
 # checker and resizer go as well.
@@ -450,6 +452,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     incident \
     incident_helper \
     incidentd \
+    kcmdlinectrl \
     misctrl \
     android.hardware.health-service.cuttlefish_recovery \
     pmg_daemon \
