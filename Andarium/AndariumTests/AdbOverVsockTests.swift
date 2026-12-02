@@ -129,15 +129,17 @@ struct AdbOverVsockTests {
     /// A fresh guest has no setup wizard and provisions itself: AOSP's Provision
     /// sets `device_provisioned` and `user_setup_complete` when user 0 first
     /// unlocks and disables its own HOME activity, so HOME, and the activity on
-    /// screen, is the launcher, and the image has no `org.lineageos.setupwizard`.
+    /// screen, is the launcher (IDroidLauncher's HomeActivity), and the image
+    /// has no `org.lineageos.setupwizard`. It runs with `ANDARIUM_OOBE_TESTS=1`
+    /// on a new test guest, `ANDARIUM_GUEST_INSTANCE=oobe`.
     @MainActor
     @Test(.timeLimit(.minutes(20))) func aFreshGuestProvisionsItselfAndOpensTheLauncher() async throws {
         guard Self.enabled,
             ProcessInfo.processInfo.environment["ANDARIUM_OOBE_TESTS"] == "1"
         else { return }
-        try #require(ProcessInfo.processInfo.environment["ANDARIUM_GUEST_INSTANCE"] == "recovery-display")
+        try #require(ProcessInfo.processInfo.environment["ANDARIUM_GUEST_INSTANCE"] == "oobe")
         let operations = try await readyOperations()
-        let launcher = "com.android.launcher3/"
+        let launcher = "app.iemu.idroid.launcher/"
         let command = "settings get global device_provisioned; settings get secure user_setup_complete; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1; dumpsys activity activities | grep ResumedActivity"
         // Both settings 1, HOME the launcher, and the launcher resumed.
         func provisioned(_ text: String) -> Bool {
