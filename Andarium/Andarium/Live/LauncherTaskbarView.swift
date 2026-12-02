@@ -162,7 +162,8 @@ final class LauncherTaskbarView: UIView {
         windowButtons = open.map { task in
             let button = kept.removeValue(forKey: task.id) ?? {
                 let made = LauncherTaskbarWindowButton(task: task)
-                made.addTarget(self, action: #selector(selectWindow(_:)), for: .primaryActionTriggered)
+                // A plain UIControl sends touch events, not .primaryActionTriggered.
+                made.addTarget(self, action: #selector(selectWindow(_:)), for: .touchUpInside)
                 windows.addSubview(made)
                 return made
             }()
@@ -275,6 +276,11 @@ final class LauncherTaskbarWindowButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet { icon.alpha = isHighlighted ? 0.6 : (task.window?.minimized == true ? 0.45 : 1) }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        sendActions(for: .touchUpInside)
+        return true
     }
 }
 
