@@ -576,8 +576,7 @@ def run(arguments: argparse.Namespace) -> int:
     # copying it.
     work = arguments.work_instance
     work.mkdir(parents=True, exist_ok=True)
-    for stale in [*work.glob("data.img*"), work / "instance.json"]:
-        stale.unlink(missing_ok=True)
+    (work / "instance.json").unlink(missing_ok=True)
     for folder in folders:
         shutil.rmtree(work / folder, ignore_errors=True)
         subprocess.run(["cp", "-c", "-R", "-p", str(arguments.source_instance / folder),
