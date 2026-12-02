@@ -60,6 +60,11 @@ struct LauncherTests {
                 LauncherTask(id: 31, component: Self.mail, label: "Mail", user: 0, split: 30),
                 LauncherTask(id: 30, component: Self.maps, label: "Maps", user: 0, split: 31),
             ], foreground: 30)),
+            .tasks(LauncherTaskList(tasks: [
+                LauncherTask(id: 40, component: Self.notes, label: "Notes", user: 0,
+                             window: LauncherTask.Window(running: true, visible: false, freeform: true)),
+            ], foreground: nil)),
+            .bar(LauncherBar(smallestWidth: 1024, kind: .taskbar, shown: true, height: 112)),
             .overview(.toggle),
             .overview(.show),
             .overview(.hide),
@@ -73,7 +78,11 @@ struct LauncherTests {
             .goHome,
             .mode(.phone),
             .mode(.tablet),
+            .mode(.pc),
             .back,
+            .panel(.notifications),
+            .panel(.settings),
+            .task(id: 40, action: .minimize),
             .cards(shown: true),
             .cards(shown: false),
             .layout(layout),
@@ -101,6 +110,8 @@ struct LauncherTests {
         #expect(try header(.launcher(.split(first: 7, second: 3))).0 == #"{"first":7,"second":3,"t":"launcher.split"}"#)
         #expect(try header(.launcher(.mode(.tablet))).0 == #"{"mode":"tablet","t":"launcher.mode"}"#)
         #expect(try header(.launcher(.back)).0 == #"{"t":"launcher.back"}"#)
+        #expect(try header(.launcher(.panel(.settings))).0 == #"{"panel":"settings","t":"launcher.panel"}"#)
+        #expect(try header(.launcher(.task(id: 4, action: .minimize))).0 == #"{"action":"minimize","id":4,"t":"launcher.task"}"#)
         let layout = LauncherLayout(items: [Self.key(Self.mail)], hidden: [])
         let (layoutHeader, body) = try header(.launcher(.layout(layout)))
         #expect(layoutHeader == #"{"t":"launcher.layout"}"#)
@@ -167,6 +178,33 @@ struct LauncherTests {
         #expect(LauncherMode.of(smallestWidth: 599) == .phone)
         #expect(LauncherMode.of(smallestWidth: 600) == .tablet)
         #expect(LauncherMode.of(smallestWidth: 1024) == .tablet)
+        // PC mode is a tablet's, chosen, with a guest that has desktop windows.
+        #expect(LauncherMode.of(smallestWidth: 393, desktopChosen: true, desktopOffered: true) == .phone)
+        #expect(LauncherMode.of(smallestWidth: 820, desktopChosen: true, desktopOffered: true) == .pc)
+        #expect(LauncherMode.of(smallestWidth: 820, desktopChosen: true, desktopOffered: false) == .tablet)
+        #expect(LauncherMode.of(smallestWidth: 820, desktopChosen: false, desktopOffered: true) == .tablet)
+    }
+
+    @Test func theTaskbarShowsTheOpenWindowsInTheOrderTheyOpened() throws {
+        func window(_ running: Bool, _ visible: Bool, _ freeform: Bool) -> LauncherTask.Window {
+            LauncherTask.Window(running: running, visible: visible, freeform: freeform)
+        }
+        let list = LauncherTaskList(tasks: [
+            LauncherTask(id: 12, component: Self.mail, label: "Mail", user: 0, window: window(true, true, true)),
+            LauncherTask(id: 9, component: Self.maps, label: "Maps", user: 0, window: window(true, false, true)),
+            LauncherTask(id: 15, component: Self.notes, label: "Notes", user: 0, window: window(true, true, false)),
+            LauncherTask(id: 3, component: Self.clock, label: "Clock", user: 0, window: window(false, false, false)),
+            LauncherTask(id: 2, component: nil, label: "", user: 0),
+        ], foreground: 12)
+        #expect(list.openWindows.map(\.id) == [9, 12, 15])
+        // The window in front minimizes; a minimized one, or one behind, comes to the front.
+        #expect(list.taskbarAction(for: list.tasks[0]) == .minimize)
+        #expect(list.taskbarAction(for: list.tasks[1]) == .front)
+        #expect(list.tasks[1].window?.minimized == true)
+        #expect(list.taskbarAction(for: list.tasks[2]) == .front)
+        // Window state comes whole or not at all.
+        let partial = try decode(#"{"t":"launcher.tasks","foreground":null,"tasks":[{"id":1,"label":"A","user":0,"running":true}]}"#)
+        #expect(partial == .launcher(.tasks(LauncherTaskList(tasks: [LauncherTask(id: 1, component: nil, label: "A", user: 0)]))))
     }
 
     @Test func aTaskWithoutAComponentKeepsItsLabelAndTheListIsBounded() throws {

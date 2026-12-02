@@ -22,16 +22,25 @@ final class LauncherHost {
     private var homeOffers = LauncherHomeOffers()
     private var offersSplit = false
     private var offersBar = false
+    private var offersDesktop = false
     /// The guest's last `launcher.bar`, and the mode last sent for it.
     private var bar: LauncherBar?
     private var sentMode: LauncherMode?
     private var active = false
+
+    private var defaultsObserver: NSObjectProtocol?
 
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
          dataFolder: @escaping () -> URL?) {
         self.send = send
         self.screen = screen
         self.dataFolder = dataFolder
+        // PC mode is the person's choice on Home; it takes effect at once.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sendMode() }
+        }
     }
 
     /// The display's view is another one now.
@@ -45,6 +54,7 @@ final class LauncherHost {
         homeOffers = LauncherHomeOffers(capabilities: capabilities)
         offersSplit = capabilities.contains("launcher.split")
         offersBar = capabilities.contains("launcher.bar")
+        offersDesktop = capabilities.contains("launcher.desktop")
         // The guest says its bar again, and hears its mode again.
         bar = nil
         sentMode = nil
@@ -107,7 +117,7 @@ final class LauncherHost {
             bar = state
             launcher?.bar = state
             sendMode()
-        case .open, .task, .split, .goHome, .mode, .back, .cards, .layout, .appearance, .info, .search:
+        case .open, .task, .split, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search:
             break
         }
     }
@@ -116,7 +126,9 @@ final class LauncherHost {
     /// once the launcher is there to draw the bar it hands the host.
     private func sendMode() {
         guard offersBar, launcher != nil, let bar else { return }
-        let mode = LauncherMode.of(smallestWidth: bar.smallestWidth)
+        let mode = LauncherMode.of(
+            smallestWidth: bar.smallestWidth, desktopChosen: UserDefaults.standard.bool(forKey: LauncherMode.desktopKey),
+            desktopOffered: offersDesktop)
         guard mode != sentMode else { return }
         sentMode = mode
         send(.mode(mode))
@@ -393,7 +405,11 @@ final class NativeLauncher {
         if homeModel.layout != effective { homeModel.layout = effective }
         if homeModel.icons != icons { homeModel.icons = icons }
         overlay.tasksChanged()
+        overlay.appsChanged()
     }
+
+    /// Every app of the launcher's, as PC mode's app menu lists them.
+    var allApps: [LauncherApp] { apps.apps }
 
     /// An edit of Home, from the layout it shows: the guest writes the new
     /// layout, in the version it takes, and Home shows it at once.
@@ -536,6 +552,30 @@ final class NativeLauncher {
     /// Android's Back.
     func back() {
         send(.back)
+    }
+
+    // MARK: PC mode's taskbar
+
+    /// A click on an open window: the one in front minimizes, any other
+    /// comes to the front.
+    func taskbarSelect(_ task: LauncherTask) {
+        overlay.hideAppMenu()
+        send(.task(id: task.id, action: tasks.taskbarAction(for: task)))
+    }
+
+    func toggleAppMenu() {
+        overlay.toggleAppMenu()
+    }
+
+    /// An app of the menu opens; in PC mode the guest opens it in a desktop window.
+    func openFromAppMenu(_ app: LauncherApp) {
+        overlay.hideAppMenu()
+        send(.open(app.key))
+    }
+
+    func panel(_ panel: LauncherPanel) {
+        overlay.hideAppMenu()
+        send(.panel(panel))
     }
 
     var connectedToGuest: Bool { connectedNow }

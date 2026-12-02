@@ -1113,7 +1113,16 @@ address space holds, so this is a fallback.
   width the guest reports) the device draws the bar over the bottom of the
   display while the guest says it shows (`LauncherBarView`): Back (Android's,
   through SystemUI), Home and Recents in three-button navigation, the pill in
-  gesture navigation.
+  gesture navigation. A tablet's mode is PC mode where the person turns it on
+  on Home (`LauncherDesktopRow`, the defaults' `LauncherMode.desktopKey`, at
+  once in a running guest) and the guest offers `launcher.desktop`: Android
+  opens its apps as desktop windows (freeform, with Android's own caption
+  bars), and the bar is a taskbar (`LauncherTaskbarView`, made only in PC
+  mode) with Back, Home and Recents, the menu of every app, the open windows
+  (a click brings one to the front, restored if minimized, and minimizes the
+  one in front), the device's network, battery and clock, and the buttons that
+  drop SystemUI's notifications and quick settings from the top. The gesture
+  bar is off in PC mode.
 - **Free space.** Free space is the space a write can use (`HostStorage`,
   `statfs(2)`), the one figure the watch, the start and transfer checks and
   every screen use; it leaves out the purgeable space iOS Settings counts, so

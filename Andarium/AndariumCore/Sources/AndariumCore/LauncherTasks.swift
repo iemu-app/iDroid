@@ -12,13 +12,35 @@ public struct LauncherTask: Equatable, Sendable, Identifiable {
     /// The task Android's split screen shows beside this one; nil outside
     /// split screen (a guest whose `hello` names `launcher.split`).
     public let split: Int?
+    /// Its window, from a guest in PC mode; nil from any other.
+    public let window: Window?
 
-    public init(id: Int, component: AndroidComponent?, label: String, user: Int, split: Int? = nil) {
+    /// A task's window in PC mode.
+    public struct Window: Equatable, Sendable {
+        /// The task has an activity: it is open.
+        public var running: Bool
+        public var visible: Bool
+        /// It is a desktop window (Android's freeform windowing mode).
+        public var freeform: Bool
+
+        public init(running: Bool, visible: Bool, freeform: Bool) {
+            self.running = running
+            self.visible = visible
+            self.freeform = freeform
+        }
+
+        /// A desktop window the person minimized.
+        public var minimized: Bool { running && freeform && !visible }
+    }
+
+    public init(id: Int, component: AndroidComponent?, label: String, user: Int, split: Int? = nil,
+                window: Window? = nil) {
         self.id = id
         self.component = component
         self.label = label
         self.user = user
         self.split = split
+        self.window = window
     }
 }
 
@@ -62,6 +84,19 @@ public struct LauncherTaskList: Equatable, Sendable {
     /// list follows.
     public func removing(_ id: Int) -> LauncherTaskList {
         LauncherTaskList(tasks: tasks.filter { $0.id != id }, foreground: foreground == id ? nil : foreground)
+    }
+
+    /// PC mode's taskbar: the open tasks, in the order they were opened
+    /// (Android's task ids grow).
+    public var openWindows: [LauncherTask] {
+        tasks.filter { $0.window?.running == true }.sorted { $0.id < $1.id }
+    }
+
+    /// What a click on a task of the taskbar does: the window in front
+    /// minimizes, any other comes to the front (restored if it was minimized).
+    public func taskbarAction(for task: LauncherTask) -> LauncherTaskAction {
+        guard let window = task.window, task.id == foreground, window.freeform, window.visible else { return .front }
+        return .minimize
     }
 
     /// The cards, most recent first: one task each, but the two tasks split

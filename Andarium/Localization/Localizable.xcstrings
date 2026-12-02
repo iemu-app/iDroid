@@ -2852,6 +2852,29 @@
         }
       }
     },
+    "Apps open in windows over a taskbar." : {
+      "comment" : "The line under PC Mode: what the option does to Android's apps.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリがタスクバーの上のウインドウで開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用在任务栏上方的窗口中打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "應用程式會在工作列上方的視窗中開啟。"
+          }
+        }
+      }
+    },
     "Apps you allow in Magisk can read and change everything in the virtual machine, including other apps’ data. Some apps don’t run on a rooted device. The official Magisk app is installed at the next start. You can turn root off whenever the virtual machine is stopped." : {
       "comment" : "Body of the alert that asks before root access is turned on.",
       "localizations" : {
@@ -3285,6 +3308,75 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有最近項目"
+          }
+        }
+      }
+    },
+    "Notifications" : {
+      "comment" : "What VoiceOver says for the button of PC mode's taskbar that opens Android's notifications.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        }
+      }
+    },
+    "PC Mode" : {
+      "comment" : "The name of the option on a tablet in which Android's apps open as desktop windows over a taskbar the app draws, and the label of its switch.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PCモード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC模式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC模式"
+          }
+        }
+      }
+    },
+    "Quick Settings" : {
+      "comment" : "What VoiceOver says for the button of PC mode's taskbar that opens Android's quick settings.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイック設定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速設定"
           }
         }
       }

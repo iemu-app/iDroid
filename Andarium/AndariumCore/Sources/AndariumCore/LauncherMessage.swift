@@ -36,6 +36,9 @@ public enum LauncherMessage: Equatable, Sendable {
     case mode(LauncherMode)
     /// Android's Back.
     case back
+    /// Opens SystemUI's notifications or quick settings (a guest whose
+    /// `hello` names `launcher.desktop`).
+    case panel(LauncherPanel)
     /// The cards opened or closed (a guest whose `hello` names
     /// `launcher.cards`): while they are open Android's Home is in front, as
     /// it is under Launcher3's overview, so Android's Home and Back act on
@@ -93,6 +96,8 @@ public struct LauncherBar: Equatable, Sendable {
         case buttons
         /// The gesture pill.
         case gestures
+        /// PC mode's taskbar.
+        case taskbar
     }
 
     /// The guest's smallest width, in dp (Android's 160 per inch, an iOS point).
@@ -119,17 +124,31 @@ public struct LauncherBar: Equatable, Sendable {
 }
 
 /// What the guest's screen is used as: a phone (a smallest width under
-/// 600 dp, Android's large-screen line), or a tablet.
+/// 600 dp, Android's large-screen line), a tablet, or a tablet in PC mode,
+/// whose apps are Android's desktop windows over a taskbar.
 public enum LauncherMode: String, Sendable {
     case phone
     case tablet
+    case pc
 
     /// Android's large screens begin here (`Utilities.isLargeScreen`).
     public static let largeScreenWidth = 600
 
-    public static func of(smallestWidth: Int) -> LauncherMode {
-        smallestWidth < largeScreenWidth ? .phone : .tablet
+    /// The defaults key of the person's choice of PC mode for a tablet.
+    public static let desktopKey = "andarium.launcher.desktop"
+
+    /// A phone's screen is a phone's; a tablet's is in PC mode where the
+    /// person chose it and the guest has Android's desktop windows.
+    public static func of(smallestWidth: Int, desktopChosen: Bool = false, desktopOffered: Bool = false) -> LauncherMode {
+        guard smallestWidth >= largeScreenWidth else { return .phone }
+        return desktopChosen && desktopOffered ? .pc : .tablet
     }
+}
+
+/// SystemUI's panels, which PC mode's taskbar opens.
+public enum LauncherPanel: String, Sendable {
+    case notifications
+    case settings
 }
 
 public enum LauncherOverviewAction: String, Sendable {
@@ -139,10 +158,14 @@ public enum LauncherOverviewAction: String, Sendable {
 }
 
 public enum LauncherTaskAction: String, Sendable {
-    /// Bring the task to the front.
+    /// Bring the task to the front: in PC mode a desktop window, restored
+    /// if it was minimized.
     case front
     /// Remove it from the recent tasks.
     case remove
+    /// Minimize its desktop window (a guest whose `hello` names
+    /// `launcher.desktop`).
+    case minimize
 }
 
 extension LauncherMessage {
@@ -164,6 +187,11 @@ extension LauncherMessage {
                 var entry: [String: Any] = ["id": task.id, "label": task.label, "user": task.user]
                 if let component = task.component { entry["component"] = component.identifier }
                 if let split = task.split { entry["split"] = split }
+                if let window = task.window {
+                    entry["running"] = window.running
+                    entry["visible"] = window.visible
+                    entry["freeform"] = window.freeform
+                }
                 return entry
             }
             return (["t": "launcher.tasks", "tasks": tasks, "foreground": list.foreground ?? NSNull()], Data())
@@ -184,6 +212,8 @@ extension LauncherMessage {
             return (["t": "launcher.mode", "mode": mode.rawValue], Data())
         case .back:
             return (["t": "launcher.back"], Data())
+        case let .panel(panel):
+            return (["t": "launcher.panel", "panel": panel.rawValue], Data())
         case let .cards(shown):
             return (["t": "launcher.cards", "shown": shown], Data())
         case let .layout(layout):
@@ -233,9 +263,16 @@ extension LauncherMessage {
                     throw malformed
                 }
                 let component = (entry["component"] as? String).flatMap(AndroidComponent.init(identifier:))
+                // A task's window state comes from a guest in PC mode, all of it or none.
+                var window: LauncherTask.Window?
+                if let running = LauncherJSON.bool(entry["running"]), let visible = LauncherJSON.bool(entry["visible"]),
+                   let freeform = LauncherJSON.bool(entry["freeform"]) {
+                    window = LauncherTask.Window(running: running, visible: visible, freeform: freeform)
+                }
                 tasks.append(LauncherTask(
                     id: id, component: component, label: LauncherJSON.line(entry["label"] as? String ?? ""),
-                    user: LauncherJSON.int(entry["user"]) ?? 0, split: LauncherJSON.int(entry["split"])))
+                    user: LauncherJSON.int(entry["user"]) ?? 0, split: LauncherJSON.int(entry["split"]),
+                    window: window))
             }
             return .tasks(LauncherTaskList(tasks: tasks, foreground: LauncherJSON.int(fields["foreground"])))
         case "launcher.overview":
@@ -265,6 +302,9 @@ extension LauncherMessage {
             return .mode(mode)
         case "launcher.back":
             return .back
+        case "launcher.panel":
+            guard let panel = (fields["panel"] as? String).flatMap(LauncherPanel.init) else { throw malformed }
+            return .panel(panel)
         case "launcher.cards":
             return .cards(shown: try bool("shown"))
         case "launcher.layout":

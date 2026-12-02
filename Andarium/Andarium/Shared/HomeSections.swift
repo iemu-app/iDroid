@@ -164,7 +164,8 @@ struct RowDivider: View {
 /// The guest's system in one section, as four rows of one shape: CPU and
 /// memory states the vCPUs and RAM, with Edit opening the sheet that changes
 /// them; Resolution states the guest's display, with Change opening its
-/// choices (`ResolutionRow`); Storage states what the guest's data takes;
+/// choices (`ResolutionRow`), and on a tablet PC mode follows it
+/// (`LauncherDesktopRow`); Storage states what the guest's data takes;
 /// Snapshots states how many there are and the space they use, with Manage
 /// opening them.
 struct SystemSection: View {
@@ -183,6 +184,10 @@ struct SystemSection: View {
                 )
                 RowDivider()
                 ResolutionRow()
+                if LauncherDesktopRow.offered(model) {
+                    RowDivider()
+                    LauncherDesktopRow()
+                }
                 RowDivider()
                 StorageRow(guest: guest)
                 RowDivider()

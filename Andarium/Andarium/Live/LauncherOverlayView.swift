@@ -20,6 +20,9 @@ final class LauncherOverlayView: UIView {
     private var drag: LauncherFrameDrag?
     private var overview: LauncherOverviewView?
     private var barView: LauncherBarView?
+    /// PC mode's menu of every app, over a layer that closes it at a touch beside it.
+    private var appMenu: LauncherAppMenuView?
+    private var appMenuShade: UIView?
     /// The bottom gesture inset, in this view's points.
     private var band = CGRect.zero
 
@@ -35,9 +38,11 @@ final class LauncherOverlayView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// The gesture bar takes the bottom of the screen: not in PC mode, whose
+    /// taskbar has the buttons.
     private var gestures: Bool {
         guard let launcher else { return false }
-        return launcher.home.navigation == .gestures && launcher.connectedToGuest
+        return launcher.home.navigation == .gestures && launcher.connectedToGuest && launcher.bar?.kind != .taskbar
     }
 
     override func layoutSubviews() {
@@ -52,7 +57,7 @@ final class LauncherOverlayView: UIView {
         let inset = max(launcher.bottomInset, Self.leastBand)
         band = CGRect(x: guest.minX, y: guest.maxY - inset, width: guest.width, height: inset)
         if let overview {
-            // The cards leave the bar of three buttons (Android's, or one drawn here).
+            // The cards leave the bar of three buttons (Android's, or one drawn here) and the taskbar.
             overview.frame = gestures ? bounds : CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
                                                        height: max(0, band.minY - bounds.minY))
             overview.guestScreen = guest
@@ -62,6 +67,12 @@ final class LauncherOverlayView: UIView {
         if gestures { reserved.append(band) }
         if let overview { reserved.append(overview.frame) }
         if let bar = placeBar(in: guest, screen: screen), bar.takesTouches { reserved.append(bar.frame) }
+        if appMenu != nil, barView?.appMenuAnchor == nil { hideAppMenu() }
+        if let appMenu, let shade = appMenuShade {
+            shade.frame = bounds
+            appMenu.frame = appMenuFrame(in: guest)
+            reserved.append(bounds)
+        }
         screen.reservedTouchRects = reserved.map { screen.convert($0, from: self) }
     }
 
@@ -89,17 +100,69 @@ final class LauncherOverlayView: UIView {
 
     func tasksChanged() {
         overview?.reload()
+        barView?.tasksChanged()
+    }
+
+    func appsChanged() {
+        appMenu?.reload()
     }
 
     func connectionLost() {
         cancelGesture()
         hideOverview(animated: false)
+        hideAppMenu()
+    }
+
+    // MARK: PC mode's app menu
+
+    func toggleAppMenu() {
+        if appMenu != nil {
+            hideAppMenu()
+            return
+        }
+        guard let launcher, barView?.appMenuAnchor != nil else { return }
+        let shade = UIView()
+        shade.backgroundColor = .clear
+        shade.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tappedBesideAppMenu)))
+        let menu = LauncherAppMenuView(launcher: launcher)
+        if let barView { insertSubview(shade, belowSubview: barView) } else { addSubview(shade) }
+        addSubview(menu)
+        appMenuShade = shade
+        appMenu = menu
+        stateChanged()
+        UIAccessibility.post(notification: .screenChanged, argument: menu)
+    }
+
+    func hideAppMenu() {
+        appMenu?.removeFromSuperview()
+        appMenuShade?.removeFromSuperview()
+        let wasShown = appMenu != nil
+        appMenu = nil
+        appMenuShade = nil
+        if wasShown { stateChanged() }
+    }
+
+    @objc private func tappedBesideAppMenu() {
+        hideAppMenu()
+    }
+
+    /// The menu stands on the taskbar above its button.
+    private func appMenuFrame(in guest: CGRect) -> CGRect {
+        guard let barView, let anchor = barView.appMenuAnchor else { return .zero }
+        let button = convert(anchor, from: barView)
+        let width = min(340, guest.width - 16)
+        let height = min(520, max(160, barView.frame.minY - guest.minY - 60))
+        let x = min(max(guest.minX + 8, button.minX), guest.maxX - width - 8)
+        return CGRect(x: x, y: barView.frame.minY - height - 8, width: width, height: height)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if gestures, band.contains(point) { return self }
         if let barView, barView.frame.contains(point), let hit = barView.hitTest(convert(point, to: barView), with: event) {
             return hit
+        }
+        if let appMenu, let shade = appMenuShade {
+            return appMenu.frame.contains(point) ? appMenu.hitTest(convert(point, to: appMenu), with: event) : shade
         }
         if let overview, overview.frame.contains(point) {
             return overview.hitTest(convert(point, to: overview), with: event) ?? overview
