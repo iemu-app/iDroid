@@ -36,4 +36,12 @@
          the threshold, so only the largest value is never reached. -->
     <integer name="config_wifiDisableReasonNoInternetPermanentThreshold">2147483647</integer>
     <integer name="config_wifiDisableReasonNoInternetTemporaryThreshold">2147483647</integer>
+
+    <!-- The one network's signal does not change and there is no other network
+         to move to: the station reads the signal once a minute while the screen
+         is on, and a joined station scans once an hour. -->
+    <integer name="config_wifiPollRssiIntervalMilliseconds">60000</integer>
+    <integer-array translatable="false" name="config_wifiConnectedScanIntervalScheduleSec">
+        <item>3600</item>
+    </integer-array>
 </resources>

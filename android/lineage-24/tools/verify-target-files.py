@@ -899,6 +899,13 @@ WIFI_NO_INTERNET_THRESHOLDS = (
     "config_wifiDisableReasonNoInternetTemporaryThreshold",
 )
 WIFI_NEVER_DISABLED_THRESHOLD = (1 << 31) - 1
+# The one network's signal does not change and there is no other network to move to: the
+# station reads the signal at most once a minute while the screen is on (the stock value is
+# every 3 s), and a joined station scans at most once an hour (stock: 20 s, doubling to 160 s).
+WIFI_RSSI_POLL = "config_wifiPollRssiIntervalMilliseconds"
+WIFI_RSSI_POLL_MIN_MS = 60_000
+WIFI_CONNECTED_SCANS = "config_wifiConnectedScanIntervalScheduleSec"
+WIFI_CONNECTED_SCAN_MIN_SEC = 3600
 WIFI_NETWORK_SCRIPT_FORBIDDEN = (
     "set-wifi-enabled",
     "connect-network",
@@ -2281,6 +2288,25 @@ def resource_integers(table: bytes) -> dict[str, list[int]]:
     return integers
 
 
+def resource_integer_arrays(table: bytes) -> dict[str, list[list[int]]]:
+    """Every array resource of a compiled resource table whose items are all integers, by name:
+    its signed items in each definition."""
+    arrays: dict[str, list[list[int]]] = {}
+    for name, entry, flags in resource_entries(table, "array"):
+        if not flags & 0x01:  # an array is a complex entry: a map entry and its items
+            continue
+        size, _, _, _, count = struct.unpack_from("<HHIII", table, entry)
+        items = []
+        for index in range(count):
+            _, _, _, data_type, data = struct.unpack_from("<IHBBI", table, entry + size + 12 * index)
+            if data_type not in (0x10, 0x11):  # TYPE_INT_DEC, TYPE_INT_HEX
+                break
+            items.append(data - (1 << 32) if data >> 31 else data)
+        else:
+            arrays.setdefault(name, []).append(items)
+    return arrays
+
+
 def manifest_element_attributes(manifest: bytes, element_name: str) -> dict[str, str | int | bool | None] | None:
     """The attributes, by name, of the first element of this name in a compiled manifest, or None when
     it has no such element. A value is a string, an integer or a boolean as the manifest typed it, and
@@ -2597,16 +2623,30 @@ def check_boot_wallpaper_wait(archive: zipfile.ZipFile, infos: dict[str, zipfile
 
 
 def check_wifi_overlay(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The Wi-Fi module's overlay never lets a failed internet check disable the one network."""
+    """The Wi-Fi module's overlay never lets a failed internet check disable the one network, and
+    polls and scans the one network rarely."""
     info = infos.get(WIFI_OVERLAY)
     if info is None:
         fail(f"{WIFI_OVERLAY} is missing")
     try:
         payload = read_small(archive, info, APK_RESOURCES_LIMIT)
         with zipfile.ZipFile(io.BytesIO(payload)) as overlay:
-            integers = resource_integers(overlay.read("resources.arsc"))
+            table = overlay.read("resources.arsc")
+        integers = resource_integers(table)
+        integer_arrays = resource_integer_arrays(table)
     except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
         fail(f"{WIFI_OVERLAY} has no readable resource table: {error}")
+    if WIFI_RSSI_POLL not in integers:
+        fail(f"{WIFI_OVERLAY} does not set {WIFI_RSSI_POLL}: the station would read the signal every 3 s")
+    if any(value < WIFI_RSSI_POLL_MIN_MS for value in integers[WIFI_RSSI_POLL]):
+        fail(f"{WIFI_RSSI_POLL} is below {WIFI_RSSI_POLL_MIN_MS} ms in {WIFI_OVERLAY}: {integers[WIFI_RSSI_POLL]}")
+    if WIFI_CONNECTED_SCANS not in integer_arrays:
+        fail(f"{WIFI_OVERLAY} does not set {WIFI_CONNECTED_SCANS}: a joined station would scan every 160 s")
+    if any(not items or min(items) < WIFI_CONNECTED_SCAN_MIN_SEC for items in integer_arrays[WIFI_CONNECTED_SCANS]):
+        fail(
+            f"{WIFI_CONNECTED_SCANS} has an interval below {WIFI_CONNECTED_SCAN_MIN_SEC} s in "
+            f"{WIFI_OVERLAY}: {integer_arrays[WIFI_CONNECTED_SCANS]}"
+        )
     for name in WIFI_NO_INTERNET_THRESHOLDS:
         if name not in integers:
             fail(

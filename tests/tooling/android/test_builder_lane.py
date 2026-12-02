@@ -664,12 +664,13 @@ def synthetic_system_ui_apk(manifest: bytes, *, marker: bool = True,
 
 
 def synthetic_resource_table(
-    arrays: list[tuple[str, list[str]]], *, utf8: bool = True,
+    arrays: list[tuple[str, list[str | int]]], *, utf8: bool = True,
     booleans: list[tuple[str, bool]] = (), compact: bool = False,
     integers: list[tuple[str, int]] = (), qualified: frozenset[str] = frozenset(),
     strings: list[tuple[str, str | None]] = (),
 ) -> bytes:
-    """A compiled resource table whose one package holds the given string-array resources, bool
+    """A compiled resource table whose one package holds the given array resources (string or integer
+    items), bool
     resources, integer resources and plain string resources (the bools and integers as compact entries
     when `compact` is set, as a recent aapt2 writes them). A plain string whose text is None has a reference
     to another resource as its value, as `<string name=...>@string/other</string>` compiles. The resources
@@ -690,7 +691,8 @@ def synthetic_resource_table(
                             0x100 if utf8 else 0, start, 0)
                 + struct.pack(f"<{len(strings)}I", *offsets) + data)
 
-    values = sorted({item for _, items in arrays for item in items} | {text for _, text in strings if text})
+    values = sorted({item for _, items in arrays for item in items if isinstance(item, str)}
+                    | {text for _, text in strings if text})
     names = ([name for name, _ in arrays] + [name for name, _ in booleans] + [name for name, _ in integers]
              + [name for name, _ in strings])
     configuration = struct.pack("<I", 64) + b"\x00" * 60
@@ -711,7 +713,10 @@ def synthetic_resource_table(
     for index, (_, items) in enumerate(arrays):
         entry = struct.pack("<HHIII", 16, 1, index, 0, len(items))
         for item in items:
-            entry += struct.pack("<IHBBI", 0x02000001, 8, 0, 3, values.index(item))
+            if isinstance(item, int):  # TYPE_INT_DEC
+                entry += struct.pack("<IHBBI", 0x02000001, 8, 0, 0x10, item & 0xFFFFFFFF)
+            else:  # TYPE_STRING
+                entry += struct.pack("<IHBBI", 0x02000001, 8, 0, 3, values.index(item))
         array_entries.append(entry)
     bool_entries = []
     for index, (_, value) in enumerate(booleans, start=len(arrays)):
@@ -963,6 +968,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     platform_sensor_use_activity = tool.SENSOR_USE_ACTIVITY
     wifi_never = tool.WIFI_NEVER_DISABLED_THRESHOLD
     wifi_permanent, wifi_temporary = tool.WIFI_NO_INTERNET_THRESHOLDS
+    wifi_poll_name, wifi_poll_ms = tool.WIFI_RSSI_POLL, tool.WIFI_RSSI_POLL_MIN_MS
+    wifi_scans_name, wifi_scan_sec = tool.WIFI_CONNECTED_SCANS, tool.WIFI_CONNECTED_SCAN_MIN_SEC
     statistics_apks = tool.STATISTICS_APKS
     wifi_tracker_apks = tool.WIFI_TRACKER_APKS
     launcher_apps = sorted(tool.LAUNCHER_APPS)
@@ -3033,7 +3040,18 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "temporary-large-not-largest": [(permanent, never), (temporary, never - 1)],
                     "permanent-negative": [(permanent, -1), (temporary, never)],
                     "qualified-low": [(permanent, never), (temporary, never), (permanent, 1)],
-                }[wifi_overlay_variant]
+                }.get(wifi_overlay_variant, [(permanent, never), (temporary, never)])
+                # The signal poll and the joined station's scans, and the ways they can be missing
+                # or come back to the stock frequencies.
+                wifi_poll = {
+                    "poll-missing": [],
+                    "poll-stock": [(wifi_poll_name, 3000)],
+                }.get(wifi_overlay_variant, [(wifi_poll_name, wifi_poll_ms)])
+                wifi_scans = {
+                    "scans-missing": [],
+                    "scans-stock": [(wifi_scans_name, [20, 40, 80, 160])],
+                    "scans-empty": [(wifi_scans_name, [])],
+                }.get(wifi_overlay_variant, [(wifi_scans_name, [wifi_scan_sec])])
                 wifi_overlay = io.BytesIO()
                 with zipfile.ZipFile(wifi_overlay, "w") as overlay:
                     overlay.writestr("AndroidManifest.xml", release_manifest)
@@ -3041,7 +3059,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         overlay.writestr(
                             "resources.arsc",
                             synthetic_resource_table(
-                                [("config_fixture", [])], integers=wifi_thresholds,
+                                [("config_fixture", [])] + wifi_scans,
+                                integers=wifi_thresholds + wifi_poll,
                                 compact=wifi_overlay_variant == "compact"),
                         )
                 archive.writestr(wifi_overlay_entry, wifi_overlay.getvalue())
@@ -4160,6 +4179,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"wifi_overlay_variant": "temporary-large-not-largest"}),
             ("wifi-overlay-permanent-negative", {"wifi_overlay_variant": "permanent-negative"}),
             ("wifi-overlay-qualified-low", {"wifi_overlay_variant": "qualified-low"}),
+            ("wifi-overlay-poll-missing", {"wifi_overlay_variant": "poll-missing"}),
+            ("wifi-overlay-poll-stock", {"wifi_overlay_variant": "poll-stock"}),
+            ("wifi-overlay-scans-missing", {"wifi_overlay_variant": "scans-missing"}),
+            ("wifi-overlay-scans-stock", {"wifi_overlay_variant": "scans-stock"}),
+            ("wifi-overlay-scans-empty", {"wifi_overlay_variant": "scans-empty"}),
             ("wifi-overlay-no-table", {"wifi_overlay_variant": "no-table"}),
             ("ethernet-feature", {"wifi_feature_file": "android.hardware.ethernet"}),
             ("wifi-aware-feature", {"wifi_feature_file": "android.hardware.wifi.aware"}),
@@ -5008,6 +5032,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "config_wifiDisableReasonNoInternetPermanentThreshold is not 2147483647 in .*KernariumWifiOverlay"),
             ("wifi-overlay-no-table-cause", {"wifi_overlay_variant": "no-table"},
              "KernariumWifiOverlay.apk has no readable resource table"),
+            ("wifi-overlay-poll-missing-cause", {"wifi_overlay_variant": "poll-missing"},
+             "KernariumWifiOverlay.apk does not set config_wifiPollRssiIntervalMilliseconds"),
+            ("wifi-overlay-poll-stock-cause", {"wifi_overlay_variant": "poll-stock"},
+             "config_wifiPollRssiIntervalMilliseconds is below 60000 ms in .*KernariumWifiOverlay"),
+            ("wifi-overlay-scans-missing-cause", {"wifi_overlay_variant": "scans-missing"},
+             "KernariumWifiOverlay.apk does not set config_wifiConnectedScanIntervalScheduleSec"),
+            ("wifi-overlay-scans-stock-cause", {"wifi_overlay_variant": "scans-stock"},
+             "config_wifiConnectedScanIntervalScheduleSec has an interval below 3600 s in .*KernariumWifiOverlay"),
             ("ethernet-feature-cause", {"wifi_feature_file": "android.hardware.ethernet"},
              "VENDOR/etc/permissions/android.hardware.ethernet.xml"),
             ("wifi-aware-feature-cause", {"wifi_feature_file": "android.hardware.wifi.aware"},
