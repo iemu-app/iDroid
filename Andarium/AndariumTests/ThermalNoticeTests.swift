@@ -131,12 +131,6 @@ struct ThermalNoticeFlowTests {
         #expect(!model.thermalNotice.isShowing)
     }
 
-    @Test func recoveryHasNoNotice() {
-        let model = model(.running(.recovery))
-        model.thermalCapStarted()
-        #expect(!model.thermalNotice.isShowing)
-    }
-
     // MARK: Through the session
 
     /// The guest's end of the thermal connection.

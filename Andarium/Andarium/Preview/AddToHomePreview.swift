@@ -18,7 +18,7 @@ enum AddToHomePreview {
     /// A request to open an app, and where it is.
     private static let requestScreens: Set<String> = [
         "add-home-boot", "add-home-pill", "add-home-wait-update", "add-home-wait-space",
-        "add-home-banner-gone", "add-home-banner-slow", "add-home-banner-recovery", "add-home-banner-setup",
+        "add-home-banner-gone", "add-home-banner-slow", "add-home-banner-setup",
         "add-home-banner-tool",
         "add-home-alert-no-android", "add-home-flow-cold", "add-home-flow-warm", "add-home-flow-gone",
     ]
@@ -108,8 +108,6 @@ enum AddToHomePreview {
         case "add-home-alert-no-android":
             model.guest = nil
             model.plan = .firstStart
-        case "add-home-banner-recovery":
-            model.phase = .running(.recovery)
         case "add-home-banner-setup":
             scripted.readiness = .setupUnfinished
             scripted.readyDelay = .milliseconds(300)

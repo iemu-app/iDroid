@@ -6,8 +6,8 @@ import SwiftUI
 /// The boot, from Andarium's start to the guest's `sys.boot_completed`: a
 /// status line with a live dot, what is starting and the elapsed time; the
 /// title; and the steps in one panel, with no bar or percentage of the whole
-/// (only the disk write, which knows its length, says one). First start,
-/// update, recovery and restart are variants of the same screen. A launch
+/// (only the preparation of the guest's files, which knows its length, says
+/// one). First start, update and restart are variants of the same screen. A launch
 /// has one run, so the boot has no Cancel; the notice's Stop asks first.
 ///
 /// A first start also carries a panel saying that Android has no Google apps,
@@ -28,10 +28,8 @@ import SwiftUI
 /// plain translucent fill and the panels are flat fills too, not materials or
 /// glass: the display costs the presentation pass it costs when it is
 /// visible, and the screen asks the render server for no blur of it.
-/// Recovery keeps an opaque screen.
 struct BootView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var colorScheme
     let kind: BootKind
 
     @State private var stage = 0
@@ -67,10 +65,9 @@ struct BootView: View {
         // appearance is. UIKit presents the Stop alert in the window's
         // appearance, which a SwiftUI preference leaves
         // alone: the window is asked for dark while this screen is in it.
-        // Recovery's own screen follows the system, and so does what follows
-        // the boot.
-        .background { if dimmed { DarkWindow() } }
-        .environment(\.colorScheme, dimmed ? .dark : colorScheme)
+        // What follows the boot follows the system.
+        .background { DarkWindow() }
+        .environment(\.colorScheme, .dark)
         .statusBarHidden(true)
         .task {
             // The notice comes from the clock, not from the console: a boot
@@ -116,22 +113,12 @@ struct BootView: View {
         model.previewClockRuns
     }
 
-    /// The guest's display shows through, dimmed, on every boot but Recovery's.
-    private var dimmed: Bool { kind != .recovery }
-
-    /// The dark screen asks for a dark alert; Recovery's follows the system's.
-    private var alertIsDark: Bool { dimmed || colorScheme == .dark }
-
     /// The app's teal, lightened for the dark alert's buttons.
     private static let darkAlertTint = Color(red: 0.36, green: 0.82, blue: 0.78)
 
-    @ViewBuilder
+    /// The guest's display shows through, dimmed, on every boot.
     private var backdrop: some View {
-        if dimmed {
-            Color.black.opacity(0.64).ignoresSafeArea()
-        } else {
-            Color(.systemGroupedBackground).ignoresSafeArea()
-        }
+        Color.black.opacity(0.64).ignoresSafeArea()
     }
 
     /// The steps, with the first saying what the disk write is doing while
@@ -148,7 +135,7 @@ struct BootView: View {
         }
         // A start with root that puts the Magisk app in the guest has one more
         // step, after Startup; no other start does (`RootAppStep`).
-        if model.rootAppInstalling, kind != .recovery {
+        if model.rootAppInstalling {
             steps.append(Step(title: RootWords.stepTitle, detail: RootWords.stepDetail, seconds: 1.0))
         }
         return steps
@@ -211,13 +198,13 @@ struct BootView: View {
         guest: Guest, system: SystemInfo, steps: [Step], current: Int
     ) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(kind == .recovery ? String(localized: "Recovery") : AppName.display)
+            Text(AppName.display)
                 .font(.largeTitle.weight(.bold))
                 .padding(.horizontal, 4)
                 .accessibilityAddTraits(.isHeader)
 
             if let pending = model.androidApps.open.pending, pending.stage == .starting {
-                AppOpenBootCard(request: pending.request, dimmed: dimmed)
+                AppOpenBootCard(request: pending.request)
             }
 
             if model.slowStart.showing {
@@ -231,7 +218,7 @@ struct BootView: View {
                 }
             }
             .padding(.vertical, 4)
-            .modifier(BootPanel(dimmed: dimmed, radius: 26))
+            .modifier(BootPanel(radius: 26))
 
             if let note = Self.note(kind, from: model.bootFrom, system: system) {
                 Label {
@@ -246,7 +233,7 @@ struct BootView: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(BootPanel(dimmed: dimmed, radius: 22))
+                .modifier(BootPanel(radius: 22))
             }
 
             if let sentence = model.jitLastStart?.fallbackSentence {
@@ -261,7 +248,7 @@ struct BootView: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(BootPanel(dimmed: dimmed, radius: 22))
+                .modifier(BootPanel(radius: 22))
             }
 
             // Last, below every sentence the boot says of itself.
@@ -269,7 +256,7 @@ struct BootView: View {
                 NoGoogleBootNote()
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(BootPanel(dimmed: dimmed, radius: 22))
+                    .modifier(BootPanel(radius: 22))
             }
         }
         .padding(.horizontal, 20)
@@ -332,7 +319,7 @@ struct BootView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(BootPanel(dimmed: dimmed, radius: 22))
+        .modifier(BootPanel(radius: 22))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("boot-slow-notice")
     }
@@ -379,7 +366,7 @@ struct BootView: View {
             // Cancel takes the tint: the app's teal is 2.1:1 to 2.3:1 on the
             // dark alert's glass, this one 4.1:1 to 4.7:1. After the alert,
             // so the alert is inside it; Stop's own red is inside it too.
-            .tint(alertIsDark ? Self.darkAlertTint : Color.accentColor)
+            .tint(Self.darkAlertTint)
         }
     }
 
@@ -463,7 +450,6 @@ struct BootView: View {
         case .normal: String(localized: "Starting")
         case .firstStart: String(localized: "First start")
         case .upgrade: String(localized: "Updating")
-        case .recovery: String(localized: "Starting recovery")
         case .restart: String(localized: "Restarting")
         }
     }
@@ -484,7 +470,7 @@ struct BootView: View {
             } else {
                 String(localized: "Updating to \(system.releaseRevision). Apps and files are kept.")
             }
-        case .normal, .restart, .recovery:
+        case .normal, .restart:
             nil
         }
     }
@@ -503,10 +489,6 @@ struct BootView: View {
         let storage = String(localized: "Storage")
         let startup = String(localized: "Startup")
         switch kind {
-        case .recovery:
-            return [system, kernel,
-                    Step(title: storage, detail: used, seconds: 0.6),
-                    Step(title: String(localized: "Recovery"), detail: String(localized: "Loads the recovery system"), seconds: 1.4)]
         case .firstStart:
             return [system, kernel,
                     Step(title: storage, detail: String(localized: "Made for first use"), seconds: 0.9),
@@ -555,21 +537,15 @@ private struct EqualWidthRow: Layout {
 }
 
 /// The boot screen's panels: a flat translucent fill over the dimmed
-/// display, which needs no backdrop sampling, and glass over Recovery's
-/// opaque screen.
+/// display, which needs no backdrop sampling.
 struct BootPanel: ViewModifier {
-    let dimmed: Bool
     let radius: CGFloat
 
     func body(content: Content) -> some View {
-        if dimmed {
-            content.background(
-                Color(.secondarySystemGroupedBackground).opacity(0.78),
-                in: .rect(cornerRadius: radius, style: .continuous)
-            )
-        } else {
-            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
-        }
+        content.background(
+            Color(.secondarySystemGroupedBackground).opacity(0.78),
+            in: .rect(cornerRadius: radius, style: .continuous)
+        )
     }
 }
 

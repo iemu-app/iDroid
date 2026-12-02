@@ -3,7 +3,7 @@
 import Testing
 @testable import AndariumCore
 
-private let everyKind: [BootKind] = [.normal, .firstStart, .upgrade, .recovery, .restart]
+private let everyKind: [BootKind] = [.normal, .firstStart, .upgrade, .restart]
 
 struct NoGoogleNoticeTests {
     // MARK: The panel on the boot screen

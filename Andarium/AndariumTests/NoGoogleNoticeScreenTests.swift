@@ -170,7 +170,6 @@ struct NoGoogleNoticeScreenTests {
 
     @Test(arguments: [
         (BootKind.normal, "Starting"), (.upgrade, "Updating"), (.restart, "Restarting"),
-        (.recovery, "Starting recovery"),
     ])
     func everyOtherStartShowsNone(kind: BootKind, status: String) async throws {
         let fixture = rig(phase: .booting(kind))

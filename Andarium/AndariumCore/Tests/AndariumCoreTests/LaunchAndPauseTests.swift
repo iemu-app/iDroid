@@ -147,9 +147,8 @@ struct ReportTests {
     }
 
     @Test func everyBootHasFourStepsAndStaysInTheLastUntilTheGuestIsReady() {
-        // Startup (Recovery on a recovery boot) is the last step, and nothing
-        // before sys.boot_completed moves past it, the graphics service
-        // included. Recovery has no step of its own for its first frame.
+        // Startup is the last step, and nothing before sys.boot_completed
+        // moves past it, the graphics service included.
         #expect(BootSteps.count == 4)
         #expect(BootSteps.current(preparingDisk: false, milestone: .androidStarting) == 3)
         #expect(BootSteps.current(preparingDisk: false, milestone: .screenStarting) == 3)

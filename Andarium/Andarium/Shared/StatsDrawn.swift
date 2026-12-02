@@ -38,7 +38,7 @@ extension Readout {
         Drawn(
             texts: [
                 cpuText, fpsText, fpsNumber, memoryUsedText, memoryText(of: memoryMiB), vramUsedText, vramText,
-                spoken(memoryMiB: memoryMiB, recovery: false), spoken(memoryMiB: memoryMiB, recovery: true),
+                spoken(memoryMiB: memoryMiB),
             ],
             memoryBar: memoryFraction(of: memoryMiB).map(Drawn.Bar.init(share:)),
             vramBar: vramFraction.map(Drawn.Bar.init(share:)),

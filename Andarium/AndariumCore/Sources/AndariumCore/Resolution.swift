@@ -92,16 +92,9 @@ public enum SessionDisplayArea {
 }
 
 /// Whether the guest's display covers the whole scene: in a scene that covers
-/// its screen, for a normal start and run. Recovery draws no cutout of its own,
-/// so its display stays inside the safe area, and Home states what a normal
-/// start gives.
+/// its screen, in every phase (Home states what a start gives).
 public enum SessionFill {
     public static func coversScene(phase: Phase, coversScreen: Bool) -> Bool {
-        guard coversScreen else { return false }
-        switch phase {
-        case .booting(let kind): return kind != .recovery
-        case .running(let mode): return mode == .normal
-        case .home, .failed: return true
-        }
+        coversScreen
     }
 }

@@ -374,9 +374,4 @@ struct SessionFillTests {
             #expect(!SessionFill.coversScene(phase: phase, coversScreen: false), "\(phase)")
         }
     }
-
-    @Test func recoveryKeepsTheSafeArea() {
-        #expect(!SessionFill.coversScene(phase: .booting(.recovery), coversScreen: true))
-        #expect(!SessionFill.coversScene(phase: .running(.recovery), coversScreen: true))
-    }
 }

@@ -387,10 +387,9 @@ struct AppEntry {
         return "\(short) (\(build))"
     }
 
-    /// `Library/Guest/`. The disk's path goes to Linux in a kernel argument
-    /// that cannot carry a space, so the guest does not live in `Application
-    /// Support`; the library directory's name is safe on a device and on a Mac.
-    /// A harness launch's isolated `instance` lives beside it.
+    /// `Library/Guest/`, where the guest has always lived (the folders are
+    /// shared with darwinfs, so any path would do). A harness launch's
+    /// isolated `instance` lives beside it.
     static func guestDirectory(instance: String? = nil) -> URL {
         let library = (try? FileManager.default.url(
             for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true

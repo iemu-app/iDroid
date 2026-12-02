@@ -73,8 +73,8 @@ public struct FoldReading: Equatable, Sendable {
     /// inner display's status bar and the safe area it takes go with it; the
     /// home indicator stays. The cover keeps the strip beside its camera
     /// whatever the application asks. It is the safe area Andarium's own pieces
-    /// keep to in a session, and Recovery's guest display too, whichever screen
-    /// the reading was made on.
+    /// keep to in a session, and a guest display that does not cover the
+    /// screen too, whichever screen the reading was made on.
     public var sessionSafeArea: CGRect {
         guard pose.isInner else { return safeArea }
         var area = window
@@ -136,15 +136,15 @@ public enum FoldPose: Equatable, Sendable {
 /// The session on a display that folds: where the guest, the side keys and the
 /// statistics go, each as a rectangle in window coordinates. A normal session
 /// draws the guest over the whole screen it is on, and Android keeps clear of
-/// the camera and the home indicator itself (`GuestDisplayCutout`); Recovery
-/// keeps the guest inside the session's safe area.
+/// the camera and the home indicator itself (`GuestDisplayCutout`); a guest
+/// that does not cover the screen keeps inside the session's safe area.
 ///
 /// - Cover: a normal session's guest is the whole cover, with the keys on its
 ///   edge, closed until tapped, and the statistics and notices hanging from
-///   the top of the safe area, beside the camera's strip. In Recovery the guest
-///   is a phone 382 points wide; the strip the camera keeps beside it holds
-///   the side keys, always open in one column, and the statistics above them,
-///   and the notices hang from the guest's top.
+///   the top of the safe area, beside the camera's strip. A guest that does
+///   not cover the screen is a phone 382 points wide; the strip the camera
+///   keeps beside it holds the side keys, always open in one column, and the
+///   statistics above them, and the notices hang from the guest's top.
 /// - Inner, upright, bent or flat: the guest fills the display across both
 ///   halves, so the hinge never resizes Android. The keys stay on its edge,
 ///   closed until tapped. Bent, the statistics and the notices hang from the
@@ -182,7 +182,7 @@ public struct SessionPlan: Equatable, Sendable {
 
     /// Nil where the display does not fold: the session is then laid out as
     /// it always was. `coversScreen` is whether the guest covers the whole
-    /// screen (`SessionFill`): a normal start's, as against Recovery's.
+    /// screen (`SessionFill`).
     public init?(_ reading: FoldReading, coversScreen: Bool = true) {
         let pose = reading.pose
         guard pose.folds else { return nil }

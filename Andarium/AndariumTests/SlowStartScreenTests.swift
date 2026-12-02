@@ -288,10 +288,10 @@ struct SlowStartScreenTests {
 
     /// UIKit presents the alert, and the sheet the notice opens, in the
     /// appearance of the window: dark while the boot's dark screen is in it
-    /// when the system's is light, and the system's over Recovery's own, and
-    /// the window gets its own appearance back when the boot ends. A light
-    /// alert over the dark screen has its buttons unreadable.
-    @Test(arguments: [BootKind.normal, .recovery]) func theAlertAndTheSheetTakeTheAppearanceOfTheScreenUnderThem(
+    /// when the system's is light, and the window gets its own appearance
+    /// back when the boot ends. A light alert over the dark screen has its
+    /// buttons unreadable.
+    @Test(arguments: [BootKind.normal, .restart]) func theAlertAndTheSheetTakeTheAppearanceOfTheScreenUnderThem(
         kind: BootKind
     ) async throws {
         let fixture = fixture()
@@ -311,7 +311,7 @@ struct SlowStartScreenTests {
         lease.window.rootViewController = host
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(300))
-        let expected: UIUserInterfaceStyle = kind == .recovery ? .light : .dark
+        let expected: UIUserInterfaceStyle = .dark
         func presented(_ present: () -> Void, gone: () -> Void) async throws -> UIUserInterfaceStyle {
             present()
             let deadline = ContinuousClock.now + .seconds(8)
@@ -330,7 +330,7 @@ struct SlowStartScreenTests {
         let alert = try await presented(
             { fixture.model.askToStop() }, gone: { fixture.model.confirmingStop = false })
         #expect(alert == expected, "the Stop alert is not in the screen's appearance")
-        #expect(lease.window.overrideUserInterfaceStyle == (kind == .recovery ? .light : .dark))
+        #expect(lease.window.overrideUserInterfaceStyle == .dark)
         // What follows the boot is in the appearance the window had.
         fixture.model.finishBoot(kind)
         let leaving = ContinuousClock.now + .seconds(5)
@@ -410,9 +410,9 @@ struct SlowStartScreenTests {
         }
         #expect(BootView.slowTitle(longByNature: true) == "Starting is taking a long time")
         #expect(BootView.slowTitle(longByNature: false) == "Starting is taking longer than usual")
-        // Recovery and the rest keep the ordinary three minutes.
+        // The rest keep the ordinary three minutes.
         let fixture = fixture()
-        fixture.model.start(.recovery)
+        fixture.model.start(.normal)
         #expect(!fixture.model.slowStart.longByNature)
     }
 

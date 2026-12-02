@@ -365,7 +365,7 @@ struct SessionNoticesTests {
                 frame.minX >= column.minX - 0.5 && frame.maxX <= column.maxX + 0.5, "inside the column: \(frame)")
         }
         if statsShowing {
-            let spoken = model.session.readout.spoken(memoryMiB: 2048, recovery: false)
+            let spoken = model.session.readout.spoken(memoryMiB: 2048)
             guard let capsule = find(in: controller.view, { $0.accessibilityLabel == spoken }) else {
                 Issue.record("The statistics capsule was not found")
                 return

@@ -369,7 +369,7 @@ extension AppModel {
     }
 
     /// The boot reached Android: a request that was starting opens now.
-    func androidAppsBootFinished(recovery: Bool) {
+    func androidAppsBootFinished() {
         let state = androidApps
         // The request that began this boot, if it is still the one waiting for it.
         let starter = state.bootStartedBy
@@ -379,15 +379,13 @@ extension AppModel {
         // boot, or arrived while it ran, when the launcher may not be up yet.
         // The boot is over for every request that comes later (with some app
         // in front, the ordinary case), whatever became of that one.
-        if !recovery { state.bootRequest = state.open.pending?.stage == .starting ? state.open.pending?.request : nil }
-        let effect = state.open.androidIsUp(recovery: recovery, now: Date())
+        state.bootRequest = state.open.pending?.stage == .starting ? state.open.pending?.request : nil
+        let effect = state.open.androidIsUp(now: Date())
         performAndroidAppEffect(effect)
-        if !recovery {
-            // The request that began this boot, for an app the cached list does not
-            // name, needs the list: the wait for the guest to settle is not kept for it.
-            let needsList = starter.map { startedByRequest && state.store.catalog()?.app(withID: $0.component.identifier) == nil } ?? false
-            refreshAndroidAppsAtStart(listNeeded: needsList)
-        }
+        // The request that began this boot, for an app the cached list does not
+        // name, needs the list: the wait for the guest to settle is not kept for it.
+        let needsList = starter.map { startedByRequest && state.store.catalog()?.app(withID: $0.component.identifier) == nil } ?? false
+        refreshAndroidAppsAtStart(listNeeded: needsList)
     }
 
     /// The person answered what Home asked (Start, Update and start): a

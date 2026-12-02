@@ -10,12 +10,11 @@ import UIKit
 nonisolated final class ConsoleSink: @unchecked Sendable {
     private let lock = NSLock()
     private var scanner = ConsoleScanner()
-    private let report: @Sendable ([BootMilestone], Bool, Bool) -> Void
+    private let report: @Sendable ([BootMilestone], Bool) -> Void
 
-    /// `report` gets the milestones a chunk completes, whether Android
-    /// reported `sys.boot_completed` in it and whether the recovery image
-    /// started in it.
-    init(report: @escaping @Sendable ([BootMilestone], Bool, Bool) -> Void) {
+    /// `report` gets the milestones a chunk completes and whether Android
+    /// reported `sys.boot_completed` in it.
+    init(report: @escaping @Sendable ([BootMilestone], Bool) -> Void) {
         self.report = report
     }
 
@@ -26,16 +25,16 @@ nonisolated final class ConsoleSink: @unchecked Sendable {
     }
 
     func feed(_ data: Data) {
-        let (found, completed, recovery) = lock.withLock { () -> ([BootMilestone], Bool, Bool) in
-            let before = (scanner.bootCompletedCount, scanner.recoveryStartedCount)
+        let (found, completed) = lock.withLock { () -> ([BootMilestone], Bool) in
+            let before = scanner.bootCompletedCount
             let found = scanner.feed(data)
-            return (found, scanner.bootCompletedCount > before.0, scanner.recoveryStartedCount > before.1)
+            return (found, scanner.bootCompletedCount > before)
         }
-        if !found.isEmpty || completed || recovery { report(found, completed, recovery) }
+        if !found.isEmpty || completed { report(found, completed) }
     }
 }
 
-/// A run the model asked for, waiting for the disk and the display.
+/// A run the model asked for, waiting for the guest's files and the display.
 private struct PendingRun {
     var guest: Guest
     var mode: StartMode
@@ -55,7 +54,7 @@ final class LiveRuntime: RuntimeDriver {
     private weak var model: AppModel?
     private let storage: TwoDiskStorage
     /// Android reached `sys.boot_completed` in the boot under way, which a
-    /// clean end records. Recovery never does.
+    /// clean end records.
     private var reachedBootCompleted = false
     let pause: PauseController
     /// The effects of the pause, on the one serial queue of the runtime calls
@@ -976,9 +975,8 @@ final class LiveRuntime: RuntimeDriver {
 
     /// A new run has its own mark, and a normal one sweeps the partial files
     /// that earlier runs left once Android is up, when the record says there
-    /// may be some (`PartialFileSweep`). A recovery boot starts no Android to
-    /// ask, and a guest that booted without the application's adb key cannot
-    /// be asked either.
+    /// may be some (`PartialFileSweep`). A guest that booted without the
+    /// application's adb key cannot be asked.
     private func beginPartialSweep() {
         partialSweep?.runEnded()
         runMark = GuestRunMark.random()
@@ -1128,9 +1126,9 @@ final class LiveRuntime: RuntimeDriver {
     /// restart events on the same queue, and any hop of the report's own
     /// would run after the restart's.
     func makeConsoleSink() -> ConsoleSink {
-        ConsoleSink { [weak self] milestones, bootCompleted, recovery in
+        ConsoleSink { [weak self] milestones, bootCompleted in
             MainActor.assumeIsolated {
-                self?.reached(milestones, bootCompleted: bootCompleted, recoveryStarted: recovery)
+                self?.reached(milestones, bootCompleted: bootCompleted)
             }
         }
     }
@@ -1150,7 +1148,7 @@ final class LiveRuntime: RuntimeDriver {
         clock.resume()
     }
 
-    private func reached(_ milestones: [BootMilestone], bootCompleted: Bool, recoveryStarted: Bool) {
+    private func reached(_ milestones: [BootMilestone], bootCompleted: Bool) {
         guard let model else { return }
         // The guest's display exists, so the runtime has decided what it
         // granted the run: before the screen the run is shown on is.
@@ -1162,9 +1160,6 @@ final class LiveRuntime: RuntimeDriver {
             updateKeyboardMouse()
         }
         let seconds = Int(Date().timeIntervalSince(bootStartedAt))
-        // Before the milestones: the boot screen ends at `.ready` and shows
-        // what the guest turned out to be.
-        if recoveryStarted { model.bootTracker.noteRecovery() }
         if bootCompleted {
             reachedBootCompleted = true
             partialSweep?.guestBooted()
@@ -1674,8 +1669,7 @@ final class LiveRuntime: RuntimeDriver {
         return reading.display_refresh_hz
     }
 
-    /// The guest's thermal HAL is told while a normal run goes on; Recovery
-    /// has none.
+    /// The guest's thermal HAL is told while a normal run goes on.
     private func updateThermal() {
         thermal.setLimit(model?.heatLimitOn ?? true)
         if thermalProbe {

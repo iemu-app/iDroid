@@ -6,7 +6,7 @@ import Foundation
 /// has asked of it since.
 ///
 /// A start is timed from the moment the person (or a launch) asks for it, to
-/// the boot that reaches Android or Recovery. A guest that restarts itself in
+/// the boot that reaches Android. A guest that restarts itself in
 /// place while the start is unfinished is the same start, so a slow loop of
 /// restarts reaches the notice before the runtime's guard ends it; a restart
 /// of a session that was already running is a new boot, timed from its own
@@ -55,8 +55,7 @@ public struct SlowStart: Equatable, Sendable {
     /// A start of `kind` begins at `reading`: nothing has been said of it.
     /// `firstBootPending` says that the guest's first Android boot has not been
     /// seen to complete (`InstanceFiles.firstBootPending`): an ordinary start
-    /// of such a guest is its first still, though its data exists. A
-    /// Recovery start is not the boot that completes it.
+    /// of such a guest is its first still, though its data exists.
     public mutating func begin(at reading: TimeInterval, kind: BootKind = .normal, firstBootPending: Bool = false) {
         self = SlowStart()
         began = reading
@@ -74,7 +73,7 @@ public struct SlowStart: Equatable, Sendable {
         }
     }
 
-    /// The boot reached Android or Recovery, or the run ended.
+    /// The boot reached Android, or the run ended.
     public mutating func finish() {
         self = SlowStart()
     }

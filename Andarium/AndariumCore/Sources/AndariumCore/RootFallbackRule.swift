@@ -28,9 +28,9 @@ public enum RootFallbackRule {
     /// printed anything ("boot unobserved" is a failed start, as the first
     /// line of init is the first thing a ramdisk with no /init never prints).
     /// What the application asked for is no evidence, only the record of the
-    /// boot that ran: a boot that restarted into recovery, one the runtime
-    /// never began and a record of a runtime that does not name the ramdisk or
-    /// the boot are not failed starts with root. A record still running (the
+    /// boot that ran: a boot of another ramdisk, one the runtime never began
+    /// and a record of a runtime that does not name the ramdisk or the boot
+    /// are not failed starts with root. A record still running (the
     /// system or the person ended the process), a host fault, an orderly end
     /// and a hibernation failure are ordinary and take today's paths.
     public static func endedBeforeBoot(_ record: SessionRecord) -> Bool {

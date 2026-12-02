@@ -120,7 +120,7 @@ final class RootStartTests {
         #expect(model.guest?.root.startRooted == true)
     }
 
-    @Test func noStartBootsRootedWithoutTheSwitchOrTheReleaseOrInRecovery() {
+    @Test func noStartBootsRootedWithoutTheSwitchOrTheRelease() {
         let (off, offDriver) = model(rootOn: false)
         off.start(.normal)
         #expect(offDriver.begunGuests.first?.root.startRooted == false)
@@ -128,10 +128,6 @@ final class RootStartTests {
         let (without, withoutDriver) = model(rootOn: true, available: false)
         without.start(.normal)
         #expect(withoutDriver.begunGuests.first?.root.startRooted == false)
-
-        let (recovery, recoveryDriver) = model(rootOn: true)
-        recovery.start(.recovery)
-        #expect(recoveryDriver.begunGuests.first?.root.startRooted == false)
 
         let (paused, pausedDriver) = model(rootOn: true)
         paused.guest?.root.attention = .failedStart
@@ -293,15 +289,6 @@ final class RootStartTests {
         #expect(shell.commands.isEmpty)
         #expect(driver.rootInstalls == 0)
         #expect(model.alert == nil)
-    }
-
-    @Test func recoveryHasNoMagiskAppStep() async {
-        let shell = Shell(listing: "")
-        let (model, driver) = model(rootOn: true, shell: shell)
-        model.start(.normal)
-        await model.runRootAppStep(kind: .recovery) {}
-        #expect(shell.commands.isEmpty)
-        #expect(driver.rootInstalls == 0)
     }
 
     // MARK: A start with root that did not finish

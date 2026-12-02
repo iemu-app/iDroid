@@ -57,8 +57,6 @@ public enum AppOpenFailure: Equatable, Sendable {
     case notInAndroid
     /// Android did not open it in time; trying again may help.
     case tookTooLong
-    /// Android is in recovery mode and runs no apps.
-    case recovery
     /// Android's first-run setup is not finished; the app opens once it is.
     case setupUnfinished
     /// The image has no tool that opens apps (an older image): trying again cannot help.
@@ -68,7 +66,7 @@ public enum AppOpenFailure: Equatable, Sendable {
     public var canRetry: Bool {
         switch self {
         case .tookTooLong, .setupUnfinished: true
-        case .notInAndroid, .recovery, .toolMissing: false
+        case .notInAndroid, .toolMissing: false
         }
     }
 }
@@ -97,8 +95,6 @@ public struct AppOpenBanner: Equatable, Sendable, Identifiable {
 
 /// Why a request that Andarium will not carry out says so, where it says so.
 public enum AppOpenRefusal: Equatable, Sendable {
-    /// Android is in recovery mode: a banner says so.
-    case recovery
     /// There is no virtual machine at all (it was erased): an alert says the
     /// app is not in Android.
     case noAndroid
@@ -160,9 +156,8 @@ public enum AppOpenPlanner {
     /// What a request does in a situation. The rows:
     ///
     /// - A normal run opens the app now, unless the guest is paused for space
-    ///   (the request waits for the person to resume it).
-    /// - Recovery runs no apps. A start under way is the one it is, and a boot
-    ///   into Recovery refuses when it ends.
+    ///   (the request waits for the person to resume it). A start under way is
+    ///   the one it is.
     /// - A failed run needs a new process; its screen says why.
     /// - At Home the Start button's own rules apply. An unfinished update, a
     ///   device without room and a snapshot operation wait for the person or
@@ -172,10 +167,8 @@ public enum AppOpenPlanner {
         switch situation.phase {
         case .running(.normal):
             return situation.spacePaused ? .hold(.space) : .openNow
-        case .running(.recovery):
-            return .refuse(.recovery)
-        case let .booting(kind):
-            return kind == .recovery ? .refuse(.recovery) : .alreadyStarting
+        case .booting:
+            return .alreadyStarting
         case .failed:
             return .refuse(.runEnded)
         case .home:
@@ -257,9 +250,6 @@ public struct AppOpenState: Equatable, Sendable {
         case let .refuse(refusal):
             pending = nil
             switch refusal {
-            case .recovery:
-                show(.recovery, for: request, now: now)
-                return .none
             case .noAndroid:
                 return .alert(.noAndroid, label: label)
             case .needsNewerChip:
@@ -311,22 +301,15 @@ public struct AppOpenState: Equatable, Sendable {
             // little room) is the same wait: its limit counts from the first.
             self.pending?.stage = .waiting(again, since: since)
             return .none
-        case let .refuse(refusal):
+        case .refuse:
             self.pending = nil
-            if refusal == .recovery { show(.recovery, for: pending.request, now: now) }
             return .none
         }
     }
 
-    /// The boot reached Android. A request that was starting opens now, or,
-    /// when Android came up in Recovery, ends with the banner that says so.
-    public mutating func androidIsUp(recovery: Bool, now: Date) -> AppOpenEffect {
+    /// The boot reached Android. A request that was starting opens now.
+    public mutating func androidIsUp(now: Date) -> AppOpenEffect {
         guard let pending, pending.stage == .starting else { return .none }
-        if recovery {
-            self.pending = nil
-            show(.recovery, for: pending.request, now: now)
-            return .none
-        }
         self.pending?.stage = .opening
         return .open(pending.request)
     }
@@ -389,10 +372,6 @@ public struct AppOpenState: Equatable, Sendable {
             return true
         case .hold(.space):
             pending?.stage = .waiting(.space, since: now)
-            return false
-        case .refuse(.recovery):
-            pending = nil
-            show(.recovery, for: request, now: now)
             return false
         case .hold, .startAndroid, .alreadyStarting, .refuse:
             pending = nil

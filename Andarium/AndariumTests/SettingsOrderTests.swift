@@ -43,7 +43,7 @@ struct SettingsOrderTests {
             model.fileBrowser = FileBrowserModel(backend: FileBrowserModelTests.ScriptedBackend(), center: NotificationCenter())
         }
         model.start(mode)
-        model.finishBoot(mode == .recovery ? .recovery : .normal)
+        model.finishBoot(.normal)
         return model
     }
 
@@ -128,13 +128,6 @@ struct SettingsOrderTests {
         neither.apkInstall = false
         neither.guestFiles = false
         #expect(try await rows(of: model(capabilities: neither)) == [.stats, .performance, .developer, .diagnostics])
-    }
-
-    /// Recovery runs no adb: neither section, nor the developer options and
-    /// the diagnostics, are offered, as before.
-    @Test func recoveryOffersNoneOfThem() async throws {
-        let order = try await rows(of: model(mode: .recovery))
-        #expect(order == [.stats], "Settings draws \(order)")
     }
 
     // MARK: Performance

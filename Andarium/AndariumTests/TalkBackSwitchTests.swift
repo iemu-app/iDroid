@@ -138,16 +138,6 @@ struct TalkBackSwitchTests {
         #expect(driver.screenReaderChanges.isEmpty)
     }
 
-    @Test func recoveryHasNoScreenReader() async throws {
-        let (model, driver) = started(voiceOver: true, mode: .recovery)
-        #expect(!model.offersScreenReader)
-        await model.refreshScreenReader()
-        model.setScreenReader(true)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(driver.screenReaderReads == 0 && driver.screenReaderChanges.isEmpty)
-        #expect(model.session.reader.card == nil)
-    }
-
     @Test func aFileTransferHoldsTheSwitchAndSaysUntilWhen() async throws {
         let (model, driver) = started()
         #expect(await read(model) == .off)
@@ -628,9 +618,8 @@ struct TalkBackSwitchTests {
         spoken.finish?(false)
         #expect(!model.session.reader.runStartAnnouncing)
         #expect(model.displayMayTakeFocus)
-        model.announceRunStart(.running(.recovery))
-        #expect(spoken.lines.last == RootView.spoken(.running(.recovery)))
-        #expect(spoken.lines.count == 2)
+        model.announceRunStart(.home)
+        #expect(spoken.lines.count == 1)
     }
 
     /// The display says nothing of the screen reader's state while the run's

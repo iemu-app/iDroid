@@ -14,7 +14,7 @@ struct GuestLayer: View {
             // display's size at the choice. The preview's scene fills its
             // screen: its window has no controls.
             DisplayAreaProbe(cornerEdges: [])
-            if case .booting(let kind) = model.phase, kind != .recovery {
+            if case .booting = model.phase {
                 // The image is an overlay so its size never proposes one to the
                 // screens above it.
                 Color.black

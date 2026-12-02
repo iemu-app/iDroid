@@ -126,7 +126,7 @@ struct SlowStartTests {
             let at480 = start.update(at: t0 + 480)
             #expect(at480 && start.showing)
         }
-        for kind in [BootKind.normal, .recovery, .restart] {
+        for kind in [BootKind.normal, .restart] {
             var start = SlowStart()
             start.begin(at: t0, kind: kind)
             #expect(!start.longByNature && start.patience == SlowStart.threshold)
@@ -135,15 +135,15 @@ struct SlowStartTests {
 
     /// The guest's first boot is still the first when an earlier start ended
     /// before Android booted (`InstanceFiles.firstBootPending`): an ordinary
-    /// start of it is long by its nature, a Recovery start or a restart of a
-    /// running guest is not.
+    /// start of it is long by its nature, a restart of a running guest is
+    /// not.
     @Test func anOrdinaryStartOfAGuestWhoseFirstBootDidNotCompleteIsLong() {
         var start = SlowStart()
         start.begin(at: t0, kind: .normal, firstBootPending: true)
         #expect(start.longByNature && start.patience == SlowStart.firstStartThreshold)
         let at200 = start.update(at: t0 + 200)
         #expect(!at200)
-        for kind in [BootKind.recovery, .restart] {
+        for kind in [BootKind.restart] {
             var other = SlowStart()
             other.begin(at: t0, kind: kind, firstBootPending: true)
             #expect(!other.longByNature && other.patience == SlowStart.threshold)
@@ -181,8 +181,7 @@ struct SlowStartTests {
     }
 
     @Test func theReportNamesTheStepInEnglish() {
-        let names = (0..<BootSteps.count).map { BootSteps.reportName(ofStep: $0, recovery: false) }
+        let names = (0..<BootSteps.count).map { BootSteps.reportName(ofStep: $0) }
         #expect(names == ["System image", "Linux kernel", "Storage", "Startup"])
-        #expect(BootSteps.reportName(ofStep: BootSteps.count - 1, recovery: true) == "Recovery")
     }
 }

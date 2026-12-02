@@ -108,14 +108,14 @@ struct Readout {
 
     /// What VoiceOver reads for the whole capsule: every figure in words,
     /// with the whole each share is of.
-    func spoken(memoryMiB: Int, recovery: Bool) -> String {
+    func spoken(memoryMiB: Int) -> String {
         let none = Self.unknownSpoken
         var parts = [
             String(localized: "CPU \(cpu.map { "\($0)%" } ?? none)"),
             String(localized: "memory \(memoryUsedBytes.map { MeterWords.spoken(Formats.size(bytes: $0), of: Formats.size(mib: memoryMiB)) } ?? none)"),
             String(localized: "graphics memory \(vram.map { MeterWords.spoken(Formats.size(bytes: $0.used), of: Formats.size(bytes: $0.budget)) } ?? none)"),
         ]
-        if !recovery { parts.append(String(localized: "frame rate \(fps.map { "\($0) fps" } ?? none)")) }
+        parts.append(String(localized: "frame rate \(fps.map { "\($0) fps" } ?? none)"))
         return ListWords.join(parts)
     }
 
@@ -165,7 +165,6 @@ enum StatsPlacement {
 struct StatsPill: View {
     let readout: Readout
     let memoryMiB: Int
-    var recovery = false
 
     var body: some View {
         // The titles and figures line up; the bars hang below them.
@@ -177,16 +176,14 @@ struct StatsPill: View {
             }
             meter("RAM", readout.memoryUsedText, share: readout.memoryFraction(of: memoryMiB))
             meter("VRAM", readout.vramUsedText, share: readout.vramFraction)
-            if !recovery {
-                metric("FPS", readout.fpsNumber)
-            }
+            metric("FPS", readout.fpsNumber)
         }
         .fixedSize()
         .padding(.horizontal, 14)
         .frame(height: StatsPlacement.height)
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(readout.spoken(memoryMiB: memoryMiB, recovery: recovery))
+        .accessibilityLabel(readout.spoken(memoryMiB: memoryMiB))
     }
 
     /// The titles are plain strings: the capsule says CPU, RAM, VRAM and FPS
@@ -221,10 +218,9 @@ struct StatsPill: View {
 struct StatsOverlay: View {
     @Environment(AppModel.self) private var model
     let memoryMiB: Int
-    var recovery = false
 
     var body: some View {
-        StatsPill(readout: model.session.readout, memoryMiB: memoryMiB, recovery: recovery)
+        StatsPill(readout: model.session.readout, memoryMiB: memoryMiB)
             .onAppear { model.statistics(.pill, visible: true) }
             .onDisappear { model.statistics(.pill, visible: false) }
     }

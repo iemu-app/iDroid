@@ -51,7 +51,7 @@ struct FoldSessionOverlay: View {
                         .offset(x: plan.hud.minX - origin.x, y: plan.hud.minY - origin.y)
                     VStack(spacing: 0) {
                         if model.session.showStats {
-                            RailStats(memoryMiB: memoryMiB, recovery: mode == .recovery)
+                            RailStats(memoryMiB: memoryMiB)
                                 .transition(.opacity)
                         }
                         Spacer(minLength: 8)
@@ -85,7 +85,7 @@ struct FoldSessionOverlay: View {
     private var hud: some View {
         ZStack(alignment: .top) {
             if model.session.showStats {
-                StatsOverlay(memoryMiB: memoryMiB, recovery: mode == .recovery)
+                StatsOverlay(memoryMiB: memoryMiB)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .padding(.top, StatsPlacement.top)
                     .allowsHitTesting(false)
@@ -100,7 +100,6 @@ struct FoldSessionOverlay: View {
 struct RailStats: View {
     @Environment(AppModel.self) private var model
     let memoryMiB: Int
-    var recovery = false
 
     var body: some View {
         let readout = model.session.readout
@@ -112,9 +111,7 @@ struct RailStats: View {
             }
             meter("RAM", readout.memoryUsedText, share: readout.memoryFraction(of: memoryMiB))
             meter("VRAM", readout.vramUsedText, share: readout.vramFraction)
-            if !recovery {
-                metric("FPS", readout.fpsNumber)
-            }
+            metric("FPS", readout.fpsNumber)
         }
         .padding(.vertical, 10)
         .frame(width: 70)
@@ -122,7 +119,7 @@ struct RailStats: View {
         .environment(\.colorScheme, .dark)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(readout.spoken(memoryMiB: memoryMiB, recovery: recovery))
+        .accessibilityLabel(readout.spoken(memoryMiB: memoryMiB))
         .onAppear { model.statistics(.pill, visible: true) }
         .onDisappear { model.statistics(.pill, visible: false) }
     }

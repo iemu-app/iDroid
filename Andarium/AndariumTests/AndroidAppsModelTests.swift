@@ -264,8 +264,6 @@ final class AndroidAppsModelTests {
     @Test func noRefreshIsAskedWhereTheToolCannotBe() async throws {
         let home = try rig(phase: .home)
         #expect(await home.model.refreshAndroidApps() == false)
-        let recovery = try rig(phase: .running(.recovery))
-        #expect(await recovery.model.refreshAndroidApps() == false)
         let paused = try rig(phase: .running(.normal))
         paused.model.spacePause = SpacePause(freeBytes: 0, stage: .pausing)
         #expect(await paused.model.refreshAndroidApps() == false)
@@ -446,13 +444,6 @@ final class AndroidAppsModelTests {
         #expect(rig.state.open.pending == nil)
     }
 
-    @Test func aRequestInRecoveryIsRefusedWithABanner() throws {
-        let rig = try rig(phase: .running(.recovery))
-        rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
-        #expect(rig.state.open.banner?.failure == .recovery)
-        #expect(rig.state.open.pending == nil && rig.tool.opened.isEmpty)
-    }
-
     // MARK: How an open ends
 
     @Test func anAppThatIsGoneEndsWithABannerAndAListAskedAgain() async throws {
@@ -560,7 +551,7 @@ final class AndroidAppsModelTests {
     @Test func theRowIsOfferedOnlyWhileAndroidRuns() throws {
         let running = try rig(phase: .running(.normal))
         #expect(running.model.offersAddToHomeScreen)
-        for phase in [Phase.home, .booting(.normal), .running(.recovery), .failed] {
+        for phase in [Phase.home, .booting(.normal), .failed] {
             let other = try rig(phase: phase)
             #expect(!other.model.offersAddToHomeScreen, "no row in \(phase)")
         }
@@ -956,7 +947,7 @@ final class AndroidAppsModelTests {
         rig.model.phase = .home
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually(3) { rig.state.open.banner?.failure == .tookTooLong })
         #expect(rig.tool.opened == [comet.component, inkleaf.component])
     }
@@ -967,7 +958,7 @@ final class AndroidAppsModelTests {
         rig.scripted.requiresHomeResumed = true
         // An app is in front, and no request of this run has asked anything: the run's boot completed, nobody waited for it.
         rig.scripted.homeInFront = false
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         #expect(await eventually(3) { rig.tool.opened == [comet.component] }, "the first open launches without waiting for Home")
         #expect(rig.state.open.banner == nil)
@@ -983,7 +974,7 @@ final class AndroidAppsModelTests {
         #expect(rig.state.open.pending?.stage == .starting)
         // The boot it started completes; the launcher is not up (something else is in front).
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually(3) { rig.state.open.banner?.failure == .tookTooLong }, "the look for Home was kept for it")
         #expect(rig.tool.opened.isEmpty)
         #expect(rig.scripted.homeReachedAsked == [false])
@@ -1006,7 +997,7 @@ final class AndroidAppsModelTests {
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         #expect(rig.state.open.pending?.stage == .starting)
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually(3) { rig.state.open.banner?.failure == .setupUnfinished })
         // The setup is finished, with another app in front. Icon B opens at once: the boot is over.
         rig.scripted.readiness = .ready
@@ -1039,7 +1030,7 @@ final class AndroidAppsModelTests {
         defer { rig.stop() }
         // The one number: the guest is given a minute after Android reports its boot done.
         #expect(rig.state.startDelay == .seconds(60))
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(rig.tool.digestsAsked == 0, "nothing is asked as the boot ends")
         #expect(await eventually { rig.waits.durations == [.seconds(60)] }, "the first ask waits the minute")
         #expect(rig.tool.digestsAsked == 0)
@@ -1052,7 +1043,7 @@ final class AndroidAppsModelTests {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
         rig.model.host.idiom = .mac
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(rig.state.first == nil, "no task waits to ask")
         // No other asker gets an answer either: an install, a request that found its app gone, a page.
         #expect(await rig.model.refreshAndroidApps() == false)
@@ -1069,7 +1060,7 @@ final class AndroidAppsModelTests {
         defer { rig.stop() }
         rig.model.playedPadAppHost = IPadAppHost(
             isiOSAppOnMac: false, isiOSAppOnVision: false, hasAppTilesInShortcuts: false)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(rig.state.first == nil, "no task waits to ask")
         #expect(await rig.model.refreshAndroidApps() == false)
         #expect(await rig.model.refreshAndroidApps(afterAChange: true) == false)
@@ -1082,7 +1073,7 @@ final class AndroidAppsModelTests {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
         rig.model.host.idiom = .pad
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually { rig.waits.holding == 1 })
         rig.waits.releaseAll()
         #expect(await eventually(5) { rig.state.listed })
@@ -1091,7 +1082,7 @@ final class AndroidAppsModelTests {
     @Test func theChoosersListingDoesNotWaitForTheGuestToSettle() async throws {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         // The person opens Add to Home Screen while the guest is still settling: it is asked at once.
         #expect(await rig.model.refreshAndroidApps())
         #expect(rig.state.listed && rig.state.apps.count == ScriptedAndroidApps.sampleApps.count)
@@ -1101,7 +1092,7 @@ final class AndroidAppsModelTests {
     @Test func aListingTheChooserMadeIsNotAskedForAgainWhenTheWaitIsOver() async throws {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         // The run's first listing is the task's: take its handle before anything yields.
         let waiting = try #require(rig.state.first)
         #expect(await rig.model.refreshAndroidApps())
@@ -1118,7 +1109,7 @@ final class AndroidAppsModelTests {
         defer { rig.stop() }
         // Run A: its wait is over and its listing is under way, held at the write to the index.
         rig.index.holdsNextOffer = true
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         let a = try #require(rig.state.first)
         #expect(await eventually { rig.waits.holding == 1 })
         rig.waits.releaseAll()
@@ -1128,7 +1119,7 @@ final class AndroidAppsModelTests {
         rig.model.session = SessionState()
         rig.model.phase = .running(.normal)
         rig.model.session.storageReady = true
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         let b = try #require(rig.state.first)
         #expect(await eventually { rig.waits.holding == 1 })
         // (The write to the index is ordered behind A's, which is held: B's listing is kept, its write waits.)
@@ -1144,7 +1135,7 @@ final class AndroidAppsModelTests {
         rig.model.session = SessionState()
         rig.model.phase = .running(.normal)
         rig.model.session.storageReady = true
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually(3) { rig.waits.holding == 1 && rig.waits.durations.count == 3 }, "waits: \(rig.waits.holding) of \(rig.waits.durations)")
     }
 
@@ -1152,7 +1143,7 @@ final class AndroidAppsModelTests {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
         rig.driver.holdsStorageReads = true
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         let first = try #require(rig.state.first)
         #expect(await eventually { rig.waits.holding == 1 })
         rig.waits.releaseAll()
@@ -1174,7 +1165,7 @@ final class AndroidAppsModelTests {
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         #expect(rig.state.open.pending?.stage == .starting)
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(rig.state.open.pending?.stage == .opening)
         // The list is asked for, with the app still opening and no wait let go.
         #expect(await eventually(3) { rig.tool.digestsAsked > 0 }, "waits held: \(rig.waits.durations)")
@@ -1191,7 +1182,7 @@ final class AndroidAppsModelTests {
         rig.driver.storage = false
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(rig.state.open.pending?.stage == .opening)
         #expect(await eventually { rig.driver.storageReads >= 1 }, "the first check was made")
         #expect(rig.tool.digestsAsked == 0, "storage was down")
@@ -1210,7 +1201,7 @@ final class AndroidAppsModelTests {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
         rig.scripted.readyDelay = .seconds(1)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         // An app is opened while the guest settles, and takes longer than every retry of the listing together.
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         #expect(rig.state.open.pending?.stage == .opening)
@@ -1231,7 +1222,7 @@ final class AndroidAppsModelTests {
         // The cache has no list, and the app the request began the boot for is not in Android.
         rig.model.requestAndroidApp(gone, label: "Gone")
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually(8) { rig.state.open.banner != nil }, "the missing-app answer arrived")
         #expect(await eventually(8) { rig.state.listed })
         #expect(rig.tool.mostListingsAtOnce == 1, "the guest is asked for one listing at a time")
@@ -1245,7 +1236,7 @@ final class AndroidAppsModelTests {
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         #expect(rig.state.open.pending?.stage == .starting)
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually { rig.waits.durations == [rig.state.startDelay] }, "waits: \(rig.waits.durations)")
         #expect(rig.tool.digestsAsked == 0)
     }
@@ -1261,7 +1252,7 @@ final class AndroidAppsModelTests {
         rig.model.requestAndroidApp(comet.component, label: "Comet Hop")
         #expect(rig.state.open.pending?.stage == .starting)
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(await eventually(5) { rig.tool.opened == [comet.component] })
         #expect(await eventually { rig.waits.durations == [rig.state.startDelay] })
         #expect(rig.tool.digestsAsked == baseline, "the list the cache holds is enough until the wait is over")
@@ -1273,7 +1264,7 @@ final class AndroidAppsModelTests {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
         rig.model.spacePause = SpacePause(freeBytes: 0, stage: .pausing)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(rig.state.first == nil, "nothing is asked while Android is paused")
         rig.model.spacePause = nil
         #expect(await eventually { rig.waits.durations == [rig.state.startDelay] }, "the pause ending starts the wait: \(rig.waits.durations)")
@@ -1284,7 +1275,7 @@ final class AndroidAppsModelTests {
     @Test func aPauseForSpaceDuringTheWaitKeepsTheFirstListingOwed() async throws {
         let rig = try rig(phase: .running(.normal))
         defer { rig.stop() }
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         let first = try #require(rig.state.first)
         #expect(await eventually { rig.waits.holding == 1 })
         rig.model.spacePause = SpacePause(freeBytes: 0, stage: .pausing)
@@ -1530,7 +1521,7 @@ final class AndroidAppsModelTests {
         rig.model.androidAppsRunEnded()
         rig.model.androidAppsErased()
         rig.model.phase = .running(.normal)
-        rig.model.androidAppsBootFinished(recovery: false)
+        rig.model.androidAppsBootFinished()
         #expect(!rig.state.listed, "the run's first listing is still to come")
         if #available(iOS 27.0, *) {
             let query = AndroidAppQuery()

@@ -97,8 +97,6 @@ struct StartPlanTests {
         #expect(StartPlan.normal.bootKind(.normal) == .normal)
         #expect(StartPlan.update(from: "r1", to: "r2").bootKind(.normal) == .upgrade)
         #expect(StartPlan.unfinishedUpdate(to: "r2", canRetry: true, canRestore: true).bootKind(.normal) == .upgrade)
-        #expect(StartPlan.update(from: "r1", to: "r2").bootKind(.recovery) == .recovery)
-        #expect(StartPlan.firstStart.bootKind(.recovery) == .recovery)
     }
 }
 
@@ -110,17 +108,14 @@ struct StartVerdictTests {
         #expect(life.startVerdict(.normal, host: host, plan: .firstStart) == .allowed(.firstStart))
         #expect(life.startVerdict(.normal, host: host, plan: .normal) == .allowed(.normal))
         #expect(life.startVerdict(.normal, host: host, plan: .update(from: "r1", to: "r2")) == .allowed(.upgrade))
-        #expect(life.startVerdict(.recovery, host: host, plan: .update(from: "r1", to: "r2")) == .allowed(.recovery))
         #expect(life.startVerdict(.normal, host: host, plan: .blocked(.olderAndroid)) == .blocked(.olderAndroid))
-        #expect(life.startVerdict(.recovery, host: host, plan: .blocked(.mismatch)) == .blocked(.mismatch))
+        #expect(life.startVerdict(.normal, host: host, plan: .blocked(.mismatch)) == .blocked(.mismatch))
     }
 
     @Test func startTriesAnUnfinishedUpdateAgain() {
         let life = Lifecycle(guest: Guest.fresh(on: host))
         #expect(life.startVerdict(.normal, host: host, plan: unfinished) == .allowed(.upgrade))
-        // Recovery does not finish the update, and another Android cannot
-        // try it again: Restore or Erase is the way on.
-        #expect(life.startVerdict(.recovery, host: host, plan: unfinished) == .unfinishedUpdate)
+        // Another Android cannot try it again: Restore or Erase is the way on.
         let other = StartPlan.unfinishedUpdate(to: "r2", canRetry: false, canRestore: true)
         #expect(life.startVerdict(.normal, host: host, plan: other) == .unfinishedUpdate)
         #expect(!other.allowsStart && unfinished.allowsStart)
@@ -130,23 +125,17 @@ struct StartVerdictTests {
 
     @Test func theScreensOfferNoStartThePlanRefuses() {
         let other = StartPlan.unfinishedUpdate(to: "r2", canRetry: false, canRestore: true)
-        for mode in [StartMode.normal, .recovery] {
-            #expect(!StartPlan.blocked(.mismatch).allowsStart(mode))
-            #expect(!other.allowsStart(mode))
-            #expect(StartPlan.firstStart.allowsStart(mode) && StartPlan.normal.allowsStart(mode))
-            #expect(StartPlan.update(from: "r1", to: "r2").allowsStart(mode))
-        }
-        // Recovery does not finish the update, so it waits like the rest.
+        #expect(!StartPlan.blocked(.mismatch).allowsStart(.normal))
+        #expect(!other.allowsStart(.normal))
+        #expect(StartPlan.firstStart.allowsStart(.normal) && StartPlan.normal.allowsStart(.normal))
+        #expect(StartPlan.update(from: "r1", to: "r2").allowsStart(.normal))
         #expect(unfinished.allowsStart(.normal))
-        #expect(!unfinished.allowsStart(.recovery))
         // The lifecycle's verdict agrees with it for every plan.
         let life = Lifecycle(guest: Guest.fresh(on: host))
         for plan in [unfinished, other, StartPlan.blocked(.olderAndroid), .normal, .firstStart] {
-            for mode in [StartMode.normal, .recovery] {
-                let allowed: Bool
-                if case .allowed = life.startVerdict(mode, host: host, plan: plan) { allowed = true } else { allowed = false }
-                #expect(allowed == plan.allowsStart(mode))
-            }
+            let allowed: Bool
+            if case .allowed = life.startVerdict(.normal, host: host, plan: plan) { allowed = true } else { allowed = false }
+            #expect(allowed == plan.allowsStart(.normal))
         }
     }
 
@@ -154,7 +143,8 @@ struct StartVerdictTests {
         var life = Lifecycle(guest: Guest.fresh(on: host))
         #expect(life.start(.normal, host: host, plan: .blocked(.olderAndroid)) == .blocked(.olderAndroid))
         #expect(life.phase == .home)
-        #expect(life.start(.recovery, host: host, plan: unfinished) == .unfinishedUpdate)
+        let other = StartPlan.unfinishedUpdate(to: "r2", canRetry: false, canRestore: true)
+        #expect(life.start(.normal, host: host, plan: other) == .unfinishedUpdate)
         #expect(life.phase == .home)
         #expect(life.start(.normal, host: host, plan: unfinished) == .allowed(.upgrade))
         #expect(life.phase == .booting(.upgrade))

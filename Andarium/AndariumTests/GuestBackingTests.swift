@@ -118,7 +118,7 @@ struct GuestBackingTests {
         #expect(!isBlack(lease.window.backgroundColor))
         #expect(lease.window.backgroundColor == windowBacking)
 
-        for phase in [Phase.running(.normal), .booting(.normal), .running(.recovery)] {
+        for phase in [Phase.running(.normal), .booting(.normal), .booting(.restart)] {
             model.phase = phase
             #expect(
                 await eventually { isBlack(controller.view.backgroundColor) && isBlack(lease.window.backgroundColor) },

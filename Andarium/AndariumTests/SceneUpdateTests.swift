@@ -120,7 +120,6 @@ struct SceneUpdateTests {
             ("the screen's height", { $0.screenSize.height = 932 }),
             ("the interface orientation", { $0.interfaceOrientation = UIInterfaceOrientation.landscapeLeft.rawValue }),
             ("the phase", { $0.phase = .running(.normal) }),
-            ("the mode of the phase", { $0.phase = .running(.recovery) }),
         ]
         for (name, change) in changes {
             var inputs = try #require(rig.source.inputs)

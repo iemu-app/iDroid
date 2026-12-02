@@ -196,15 +196,10 @@ struct GraphicsNoticeFlowTests {
         model.phase = .home
     }
 
-    @Test func nothingIsReadInRecoveryWithoutADriverOrAGuest() async {
+    @Test func nothingIsReadWithoutADriverOrAGuest() async {
         let pace = Pace()
         let driver = StubDriver(plan: .normal)
         driver.refusalCounts = [0, 1]
-        let recovery = runningModel(driver, pace: pace, mode: .recovery)
-        await settle()
-        #expect(driver.refusalsAsked == 0, "recovery runs no app to lose graphics")
-        recovery.phase = .home
-
         let preview = runningModel(nil, pace: pace)
         await settle()
         #expect(pace.waits.isEmpty)

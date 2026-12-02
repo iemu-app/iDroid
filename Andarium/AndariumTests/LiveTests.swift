@@ -61,22 +61,19 @@ struct ConsoleSinkTests {
         private let lock = NSLock()
         private var found: [BootMilestone] = []
         private var completions = 0
-        private var recoveries = 0
         var milestones: [BootMilestone] { lock.withLock { found } }
         var bootCompletions: Int { lock.withLock { completions } }
-        var recoveryStarts: Int { lock.withLock { recoveries } }
-        func add(_ more: [BootMilestone], _ completed: Bool, _ recovery: Bool) {
+        func add(_ more: [BootMilestone], _ completed: Bool) {
             lock.withLock {
                 found += more
                 if completed { completions += 1 }
-                if recovery { recoveries += 1 }
             }
         }
     }
 
     @Test func milestonesArriveFromAnyThreadInOrder() async {
         let collector = Collector()
-        let sink = ConsoleSink { collector.add($0, $1, $2) }
+        let sink = ConsoleSink { collector.add($0, $1) }
         sink.feed(Data("Linux ver".utf8))
         await Task.detached { sink.feed(Data("sion 6.18\ninit: init first stage started!\n".utf8)) }.value
         #expect(collector.milestones == [.kernelRunning, .androidStarting])
@@ -85,13 +82,12 @@ struct ConsoleSinkTests {
 
     @Test func onlyAndroidBootingIsABootCompletion() {
         let collector = Collector()
-        let sink = ConsoleSink { collector.add($0, $1, $2) }
+        let sink = ConsoleSink { collector.add($0, $1) }
+        // The system has no recovery image: a service of that name is nothing.
         sink.feed(Data("init: starting service 'recovery'...\n".utf8))
-        #expect(collector.milestones == [.ready] && collector.bootCompletions == 0)
-        // It is a recovery image's start, which the model shows as a recovery session.
-        #expect(collector.recoveryStarts == 1)
+        #expect(collector.milestones.isEmpty && collector.bootCompletions == 0)
         sink.feed(Data("init: processing action (sys.boot_completed=1) from (/x:1)\n".utf8))
-        #expect(collector.bootCompletions == 1 && collector.recoveryStarts == 1)
+        #expect(collector.milestones == [.ready] && collector.bootCompletions == 1)
     }
 }
 
@@ -427,68 +423,6 @@ private final class GuestFrameCapture: @unchecked Sendable {
     }
 
     var image: CVPixelBuffer? { lock.withLock { frame } }
-}
-
-/// Opt-in physical display check. Saves the guest's rendered frame with each
-/// KERNARIUM_DISPLAY_SCALE value so their displayed text size can be compared.
-@MainActor
-struct RecoveryDisplayTests {
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["ANDARIUM_RECOVERY_TESTS"] == "1"), .timeLimit(.minutes(5)))
-    func recoveryRendersAndItsMenuPowersOff() async throws {
-        let environment = ProcessInfo.processInfo.environment
-        try #require(environment["ANDARIUM_GUEST_INSTANCE"] == "recovery-display")
-        try #require(environment["ANDARIUM_START"] == nil)
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let model = try #require((scene.delegate as? AndariumSceneDelegate)?.model)
-        if model.guest == nil {
-            let entry = AppEntry.fromArguments()
-            model.create(entry.overrides.applied(to: Guest.fresh(on: model.host), on: model.host))
-            let deadline = ContinuousClock.now + .seconds(30)
-            while model.busy != nil, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
-        try #require(model.guest != nil && model.busy == nil && model.alert == nil)
-        model.start(.recovery)
-        let readyDeadline = ContinuousClock.now + .seconds(120)
-        while model.phase != .running(.recovery), ContinuousClock.now < readyDeadline {
-            if case .failed = model.phase { break }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        try #require(model.phase == .running(.recovery), "\(model.runReport)")
-        try await Task.sleep(for: .seconds(10))
-        // Check the guest property boundary too: a valid launch DPI alone
-        // does not mean Recovery can read it under its SELinux policy.
-        do {
-            let identity = try AppEntry.fromArguments().adbKeyStore.loadOrCreate()
-            let operations = AdbGuestOperations(identity: identity, clock: GuestRunClock(), device: "device", run: GuestRunMark.random())
-            let density = try await operations.shell("getprop ro.sf.lcd_density", limit: .seconds(5))
-            let scale = model.resolution.resolved(nativeScale: Double(scene.screen.nativeScale)) ?? 1
-            #expect(density.text.trimmingCharacters(in: .whitespacesAndNewlines) == String(GuestDisplayLayout.dotsPerInch(factor: scale)))
-        } catch {
-            Issue.record("Recovery display density could not be read: \(error)")
-        }
-        do {
-            try await captureGuestFrame(named: model.resolution == .native ? "recovery-native.png" : "recovery-points.png")
-        } catch {
-            Issue.record("Recovery frame could not be captured: \(error)")
-        }
-        print("RECOVERY_DISPLAY: ready scale=\(model.resolution.text); capture the screen within 30 seconds")
-        try await Task.sleep(for: .seconds(30))
-        // End selects Advanced, then End selects Power off. Use Recovery's
-        // own menu so the run must report a clean guest power-off.
-        for code in [UInt16(107), 28, 107, 28] {
-            kernarium_runtime_loader_send_key(code, 1)
-            try await Task.sleep(for: .milliseconds(100))
-            kernarium_runtime_loader_send_key(code, 0)
-            try await Task.sleep(for: .seconds(1))
-        }
-        let offDeadline = ContinuousClock.now + .seconds(60)
-        while model.phase != .home, ContinuousClock.now < offDeadline {
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        try #require(model.phase == .home && model.runEnd.poweredOff, "\(model.runReport)")
-    }
 }
 
 /// Saves the guest's display as a PNG through the runtime's frame mirror.

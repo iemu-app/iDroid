@@ -9,7 +9,7 @@ import UIKit
 /// screen covers it until the guest has something to show. A normal start in
 /// a scene that fills its screen draws it over the whole screen, under the
 /// sensor housing and the home indicator, which Android keeps clear of itself
-/// (`GuestDisplayCutout`); Recovery and a window keep it inside the safe area.
+/// (`GuestDisplayCutout`); a window keeps it inside the safe area.
 struct GuestLayer: View {
     @Environment(AppModel.self) private var model
 
@@ -26,7 +26,7 @@ struct GuestLayer: View {
             DisplayAreaProbe(cornerEdges: SceneCoverage.cornerOffsetEdges(coversScreen: coversScreen))
             if showsGuest {
                 // On a display that folds the plan places the guest in window
-                // coordinates: the whole screen, the safe area in Recovery, or
+                // coordinates: the whole screen, the safe area of a window, or
                 // the upper half while the device stands. The view keeps its
                 // place in the tree whatever the display, so a reading that
                 // arrives late never replaces it; on any other display the

@@ -619,7 +619,7 @@ struct FoldSessionHostingTests {
         try await Task.sleep(for: .milliseconds(900))
         rig.controller.view.layoutIfNeeded()
         let memoryMiB = rig.model.guest?.memoryMiB ?? Limits.defaultMemoryRangeMiB.lowerBound
-        let spoken = rig.model.session.readout.spoken(memoryMiB: memoryMiB, recovery: false)
+        let spoken = rig.model.session.readout.spoken(memoryMiB: memoryMiB)
         let labels = rig.labelled().map(\.label)
         let statistics = try #require(labels.firstIndex(of: spoken), "no statistics among \(labels)")
         let power = try #require(labels.firstIndex(of: "Power"), "no Power among \(labels)")

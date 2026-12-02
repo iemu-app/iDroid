@@ -96,7 +96,7 @@ struct LifecycleTests {
         older.runsGuestGraphics = false
         var life = Lifecycle(guest: Guest.fresh(on: older))
         #expect(life.start(.normal, host: older) == .needsNewerChip)
-        #expect(life.start(.recovery, host: older, plan: .firstStart) == .needsNewerChip)
+        #expect(life.start(.normal, host: older, plan: .firstStart) == .needsNewerChip)
         #expect(life.phase == .home)
         #expect(Lifecycle(guest: nil).startVerdict(.normal, host: older) == .needsNewerChip)
         #expect(DeviceRequirement.title.contains("A14"))
@@ -131,7 +131,7 @@ struct LifecycleTests {
         #expect(life.guest != nil)
     }
 
-    @Test func aFactoryResetFromRecoveryKeepsTheGuestAndItsChoices() {
+    @Test func androidsDataErasedKeepsTheGuestAndItsChoices() {
         var guest = Guest.fresh(on: ipad)
         guest.memoryMiB = 2048
         guest.usedBytes = 4_000_000_000
@@ -245,7 +245,7 @@ struct LifecycleTests {
         life.finishBoot(.normal)
         life.powerOff()
         #expect(life.phase == .home)
-        #expect(life.start(.recovery, host: ipad) == .allowed(.recovery))
+        #expect(life.start(.normal, host: ipad) == .allowed(.normal))
         life.fail()
         #expect(life.start(.normal, host: ipad) == .relaunchRequired)
         #expect(life.phase == .failed)

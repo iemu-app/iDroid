@@ -110,11 +110,11 @@ reports no hinge keeps every layout it has. Only the inner display bent at the
 fold is placed around the hinge (`FoldPose.spreads`): flat, upright or turned,
 every screen is laid out as on an iPad of the same size and shape.
 
-- **Cover.** A normal session's guest covers the whole cover, with the side
-  keys on its edge, and Android keeps clear of the camera's strip
-  ([Screen shape](#runtime)). In Recovery the guest keeps an iPhone's shape
-  beside the strip the camera keeps, which holds the side keys as an
-  always-open column and the statistics.
+- **Cover.** A session's guest covers the whole cover, with the side keys on
+  its edge, and Android keeps clear of the camera's strip
+  ([Screen shape](#runtime)). A guest that does not cover the screen keeps an
+  iPhone's shape beside the strip the camera keeps, which holds the side keys
+  as an always-open column and the statistics.
 - **Inner display, upright.** The guest is one display across both halves, the
   whole screen in a normal session, so moving the hinge never resizes Android,
   and the side keys stay on its edge.
@@ -530,8 +530,7 @@ address space holds, so this is a fallback.
   application is away before the runtime runs) and kept through the restarts
   of a start that had not finished. Stop asks first (an alert with Stop and Cancel, in the
   screen's own appearance: the boot's dark screen asks the window for dark, so the
-  alert over it is dark whatever the system's is, and Recovery's
-  light screen leaves it to the system), then the
+  alert over it is dark whatever the system's is), then the
   application states the intent at once and the runtime's stop is requested
   off the main actor, on the queue of the runtime's other waiting calls, again
   every second until the run has ended (`RunStop`: the runtime drops a stop
@@ -549,11 +548,9 @@ address space holds, so this is a fallback.
   that ended in the boot leaves the runtime's session record with the console's
   last output of that boot, which the next bug report carries as the previous
   session's record.
-- **Recovery the guest asked for.** `init: starting service 'recovery'` on the
-  console (`ConsoleScanner.recoveryStartedCount`) makes the session a recovery
-  session, as the launch's recovery mode does, whatever the start was: `adb
-  reboot recovery`, the recovery image's own menu, Android's rescue after
-  failed boots. The recovery's reboot is a restart into a normal session.
+- **No recovery.** The release has no recovery image and a start has no boot
+  mode: every start boots Android. A request for recovery (`adb reboot
+  recovery`) is the runtime's to clear before the boot that follows.
 - **Android's rescue.** After boots that failed, Android's RescueParty asks
   to try again or to erase its data: the runtime boots nothing more and ends
   the run, at the first boot or at a restart
@@ -763,11 +760,11 @@ address space holds, so this is a fallback.
   of the boot that ended (`SessionRecord.ramdisk`) and how far it got: a boot
   with the Magisk ramdisk that ended in a guest panic or an error exit before
   Android's boot completed, whether or not init had printed anything, is a
-  failed start, and one that restarted into recovery or never began is not.
+  failed start, and one of another ramdisk or that never began is not.
   What a start asks for (`RootState.startRooted`) is never saved. The same
   record decides the rest: the Magisk app step and a stopped start's card
-  follow the boot the record names (a boot that restarted in place into
-  recovery, or never began, installs nothing), the end of a run reads it too
+  follow the boot the record names (a boot of another ramdisk, or one that
+  never began, installs nothing), the end of a run reads it too
   (a kernel's error exit pauses root without a relaunch), and the bug report
   says from it which ramdisk the last boot used. The previous session's record
   stays where the runtime wrote it until the pause decided from it is saved,
@@ -779,10 +776,10 @@ address space holds, so this is a fallback.
   The record a failed start's pause was decided from is moved aside as soon as
   the pause is saved, so that a relaunch after Try with root again does not
   read it again. Restoring a snapshot forgets what the application
-  remembers of the Magisk app (`RootState.dataDiskReplaced`), since the
-  snapshot's disk may not have it, and so does a restore that replaced the
-  disk and could not finish, at once and not at the recovery that ends it; the
-  switch stays. The bug report carries `andarium/root.txt` (the
+  remembers of the Magisk app (`RootState.dataReplaced`), since the
+  snapshot's data may not have it, and so does a restore that replaced the
+  data and could not finish, at once and not at the roll-forward that ends it,
+  and the erase that answers Android's rescue; the switch stays. The bug report carries `andarium/root.txt` (the
   switch, the ramdisk of the last start, the Magisk version the release
   carries, why the last install of the Magisk app was made and whether the app was then on the screen). The wording is in `RootWords`. Three rules are one constant each in AndariumCore:
   when an absent Magisk app is installed again (`RootInstallRule`), what becomes
@@ -881,8 +878,8 @@ address space holds, so this is a fallback.
 - **Screen shape.** A normal start in a scene that covers its screen draws the
   guest over the whole screen, the sensor housing and the home indicator
   included, with the status bar hidden and the home indicator shown
-  (`GuestLayer`, `SessionFill`); Recovery and a window keep the guest inside
-  the safe area. Android keeps clear of them itself: the boot request's
+  (`GuestLayer`, `SessionFill`); a window keeps the guest inside the safe
+  area. Android keeps clear of them itself: the boot request's
   `android_display_cutout` (runtime API 48) tells it, for each display size
   that covers a screen the scene can be on, the cutout's bounding rectangles,
   the housing and the corner radii (`GuestDisplayCutout`), which Android
@@ -1107,7 +1104,7 @@ address space holds, so this is a fallback.
   swipe a broken app away in Recents, which restarts the process that lost its
   graphics. `GraphicsNotice` decides: the first reading is a baseline, and
   refusals less than a minute apart are one burst, which shows one notice
-  whether or not it was dismissed. Recovery runs no app and is not read. In the
+  whether or not it was dismissed. In the
   same loop `GraphicsReclaim` frees the budget silently: when it stays nearly
   full or the guest is refused, it ends the cached background app that holds
   the most, over the guest's shell. It acts only on a holder the guest kernel

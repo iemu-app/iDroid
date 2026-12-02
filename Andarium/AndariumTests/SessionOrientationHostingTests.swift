@@ -49,7 +49,7 @@ struct SessionOrientationHostingTests {
         #expect(!controller.prefersInterfaceOrientationLocked)
         // Full screen or in a window, in every phase of a session the guest is
         // the host's to rotate on an iPad and its own on an iPhone.
-        for phase in [Phase.booting(.normal), .running(.normal), .running(.recovery)] {
+        for phase in [Phase.booting(.normal), .running(.normal), .booting(.restart)] {
             model.phase = phase
             #expect(await eventually { model.hostDrivesGuestRotation == !phone }, "\(phase)")
             try await Task.sleep(for: .milliseconds(300))
@@ -180,8 +180,6 @@ struct SessionOrientationHostingTests {
             try await Task.sleep(for: .milliseconds(300))
             #expect(controller.preferredScreenEdgesDeferringSystemGestures == outside)
         }
-        model.phase = .running(.recovery)
-        #expect(await eventually { controller.preferredScreenEdgesDeferringSystemGestures == outside })
         model.phase = .home
         #expect(await eventually { controller.preferredScreenEdgesDeferringSystemGestures == outside })
     }

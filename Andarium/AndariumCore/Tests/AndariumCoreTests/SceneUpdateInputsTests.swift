@@ -42,7 +42,6 @@ struct SceneUpdateInputsTests {
             ("screen height", inputs(screen: CGSize(width: 393, height: 932))),
             ("interface orientation", inputs(orientation: 4)),
             ("phase", inputs(phase: .home)),
-            ("mode of the phase", inputs(phase: .running(.recovery))),
         ]
         for (name, changed) in changes {
             #expect(changed != base, "\(name)")

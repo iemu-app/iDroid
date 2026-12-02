@@ -105,7 +105,6 @@ nonisolated enum AndroidAppsWords {
     static let notInAndroidText = String(
         localized: "It may have been removed from Android. You can remove its icon from the Home Screen.")
     static let tookTooLongText = String(localized: "Android took too long. Try again, or open it from Android\u{2019}s home screen.")
-    static let recoveryTitle = String(localized: "Android is in recovery mode")
     static let setupTitle = String(localized: "Android is still being set up")
     static let noAndroidText = String(
         localized: "There is no virtual machine. The icon works again once the app is installed in a new virtual machine.")
@@ -130,16 +129,11 @@ nonisolated enum AndroidAppsWords {
     static let toolMissingText = String(
         localized: "This version of Android is too old to open apps directly. Update \(AppName.display), then open the app again.")
 
-    static func recoveryText(_ app: String) -> String {
-        String(localized: "Restart Android normally to open \u{201C}\(app)\u{201D}.")
-    }
-
     /// The banner's title and text for a failure.
     static func banner(_ failure: AppOpenFailure, app: String) -> (title: String, text: String) {
         switch failure {
         case .notInAndroid: (notInAndroidTitle(app), notInAndroidText)
         case .tookTooLong: (tookTooLongTitle(app), tookTooLongText)
-        case .recovery: (recoveryTitle, recoveryText(app))
         case .setupUnfinished: (setupTitle, setupText(app))
         case .toolMissing: (toolMissingTitle(app), toolMissingText)
         }

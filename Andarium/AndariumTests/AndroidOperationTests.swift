@@ -189,12 +189,6 @@ struct AndroidOperationTests {
         #expect(model.busy == nil)
     }
 
-    @Test func recoveryOffersNoBugReport() {
-        let (model, _) = running(.recovery)
-        model.createBugReport()
-        #expect(model.busy == nil)
-    }
-
     @Test func aSecondOperationWaitsForTheFirst() async throws {
         let (model, driver) = running()
         let gate = Gate()
@@ -668,14 +662,6 @@ struct AdbOverNetworkModelTests {
         model.restart()
         #expect(!model.session.adb && !driver.listening)
         #expect(model.session.usbDebugging == nil)
-    }
-
-    @Test func recoveryOffersNoAdb() async {
-        let (model, driver) = running(.recovery)
-        await model.refreshUsbDebugging()
-        #expect(model.session.usbDebugging == nil)
-        model.setAdbOverNetwork(true)
-        #expect(!model.session.adb && driver.starts == 0)
     }
 
     @Test func thePreviewHasNoGuestToAskAndSaysYes() {

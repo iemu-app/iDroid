@@ -566,8 +566,6 @@ asked once to write back (and none for a run that has ended).
 `SlowStartCaptureTests` save the notice in windows the Simulator's own capture
 cannot take (an iPad turned, a narrow Split View window, the Duo's poses) and
 do nothing unless `TEST_RUNNER_ANDARIUM_CAPTURE_DIR` names a folder.
-`GuestRecoveryTests` check that a recovery the guest asked for is a recovery
-session and its reboot a normal one.
 
 `AndariumUITests` is the UI-test target of the same scheme
 (`xcodebuild test -scheme Andarium -only-testing:AndariumUITests`, with

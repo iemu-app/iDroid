@@ -26,9 +26,8 @@ public enum StartVerdict: Equatable, Sendable {
     case needsNewerChip
     /// The host has less free space than Android's own writes need.
     case lowSpace(neededBytes: UInt64, freeBytes: UInt64)
-    /// An update did not complete and this start cannot try it again (it is
-    /// Recovery, or this Android is not the one updating): Restore or Erase
-    /// is the way on.
+    /// An update did not complete and this start cannot try it again (this
+    /// Android is not the one updating): Restore or Erase is the way on.
     case unfinishedUpdate
     /// The guest cannot start with this Android; erasing it is the way out.
     case blocked(StartBlock)
@@ -68,8 +67,8 @@ public struct Lifecycle: Equatable, Sendable {
     }
 
     /// `plan` is what the instance on disk says a start would be. Start
-    /// tries an unfinished update again when it can; Recovery and a start
-    /// that cannot wait for Restore or Erase.
+    /// tries an unfinished update again when it can; a start that cannot
+    /// waits for Restore or Erase.
     public func startVerdict(
         _ mode: StartMode, host: HostDevice, plan: StartPlan = .normal
     ) -> StartVerdict {
@@ -101,9 +100,9 @@ public struct Lifecycle: Equatable, Sendable {
         return verdict
     }
 
-    /// The boot reached Android (or Recovery).
+    /// The boot reached Android.
     public mutating func finishBoot(_ kind: BootKind) {
-        phase = .running(kind == .recovery ? .recovery : .normal)
+        phase = .running(.normal)
     }
 
     public mutating func powerOff() {

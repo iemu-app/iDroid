@@ -20,12 +20,12 @@ final class AccessibilityUITests: XCTestCase {
         ("home-blocked", ""), ("home-ended", ""), ("home-memory-warning", ""), ("home-mic-denied", ""),
         ("home-aot", ""), ("home-aot-off", ""), ("home-aot-jit", ""),
         ("create", ""), ("system-edit", ""), ("info", ""), ("info-acknowledgements", ""),
-        ("info-license", ""), ("boot", ""), ("boot-first", ""), ("boot-recovery", ""),
+        ("info-license", ""), ("boot", ""), ("boot-first", ""),
         ("session", "side-keys"), ("session-open", "side-keys-power"), ("session-stats", ""),
         ("session-graphics-notice", ""), ("settings", "Settings"),
         ("settings-accessibility", "settings-talkback"), ("settings-adb", "Settings"),
         ("install-done", ""), ("install-failed", ""), ("space-pause", "space-pause"),
-        ("space-pause-running", "space-pause"), ("recovery-open", "side-keys-power"), ("failed", ""), ("failed-memory", ""),
+        ("space-pause-running", "space-pause"), ("failed", ""), ("failed-memory", ""),
     ]
 
     override func setUp() {

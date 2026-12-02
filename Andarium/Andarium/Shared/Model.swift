@@ -1865,12 +1865,7 @@ final class AppModel {
         }
     }
 
-    func finishBoot(_ started: BootKind) {
-        // A guest that booted its recovery image on its own (a reboot into
-        // recovery from the shell, Android's rescue after a loop of failed
-        // boots) is the session the launch's recovery mode makes; its way
-        // back, the recovery's reboot, is a restart into a normal session.
-        let kind = bootTracker.recovery ? BootKind.recovery : started
+    func finishBoot(_ kind: BootKind) {
         let firstStart = plan == .firstStart
         lifecycle.finishBoot(kind)
         rootBootFinished(kind)
@@ -1878,10 +1873,10 @@ final class AppModel {
         // while it is on, so a run under VoiceOver reads it as soon as Android
         // is up and goes on reading; without VoiceOver Settings reads it when
         // it opens. Whether to turn it on is the person's to say, on the card.
-        if kind != .recovery { screenReaderBootFinished() }
+        screenReaderBootFinished()
         if driver != nil {
             persistNow()
-        } else if kind != .recovery {
+        } else {
             // The preview plays the instance too: the first start sets
             // Android up, and an update or a retry ends.
             plan = .normal
@@ -1892,7 +1887,7 @@ final class AppModel {
         }
         // A request to open an Android app that started this boot opens now,
         // and the app list is brought up to date once the guest has settled.
-        androidAppsBootFinished(recovery: kind == .recovery)
+        androidAppsBootFinished()
     }
 
     func powerOff() {
@@ -2465,8 +2460,7 @@ final class AppModel {
 
     /// The count is read while a normal session runs in the foreground, with
     /// or without a view of the statistics: the notice is for a person who
-    /// is using the guest. Recovery runs no app that could lose its
-    /// graphics.
+    /// is using the guest.
     private var graphicsNoticeWanted: Bool {
         guard case .running(.normal) = phase else { return false }
         return applicationActive && capabilities.statistics && driver != nil

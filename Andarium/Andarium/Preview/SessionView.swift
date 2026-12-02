@@ -19,7 +19,6 @@ struct SessionView: View {
     /// Android's own volume panel, shown after a volume key press.
     @State private var volumePanel = false
     @State private var volumeToken = 0
-    @State private var recovery = RecoveryState()
     @State private var prepared = false
 
     var body: some View {
@@ -94,7 +93,7 @@ struct SessionView: View {
             }
             .overlay(alignment: .top) {
                 if model.session.showStats {
-                    StatsPill(readout: model.session.readout, memoryMiB: guestModel.memoryMiB, recovery: mode == .recovery)
+                    StatsPill(readout: model.session.readout, memoryMiB: guestModel.memoryMiB)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .padding(.top, StatsPlacement.top)
                         .allowsHitTesting(false)
@@ -118,31 +117,27 @@ struct SessionView: View {
     @ViewBuilder
     private var guest: some View {
         ZStack {
-            if mode == .recovery {
-                GuestRecoveryScreen(state: $recovery, choose: chooseRecovery)
-            } else {
-                switch screen {
-                case .home:
-                    GuestHomeScreen(onSearch: { withAnimation(.easeOut(duration: 0.2)) { screen = .search } })
-                case .search:
-                    GuestSearchScreen(onBack: { pressBack() }, onHome: { pressHome() })
-                case .setup:
-                    GuestSetupScreen { withAnimation { screen = .home } }
-                case .off:
-                    Color.black
-                }
-                if volumePanel && screen != .off {
-                    GuestVolumePanel(level: volume, maximum: 15)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-                if powerMenu {
-                    GuestPowerMenu(
-                        onPowerOff: { model.powerOff() },
-                        onRestart: { model.restart() },
-                        onDismiss: { withAnimation { powerMenu = false } }
-                    )
-                    .transition(.opacity)
-                }
+            switch screen {
+            case .home:
+                GuestHomeScreen(onSearch: { withAnimation(.easeOut(duration: 0.2)) { screen = .search } })
+            case .search:
+                GuestSearchScreen(onBack: { pressBack() }, onHome: { pressHome() })
+            case .setup:
+                GuestSetupScreen { withAnimation { screen = .home } }
+            case .off:
+                Color.black
+            }
+            if volumePanel && screen != .off {
+                GuestVolumePanel(level: volume, maximum: 15)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            if powerMenu {
+                GuestPowerMenu(
+                    onPowerOff: { model.powerOff() },
+                    onRestart: { model.restart() },
+                    onDismiss: { withAnimation { powerMenu = false } }
+                )
+                .transition(.opacity)
             }
         }
     }
@@ -150,10 +145,6 @@ struct SessionView: View {
     // MARK: Keys
 
     private func pressPower() {
-        if mode == .recovery {
-            chooseRecovery(recovery.highlighted)
-            return
-        }
         withAnimation(.easeInOut(duration: 0.25)) {
             powerMenu = false
             volumePanel = false
@@ -168,11 +159,6 @@ struct SessionView: View {
     }
 
     private func pressVolume(up: Bool) {
-        if mode == .recovery {
-            let count = recovery.items.count
-            recovery.highlighted = (recovery.highlighted + (up ? count - 1 : 1)) % count
-            return
-        }
         // Android answers with its own volume panel, which it hides again
         // after a moment; while its screen is off, it changes the volume
         // without one.
@@ -211,30 +197,6 @@ struct SessionView: View {
             powerMenu = false
             if screen == .search { screen = .home }
         }
-    }
-
-    private func chooseRecovery(_ index: Int) {
-        let items = recovery.items
-        guard items.indices.contains(index) else { return }
-        recovery.highlighted = index
-        switch items[index].0 {
-        case "Reboot system now": model.restart()
-        case "Power off": model.powerOff()
-        case "Factory reset": go(.factoryReset)
-        case "Apply update": go(.update)
-        case "Advanced": go(.advanced)
-        case "Format data/factory reset": go(.confirm)
-        case "Format data":
-            model.factoryReset()
-            go(.wiped)
-        case "Back", "Cancel": go(.main)
-        default: break
-        }
-    }
-
-    private func go(_ page: RecoveryState.Page) {
-        recovery.page = page
-        recovery.highlighted = 0
     }
 
     private func prepare() {

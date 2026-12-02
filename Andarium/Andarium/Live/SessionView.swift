@@ -47,7 +47,7 @@ struct SessionView: View {
                 .background { GameControllerEventInteraction().allowsHitTesting(false) }
                 .overlay(alignment: .top) {
                     if model.session.showStats {
-                        StatsOverlay(memoryMiB: model.guest?.memoryMiB ?? Limits.defaultMemoryRangeMiB.lowerBound, recovery: mode == .recovery)
+                        StatsOverlay(memoryMiB: model.guest?.memoryMiB ?? Limits.defaultMemoryRangeMiB.lowerBound)
                             .transition(.move(edge: .top).combined(with: .opacity))
                             .padding(.top, StatsPlacement.top)
                             .allowsHitTesting(false)

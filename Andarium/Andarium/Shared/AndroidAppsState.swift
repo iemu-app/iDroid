@@ -16,7 +16,7 @@ import UIKit
 /// `AndroidApp`, its icon and the answers of `AndroidAppsTool`.
 @MainActor
 protocol AndroidAppsSource: AnyObject {
-    /// The tool for this run; nil where the run cannot ask it (no adb, Recovery).
+    /// The tool for this run; nil where the run cannot ask it (no adb).
     var androidAppsTool: (any AndroidAppsTool)? { get }
     /// Waits until Android is ready for an app to be opened: its boot complete,
     /// its storage up, its home screen resumed. The wait ends early when

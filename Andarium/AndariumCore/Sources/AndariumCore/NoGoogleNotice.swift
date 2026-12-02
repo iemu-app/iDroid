@@ -9,8 +9,8 @@ import Foundation
 /// is kept for it: a first start (a new virtual machine and one after Erase
 /// alike) and the retry of one that ended before Android booted
 /// (`InstanceFiles.firstBootPending`, the same condition as `SlowStart`'s).
-/// A start that restarts the running guest, boots recovery or is any other
-/// normal or update start never shows the panel.
+/// A start that restarts the running guest or is any other normal or update
+/// start never shows the panel.
 public enum NoGoogleNotice {
     /// Whether the boot screen of a start of this kind carries the panel.
     /// `firstBootPending` is the guest's record when the start began.

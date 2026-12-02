@@ -121,8 +121,6 @@ struct RootView: View {
         switch phase {
         case .running(.normal):
             String(localized: "Android is running. The side keys on the screen edge have Back, Home and Settings.")
-        case .running(.recovery):
-            String(localized: "Recovery is running. The side keys have Up and Down to move, and Power to choose.")
         case .home, .booting, .failed:
             nil
         }

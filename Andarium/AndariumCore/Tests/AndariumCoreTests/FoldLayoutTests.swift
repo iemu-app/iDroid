@@ -152,7 +152,8 @@ struct FoldPoseTests {
 }
 
 struct SessionPlanTests {
-    /// A normal session's plan, or with `coversScreen` false Recovery's.
+    /// A session's plan, or with `coversScreen` false that of a guest that
+    /// does not cover the screen.
     private func plan(_ pose: Pose, statusBarHidden: Bool = true, coversScreen: Bool = true) throws -> SessionPlan {
         try #require(SessionPlan(reading(pose, statusBarHidden: statusBarHidden), coversScreen: coversScreen))
     }
@@ -207,7 +208,7 @@ struct SessionPlanTests {
         let plan = try plan(.upright(bent: bent))
         #expect(plan.guest == rect(0, 0, 951, 669))
         #expect(plan.keys == .edge)
-        // Recovery keeps above the home indicator.
+        // A guest that does not cover the screen keeps above the home indicator.
         #expect(try self.plan(.upright(bent: bent), coversScreen: false).guest == rect(0, 0, 951, 635))
     }
 
@@ -445,7 +446,7 @@ struct FoldRotationTests {
     }
 
     @Test func theHostDrivesTheGuestInASessionOnTheInnerDisplayAndNotOnTheCover() {
-        let sessionPhases: [Phase] = [.booting(.normal), .running(.normal), .running(.recovery)]
+        let sessionPhases: [Phase] = [.booting(.normal), .running(.normal)]
         for phase in sessionPhases {
             let inner = SessionOrientationPolicy(
                 phase: phase, interfaceRotates: FoldPose.upright(bent: true).interfaceRotates(idiomIsPhone: true))

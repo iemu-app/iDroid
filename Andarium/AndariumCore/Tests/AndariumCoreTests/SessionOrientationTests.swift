@@ -14,8 +14,8 @@ struct SessionOrientationTests {
     }
 
     private let sessionPhases: [Phase] = [
-        .booting(.normal), .booting(.firstStart), .booting(.upgrade), .booting(.recovery), .booting(.restart),
-        .running(.normal), .running(.recovery),
+        .booting(.normal), .booting(.firstStart), .booting(.upgrade), .booting(.restart),
+        .running(.normal),
     ]
 
     @Test func anInterfaceThatTurnsIsHostDrivenInEveryPhaseOfASession() {

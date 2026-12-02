@@ -14,7 +14,6 @@ import SwiftUI
 struct AppOpenBootCard: View {
     @Environment(AppModel.self) private var model
     let request: AppOpenRequest
-    let dimmed: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -39,7 +38,7 @@ struct AppOpenBootCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(BootPanel(dimmed: dimmed, radius: 22))
+        .modifier(BootPanel(radius: 22))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("app-open-boot-card")
     }
@@ -189,7 +188,6 @@ struct AppOpenFailureBanner: View {
     private var badge: String {
         switch banner.failure {
         case .tookTooLong: "hourglass"
-        case .recovery: "wrench.and.screwdriver.fill"
         case .setupUnfinished: "gearshape.fill"
         case .notInAndroid: "questionmark"
         case .toolMissing: "exclamationmark"

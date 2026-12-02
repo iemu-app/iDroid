@@ -6,8 +6,6 @@ import UIKit
 /// Mock devices, system and guests for the Simulator preview and its
 /// screenshots. Nothing here is read from a real device or runtime.
 enum PreviewData {
-    /// The mock guest's own build, which its recovery screen shows.
-    static let release = "20261024"
     /// The release the mock system carries, and the one before it.
     static let systemRelease = "20261109-los24-r20"
     static let previousSystemRelease = "20261108-los24-r18"

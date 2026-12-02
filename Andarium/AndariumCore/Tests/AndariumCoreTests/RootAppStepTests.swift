@@ -418,8 +418,8 @@ struct RootAppStepTests {
 
     @Test func theBootScreenHasAFifthStepOnlyForTheInstall() {
         #expect(BootSteps.count == 4 && BootSteps.countWithRootApp == 5)
-        #expect(BootSteps.reportName(ofStep: BootSteps.rootAppStep, recovery: false) == "Magisk app")
-        #expect(BootSteps.reportName(ofStep: 3, recovery: false) == "Startup")
+        #expect(BootSteps.reportName(ofStep: BootSteps.rootAppStep) == "Magisk app")
+        #expect(BootSteps.reportName(ofStep: 3) == "Startup")
     }
 }
 

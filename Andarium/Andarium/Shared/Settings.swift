@@ -35,7 +35,6 @@ struct SessionSettingsSheet: View {
                     if offersInstall { apps }
                     if normalSession, model.capabilities.guestFiles, model.fileBrowser != nil { files }
                     if model.capabilities.statistics { stats(session) }
-                    // The thermal session runs in a normal run; Recovery has no HAL.
                     if normalSession { PerformanceSection() }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
@@ -149,7 +148,7 @@ struct SessionSettingsSheet: View {
         }
     }
 
-    /// Recovery runs no adb: its operations are for a normal session.
+    /// The guest's operations are for a session whose Android runs.
     private var normalSession: Bool {
         if case .running(.normal) = model.phase { return true }
         return false

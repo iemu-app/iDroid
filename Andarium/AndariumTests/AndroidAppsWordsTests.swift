@@ -65,8 +65,6 @@ struct AndroidAppsWordsTests {
         "There is no virtual machine. The icon works again once the app is installed in a new virtual machine.",
         "“%@” didn’t open",
         "Android took too long. Try again, or open it from Android’s home screen.",
-        "Android is in recovery mode",
-        "Restart Android normally to open “%@”.",
         "Android is still being set up",
         "Finish setting up Android, then open “%@” again.",
         "Can’t open “%@”",
@@ -127,7 +125,7 @@ struct AndroidAppsWordsTests {
 
     @Test func theBannerIsAnnouncedToVoiceOverAsItsTitleAndItsText() throws {
         let component = try #require(AndroidComponent(packageName: "com.example.comet", activityClass: "com.example.Main"))
-        for failure in [AppOpenFailure.notInAndroid, .tookTooLong, .recovery, .setupUnfinished, .toolMissing] {
+        for failure in [AppOpenFailure.notInAndroid, .tookTooLong, .setupUnfinished, .toolMissing] {
             let banner = AppOpenBanner(
                 serial: 1, failure: failure, label: "Comet Hop", app: component,
                 component: failure.canRetry ? component : nil, shownAt: Date())
@@ -139,11 +137,10 @@ struct AndroidAppsWordsTests {
     }
 
     @Test func eachFailureHasItsOwnWordsAndOnlyTheRetriableOnesTalkOfTryingAgain() {
-        let failures: [AppOpenFailure] = [.notInAndroid, .tookTooLong, .recovery, .setupUnfinished, .toolMissing]
+        let failures: [AppOpenFailure] = [.notInAndroid, .tookTooLong, .setupUnfinished, .toolMissing]
         let titles = failures.map { AndroidAppsWords.banner($0, app: "Comet Hop").title }
         #expect(Set(titles).count == failures.count, "\(titles)")
         #expect(AndroidAppsWords.banner(.notInAndroid, app: "Comet Hop").title == "\u{201C}Comet Hop\u{201D} isn\u{2019}t in Android")
-        #expect(AndroidAppsWords.banner(.recovery, app: "Comet Hop").text.contains("Comet Hop"))
         // An image without the tool is not helped by another try: the words do not offer one.
         let missing = AndroidAppsWords.banner(.toolMissing, app: "Comet Hop")
         #expect(missing.title.contains("Comet Hop"))

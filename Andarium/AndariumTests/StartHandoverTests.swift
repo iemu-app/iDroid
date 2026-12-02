@@ -263,15 +263,15 @@ struct StartHandoverTests {
     // MARK: The console and the restart
 
     /// The loader delivers the console's text and the restart event on the
-    /// main queue in the order the runtime made them: a recovery line the old
+    /// main queue in the order the runtime made them: a completion the old
     /// boot printed, then the guest's restart. It marks the old boot only.
-    @Test func anOldBootsRecoveryLineNeverMarksTheNextBoot() async throws {
+    @Test func anOldBootsCompletionNeverMarksTheNextBoot() async throws {
         let rig = try rig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         rig.model.phase = .booting(.normal)
         let sink = rig.runtime.makeConsoleSink()
         let finished = Finished()
-        DispatchQueue.main.async { sink.feed(Data("init: starting service 'recovery'\n".utf8)) }
+        DispatchQueue.main.async { sink.feed(Data("init: processing action (sys.boot_completed=1) from (/x:1)\n".utf8)) }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 rig.runtime.guestRestarted(.began(restart: 1))
@@ -281,11 +281,10 @@ struct StartHandoverTests {
         try #require(await until { finished.names == ["restart"] })
         // Whatever else is queued behind them has run too.
         try? await Task.sleep(for: .milliseconds(200))
-        #expect(!rig.model.bootTracker.recovery && !rig.model.bootTracker.isReady,
-            "the old boot's console marked the boot after its restart")
+        #expect(!rig.model.bootTracker.isReady, "the old boot's console marked the boot after its restart")
         // The new boot's own lines still count.
-        sink.feed(Data("init: starting service 'recovery'\n".utf8))
-        #expect(rig.model.bootTracker.recovery && rig.model.bootTracker.isReady)
+        sink.feed(Data("init: processing action (sys.boot_completed=1) from (/x:1)\n".utf8))
+        #expect(rig.model.bootTracker.isReady)
     }
 
     /// The sink the runtime keeps for the run's console is told of the
@@ -296,7 +295,7 @@ struct StartHandoverTests {
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         rig.model.phase = .booting(.normal)
         let counted = Counted()
-        let sink = ConsoleSink { _, completed, _ in if completed { counted.add() } }
+        let sink = ConsoleSink { _, completed in if completed { counted.add() } }
         rig.runtime.console = sink
         sink.feed(Data("init: init first stage started!\napexd: markBootCompleted() received by ApexService\n".utf8))
         #expect(counted.value == 1)

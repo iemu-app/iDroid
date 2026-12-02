@@ -150,7 +150,7 @@ struct SnapshotRulesTests {
 
     @Test func aGuestIsStoppedOnlyAtHomeWithNothingRunningOrUnderWay() {
         #expect(SnapshotRules.gate(phase: .home, runtimeActive: false, operationUnderWay: false) == nil)
-        for phase: Phase in [.booting(.normal), .booting(.restart), .running(.normal), .running(.recovery), .failed] {
+        for phase: Phase in [.booting(.normal), .booting(.restart), .running(.normal), .failed] {
             #expect(SnapshotRules.gate(phase: phase, runtimeActive: false, operationUnderWay: false) == .guestNotStopped)
         }
         // The runtime holds the disk before the phase says so, and after a run.

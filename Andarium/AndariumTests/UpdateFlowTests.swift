@@ -49,7 +49,7 @@ final class StubDriver: RuntimeDriver {
         // uses; a test that plays a boot that never began, or one that
         // restarted into recovery, sets `sessionRecord` itself.
         if recordsTheBoot {
-            let ramdisk = mode == .recovery ? "recovery" : guest.root.startRooted ? "root" : "stock"
+            let ramdisk = guest.root.startRooted ? "root" : "stock"
             sessionRecord = SessionRecord(text: """
                 uml-session 8
                 state running
@@ -469,19 +469,8 @@ final class UpdateFlowTests {
     @Test func anAndroidThatCannotRetryWaitsForRestoreOrEraseWithoutAMessage() {
         let (model, driver) = model(plan: .unfinishedUpdate(to: "r2", canRetry: false, canRestore: true))
         #expect(!model.plan.allowsStart)
-        for mode in [StartMode.normal, .recovery] {
-            #expect(!model.plan.allowsStart(mode))
-            model.start(mode)
-        }
-        #expect(model.phase == .home)
-        #expect(driver.begun.isEmpty)
-        #expect(model.alert == nil)
-    }
-
-    @Test func recoveryWaitsForTheUpdateToFinishWithoutAMessage() {
-        let (model, driver) = model(plan: .unfinishedUpdate(to: "r2", canRetry: true, canRestore: true))
-        #expect(model.plan.allowsStart(.normal) && !model.plan.allowsStart(.recovery))
-        model.start(.recovery)
+        #expect(!model.plan.allowsStart(.normal))
+        model.start(.normal)
         #expect(model.phase == .home)
         #expect(driver.begun.isEmpty)
         #expect(model.alert == nil)
@@ -489,10 +478,8 @@ final class UpdateFlowTests {
 
     @Test func aBlockedGuestIsNotStartedAndNothingIsSaid() {
         let (model, driver) = model(plan: .blocked(.olderAndroid))
-        for mode in [StartMode.normal, .recovery] {
-            #expect(!model.plan.allowsStart(mode))
-            model.start(mode)
-        }
+        #expect(!model.plan.allowsStart(.normal))
+        model.start(.normal)
         #expect(model.phase == .home)
         #expect(driver.begun.isEmpty)
         #expect(model.alert == nil && !model.startBlocked)
@@ -612,9 +599,9 @@ final class UpdateFlowTests {
         #expect(model.session.usbDebugging == nil)
         #expect(model.session.showStats)
         #expect(model.sessionPreset == SessionPreset())
-        model.start(.recovery)
-        #expect(model.phase == .booting(.recovery))
-        #expect(driver.begun.map(\.mode) == [.normal, .recovery])
+        model.start(.normal)
+        #expect(model.phase == .booting(.normal))
+        #expect(driver.begun.map(\.mode) == [.normal, .normal])
     }
 
     /// Android's rescue after boots that failed ends the run before a boot:

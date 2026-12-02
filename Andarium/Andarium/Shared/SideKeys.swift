@@ -100,9 +100,8 @@ struct SideKeysOverlay: View {
         let closedY = min(max(70, size.height * fraction), size.height - 70)
         let openY = min(max(118, size.height * fraction), max(118, size.height - 118))
         let inward: CGFloat = leading ? 1 : -1
-        let recoveryMode = mode == .recovery
-        // The group's width: Power's column, and in Android the column beside it.
-        let groupWidth: CGFloat = recoveryMode ? KeyMetrics.width : KeyMetrics.width * 2 + KeyMetrics.columnGap
+        // The group's width: Power's column and the column beside it.
+        let groupWidth: CGFloat = KeyMetrics.width * 2 + KeyMetrics.columnGap
 
         ZStack {
             if open {
@@ -121,9 +120,9 @@ struct SideKeysOverlay: View {
                     HStack(alignment: .top, spacing: KeyMetrics.columnGap) {
                         if leading {
                             powerColumn
-                            if !recoveryMode { guestColumn }
+                            guestColumn
                         } else {
-                            if !recoveryMode { guestColumn }
+                            guestColumn
                             powerColumn
                         }
                     }
@@ -179,7 +178,7 @@ struct SideKeysOverlay: View {
 
     private var powerColumn: some View {
         OpenKeys(
-            space: keysSpace, recovery: mode == .recovery,
+            space: keysSpace,
             lit: lit, focus: $focus,
             power: { pressed(actions.power) }, powerHold: holdPower,
             volumeUp: { pressed(actions.volumeUp) }, volumeDown: { pressed(actions.volumeDown) }
@@ -304,7 +303,6 @@ struct ClosedKeys: View {
 /// power menu) above the volume rocker.
 struct OpenKeys: View {
     let space: Namespace.ID
-    let recovery: Bool
     let lit: Bool
     var focus: AccessibilityFocusState<SideKeyFocus?>.Binding
     let power: () -> Void
@@ -314,13 +312,13 @@ struct OpenKeys: View {
 
     var body: some View {
         VStack(spacing: KeyMetrics.rowGap) {
-            PowerKey(recovery: recovery, lit: lit, power: power, powerHold: powerHold)
+            PowerKey(lit: lit, power: power, powerHold: powerHold)
                 .matchedGeometryEffect(id: "power", in: space)
                 .accessibilityFocused(focus, equals: .power)
 
             KeyPair(
-                top: (recovery ? "chevron.up" : "plus", recovery ? String(localized: "Up") : String(localized: "Volume up"), volumeUp),
-                bottom: (recovery ? "chevron.down" : "minus", recovery ? String(localized: "Down") : String(localized: "Volume down"), volumeDown)
+                top: ("plus", String(localized: "Volume up"), volumeUp),
+                bottom: ("minus", String(localized: "Volume down"), volumeDown)
             )
             .matchedGeometryEffect(id: "rocker", in: space)
         }
@@ -331,7 +329,6 @@ struct OpenKeys: View {
 /// Power: tap to press, hold for Android's power menu. Its light says
 /// whether the guest's screen is on.
 struct PowerKey: View {
-    let recovery: Bool
     let lit: Bool
     var size = CGSize(width: KeyMetrics.width, height: KeyMetrics.keyHeight)
     let power: () -> Void
@@ -356,7 +353,7 @@ struct PowerKey: View {
         .onLongPressGesture(minimumDuration: 0.6, perform: powerHold)
         .accessibilityElement()
         .accessibilityLabel("Power")
-        .accessibilityHint(recovery ? "Chooses the highlighted item" : "Hold for the power menu")
+        .accessibilityHint("Hold for the power menu")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { power() }
         .accessibilityAction(named: "Power menu", powerHold)
@@ -465,23 +462,20 @@ struct KeyRail: View {
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
-        let recovery = mode == .recovery
         let key = CGSize(width: KeyMetrics.width, height: KeyMetrics.railKeyHeight)
         VStack(spacing: KeyMetrics.railGap) {
-            PowerKey(recovery: recovery, lit: lit, size: key, power: { pressed(actions.power) }, powerHold: holdPower)
+            PowerKey(lit: lit, size: key, power: { pressed(actions.power) }, powerHold: holdPower)
             KeyPair(
-                top: (recovery ? "chevron.up" : "plus", recovery ? String(localized: "Up") : String(localized: "Volume up"), { pressed(actions.volumeUp) }),
-                bottom: (recovery ? "chevron.down" : "minus", recovery ? String(localized: "Down") : String(localized: "Volume down"), { pressed(actions.volumeDown) }),
+                top: ("plus", String(localized: "Volume up"), { pressed(actions.volumeUp) }),
+                bottom: ("minus", String(localized: "Volume down"), { pressed(actions.volumeDown) }),
                 keyHeight: key.height
             )
-            if !recovery {
-                SettingsKey(size: key, action: actions.settings)
-                KeyPair(
-                    top: ("arrowtriangle.backward.fill", String(localized: "Back"), { pressed(actions.back) }),
-                    bottom: ("circle.fill", String(localized: "Home"), { pressed(actions.home) }),
-                    glyphSize: 16, keyHeight: key.height
-                )
-            }
+            SettingsKey(size: key, action: actions.settings)
+            KeyPair(
+                top: ("arrowtriangle.backward.fill", String(localized: "Back"), { pressed(actions.back) }),
+                bottom: ("circle.fill", String(localized: "Home"), { pressed(actions.home) }),
+                glyphSize: 16, keyHeight: key.height
+            )
         }
         .foregroundStyle(.primary)
         .environment(\.colorScheme, .dark)
@@ -512,30 +506,23 @@ struct KeyDeck: View {
     @State private var keyPresses = 0
 
     var body: some View {
-        let recovery = mode == .recovery
         HStack(spacing: 0) {
-            if !recovery {
-                KeyPair(
-                    top: ("arrowtriangle.backward.fill", String(localized: "Back"), { pressed(actions.back) }),
-                    bottom: ("circle.fill", String(localized: "Home"), { pressed(actions.home) }),
-                    glyphSize: 16, axis: .horizontal
-                )
-                Spacer(minLength: 16)
-                SettingsKey(size: KeyMetrics.deckKey, action: actions.settings)
-                Spacer(minLength: 16)
-            } else {
-                Spacer(minLength: 0)
-            }
             KeyPair(
-                top: (recovery ? "chevron.up" : "minus", recovery ? String(localized: "Up") : String(localized: "Volume down"),
-                      { pressed(recovery ? actions.volumeUp : actions.volumeDown) }),
-                bottom: (recovery ? "chevron.down" : "plus", recovery ? String(localized: "Down") : String(localized: "Volume up"),
-                         { pressed(recovery ? actions.volumeDown : actions.volumeUp) }),
+                top: ("arrowtriangle.backward.fill", String(localized: "Back"), { pressed(actions.back) }),
+                bottom: ("circle.fill", String(localized: "Home"), { pressed(actions.home) }),
+                glyphSize: 16, axis: .horizontal
+            )
+            Spacer(minLength: 16)
+            SettingsKey(size: KeyMetrics.deckKey, action: actions.settings)
+            Spacer(minLength: 16)
+            KeyPair(
+                top: ("minus", String(localized: "Volume down"), { pressed(actions.volumeDown) }),
+                bottom: ("plus", String(localized: "Volume up"), { pressed(actions.volumeUp) }),
                 axis: .horizontal
             )
             .padding(.trailing, 14)
             PowerKey(
-                recovery: recovery, lit: lit, size: KeyMetrics.deckKey,
+                lit: lit, size: KeyMetrics.deckKey,
                 power: { pressed(actions.power) }, powerHold: holdPower)
         }
         .foregroundStyle(.primary)

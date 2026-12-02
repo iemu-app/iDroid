@@ -68,7 +68,7 @@ struct SnapshotRuntimeTests {
         #expect(runtime.snapshotGate == nil && model.snapshotGate == nil)
         #expect(await runtime.snapshotListing().whileNotStopped == nil)
 
-        for phase: Phase in [.booting(.normal), .running(.normal), .running(.recovery), .booting(.restart), .failed] {
+        for phase: Phase in [.booting(.normal), .running(.normal), .booting(.restart), .failed] {
             model.phase = phase
             #expect(runtime.snapshotGate == .guestNotStopped, "\(phase)")
             #expect(model.snapshotGate == .guestNotStopped, "\(phase)")

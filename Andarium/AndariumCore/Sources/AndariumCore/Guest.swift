@@ -2,15 +2,16 @@
 
 import Foundation
 
+/// How a start boots: Android, the one system the release carries.
 public enum StartMode: String, Hashable, Codable, Sendable {
-    case normal, recovery
+    case normal
 }
 
 /// Why a start takes as long as it does. An update is a normal start of a
 /// newer Android; the instance on disk decides which a start is
 /// (`StartPlan`).
 public enum BootKind: Hashable, Sendable {
-    case normal, firstStart, upgrade, recovery, restart
+    case normal, firstStart, upgrade, restart
 }
 
 /// The one guest Andarium keeps: Android's data with the processors and

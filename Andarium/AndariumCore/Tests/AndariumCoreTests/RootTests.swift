@@ -224,7 +224,6 @@ struct RootStateTests {
         guest.root.setOn(true)
         #expect(guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))
         #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: false), "a release with no root")
-        #expect(!guest.bootsRooted(mode: .recovery, releaseCarriesRoot: true), "recovery has its own ramdisk")
         #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true, withoutRootOnce: true))
         guest.root.attention = .failedStart
         #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true), "paused after a failed start")

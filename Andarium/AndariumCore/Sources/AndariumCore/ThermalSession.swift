@@ -119,9 +119,8 @@ public final class ThermalSession: @unchecked Sendable {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    /// What is wanted now. `running` is a normal run of the guest (not
-    /// Recovery, which has no HAL); `booted` that Android has reported boot
-    /// completed in it.
+    /// What is wanted now. `running` is a normal run of the guest; `booted`
+    /// that Android has reported boot completed in it.
     public func update(running: Bool, booted: Bool) {
         queue.async { [self] in
             let bootedNow = booted && !self.booted

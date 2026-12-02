@@ -155,7 +155,7 @@ struct AppEntry {
         if screen == "session-tip" || screen == "session-tip-left" || (screen == "install-legacy" && play) {
             Tips.showAllTipsForTesting()
         } else if screen.hasPrefix("session") || screen.hasPrefix("settings") || screen.hasPrefix("files")
-            || screen.hasPrefix("recovery") || screen.hasPrefix("boot")
+            || screen.hasPrefix("boot")
             || screen.hasPrefix("space-pause") || screen.hasPrefix("add-home")
             || Self.operationScreens.contains(screen) {
             Tips.hideAllTipsForTesting()
@@ -246,6 +246,8 @@ struct AppEntry {
         case "home-new":
             model.guest = Guest.fresh(on: host)
             model.plan = .firstStart
+        case "home-rescue":
+            model.rescuePrompt = true
         case "home-update":
             model.plan = .update(from: PreviewData.previousSystemRelease, to: PreviewData.systemRelease)
         case "home-update-failed":
@@ -340,8 +342,6 @@ struct AppEntry {
         case "boot-upgrade":
             model.bootFrom = PreviewData.previousSystemRelease
             boot(.upgrade, stage: 3, seconds: 51)
-        case "boot-recovery":
-            boot(.recovery, stage: 3, seconds: 7)
         case "boot-restart":
             boot(.restart, stage: 3, seconds: 8)
         case "boot-slow":
@@ -356,8 +356,6 @@ struct AppEntry {
         case "boot-slow-upgrade":
             model.bootFrom = PreviewData.previousSystemRelease
             slowBoot(.upgrade, stage: 3, seconds: 491)
-        case "boot-slow-recovery":
-            slowBoot(.recovery, stage: 3, seconds: 197)
         case "boot-slow-live":
             // The steps held, the clock running: the status line and the notice count one time.
             slowBoot(stage: 3, seconds: 197)
@@ -365,10 +363,6 @@ struct AppEntry {
         case "boot-slow-stop":
             // Stop chosen: the dialog that asks first.
             slowBoot(stage: 3, seconds: 197)
-            asksToStopOnceSettled()
-        case "boot-slow-recovery-stop":
-            // The same dialog over Recovery's own, light screen.
-            slowBoot(.recovery, stage: 3, seconds: 197)
             asksToStopOnceSettled()
         case "boot-slow-storage":
             // The same notice over an earlier step, as a start stuck on the disk shows it.
@@ -456,9 +450,6 @@ struct AppEntry {
             }
         case let name where name.hasPrefix("files"):
             MockGuestFiles.present(name, browser: browser, files: files, model: model)
-        case "recovery", "recovery-open":
-            model.session.sideKeysOpen = screen == "recovery-open"
-            model.phase = .running(.recovery)
         case "failed":
             // The failure path a real run takes: a crash after 42 minutes.
             model.fail()

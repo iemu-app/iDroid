@@ -115,7 +115,7 @@ extension AppModel {
     /// Android booted with the Magisk ramdisk: a stopped start that waited for
     /// the person's decision is answered by it.
     func rootBootFinished(_ kind: BootKind) {
-        guard kind != .recovery, guest?.root.attention == .stoppedStart, currentRootRecord?.ramdisk == .root else { return }
+        guard guest?.root.attention == .stoppedStart, currentRootRecord?.ramdisk == .root else { return }
         guest?.root.attention = nil
     }
 
@@ -152,8 +152,8 @@ extension AppModel {
 extension AppModel {
     /// Whether the boot under way used the Magisk ramdisk and may need the
     /// app: the runtime's record of that boot says so (a restart in place may
-    /// have booted recovery, and a request may never have begun), and the
-    /// release holds both of root's files.
+    /// have booted another ramdisk, and a request may never have begun), and
+    /// the release holds both of root's files.
     private var bootedRooted: Bool {
         guard rootAvailable, let driver, currentRootRecord?.ramdisk == .root else { return false }
         return driver.rootRelease != nil && driver.rootApkURL != nil
@@ -168,7 +168,7 @@ extension AppModel {
     /// next start tries again. Without root the same point removes the app only
     /// where `RootOffRule` says so.
     func runRootAppStep(kind: BootKind, installing: @escaping @MainActor () -> Void) async {
-        guard kind != .recovery, let driver, let shell = driver.guestShell else { return }
+        guard let driver, let shell = driver.guestShell else { return }
         guard bootedRooted, let release = driver.rootRelease, let state = guest?.root else {
             await runRootOffStep(driver: driver, shell: shell)
             return

@@ -2016,28 +2016,6 @@
         }
       }
     },
-    "Android is in recovery mode" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidはリカバリモードです"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android处于恢复模式"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android處於復原模式"
-          }
-        }
-      }
-    },
     "Android is running. The side keys on the screen edge have Back, Home and Settings." : {
       "localizations" : {
         "ja" : {
@@ -3416,28 +3394,6 @@
         }
       }
     },
-    "Chooses the highlighted item" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "強調表示された項目を選択します"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选取高亮显示的项目"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇醒目標示的項目"
-          }
-        }
-      }
-    },
     "Clear" : {
       "localizations" : {
         "ja" : {
@@ -4405,28 +4361,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不要打開"
-          }
-        }
-      }
-    },
-    "Down" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "向下"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "向下"
           }
         }
       }
@@ -6076,28 +6010,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Linux核心"
-          }
-        }
-      }
-    },
-    "Loads the recovery system" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リカバリシステムの読み込み"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "载入恢复系统"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "載入復原系統"
           }
         }
       }
@@ -7947,50 +7859,6 @@
         }
       }
     },
-    "Recovery" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リカバリモード"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢复模式"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復原模式"
-          }
-        }
-      }
-    },
-    "Recovery is running. The side keys have Up and Down to move, and Power to choose." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リカバリモードが動作中です。サイドキーの“上”と“下”で移動し、“電源”で選択します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢复模式正在运行。侧边按键中的“向上”和“向下”用于移动，“电源”用于选择。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復原模式正在執行。側邊按鍵中的「向上」和「向下」用於移動，「電源」用於選擇。"
-          }
-        }
-      }
-    },
     "Remove %@" : {
       "localizations" : {
         "ja" : {
@@ -8166,28 +8034,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "解析度"
-          }
-        }
-      }
-    },
-    "Restart Android normally to open “%@”." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@”を開くには、Androidを通常どおり再起動してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请正常重启Android以打开“%@”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請正常重新啟動Android以打開「%@」。"
           }
         }
       }
@@ -9469,28 +9315,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "啟動時間比平常更長"
-          }
-        }
-      }
-    },
-    "Starting recovery" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リカバリモードを起動中"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在启动恢复模式"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在啟動復原模式"
           }
         }
       }
@@ -12892,28 +12716,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未完成的更新"
-          }
-        }
-      }
-    },
-    "Up" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "向上"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "向上"
           }
         }
       }

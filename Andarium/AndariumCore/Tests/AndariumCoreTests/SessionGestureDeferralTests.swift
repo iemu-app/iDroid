@@ -23,7 +23,7 @@ struct SessionGestureDeferralTests {
     }
 
     @Test func screensOtherThanANormalRunKeepTheirOwnPreference() {
-        for phase in [Phase.home, .booting(.normal), .booting(.recovery), .running(.recovery), .failed] {
+        for phase in [Phase.home, .booting(.normal), .booting(.restart), .failed] {
             #expect(deferral(phase) == nil)
         }
     }

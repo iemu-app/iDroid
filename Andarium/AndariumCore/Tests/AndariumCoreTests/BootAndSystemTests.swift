@@ -17,17 +17,6 @@ struct ConsoleScannerTests {
         #expect(scanner.feed(text) == [.kernelRunning, .androidStarting, .screenStarting, .ready])
     }
 
-    @Test func recoveryIsReadyWhenItsServiceStarts() {
-        var scanner = ConsoleScanner()
-        let text = """
-            [    0.000000] Linux version 6.18.54-g4bcc3653b86a (clang) #1 SMP
-            [    0.6] init: init first stage started!
-            [    0.8] init: starting service 'recovery'...
-
-            """
-        #expect(scanner.feed(text) == [.kernelRunning, .androidStarting, .ready])
-    }
-
     @Test func onlyAndroidItselfCompletesABoot() {
         var scanner = ConsoleScanner()
         _ = scanner.feed("[    0.8] init: starting service 'recovery'...\n")
@@ -77,8 +66,6 @@ struct ConsoleScannerTests {
         cut.beginBoot()
         _ = cut.feed("completed=1) from (/x:1)\n")
         #expect(cut.bootCompletedCount == 0)
-        // The counts only grow.
-        #expect(scanner.recoveryStartedCount == 0)
     }
 
     @Test func theBootTrackerOfTheAppAgreesWithTheRuntimeOnWhatCompletesABoot() {
@@ -90,14 +77,14 @@ struct ConsoleScannerTests {
         #expect(tracker.isReady && scanner.bootCompletedCount == 1)
     }
 
-    @Test func theRecoveryImageIsCountedApartFromAnAndroidBoot() {
+    /// The system has no recovery image: a service of that name finishes no
+    /// boot, and only Android's own completion does.
+    @Test func aRecoveryServiceIsNoMilestone() {
         var scanner = ConsoleScanner()
-        _ = scanner.feed("[    0.8] init: starting service 'recovery'...\n")
-        #expect(scanner.recoveryStartedCount == 1 && scanner.bootCompletedCount == 0)
+        #expect(scanner.feed("[    0.8] init: starting service 'recovery'...\n").isEmpty)
+        #expect(scanner.bootCompletedCount == 0)
         _ = scanner.feed("[   22.9] init: processing action (sys.boot_completed=1) from (/x:1)\n")
-        #expect(scanner.recoveryStartedCount == 1 && scanner.bootCompletedCount == 1)
-        _ = scanner.feed("[    1.2] init: starting service 'recovery-persist'...\n")
-        #expect(scanner.recoveryStartedCount == 1)
+        #expect(scanner.bootCompletedCount == 1)
     }
 
     @Test func aLineSplitAcrossChunksIsStillFound() {
@@ -142,18 +129,6 @@ struct BootTrackerTests {
         let ready = tracker.reach(.ready, atSeconds: 40)
         #expect(ready)
         #expect(tracker.isReady)
-    }
-}
-
-extension BootTrackerTests {
-    @Test func aRecoveryBootIsKnownOnceTheConsoleShowsIt() {
-        var tracker = BootTracker()
-        #expect(!tracker.recovery)
-        tracker.noteRecovery()
-        _ = tracker.reach(.ready, atSeconds: 9)
-        #expect(tracker.recovery && tracker.isReady)
-        tracker.restart()
-        #expect(!tracker.recovery && !tracker.isReady)
     }
 }
 

@@ -296,10 +296,6 @@ final class AddToHomeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Try again"].exists)
         app.terminate()
 
-        app = launch("add-home-banner-recovery")
-        XCTAssertTrue(app.staticTexts["Android is in recovery mode"].waitForExistence(timeout: 20))
-        app.terminate()
-
         app = launch("add-home-banner-setup")
         XCTAssertTrue(app.staticTexts["Android is still being set up"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Try again"].exists)
