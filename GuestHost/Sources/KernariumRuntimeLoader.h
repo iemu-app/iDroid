@@ -390,6 +390,14 @@ int kernarium_runtime_loader_connect_vsock(
  * composer; see kernarium_runtime_set_held_video_layers_function. Returns 0,
  * or -ENODEV when no runtime is loaded or no guest runs. */
 int kernarium_runtime_loader_set_held_video_layers(int on);
+/* Answers an Android guest's RescueParty request after a run returned
+ * KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT; see
+ * kernarium_runtime_answer_rescue_prompt_function. Returns its result, or
+ * -ENODEV when no runtime is loaded. */
+int kernarium_runtime_loader_answer_rescue_prompt(
+    const char* android_data_folder_path,
+    const char* android_metadata_folder_path,
+    uint32_t answer);
 /* The regions of the guest's display the application fills with its own
  * views; see kernarium_runtime_set_display_layers_callback_function. Set before
  * a runtime loads, the receiver is given to the runtime as it loads. Main

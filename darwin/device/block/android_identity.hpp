@@ -2,7 +2,7 @@
 #ifndef UML_DEVICE_BLOCK_ANDROID_IDENTITY_HPP
 #define UML_DEVICE_BLOCK_ANDROID_IDENTITY_HPP
 
-#include "android_data_disk.hpp"
+#include "android_folders.hpp"
 
 #include <array>
 #include <chrono>
@@ -17,9 +17,9 @@
 /* What tells one installation of the Android guest from another: the serial
  * number the guest reads as ro.serialno and the hardware address of its eth0.
  * Both are chosen at random once for an installation and kept beside the
- * instance's data disk, in a small file the host owns, so they follow the data
- * disk through an image update, a storage resize, a snapshot restore and the
- * guest's own factory reset, and go with it when the instance is erased.
+ * instance's data folder, in a small file the host owns, so they follow the
+ * data through an image update, a snapshot restore and the guest's own factory
+ * reset, and go with it when the instance is erased.
  *
  * The host's own messages never contain the values, and they are not a tracked
  * fixture: a test makes its own. What the guest itself reports (an Android bug
@@ -33,12 +33,12 @@ namespace uml::android {
 
 using MacAddress = std::array<std::uint8_t, 6>;
 
-/* The identity file's name; it sits in the directory of the data disk. */
+/* The identity file's name; it sits beside the data folder. */
 inline constexpr std::string_view identityFileName{"identity.json"};
 
-/* The file that holds the identity of the installation whose data disk is
- * `dataDisk`. */
-std::filesystem::path identityFile(const std::filesystem::path &dataDisk);
+/* The file that holds the identity of the installation whose data folder is
+ * `dataFolder`: identity.json in the folder's parent. */
+std::filesystem::path identityFile(const std::filesystem::path &dataFolder);
 
 /* The hardware address the user network gives eth0 when nothing sets one, and
  * the fixed Wi-Fi address that earlier images gave wlan0 whatever eth0 had:
@@ -117,7 +117,7 @@ void writeIdentityFile(const std::filesystem::path &file,
 		       const InstallationIdentity &identity);
 
 /* The identity file's directory holds `identity.lock`, which serializes what
- * changes an installation's identity: a start's preparation of the data disk
+ * changes an installation's identity: a start's preparation of the folders
  * and of its identity (the macOS launcher, the Kernarium runtime), and the
  * tools' reset, restore and create. It is an exclusive flock that is waited for
  * up to `limit`, and the file is never removed or replaced. Whoever holds it
@@ -161,13 +161,13 @@ struct IdentityRequest {
 	/* The identity file, or empty for none: the launcher then keeps the
 	 * guest's fixed values unless a value is stated. */
 	std::filesystem::path file;
-	/* The data disk was created by this start, so no earlier identity
+	/* The data folder was made by this start, so no earlier identity
 	 * belongs to it. */
-	bool diskCreated = false;
+	bool dataCreated = false;
 	InstallationIdentity stated;
 	RandomFill random = systemRandom;
 	/* The lock of `file`'s installation, which the caller took before it
-	 * prepared the data disk and holds until the identity is resolved. A
+	 * prepared the folders and holds until the identity is resolved. A
 	 * request with a file and no lock (acquireInstallationLock gave none)
 	 * reads and writes nothing and takes values it does not keep; a lock
 	 * that is another installation's throws std::logic_error. */
@@ -181,7 +181,7 @@ enum class IdentityOutcome {
 	stated,
 	/* The file's identity. */
 	kept,
-	/* A new identity, written: no file, or a new data disk. */
+	/* A new identity, written: no file, or a new data folder. */
 	created,
 	/* A new identity, written over a file that was not a valid one. */
 	replaced,
@@ -196,7 +196,7 @@ struct ResolvedIdentity {
 
 /* The identity this start gives the guest. A stated value wins and touches no
  * file. Otherwise the file decides: its identity is kept, and a new one is
- * written when the file is absent or invalid, or the data disk is new. Under
+ * written when the file is absent or invalid, or the data folder is new. Under
  * the installation's lock the first start to find no identity makes it and
  * every other start reads that one. A file that cannot be written, or a lock
  * that was not taken, never fails the start: the new identity is used and the
@@ -204,21 +204,20 @@ struct ResolvedIdentity {
 [[nodiscard]] ResolvedIdentity resolveIdentity(const IdentityRequest &request);
 
 /* A start's preparation of one installation, which is what both launchers do
- * before the guest's disks are attached: the installation is locked (unless the
- * request states values and has no file), the data disk is created, grown or
- * left (prepareDataDisk), and the identity is resolved for it, with `diskCreated`
- * and `lock` filled in. The lock is released when the call returns. Another
- * start of the installation, or the tools' reset, waits for it up to `lockLimit`;
- * a start that cannot lock the installation fails with std::system_error
- * (ETIMEDOUT) before it touches the disk. */
+ * before the guest's folders are attached: the installation is locked (unless
+ * the request states values and has no file), the folders and the misc file
+ * are made where they are absent (prepareFolders), and the identity is resolved
+ * for them, with `dataCreated` and `lock` filled in. The lock is released when
+ * the call returns. Another start of the installation, or the tools' reset,
+ * waits for it up to `lockLimit`; a start that cannot lock the installation
+ * fails with std::system_error (ETIMEDOUT) before it touches the folders. */
 struct PreparedInstallation {
-	PreparedDataDisk disk;
+	PreparedFolders folders;
 	ResolvedIdentity identity;
 };
 
 [[nodiscard]] PreparedInstallation prepareInstallation(
-	const Layout &layout, const std::filesystem::path &dataDisk,
-	std::uint32_t gib, IdentityRequest request,
+	const InstanceFolders &folders, IdentityRequest request,
 	std::chrono::milliseconds lockLimit = std::chrono::seconds{60});
 
 /* The kernel argument that gives the guest its serial number. Android init

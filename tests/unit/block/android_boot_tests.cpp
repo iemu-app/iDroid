@@ -28,7 +28,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
@@ -40,11 +39,9 @@ using uml::testing::requireThrows;
 
 constexpr std::uint64_t sectorSize = android::sectorSize;
 constexpr std::uint64_t mebibyte = android::mebibyte;
-constexpr std::uint64_t gibibyte = android::gibibyte;
 constexpr std::uint64_t pageSize = 4096;
 /* The ramdisks the fixture's boot images carry (android_release_fixture.py). */
 constexpr std::uint64_t normalRamdiskSize = 8192;
-constexpr std::uint64_t recoveryRamdiskSize = 12288;
 
 std::string readText(const fs::path &path)
 {
@@ -123,7 +120,6 @@ std::size_t entryCount(const fs::path &directory)
 struct Fixture {
 	fs::path root;
 	fs::path release;
-	fs::path referenceData;
 	android::Layout layout;
 };
 
@@ -132,7 +128,6 @@ Fixture openFixture(const fs::path &root)
 	Fixture fixture;
 	fixture.root = root;
 	fixture.release = root / "release";
-	fixture.referenceData = root / "reference-data-4.img";
 	fixture.layout =
 		android::readLayout(fixture.release / android::releaseLayout);
 	return fixture;
@@ -147,25 +142,32 @@ fs::path copyRelease(const Fixture &fixture, const fs::path &directory,
 	return copy;
 }
 
-std::uint64_t miscOffset(const android::Layout &layout)
+/* An instance's folders below `directory`, made as a start makes them. */
+android::InstanceFolders newFolders(const fs::path &directory)
 {
-	return layout.data.partition("misc").offset;
+	const android::InstanceFolders folders{directory / "data",
+					       directory / "metadata"};
+	(void)android::prepareFolders(folders);
+	return folders;
 }
 
-/* Leaves `command` and its terminator in the command field, after zeroing the
- * 2 KiB message so an earlier command leaves nothing behind. */
-void requestCommand(const android::Layout &layout, const fs::path &disk,
-		    const std::string &command)
+/* Leaves `command` and its terminator in the command field and `recovery` in
+ * the recovery field, after zeroing the 2 KiB message so an earlier command
+ * leaves nothing behind. */
+void requestCommand(const android::InstanceFolders &folders,
+		    const std::string &command, const std::string &recovery = {})
 {
+	const auto misc = android::miscFile(folders);
 	const std::array<std::byte, 2048> cleared {};
-	writeAt(disk, miscOffset(layout), cleared);
-	writeAt(disk, miscOffset(layout),
-		std::as_bytes(std::span{command.data(), command.size() + 1U}));
+	writeAt(misc, 0, cleared);
+	writeAt(misc, 0, std::as_bytes(std::span{command.data(), command.size() + 1U}));
+	if (!recovery.empty())
+		writeAt(misc, 64, bytesOf(recovery));
 }
 
-std::string miscCommand(const android::Layout &layout, const fs::path &disk)
+std::string miscCommand(const android::InstanceFolders &folders)
 {
-	const auto bytes = readRange(disk, miscOffset(layout), 32);
+	const auto bytes = readRange(android::miscFile(folders), 0, 32);
 	std::string command;
 	for (const auto value : bytes) {
 		if (value == std::byte{})
@@ -175,23 +177,23 @@ std::string miscCommand(const android::Layout &layout, const fs::path &disk)
 	return command;
 }
 
-/* The bytes the tests compare: the partition table's start, and the misc
- * partition with a mebibyte of its neighbours on both sides. */
-std::vector<std::byte> aroundMisc(const android::Layout &layout,
-				  const fs::path &disk)
+/* The whole misc file, which the tests compare. */
+std::vector<std::byte> miscBytes(const android::InstanceFolders &folders)
 {
-	auto bytes = readRange(disk, 0, 16U * sectorSize);
-	const auto misc = readRange(disk, miscOffset(layout) - mebibyte, 3U * mebibyte);
-	bytes.insert(bytes.end(), misc.begin(), misc.end());
-	return bytes;
+	return readRange(android::miscFile(folders), 0,
+			 static_cast<std::size_t>(android::miscFileBytes));
 }
 
-fs::path newDataDisk(const android::Layout &layout, const fs::path &directory,
-		     std::uint32_t gib = 4)
+bool allZero(std::span<const std::byte> bytes)
 {
-	const auto path = directory / "data.img";
-	android::createDataDisk(layout, path, gib);
-	return path;
+	return std::all_of(bytes.begin(), bytes.end(),
+			   [](std::byte value) { return value == std::byte{}; });
+}
+
+/* Whether the 2048-byte bootloader message is all zero. */
+bool messageCleared(const android::InstanceFolders &folders)
+{
+	return allZero(readRange(android::miscFile(folders), 0, 2048));
 }
 
 /* ------------------------------------------------------------ layout */
@@ -215,8 +217,8 @@ void testGuid()
 void testLayoutParsing(const Fixture &fixture)
 {
 	const auto &layout = fixture.layout;
-	const std::array<std::string_view, 7> order {
-		"init_boot", "recovery", "system", "system_ext", "vendor", "product", "odm"};
+	const std::array<std::string_view, 6> order {
+		"init_boot", "system", "system_ext", "vendor", "product", "odm"};
 	require(layout.systemPartitions.size() == order.size());
 	/* The 17 KiB of tables round up to LBA 40; every partition follows its
 	 * predecessor and wastes under a page. */
@@ -236,24 +238,8 @@ void testLayoutParsing(const Fixture &fixture)
 		fs::file_size(fixture.release / android::releaseSystemDisk));
 	require(layout.systemDiskBytes % pageSize == 0);
 	require(layout.systemDiskSha256.size() == 64);
-
-	require(layout.data.layoutVersion == 1);
-	require(layout.data.minimumGiB == 4 && layout.data.defaultGiB == 8 &&
-		layout.data.maximumGiB == 128);
-	require(layout.data.partition("misc").offset == mebibyte);
-	require(layout.data.partition("misc").size == mebibyte);
-	require(layout.data.partition("metadata").offset == 2U * mebibyte);
-	require(layout.data.partition("metadata").size == 16U * mebibyte);
-	require(layout.data.partition("userdata").offset == 64U * mebibyte);
-	require(!layout.data.partition("userdata").size.has_value());
-	require(layout.data.trailingFreeBytes == mebibyte);
 	requireThrows([&] { (void)layout.systemPartition("userdata"); });
-	requireThrows([&] { (void)layout.data.partition("system"); });
-
-	/* The data disk's capacity is the template's range. */
-	for (const std::uint32_t gib : {0U, 3U, 129U})
-		requireThrows([&] { (void)layout.dataGpt(gib); });
-	require(layout.dataGpt(4).diskBytes == 4U * gibibyte);
+	requireThrows([&] { (void)layout.systemPartition("recovery"); });
 }
 
 void testLayoutRefusals(const Fixture &fixture)
@@ -281,7 +267,7 @@ void testLayoutRefusals(const Fixture &fixture)
 		std::string document;
 	};
 	const std::vector<Mutation> mutations {
-		{"version", replaceOnce(text, "\"schema_version\": 2", "\"schema_version\": 3")},
+		{"version", replaceOnce(text, "\"schema_version\": 3", "\"schema_version\": 4")},
 		{"sector size", replaceOnce(text, "\"sector_size\": 512", "\"sector_size\": 4096")},
 		{"duplicate key", replaceOnce(text, "\"sector_size\": 512,",
 					      "\"sector_size\": 512,\n  \"sector_size\": 512,")},
@@ -293,9 +279,8 @@ void testLayoutRefusals(const Fixture &fixture)
 		{"huge integer", replaceOnce(text, "\"sector_size\": 512",
 					     "\"sector_size\": 99999999999999999999999")},
 		{"name case", replaceOnce(text, "\"name\": \"odm\"", "\"name\": \"Odm\"")},
-		{"name repeats a data name", replaceOnce(text, "\"name\": \"odm\"", "\"name\": \"misc\"")},
 		{"name repeats", replaceOnce(text, "\"name\": \"odm\"", "\"name\": \"vendor\"")},
-		{"no recovery", replaceOnce(text, "\"name\": \"recovery\"", "\"name\": \"recoverx\"")},
+		{"no init_boot", replaceOnce(text, "\"name\": \"init_boot\"", "\"name\": \"init_boox\"")},
 		{"misaligned start", replaceOnce(text, misaligned.first, misaligned.second)},
 		{"gap before a partition", replaceOnce(text, gap.first, gap.second)},
 		{"not exact fit",
@@ -307,14 +292,6 @@ void testLayoutRefusals(const Fixture &fixture)
 		{"trailing text", text + "x"},
 		{"unicode escape", replaceOnce(text, "\"sector_size\"", "\"sector\\u005fsize\"")},
 		{"non-ASCII", replaceOnce(text, "\"sector_size\"", "\"sector_size\xc3\xa9\"")},
-		{"capacity minimum zero", replaceOnce(text, "\"minimum\": 4", "\"minimum\": 0")},
-		{"capacity default below minimum", replaceOnce(text, "\"default\": 8", "\"default\": 2")},
-		{"userdata with a size",
-		 replaceOnce(text, "\"size_bytes\": null", "\"size_bytes\": 1048576")},
-		{"metadata overlaps misc", replaceOnce(text, "\"start_bytes\": 2097152",
-						      "\"start_bytes\": 1048576")},
-		{"data partition out of order",
-		 replaceOnce(text, "\"name\": \"metadata\"", "\"name\": \"userdata\"")},
 	};
 	for (const auto &mutation : mutations) {
 		bool thrown = false;
@@ -333,16 +310,36 @@ void testLayoutRefusals(const Fixture &fixture)
 	requireThrows([] {
 		(void)android::parseLayout(std::string(200, '[') + std::string(200, ']'));
 	});
+
+	/* A release from before the folders, whose layout has a data disk, is
+	 * refused as such, whatever else its layout says. */
+	const auto older = [](const std::string &document) {
+		try {
+			(void)android::parseLayout(document);
+		} catch (const std::invalid_argument &error) {
+			return std::string_view{error.what()}.find(
+				       "older than this host") != std::string_view::npos;
+		}
+		return false;
+	};
+	require(older(replaceOnce(text, "\"schema_version\": 3", "\"schema_version\": 2")));
+	require(older(replaceOnce(text, "\"sector_size\": 512,",
+				  "\"sector_size\": 512,\n  \"data_disk\": {},")));
+	require(older(replaceOnce(replaceOnce(text, "\"schema_version\": 3",
+					      "\"schema_version\": 2"),
+				  "\"sector_size\": 512,",
+				  "\"sector_size\": 512,\n  \"data_disk\": {},")));
+	require(!older(replaceOnce(text, "\"schema_version\": 3", "\"schema_version\": 4")));
 }
 
 /* -------------------------------------------------------- system disk */
 
 void testSystemDisk(const Fixture &fixture, const fs::path &directory)
 {
-	const auto data = newDataDisk(fixture.layout, directory);
+	const auto folders = newFolders(directory);
 	const auto release = copyRelease(fixture, directory, "tampered");
 	const auto system = release / android::releaseSystemDisk;
-	const android::Storage storage{release, data};
+	const android::Storage storage{release, folders};
 	require(storage.systemDisk() == system);
 
 	const auto &layout = fixture.layout;
@@ -356,7 +353,8 @@ void testSystemDisk(const Fixture &fixture, const fs::path &directory)
 				  last + 24U, last + 88U}) {
 		flipByte(system, offset);
 		requireThrows([&] { storage.validate(); });
-		requireThrows([&] { (void)android::Storage{release, data}; });
+		requireThrows([&] { (void)storage.takeBootloaderRequest(); });
+		requireThrows([&] { (void)android::Storage{release, folders}; });
 		flipByte(system, offset);
 		storage.validate();
 	}
@@ -366,13 +364,13 @@ void testSystemDisk(const Fixture &fixture, const fs::path &directory)
 	storage.validate();
 	flipByte(system, layout.systemPartition("odm").offset + 5U);
 
-	/* The size is exact, and the old single disk is not a system disk. */
+	/* The size is exact. */
 	for (const std::uint64_t size : {layout.systemDiskBytes + pageSize,
 					 layout.systemDiskBytes - pageSize,
 					 std::uint64_t{3'274'702'848ULL}}) {
 		const auto sized = copyRelease(fixture, directory, "sized");
 		fs::resize_file(sized / android::releaseSystemDisk, size);
-		requireThrows([&] { (void)android::Storage{sized, data}; });
+		requireThrows([&] { (void)android::Storage{sized, folders}; });
 		fs::remove_all(sized);
 	}
 
@@ -390,315 +388,105 @@ void testSystemDisk(const Fixture &fixture, const fs::path &directory)
 	const auto layoutPath = release / android::releaseLayout;
 	const auto layoutText = readText(layoutPath);
 	writeText(layoutPath,
-		  replaceOnce(layoutText, "\"schema_version\": 2", "\"schema_version\": 1"));
-	requireThrows([&] { (void)android::Storage{release, data}; });
+		  replaceOnce(layoutText, "\"schema_version\": 3", "\"schema_version\": 2"));
+	requireThrows([&] { (void)android::Storage{release, folders}; });
 	fs::remove(layoutPath);
-	requireThrows([&] { (void)android::Storage{release, data}; });
+	requireThrows([&] { (void)android::Storage{release, folders}; });
 	fs::create_directory(layoutPath);
-	requireThrows([&] { (void)android::Storage{release, data}; });
+	requireThrows([&] { (void)android::Storage{release, folders}; });
 	fs::remove(layoutPath);
 	writeText(layoutPath, layoutText);
-	(void)android::Storage{release, data};
-	fs::remove(data);
+	(void)android::Storage{release, folders};
 }
 
-/* ---------------------------------------------------------- data disk */
+/* ------------------------------------------------------------ folders */
 
-void requireTablesMatch(const fs::path &left, const fs::path &right)
+/* A start makes what is absent and keeps what is there: two folders, and a
+ * misc file of a mebibyte of zeros that is made again when it is missing, of
+ * another size or a link, never written through the link. */
+void testFolders(const fs::path &directory)
 {
-	/* Both ends of the disks: the tables, and a mebibyte past each. */
-	const auto size = fs::file_size(left);
-	require(size == fs::file_size(right));
-	require(readRange(left, 0, 2 * mebibyte) == readRange(right, 0, 2 * mebibyte));
-	require(readRange(left, size - mebibyte, mebibyte) ==
-		readRange(right, size - mebibyte, mebibyte));
-}
+	const android::InstanceFolders folders{directory / "data",
+					       directory / "metadata"};
+	auto prepared = android::prepareFolders(folders);
+	require(prepared.dataCreated && prepared.metadataCreated && prepared.miscCreated);
+	require(fs::is_directory(folders.data) && fs::is_empty(folders.data));
+	require(fs::is_regular_file(android::miscFile(folders)));
+	require(fs::file_size(android::miscFile(folders)) == android::miscFileBytes);
+	require(allZero(miscBytes(folders)));
+	require(entryCount(folders.metadata) == 1, "the metadata folder holds misc alone");
+	android::validateFolders(folders);
 
-std::uint64_t allocatedBytes(const fs::path &path)
-{
-	struct stat details {};
-	require(stat(path.c_str(), &details) == 0);
-	return static_cast<std::uint64_t>(details.st_blocks) * 512U;
-}
+	/* What exists is kept, the data and the message included. */
+	writeText(folders.data / "kept", "kept");
+	requestCommand(folders, "boot-recovery");
+	prepared = android::prepareFolders(folders);
+	require(!prepared.dataCreated && !prepared.metadataCreated && !prepared.miscCreated);
+	require(readText(folders.data / "kept") == "kept");
+	require(miscCommand(folders) == "boot-recovery");
 
-/* What a disk is as a file: the same inode and modification time prove that
- * nothing wrote it or replaced it, the blocks that nothing was allocated. */
-struct FileIdentity {
-	ino_t inode;
-	off_t size;
-	timespec modified;
-	blkcnt_t blocks;
+	/* A data folder that is gone is a new one; the metadata folder too. */
+	fs::remove_all(folders.data);
+	prepared = android::prepareFolders(folders);
+	require(prepared.dataCreated && !prepared.metadataCreated && !prepared.miscCreated);
 
-	bool operator==(const FileIdentity &other) const
-	{
-		return inode == other.inode && size == other.size &&
-		       modified.tv_sec == other.modified.tv_sec &&
-		       modified.tv_nsec == other.modified.tv_nsec &&
-		       blocks == other.blocks;
+	/* The misc file is made again when it is missing, of another size or a
+	 * link, and the link's target is not touched. */
+	const auto misc = android::miscFile(folders);
+	fs::remove(misc);
+	require(android::prepareFolders(folders).miscCreated);
+	fs::resize_file(misc, android::miscFileBytes + 1U);
+	require(android::prepareFolders(folders).miscCreated);
+	require(fs::file_size(misc) == android::miscFileBytes && allZero(miscBytes(folders)));
+	const auto target = directory / "target";
+	writeText(target, std::string(android::miscFileBytes, 'x'));
+	fs::remove(misc);
+	fs::create_symlink(target, misc);
+	requireThrows([&] { android::validateFolders(folders); });
+	require(android::prepareFolders(folders).miscCreated);
+	require(!fs::is_symlink(misc) && fs::is_regular_file(misc));
+	require(readText(target) == std::string(android::miscFileBytes, 'x'));
+	/* A directory in its place is an error, not something to remove. */
+	fs::remove(misc);
+	fs::create_directory(misc);
+	requireThrows([&] { (void)android::prepareFolders(folders); });
+	requireThrows([&] { android::validateFolders(folders); });
+	fs::remove(misc);
+	(void)android::prepareFolders(folders);
+
+	/* A folder that is a file or a link, a folder whose parent is missing,
+	 * relative paths and folders that are one or nest are refused. */
+	const auto file = directory / "file";
+	writeText(file, "");
+	const auto link = directory / "link";
+	fs::create_directory_symlink(folders.data, link);
+	for (const auto &bad : std::vector<android::InstanceFolders>{
+		     {file, folders.metadata},
+		     {link, folders.metadata},
+		     {directory / "missing" / "data", folders.metadata},
+		     {"data", folders.metadata},
+		     {folders.data, "metadata"},
+		     {folders.data, folders.data},
+		     {folders.data, folders.data / "metadata"},
+		     {folders.metadata / "data", folders.metadata},
+		     {directory / "data/", directory / "data/./"},
+		     {directory / "metadata/../data", folders.data / "x"}}) {
+		requireThrows([&] { (void)android::prepareFolders(bad); });
+		requireThrows([&] { android::validateFolders(bad); });
 	}
-};
-
-FileIdentity identityOf(const fs::path &path)
-{
-	struct stat details {};
-	require(stat(path.c_str(), &details) == 0);
-	return {details.st_ino, details.st_size, details.st_mtimespec,
-		details.st_blocks};
-}
-
-/* A child that holds the disk open and locked as a running guest does, until
- * the object is destroyed. */
-class LockHolder final {
-public:
-	explicit LockHolder(const fs::path &path)
-	{
-		int ready[2];
-		int release[2];
-		require(pipe(ready) == 0 && pipe(release) == 0);
-		child_ = fork();
-		require(child_ >= 0);
-		if (child_ == 0) {
-			close(ready[0]);
-			close(release[1]);
-			const int descriptor = open(path.c_str(), O_RDWR);
-			struct flock lock {};
-			lock.l_type = F_WRLCK;
-			lock.l_whence = SEEK_SET;
-			const char status = descriptor >= 0 &&
-				fcntl(descriptor, F_SETLK, &lock) == 0 ? 'y' : 'n';
-			if (write(ready[1], &status, 1) != 1)
-				_exit(1);
-			char wait = 0;
-			if (read(release[0], &wait, 1) < 0)
-				_exit(1);
-			_exit(0);
-		}
-		close(ready[1]);
-		close(release[0]);
-		release_ = release[1];
-		char status = 'n';
-		require(read(ready[0], &status, 1) == 1 && status == 'y');
-		close(ready[0]);
-	}
-	~LockHolder()
-	{
-		close(release_);
-		int status = 0;
-		(void)waitpid(child_, &status, 0);
-	}
-	LockHolder(const LockHolder &) = delete;
-	LockHolder &operator=(const LockHolder &) = delete;
-
-private:
-	pid_t child_ = -1;
-	int release_ = -1;
-};
-
-void testDataDiskCreate(const Fixture &fixture, const fs::path &directory)
-{
-	const auto &layout = fixture.layout;
-	const auto path = directory / "data.img";
-	android::createDataDisk(layout, path, 4);
-
-	/* The host's tables are the producer tool's, byte for byte. */
-	requireTablesMatch(path, fixture.referenceData);
-	require(android::validateDataDisk(layout, path) == 4);
-	require(fs::file_size(path) == 4U * gibibyte);
-	/* Only the tables are written: a disk of any capacity costs no more. */
-	require(allocatedBytes(path) < 8U * mebibyte);
-	struct stat details {};
-	require(stat(path.c_str(), &details) == 0);
-	require((details.st_mode & 0077U) == 0);
-	/* misc is zero, which reads as no request. */
-	require(miscCommand(layout, path).empty());
-
-	/* Nothing is left beside it, and it is never replaced. */
-	require(entryCount(directory) == 1);
-	const auto before = readRange(path, 0, 2 * mebibyte);
-	requireThrows<std::system_error>([&] { android::createDataDisk(layout, path, 6); });
-	require(readRange(path, 0, 2 * mebibyte) == before);
-	require(fs::file_size(path) == 4U * gibibyte);
-	require(entryCount(directory) == 1);
-
-	for (const std::uint32_t gib : {0U, 3U, 129U})
-		requireThrows([&] { android::createDataDisk(layout, directory / "other.img", gib); });
-	for (const char *name : {"a,b.img", "a b.img", "a:b.img"})
-		requireThrows([&] { android::createDataDisk(layout, directory / name, 4); });
-	require(entryCount(directory) == 1);
-
-	/* Through a link, not even into place. */
-	const auto link = directory / "link.img";
-	fs::create_symlink(path, link);
-	requireThrows([&] { (void)android::validateDataDisk(layout, link); });
-	requireThrows<std::system_error>([&] { android::createDataDisk(layout, link, 4); });
-	fs::remove(link);
-	fs::remove(path);
-}
-
-void testDataDiskValidation(const Fixture &fixture, const fs::path &directory)
-{
-	const auto &layout = fixture.layout;
-	const auto path = newDataDisk(layout, directory);
-	require(android::validateDataDisk(layout, path) == 4);
-
-	/* Every byte of the tables matters. */
-	const auto size = fs::file_size(path);
-	for (const auto offset : {std::uint64_t{450}, sectorSize + 20U, sectorSize + 56U,
-				  2U * sectorSize + 40U, 2U * sectorSize + 128U + 32U,
-				  size - sectorSize + 24U, size - 33U * sectorSize + 16U}) {
-		flipByte(path, offset);
-		requireThrows([&] { (void)android::validateDataDisk(layout, path); });
-		flipByte(path, offset);
-		require(android::validateDataDisk(layout, path) == 4);
-	}
-
-	/* The capacity is whole GiB within the template's range. */
-	fs::resize_file(path, size + pageSize);
-	requireThrows([&] { (void)android::validateDataDisk(layout, path); });
-	fs::resize_file(path, size + gibibyte);
-	requireThrows([&] { (void)android::validateDataDisk(layout, path); });
-	fs::resize_file(path, size);
-	require(android::validateDataDisk(layout, path) == 4);
-
-	/* A file that is not read-write, not regular, or a data disk of another
-	 * layout. */
-	require(chmod(path.c_str(), S_IRUSR) == 0);
-	requireThrows([&] { (void)android::validateDataDisk(layout, path); });
-	require(chmod(path.c_str(), S_IRUSR | S_IWUSR) == 0);
-	requireThrows([&] { (void)android::validateDataDisk(layout, directory); });
-	requireThrows([&] { (void)android::validateDataDisk(layout, directory / "missing.img"); });
-	requireThrows([&] {
-		(void)android::validateDataDisk(layout, fixture.release / android::releaseSystemDisk);
-	});
-
-	const auto changed = replaceOnce(
-		readText(fixture.release / android::releaseLayout),
-		"\"start_bytes\": 67108864", "\"start_bytes\": 134217728");
-	const auto changedLayout = android::parseLayout(changed);
-	requireThrows([&] { (void)android::validateDataDisk(changedLayout, path); });
-	fs::remove(path);
-}
-
-void testDataDiskGrow(const Fixture &fixture, const fs::path &directory)
-{
-	const auto &layout = fixture.layout;
-
-	/* An absent disk is created at the template's default, or at the capacity
-	 * asked for; a present one is left alone unless it must grow. */
-	const auto path = directory / "data.img";
-	auto prepared = android::prepareDataDisk(layout, path, 0);
-	require(prepared.change == android::DataDiskChange::created &&
-		prepared.capacityGiB == 8);
-	require(fs::file_size(path) == 8U * gibibyte);
-	prepared = android::prepareDataDisk(layout, path, 0);
-	require(prepared.change == android::DataDiskChange::none && prepared.capacityGiB == 8);
-	prepared = android::prepareDataDisk(layout, path, 8);
-	require(prepared.change == android::DataDiskChange::none && prepared.capacityGiB == 8);
-	fs::remove(path);
-	prepared = android::prepareDataDisk(layout, path, 5);
-	require(prepared.change == android::DataDiskChange::created &&
-		prepared.capacityGiB == 5);
-
-	/* Data the guest wrote survives the grow, and stays where it was. */
-	const auto userdata = layout.data.partition("userdata").offset;
-	const auto metadata = layout.data.partition("metadata").offset;
-	const auto marker = bytesOf("a block of userdata");
-	writeAt(path, userdata + 12345U, marker);
-	writeAt(path, metadata + 77U, marker);
-	requestCommand(layout, path, "boot-recovery");
-
-	/* The old backup tables lie in what becomes userdata. */
-	const auto oldEnd = 5U * gibibyte;
-	require(readRange(path, oldEnd - sectorSize, 1)[0] == std::byte{'E'});
-	prepared = android::prepareDataDisk(layout, path, 7);
-	require(prepared.change == android::DataDiskChange::grown && prepared.capacityGiB == 7);
-	require(fs::file_size(path) == 7U * gibibyte);
-	require(android::validateDataDisk(layout, path) == 7);
-	require(readRange(path, userdata + 12345U, marker.size()) == marker);
-	require(readRange(path, metadata + 77U, marker.size()) == marker);
-	require(miscCommand(layout, path) == "boot-recovery");
-	const auto stale = readRange(path, oldEnd - 34U * sectorSize, 34U * sectorSize);
-	require(std::all_of(stale.begin(), stale.end(),
-			    [](std::byte value) { return value == std::byte{}; }));
-	require(allocatedBytes(path) < 8U * mebibyte);
-	/* A grown disk is a fresh disk of that size, apart from what the guest
-	 * wrote. */
-	const auto fresh = directory / "fresh.img";
-	android::createDataDisk(layout, fresh, 7);
-	require(readRange(path, 7U * gibibyte - mebibyte, mebibyte) ==
-		readRange(fresh, 7U * gibibyte - mebibyte, mebibyte));
-	fs::remove(fresh);
-
-	/* A request below the disk keeps the disk: the caller asked for a size
-	 * the disk already exceeds, as an application does after the disk grew
-	 * for a start that never recorded it. Nothing is written, replaced or
-	 * left beside it. */
-	{
-		const auto before = identityOf(path);
-		const auto head = readRange(path, 0, 2 * mebibyte);
-		const auto tail = readRange(path, 7U * gibibyte - mebibyte, mebibyte);
-		for (const std::uint32_t smaller : {6U, 1U}) {
-			prepared = android::prepareDataDisk(layout, path, smaller);
-			require(prepared.change == android::DataDiskChange::none &&
-				prepared.capacityGiB == 7);
-		}
-		require(identityOf(path) == before);
-		require(android::validateDataDisk(layout, path) == 7);
-		require(readRange(path, 0, 2 * mebibyte) == head);
-		require(readRange(path, 7U * gibibyte - mebibyte, mebibyte) == tail);
-		require(readRange(path, userdata + 12345U, marker.size()) == marker);
-		require(readRange(path, metadata + 77U, marker.size()) == marker);
-		require(miscCommand(layout, path) == "boot-recovery");
-		require(entryCount(directory) == 1);
-	}
-
-	/* growDataDisk keeps its own precondition: it grows or it throws. */
-	requireThrows([&] { android::growDataDisk(layout, path, 7); });
-	requireThrows([&] { android::growDataDisk(layout, path, 6); });
-	requireThrows([&] { android::growDataDisk(layout, path, 129); });
-	/* A request beyond the template's range still fails, and the disk stays. */
-	requireThrows([&] { (void)android::prepareDataDisk(layout, path, 129); });
-	require(android::validateDataDisk(layout, path) == 7);
-	require(entryCount(directory) == 1);
-
-	/* A disk a guest holds open is not grown under it. */
-	{
-		require(!android::lockedByAnotherProcess(path));
-		const LockHolder holder{path};
-		require(android::lockedByAnotherProcess(path));
-		requireThrows<std::runtime_error>([&] { android::growDataDisk(layout, path, 9); });
-		require(android::validateDataDisk(layout, path) == 7);
-	}
-	/* The kernel's lock is an open file description lock, so a guest in this
-	 * process holds the disk as well, and the probe's own descriptor, opened
-	 * and closed by each look, does not end it. */
-	{
-		const int held = open(path.c_str(), O_RDWR);
-		require(held >= 0);
-		struct flock lock {};
-		lock.l_type = F_WRLCK;
-		lock.l_whence = SEEK_SET;
-		require(fcntl(held, F_OFD_SETLK, &lock) == 0);
-		require(android::lockedByAnotherProcess(path));
-		require(android::lockedByAnotherProcess(path),
-			"the probe ended the lock it looked for");
-		requireThrows<std::runtime_error>([&] { android::growDataDisk(layout, path, 9); });
-		require(close(held) == 0);
-	}
-	require(!android::lockedByAnotherProcess(path));
-	android::growDataDisk(layout, path, 64);
-	require(android::validateDataDisk(layout, path) == 64);
-	require(readRange(path, userdata + 12345U, marker.size()) == marker);
-	require(entryCount(directory) == 1);
-
-	/* A grow that cannot start leaves the disk as it was. */
-	const auto damaged = directory / "damaged.img";
-	android::createDataDisk(layout, damaged, 4);
-	flipByte(damaged, sectorSize + 20U);
-	requireThrows([&] { android::growDataDisk(layout, damaged, 6); });
-	require(fs::file_size(damaged) == 4U * gibibyte);
-	fs::remove(damaged);
-	fs::remove(path);
+	require(!fs::exists(directory / "missing"));
+	/* A link above a folder that leads one into the other is found once the
+	 * paths are resolved. */
+	const auto nested = directory / "nested";
+	fs::create_directory(nested);
+	fs::create_directory_symlink(folders.data, directory / "into-data");
+	const android::InstanceFolders throughLink{
+		folders.data, directory / "into-data" / "metadata"};
+	(void)android::prepareFolders(throughLink);
+	requireThrows([&] { android::validateFolders(throughLink); });
+	android::checkFolderPaths(throughLink);
+	/* Sibling folders that share a prefix of their names are two folders. */
+	android::checkFolderPaths({directory / "data", directory / "data-old"});
 }
 
 /* ------------------------------------------------------------- boot */
@@ -706,151 +494,251 @@ void testDataDiskGrow(const Fixture &fixture, const fs::path &directory)
 void testStorageBoot(const Fixture &fixture, const fs::path &directory)
 {
 	const auto &layout = fixture.layout;
-	const auto data = newDataDisk(layout, directory);
-	const android::Storage storage{fixture.release, data};
+	const auto folders = newFolders(directory);
+	const android::Storage storage{fixture.release, folders};
 	const auto &initBoot = layout.systemPartition("init_boot");
-	const auto &recovery = layout.systemPartition("recovery");
+	require(storage.folders().data == folders.data &&
+		storage.folders().metadata == folders.metadata && storage.media().empty());
 
-	/* The data disk's bootloader message picks the ramdisk. */
-	const auto automatic = storage.selectBoot(android::BootMode::automatic);
-	require(automatic.mode == android::BootMode::normal);
-	require(automatic.ramdisk.offset == initBoot.offset + pageSize);
-	require(automatic.ramdisk.size == normalRamdiskSize);
-	const auto forced = storage.selectBoot(android::BootMode::recovery);
-	require(forced.mode == android::BootMode::recovery);
-	require(forced.ramdisk.offset == recovery.offset + pageSize);
-	require(forced.ramdisk.size == recoveryRamdiskSize);
-	require(storage.selectBoot(android::BootMode::normal).mode ==
-		android::BootMode::normal);
-	requestCommand(layout, data, "boot-recovery");
-	require(storage.selectBoot(android::BootMode::automatic).mode ==
-		android::BootMode::recovery);
-	require(storage.selectBoot(android::BootMode::normal).mode ==
-		android::BootMode::normal);
-	requestCommand(layout, data, "");
-	requireThrows([&] { (void)storage.selectBoot(static_cast<android::BootMode>(9)); });
+	const auto boot = storage.selectBoot();
+	require(boot.kind() == android::RamdiskKind::stock && boot.ramdiskFile.empty());
+	require(boot.ramdisk.offset == initBoot.offset + pageSize);
+	require(boot.ramdisk.size == normalRamdiskSize);
+	requireThrows([&] { (void)storage.selectBoot(static_cast<android::RootMode>(9)); });
 
-	/* The kernel arguments attach the system disk read-only as the first
-	 * disk, the data disk as the second, and nothing else. */
+	/* The arguments attach the system disk read-only as the only disk and
+	 * share the two folders under the tags the release's fstab mounts. */
 	const auto system = (fixture.release / android::releaseSystemDisk).string();
-	const auto arguments = storage.kernelArguments(automatic);
+	const auto arguments = storage.launchArguments(boot);
 	require((arguments == std::vector<std::string>{
 		"ubd0r=" + system,
-		"ubd1=" + data.string(),
+		"--host-directory=hostmeta=" + folders.metadata.string(),
+		"--host-directory=hostdata=" + folders.data.string(),
 		"initrd=" + system,
 		"initrd_offset=" + std::to_string(initBoot.offset + pageSize),
 		"initrd_size=" + std::to_string(normalRamdiskSize),
 		"root=/dev/ram0",
 		"rootfstype=ramfs"}));
+	/* A shared storage folder adds its share and the property vold reads. */
+	const auto media = directory / "media";
+	fs::create_directory(media);
+	const android::Storage withMedia{fixture.release, folders, media};
+	auto withMediaArguments = arguments;
+	withMediaArguments.push_back("--host-directory=media=" + media.string());
+	withMediaArguments.emplace_back("androidboot.kernarium.host_media=1");
+	require(withMedia.launchArguments(boot) == withMediaArguments);
+	requireThrows([&] { (void)android::Storage{fixture.release, folders, "media"}; });
+	requireThrows([&] {
+		(void)android::Storage{fixture.release, folders, folders.data / "media"};
+	});
+	requireThrows([&] {
+		(void)android::Storage{fixture.release, folders, folders.metadata};
+	});
 
-	/* A damaged data disk stops the next boot. */
-	flipByte(data, sectorSize + 20U);
-	requireThrows([&] { (void)storage.selectBoot(android::BootMode::normal); });
-	requireThrows([&] { (void)storage.consumeBootloaderCommand(); });
-	requireThrows([&] { (void)storage.selectRestartBoot(); });
-	flipByte(data, sectorSize + 20U);
-	(void)storage.selectBoot(android::BootMode::normal);
+	/* Folders that are gone, or a misc file that is not one, stop the next
+	 * boot; the bootloader request's step makes misc again. */
+	fs::remove(android::miscFile(folders));
+	requireThrows([&] { (void)storage.selectBoot(); });
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::none);
+	(void)storage.selectBoot();
+	fs::rename(folders.data, directory / "moved");
+	requireThrows([&] { (void)storage.selectBoot(); });
+	requireThrows([&] { (void)storage.takeBootloaderRequest(); });
+	fs::rename(directory / "moved", folders.data);
+	(void)storage.selectBoot();
 
-	/* Boot partitions that are not kernelless v4 images, or whose ramdisk
-	 * does not fit the image, are refused for either boot. */
+	/* A boot partition that is not a kernelless v4 image, or whose ramdisk
+	 * does not fit the image, is refused. */
 	const auto release = copyRelease(fixture, directory, "boot-images");
-	const android::Storage damaged{release, data};
+	const android::Storage damaged{release, folders};
 	const auto disk = release / android::releaseSystemDisk;
 	flipByte(disk, initBoot.offset);
-	for (const auto mode : {android::BootMode::normal, android::BootMode::recovery})
-		requireThrows([&] { (void)damaged.selectBoot(mode); });
+	requireThrows([&] { (void)damaged.selectBoot(); });
 	flipByte(disk, initBoot.offset);
-	(void)damaged.selectBoot(android::BootMode::normal);
-	writeAt(disk, recovery.offset + 12U + 3U, bytesOf(std::string(1, '\x7f')));
-	for (const auto mode : {android::BootMode::normal, android::BootMode::recovery})
-		requireThrows([&] { (void)damaged.selectBoot(mode); });
+	(void)damaged.selectBoot();
+	writeAt(disk, initBoot.offset + 12U + 3U, bytesOf(std::string(1, '\x7f')));
+	requireThrows([&] { (void)damaged.selectBoot(); });
 	fs::remove_all(release);
-	fs::remove(data);
 }
 
-/* There is no bootloader, so a restart consumes the one-shot request `reboot
- * bootloader` leaves in the misc partition, as a bootloader that continues
- * does: only the command field changes, and nothing else is consumed. */
-void testBootloaderCommandIsConsumed(const Fixture &fixture, const fs::path &directory)
+/* The host acts on the bootloader message before every boot, as a bootloader
+ * would: there is no bootloader and no recovery, so their requests are
+ * cleared, Android's factory reset empties the folders, and RescueParty's
+ * request is left for the person to answer. */
+void testBootloaderMessage(const Fixture &fixture, const fs::path &directory)
 {
-	const auto &layout = fixture.layout;
-	const auto disk = newDataDisk(layout, directory);
-	const android::Storage storage{fixture.release, disk};
-	const std::string bootloader = "bootonce-bootloader";
+	using android::BootloaderAction;
+	using android::BootloaderRequest;
+	const auto folders = newFolders(directory);
+	const android::Storage storage{fixture.release, folders};
 
-	/* Nothing to consume leaves the disk alone. */
-	const auto pristine = aroundMisc(layout, disk);
-	require(!storage.consumeBootloaderCommand());
-	require(aroundMisc(layout, disk) == pristine);
+	/* Nothing to do leaves the file alone. */
+	const auto pristine = miscBytes(folders);
+	require(android::readBootloaderRequest(folders) == BootloaderRequest::none);
+	require(storage.takeBootloaderRequest() == BootloaderAction::none);
+	require(miscBytes(folders) == pristine);
 
-	/* The request is cleared, and only the 32-byte command field changes. A
-	 * status, recovery and stage that follow it in the message stay. */
-	requestCommand(layout, disk, bootloader);
-	writeAt(disk, miscOffset(layout) + 32U + 32U, bytesOf("recovery-field-stays"));
-	const auto requested = aroundMisc(layout, disk);
-	require(miscCommand(layout, disk) == bootloader);
-	require(storage.consumeBootloaderCommand());
+	/* A bootloader request: only the 32-byte command field changes. A
+	 * status, recovery and stage that follow it in the message stay, and so
+	 * does what lies past the message. */
+	requestCommand(folders, "bootonce-bootloader", "recovery-field-stays");
+	writeAt(android::miscFile(folders), 4096, bytesOf("past-the-message"));
+	const auto requested = miscBytes(folders);
+	require(android::readBootloaderRequest(folders) == BootloaderRequest::bootloader);
+	require(storage.takeBootloaderRequest() == BootloaderAction::bootloaderCleared);
 	auto expected = requested;
-	std::fill_n(expected.begin() + static_cast<std::ptrdiff_t>(16U * sectorSize) +
-			    static_cast<std::ptrdiff_t>(mebibyte),
-		    32, std::byte{});
-	require(aroundMisc(layout, disk) == expected);
-	require(miscCommand(layout, disk).empty());
-	require(!storage.consumeBootloaderCommand());
+	std::fill_n(expected.begin(), 32, std::byte{});
+	require(miscBytes(folders) == expected);
+	require(storage.takeBootloaderRequest() == BootloaderAction::none);
 
-	/* Recovery's request is recovery's to clear, not the host's. */
-	requestCommand(layout, disk, "boot-recovery");
-	const auto recovery = aroundMisc(layout, disk);
-	require(!storage.consumeBootloaderCommand());
-	require(aroundMisc(layout, disk) == recovery);
-
-	/* Only the exact request: a longer or shorter name, and a field with no
-	 * terminator, are not it. */
+	/* Only the exact commands: a longer or shorter name, and a field with no
+	 * terminator, are none, and stay. */
 	for (const std::string other : {"bootonce-bootloader2", "bootonce-bootload",
-					"boot-bootloader", "boot-fastboot"}) {
-		requestCommand(layout, disk, other);
-		require(!storage.consumeBootloaderCommand());
-		require(miscCommand(layout, disk) == other);
+					"boot-bootloader", "boot-fastboot",
+					"boot-recoveryx", "boot-recover"}) {
+		requestCommand(folders, other, "recovery\n--wipe_data\n");
+		require(android::readBootloaderRequest(folders) == BootloaderRequest::none);
+		require(storage.takeBootloaderRequest() == BootloaderAction::none);
+		require(miscCommand(folders) == other);
 	}
-	writeAt(disk, miscOffset(layout), bytesOf(std::string(32, 'b')));
-	require(!storage.consumeBootloaderCommand());
-	requireThrows([&] { (void)storage.selectBoot(android::BootMode::automatic); });
-	(void)storage.selectBoot(android::BootMode::normal);
+	requestCommand(folders, "");
+	writeAt(android::miscFile(folders), 0, bytesOf(std::string(32, 'b')));
+	require(storage.takeBootloaderRequest() == BootloaderAction::none);
+	(void)storage.selectBoot();
+
+	/* Any recovery request that is not a wipe: the whole message is
+	 * cleared, and the rest of the file stays. */
+	const std::string reason{"--reason=test\n--locale=en-US\n"};
+	for (const std::string &arguments : std::vector<std::string>{
+		     "", "recovery\n", "recovery\n--update_package=/x\n",
+		     "recovery\n--wipe_data_x\n", "recovery\n --wipe_data\n",
+		     "recovery\n--wipe_data \n", "recovery\n--wipe_cache\n" + reason,
+		     "recovery\n--prompt_and_wipe_datax\n"}) {
+		requestCommand(folders, "boot-recovery", arguments);
+		require(android::readBootloaderRequest(folders) == BootloaderRequest::recovery);
+		require(storage.takeBootloaderRequest() == BootloaderAction::recoveryCleared);
+		require(messageCleared(folders));
+		require(readRange(android::miscFile(folders), 4096, 16) ==
+			bytesOf("past-the-message"));
+	}
+
+	/* The factory reset's arguments, on a line of their own anywhere among
+	 * the others, even when no terminator ends the field. */
+	for (const std::string &arguments : std::vector<std::string>{
+		     "recovery\n--wipe_data\n" + reason,
+		     "recovery\n" + reason + "--wipe_data",
+		     "--wipe_data\n",
+		     "recovery\n--prompt_and_wipe_data\n--wipe_data\n"})
+	{
+		requestCommand(folders, "boot-recovery", arguments);
+		require(android::readBootloaderRequest(folders) == BootloaderRequest::wipeData);
+	}
+	std::string full(768, 'x');
+	full.replace(0, 12, "--wipe_data\n");
+	requestCommand(folders, "boot-recovery", full);
+	require(android::readBootloaderRequest(folders) == BootloaderRequest::wipeData);
+	for (const std::string &arguments : std::vector<std::string>{
+		     "recovery\n--prompt_and_wipe_data\n" + reason,
+		     "recovery\n--prompt_and_wipe_data"}) {
+		requestCommand(folders, "boot-recovery", arguments);
+		require(android::readBootloaderRequest(folders) ==
+			BootloaderRequest::promptAndWipeData);
+	}
 
 	/* A request the host cannot clear is an error, not a silent boot. */
-	requestCommand(layout, disk, bootloader);
-	require(chmod(disk.c_str(), S_IRUSR) == 0);
-	requireThrows([&] { (void)storage.consumeBootloaderCommand(); });
-	require(chmod(disk.c_str(), S_IRUSR | S_IWUSR) == 0);
-	require(miscCommand(layout, disk) == bootloader);
-	fs::remove(disk);
+	requestCommand(folders, "bootonce-bootloader");
+	const auto misc = android::miscFile(folders);
+	require(chmod(misc.c_str(), S_IRUSR) == 0);
+	requireThrows([&] { (void)storage.takeBootloaderRequest(); });
+	require(chmod(misc.c_str(), S_IRUSR | S_IWUSR) == 0);
+	require(miscCommand(folders) == "bootonce-bootloader");
+	require(storage.takeBootloaderRequest() == BootloaderAction::bootloaderCleared);
 }
 
-/* With /data in a host directory, recovery's wipe leaves an ext4 superblock in
- * the userdata partition nothing else writes; the host takes it once, and
- * empties the directory but keeps it. */
-void testDataWipeIsTaken(const Fixture &fixture, const fs::path &directory)
+/* Android's factory reset empties both folders, but for misc, and the guest
+ * metadata darwinfs keeps on the folders themselves; the folders, the
+ * installation's identity beside them and the host's own attributes stay. */
+void testFactoryReset(const Fixture &fixture, const fs::path &directory)
 {
-	const auto &layout = fixture.layout;
-	const auto disk = newDataDisk(layout, directory);
-	const android::Storage storage{fixture.release, disk};
-	require(!storage.takeDataWipe());
-	const auto superblock = layout.data.partition("userdata").offset + 1024U;
-	writeAt(disk, superblock + 56U, bytesOf("\x53\xef"));
-	require(storage.takeDataWipe());
-	require(!storage.takeDataWipe());
-	fs::remove(disk);
+	const auto folders = newFolders(directory);
+	const android::Storage storage{fixture.release, folders};
+	const auto identity = android::identityFile(folders.data);
+	writeText(identity, "identity");
+	fs::create_directories(folders.data / "system" / "users");
+	writeText(folders.data / "system" / "users" / "0.xml", "users");
+	fs::create_symlink("system", folders.data / "link");
+	fs::create_symlink(identity, folders.data / "outside");
+	fs::create_directories(folders.metadata / "vold" / "metadata_encryption");
+	writeText(folders.metadata / "apex", "apex");
+	for (const auto &folder : {folders.data, folders.metadata}) {
+		require(setxattr(folder.c_str(), "com.kernarium.guest.stat", "s", 1, 0,
+				 XATTR_NOFOLLOW) == 0);
+		require(setxattr(folder.c_str(), "user.kept", "k", 1, 0, XATTR_NOFOLLOW) == 0);
+	}
+	const auto misc = android::miscFile(folders);
+	require(setxattr(misc.c_str(), "com.kernarium.guest.x.security.selinux", "l", 1,
+			 0, XATTR_NOFOLLOW) == 0);
+	writeAt(misc, 4096, bytesOf("past-the-message"));
+	requestCommand(folders, "boot-recovery",
+		       "recovery\n--wipe_data\n--reason=test\n");
 
-	const auto data = directory / "data";
-	fs::create_directories(data / "system" / "users");
-	writeText(data / "system" / "users" / "0.xml", "users");
-	fs::create_symlink("system", data / "link");
-	require(setxattr(data.c_str(), "com.kernarium.guest.stat", "s", 1, 0, XATTR_NOFOLLOW) == 0);
-	require(setxattr(data.c_str(), "user.kept", "k", 1, 0, XATTR_NOFOLLOW) == 0);
-	android::emptyHostData(data);
-	require(fs::is_directory(data) && fs::is_empty(data));
-	require(getxattr(data.c_str(), "com.kernarium.guest.stat", nullptr, 0, 0, XATTR_NOFOLLOW) < 0);
-	require(getxattr(data.c_str(), "user.kept", nullptr, 0, 0, XATTR_NOFOLLOW) == 1);
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::wiped);
+	require(fs::is_directory(folders.data) && fs::is_empty(folders.data));
+	require(entryCount(folders.metadata) == 1 && fs::is_regular_file(misc));
+	for (const auto &folder : {folders.data, folders.metadata}) {
+		require(getxattr(folder.c_str(), "com.kernarium.guest.stat", nullptr, 0, 0,
+				 XATTR_NOFOLLOW) < 0);
+		require(getxattr(folder.c_str(), "user.kept", nullptr, 0, 0,
+				 XATTR_NOFOLLOW) == 1);
+	}
+	require(readText(identity) == "identity", "the wipe reached outside the folder");
+	require(messageCleared(folders));
+	require(readRange(misc, 4096, 16) == bytesOf("past-the-message"));
+	require(fs::file_size(misc) == android::miscFileBytes);
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::none);
+	(void)storage.selectBoot();
+}
+
+/* RescueParty's request stops the boot until it is answered: trying again
+ * clears it and keeps the data, erasing is the factory reset. */
+void testRescuePrompt(const Fixture &fixture, const fs::path &directory)
+{
+	const auto folders = newFolders(directory);
+	const android::Storage storage{fixture.release, folders};
+	const std::string prompt{"recovery\n--prompt_and_wipe_data\n--reason=test\n"};
+	writeText(folders.data / "kept", "kept");
+
+	requestCommand(folders, "boot-recovery", prompt);
+	const auto requested = miscBytes(folders);
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::rescuePrompt);
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::rescuePrompt);
+	require(miscBytes(folders) == requested, "the request did not stay for the answer");
+	require(fs::exists(folders.data / "kept"));
+
+	android::answerRescuePrompt(folders, android::RescueAnswer::tryAgain);
+	require(messageCleared(folders));
+	require(readText(folders.data / "kept") == "kept");
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::none);
+
+	requestCommand(folders, "boot-recovery", prompt);
+	writeText(folders.metadata / "gone", "gone");
+	android::answerRescuePrompt(folders, android::RescueAnswer::erase);
+	require(fs::is_empty(folders.data) && entryCount(folders.metadata) == 1);
+	require(messageCleared(folders));
+	require(storage.takeBootloaderRequest() == android::BootloaderAction::none);
+
+	/* An answer needs the folders, makes a missing misc again, and is one of
+	 * the two. */
+	fs::remove(android::miscFile(folders));
+	android::answerRescuePrompt(folders, android::RescueAnswer::tryAgain);
+	require(fs::file_size(android::miscFile(folders)) == android::miscFileBytes);
+	requireThrows([&] {
+		android::answerRescuePrompt(folders, static_cast<android::RescueAnswer>(7));
+	});
+	requireThrows([&] {
+		android::answerRescuePrompt({directory / "none", directory / "nometa"},
+					    android::RescueAnswer::erase);
+	});
 }
 
 /* Runs `body` on a thread of its own and fails, instead of hanging, when it
@@ -868,30 +756,25 @@ void requireReturns(std::chrono::seconds limit, const char *what, Body body)
 }
 
 /* The release's own root image (the Magisk-patched copy of init_boot, beside
- * the system disk) replaces the normal boot's ramdisk on every boot and
- * restart when the guest is asked for root. Only its ramdisk is used, recovery
- * is untouched, and anything malformed, absent or linked is refused. */
+ * the system disk) replaces the ramdisk on every boot and restart when the
+ * guest is asked for root. Only its ramdisk is used, and anything malformed,
+ * absent or linked is refused. */
 void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 {
 	const auto &layout = fixture.layout;
-	const auto data = newDataDisk(layout, directory);
+	const auto folders = newFolders(directory);
 	const auto &initBoot = layout.systemPartition("init_boot");
 	const auto release = copyRelease(fixture, directory, "root-release");
-	const android::Storage storage{release, data};
+	const android::Storage storage{release, folders};
 	const auto system = (release / android::releaseSystemDisk).string();
 	const auto image = release / android::releaseRootBootImage;
 
-	/* A release with no root image boots as before and refuses the option;
-	 * recovery is not asked for it. */
+	/* A release with no root image boots as before and refuses the option. */
 	require(!storage.carriesRoot());
-	require(storage.selectBoot(android::BootMode::normal).ramdiskFile.empty());
+	require(storage.selectBoot().ramdiskFile.empty());
+	requireThrows([&] { (void)storage.selectBoot(android::RootMode::on); });
 	requireThrows([&] {
-		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
-	});
-	requireThrows([&] { (void)storage.selectRestartBoot(android::RootMode::on); });
-	requireThrows([&] {
-		(void)storage.selectBoot(android::BootMode::normal,
-					 static_cast<android::RootMode>(7));
+		(void)storage.selectBoot(static_cast<android::RootMode>(7));
 	});
 
 	/* The release's init_boot as the root image, its ramdisk made a newc
@@ -908,51 +791,31 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	writeAt(image, pageSize, bytesOf("070701"));
 	require(storage.carriesRoot());
 
-	const auto taken = storage.selectBoot(android::BootMode::normal, android::RootMode::on);
-	require(taken.mode == android::BootMode::normal);
+	const auto taken = storage.selectBoot(android::RootMode::on);
 	require(taken.kind() == android::RamdiskKind::root);
 	require(taken.ramdiskFile == image);
 	require(taken.ramdisk.offset == pageSize);
 	require(taken.ramdisk.size == normalRamdiskSize);
-	require((storage.kernelArguments(taken) == std::vector<std::string>{
+	require((storage.launchArguments(taken) == std::vector<std::string>{
 		"ubd0r=" + system,
-		"ubd1=" + data.string(),
+		"--host-directory=hostmeta=" + folders.metadata.string(),
+		"--host-directory=hostdata=" + folders.data.string(),
 		"initrd=" + image.string(),
 		"initrd_offset=" + std::to_string(pageSize),
 		"initrd_size=" + std::to_string(normalRamdiskSize),
 		"root=/dev/ram0",
 		"rootfstype=ramfs"}));
-	/* Automatic mode and a restart take it too; without the option the
-	 * system disk's own ramdisk is still the one. */
-	require(storage.selectBoot(android::BootMode::automatic, android::RootMode::on)
-			.ramdiskFile == image);
-	require(storage.selectRestartBoot(android::RootMode::on).boot.ramdiskFile == image);
-	const auto stock = storage.selectBoot(android::BootMode::normal);
+	/* Without the option the system disk's own ramdisk is still the one. */
+	const auto stock = storage.selectBoot();
 	require(stock.kind() == android::RamdiskKind::stock);
 	require(stock.ramdiskFile.empty());
 	require(stock.ramdisk.offset == initBoot.offset + pageSize);
-	require(storage.kernelArguments(stock)[2] == "initrd=" + system);
-	require(storage.selectRestartBoot().boot.ramdiskFile.empty());
-
-	/* Recovery never takes it, and does not read it. */
-	const auto recovery = storage.selectBoot(android::BootMode::recovery, android::RootMode::on);
-	require(recovery.kind() == android::RamdiskKind::recovery);
-	require(recovery.ramdiskFile.empty());
-	require(recovery.ramdisk.offset == layout.systemPartition("recovery").offset + pageSize);
-	requestCommand(layout, data, "boot-recovery");
-	require(storage.selectRestartBoot(android::RootMode::on).boot.ramdiskFile.empty());
-	/* An automatic restart into recovery boots recovery's ramdisk, not the
-	 * root image the run asked for: the boot is recovery's. */
-	require(storage.selectRestartBoot(android::RootMode::on).boot.kind() ==
-		android::RamdiskKind::recovery);
-	requestCommand(layout, data, "");
+	require(storage.launchArguments(stock)[3] == "initrd=" + system);
 
 	const auto refuse = [&] {
-		requireThrows([&] {
-			(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
-		});
+		requireThrows([&] { (void)storage.selectBoot(android::RootMode::on); });
 		/* The stock boot never reads the root image. */
-		require(storage.selectBoot(android::BootMode::normal).ramdiskFile.empty());
+		require(storage.selectBoot().ramdiskFile.empty());
 	};
 	/* An image that is not a regular file the release carries. */
 	const auto original = release / "root" / "original.img";
@@ -1030,7 +893,7 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 				 "\x28\xb5\x2f\xfd"sv, "070702"sv}) {
 		fs::copy_file(image, original, fs::copy_options::overwrite_existing);
 		writeAt(image, pageSize, bytesOf(magic));
-		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+		(void)storage.selectBoot(android::RootMode::on);
 		fs::rename(original, image);
 	}
 	/* A file with no ramdisk page. */
@@ -1043,99 +906,52 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	 * is the most taken. */
 	fs::copy_file(image, original, fs::copy_options::overwrite_existing);
 	fs::resize_file(image, 256U * mebibyte);
-	(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+	(void)storage.selectBoot(android::RootMode::on);
 	fs::resize_file(image, 256U * mebibyte + 1U);
 	refuse();
 	fs::rename(original, image);
-	(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
+	(void)storage.selectBoot(android::RootMode::on);
 
-	/* A damaged data disk stops a rooted boot as it stops any other. */
-	flipByte(data, sectorSize + 20U);
-	requireThrows([&] {
-		(void)storage.selectBoot(android::BootMode::normal, android::RootMode::on);
-	});
-	flipByte(data, sectorSize + 20U);
+	/* A misc file that is not one stops a rooted boot as it stops any other. */
+	const auto misc = android::miscFile(folders);
+	fs::resize_file(misc, android::miscFileBytes - 1U);
+	requireThrows([&] { (void)storage.selectBoot(android::RootMode::on); });
+	fs::resize_file(misc, android::miscFileBytes);
+	(void)storage.selectBoot(android::RootMode::on);
 	fs::remove_all(release);
-	fs::remove(data);
 }
 
-/* Every restart selects the ramdisk in automatic mode, whatever the first
- * boot was given, so `reboot recovery` boots recovery and `reboot bootloader`
- * boots normally after its request is consumed. */
-void testRestartSelectsAutomaticMode(const Fixture &fixture, const fs::path &directory)
-{
-	const auto &layout = fixture.layout;
-	const auto disk = newDataDisk(layout, directory);
-	const android::Storage storage{fixture.release, disk};
-	const auto initBoot = layout.systemPartition("init_boot").offset + pageSize;
-	const auto recovery = layout.systemPartition("recovery").offset + pageSize;
-
-	/* A first boot forced into recovery does not make the restart one. */
-	require(storage.selectBoot(android::BootMode::recovery).mode ==
-		android::BootMode::recovery);
-	auto restarted = storage.selectRestartBoot();
-	require(restarted.boot.mode == android::BootMode::normal);
-	require(restarted.boot.ramdisk.offset == initBoot);
-	require(restarted.boot.ramdisk.size == normalRamdiskSize);
-	require(!restarted.bootloaderConsumed);
-
-	/* `reboot recovery`: init left boot-recovery, and recovery boots; the
-	 * request stays for recovery to clear. */
-	requestCommand(layout, disk, "boot-recovery");
-	restarted = storage.selectRestartBoot();
-	require(restarted.boot.mode == android::BootMode::recovery);
-	require(restarted.boot.ramdisk.offset == recovery);
-	require(restarted.boot.ramdisk.size == recoveryRamdiskSize);
-	require(!restarted.bootloaderConsumed);
-	require(miscCommand(layout, disk) == "boot-recovery");
-
-	/* The same request read by an automatic selection of its own. */
-	require(storage.selectBoot(android::BootMode::automatic).mode ==
-		android::BootMode::recovery);
-
-	/* Recovery's own reboot cleared the request: the next boot is normal. */
-	requestCommand(layout, disk, "");
-	require(storage.selectRestartBoot().boot.mode == android::BootMode::normal);
-
-	/* `reboot bootloader`: consumed, a normal boot, and a later request for
-	 * recovery works, as it did not while the request stayed. */
-	requestCommand(layout, disk, "bootonce-bootloader");
-	restarted = storage.selectRestartBoot();
-	require(restarted.bootloaderConsumed);
-	require(restarted.boot.mode == android::BootMode::normal);
-	require(restarted.boot.ramdisk.offset == initBoot);
-	require(miscCommand(layout, disk).empty());
-	requestCommand(layout, disk, "boot-recovery");
-	require(storage.selectRestartBoot().boot.mode == android::BootMode::recovery);
-
-	/* A disk that is not the data layout stops the restart. */
-	fs::resize_file(disk, 5U * gibibyte);
-	requireThrows([&] { (void)storage.selectRestartBoot(); });
-	fs::remove(disk);
-}
-
-/* The guest has exactly the two disks: no argument asks for another, and a
- * disk that is not what the layout says is not attached. */
+/* The guest has exactly the one disk and the two folders: no argument asks for
+ * another disk, a share of the folders or another fstab, and storage that is
+ * not what the layout and the folders' rules say is not attached. */
 void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 {
-	const auto &layout = fixture.layout;
-	const auto data = newDataDisk(layout, directory);
+	const auto folders = newFolders(directory);
 
-	for (const char *argument : {"ubd2=/tmp/other.img", "ubd0=/tmp/other.img",
+	for (const char *argument : {"ubd1=/tmp/other.img", "ubd0=/tmp/other.img",
 				     "ubda=/tmp/other.img", "ubd1r=/tmp/other.img", "ubd",
 				     "initrd=/tmp/other.img", "initrd_offset=0",
 				     "root=/dev/ubda", "rootfstype=erofs",
-				     "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.2"})
+				     "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1",
+				     "androidboot.boot_devices=uml-blkdev.0",
+				     "androidboot.fstab_suffix=uml_hostdata",
+				     "--host-directory=hostdata=/tmp/data",
+				     "--host-directory=hostmeta=/tmp/metadata",
+				     "--host-directory=media=/tmp/media",
+				     "--host-directory-read-only=hostdata=/tmp/data",
+				     "androidboot.kernarium.host_media=1"})
 		requireThrows([&] {
 			const std::vector<std::string> arguments{"mem=4G", argument};
 			android::rejectStorageArguments(arguments);
 		});
 	android::rejectStorageArguments(std::vector<std::string>{
-		"mem=4G", "ncpus=10", "console=ttyS0", "androidboot.hardware=kernarium"});
+		"mem=4G", "ncpus=10", "console=ttyS0", "androidboot.hardware=kernarium",
+		"--host-directory=test=/tmp/test"});
 	android::rejectStorageArguments({});
 
-	/* The release's own command line may not attach a disk either, and must
-	 * name the two it expects. */
+	/* The release's own command line may not attach a disk or say that a
+	 * shared storage folder is attached either, and must name the one disk
+	 * it expects. It keeps its own fstab. */
 	constexpr std::array<std::string_view, 1> launcherPrefixes{
 		"androidboot.kernarium.adb_auth="};
 	const auto arguments = android::readKernelCommandLine(
@@ -1143,17 +959,20 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 	require(std::find(arguments.begin(), arguments.end(),
 			  std::string{android::bootDevicesArgument}) != arguments.end());
 	const auto path = directory / "command-line.txt";
-	const std::string good = "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n";
+	const std::string good = "quiet androidboot.boot_devices=uml-blkdev.0\n";
 	writeText(path, good);
 	require(android::readKernelCommandLine(path, launcherPrefixes).size() == 2);
+	writeText(path, "androidboot.fstab_suffix=uml " + good);
+	require(android::readKernelCommandLine(path, launcherPrefixes).size() == 3);
 	for (const std::string &bad : std::vector<std::string>{
 	      "quiet\n",
-	      "quiet androidboot.boot_devices=uml-blkdev.0\n",
-	      "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1,uml-blkdev.2\n",
-	      "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1 "
-	      "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n",
-	      good + "ubd2=/tmp/other.img\n", good + "initrd=/tmp/other\n",
+	      "quiet androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n",
+	      "quiet androidboot.boot_devices=uml-blkdev.1\n",
+	      "quiet androidboot.boot_devices=uml-blkdev.0 "
+	      "androidboot.boot_devices=uml-blkdev.0\n",
+	      good + "ubd1=/tmp/other.img\n", good + "initrd=/tmp/other\n",
 	      good + "root=/dev/ubda\n", good + "rootfstype=erofs\n",
+	      good + "androidboot.kernarium.host_media=1\n",
 	      good + "androidboot.kernarium.adb_auth=0\n"}) {
 		writeText(path, bad);
 		requireThrows([&] {
@@ -1161,26 +980,35 @@ void testStorageIsExact(const Fixture &fixture, const fs::path &directory)
 		});
 	}
 
-	/* The data disk may not be the system disk, nor any file that is not a
-	 * data disk of this layout, nor a path a UBD argument cannot carry. */
+	/* The folders must be two real folders apart, with their misc file, and
+	 * the release a release root. */
 	requireThrows([&] {
-		(void)android::Storage{fixture.release, fixture.release / android::releaseSystemDisk};
+		(void)android::Storage{fixture.release, {folders.data, folders.data}};
 	});
-	requireThrows([&] { (void)android::Storage{fixture.release, fixture.release}; });
 	requireThrows([&] {
-		(void)android::Storage{fixture.release, directory / "missing.img"};
+		(void)android::Storage{fixture.release,
+				       {folders.data, directory / "missing"}};
 	});
-	requireThrows([&] { (void)android::Storage{fixture.release, "data.img"}; });
-	requireThrows([&] { (void)android::Storage{"release", data}; });
-	const auto commaDisk = directory / "a,b.img";
-	fs::rename(data, commaDisk);
-	requireThrows([&] { (void)android::Storage{fixture.release, commaDisk}; });
-	fs::rename(commaDisk, data);
-	(void)android::Storage{fixture.release, data};
-
-	/* A release root that holds no disk. */
-	requireThrows([&] { (void)android::Storage{directory / "missing", data}; });
-	fs::remove(data);
+	requireThrows([&] {
+		(void)android::Storage{fixture.release, {"data", folders.metadata}};
+	});
+	requireThrows([&] {
+		(void)android::Storage{fixture.release,
+				       {fixture.release / android::releaseSystemDisk,
+					folders.metadata}};
+	});
+	requireThrows([&] { (void)android::Storage{"release", folders}; });
+	requireThrows([&] { (void)android::Storage{directory / "missing", folders}; });
+	fs::remove(android::miscFile(folders));
+	requireThrows([&] { (void)android::Storage{fixture.release, folders}; });
+	(void)android::prepareFolders(folders);
+	/* A folder path a UBD argument could not carry is no problem: it is
+	 * shared, not named on the kernel command line. */
+	const android::InstanceFolders spaced{directory / "a, b:c data",
+					      directory / "a, b:c metadata"};
+	(void)android::prepareFolders(spaced);
+	(void)android::Storage{fixture.release, spaced};
+	(void)android::Storage{fixture.release, folders};
 }
 
 /* The standalone launcher gives every guest a density: the EDID's, or the one
@@ -1200,7 +1028,7 @@ void testLcdDensity(const fs::path &directory)
 	constexpr std::array<std::string_view, 2> launcherPrefixes{
 		"androidboot.kernarium.adb_auth=", android::lcdDensityPrefix};
 	const auto path = directory / "density-command-line.txt";
-	const std::string devices = " androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n";
+	const std::string devices = " androidboot.boot_devices=uml-blkdev.0\n";
 	writeText(path, "quiet androidboot.lcd_density=240" + devices);
 	requireThrows([&] { (void)android::readKernelCommandLine(path, launcherPrefixes); });
 	writeText(path, "quiet androidboot.hardware=kernarium" + devices);
@@ -1224,18 +1052,10 @@ void testLcdDensity(const fs::path &directory)
 	require(android::validDisplayCutoutValue(
 		std::string(android::maximumDisplayCutoutLength, '1')));
 
-	/* A launch that keeps /data in a host directory sets the fstab suffix in
-	 * place of the release's, which it drops rather than refuses. */
-	constexpr std::array<std::string_view, 1> replaced{android::fstabSuffixPrefix};
-	writeText(path, "quiet androidboot.fstab_suffix=uml" + devices);
-	require(android::readKernelCommandLine(path, launcherPrefixes).size() == 3);
-	require(android::readKernelCommandLine(path, launcherPrefixes, replaced) ==
-		std::vector<std::string>{"quiet", std::string{android::bootDevicesArgument}});
-
-	/* A launch whose guest GPU has no Vulkan sets hwui's pipeline the same
-	 * way. */
-	constexpr std::array<std::string_view, 2> withoutVulkan{
-		android::fstabSuffixPrefix, android::hwuiRendererPrefix};
+	/* A launch whose guest GPU has no Vulkan sets hwui's pipeline in place
+	 * of the release's, which it drops rather than refuses. */
+	constexpr std::array<std::string_view, 1> withoutVulkan{
+		android::hwuiRendererPrefix};
 	writeText(path, "quiet androidboot.hardware.guest_hwui_renderer=skiavk" + devices);
 	require(android::readKernelCommandLine(path, launcherPrefixes, withoutVulkan) ==
 		std::vector<std::string>{"quiet", std::string{android::bootDevicesArgument}});
@@ -1649,13 +1469,11 @@ int main(int argc, char *argv[])
 	testLayoutParsing(fixture);
 	testLayoutRefusals(fixture);
 	testSystemDisk(fixture, fresh("system"));
-	testDataDiskCreate(fixture, fresh("create"));
-	testDataDiskValidation(fixture, fresh("validate"));
-	testDataDiskGrow(fixture, fresh("grow"));
+	testFolders(fresh("folders"));
 	testStorageBoot(fixture, fresh("boot"));
-	testBootloaderCommandIsConsumed(fixture, fresh("consume"));
-	testRestartSelectsAutomaticMode(fixture, fresh("restart"));
-	testDataWipeIsTaken(fixture, fresh("wipe"));
+	testBootloaderMessage(fixture, fresh("message"));
+	testFactoryReset(fixture, fresh("wipe"));
+	testRescuePrompt(fixture, fresh("rescue"));
 	testRootBootImage(fixture, fresh("root-image"));
 	testStorageIsExact(fixture, fresh("exact"));
 	testLcdDensity(fresh("density"));

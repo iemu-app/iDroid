@@ -23,7 +23,7 @@ using uml::testing::require;
 using uml::testing::requireThrows;
 
 constexpr std::string_view bootDevices =
-    "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1";
+    "androidboot.boot_devices=uml-blkdev.0";
 
 void writeText(const std::filesystem::path& path, const std::string& text)
 {

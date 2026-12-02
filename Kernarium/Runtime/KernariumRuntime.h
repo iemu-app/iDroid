@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 48U
+#define KERNARIUM_RUNTIME_API_VERSION 49U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -39,17 +39,10 @@ enum {
  * fingers stay down) and Linux readers as a cancelled touch, so no tap or
  * click follows. The contact stays at the last position it reported, a
  * slot that holds no contact is ignored, and the slot is free for a new
- * contact at once. Android's recovery menu still treats such a still tap as
- * a selection. */
+ * contact at once. */
 enum {
     KERNARIUM_RUNTIME_TOUCH_MAXIMUM = 32767,
     KERNARIUM_RUNTIME_TOUCH_CONTACTS = 10,
-};
-
-enum {
-    KERNARIUM_RUNTIME_ANDROID_BOOT_AUTO = 0,
-    KERNARIUM_RUNTIME_ANDROID_BOOT_NORMAL = 1,
-    KERNARIUM_RUNTIME_ANDROID_BOOT_RECOVERY = 2,
 };
 
 /* The bits of kernarium_runtime_boot.android_host_features (runtime API 31).
@@ -104,12 +97,28 @@ enum {
 
 /* A boot request. Linux guests supply rootfs_path and overlay_path. Android
  * guests supply the release directory (guest/system.img, the read-only system
- * disk; guest/partition-layout.json; boot/kernel-command-line.txt), the path of
- * the instance's writable data disk, and the desired boot mode. The runtime
- * creates a data disk that is absent, sized android_data_gib GiB or the
- * release's default when that is 0, and grows an existing one to
- * android_data_gib GiB when that is larger; it never shrinks one. The guest
- * has exactly these two disks. The kernel is carried by the runtime.
+ * disk; guest/partition-layout.json, of layout schema 3;
+ * boot/kernel-command-line.txt) and the instance's two folders (runtime API
+ * 49): android_data_folder_path holds the guest's /data and
+ * android_metadata_folder_path its /metadata, both absolute, neither inside the
+ * other, each made when it is absent in a parent that exists. The runtime makes the bootloader message file `misc` in the
+ * metadata folder when it is missing or not a regular file of 1 MiB. Only the
+ * guest changes the folders while it runs; the application reads, copies and
+ * deletes them only while no run uses them. The guest has the system disk as
+ * its one disk and the folders through darwinfs. A release whose layout has a
+ * data disk (an older release) fails the run with
+ * -UML_EMULATOR_INVALID_ARGUMENT, as do missing or invalid folder paths. The
+ * kernel is carried by the runtime.
+ *
+ * Before every boot and every restart the runtime acts on the guest's
+ * bootloader message, as a bootloader would: a request for the bootloader or
+ * for recovery, which do not exist, is cleared and the guest boots normally;
+ * Android's factory reset (`--wipe_data`) empties both folders, but for misc,
+ * and the guest boots as a new instance's first boot of the same installation;
+ * RescueParty's request (`--prompt_and_wipe_data`, after the guest failed to
+ * boot several times) stops the run with KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT
+ * before the guest boots, for the application to answer
+ * (kernarium_runtime_answer_rescue_prompt_function).
  *
  * The host GPU's budget is B = max(L - A - G - E - S, 352 MiB), evaluated
  * once at launch (see the architecture document): L is the application's
@@ -171,7 +180,7 @@ enum {
  * "none". The mode is one of the KERNARIUM_RUNTIME_ANDROID_CAMERA_ values; an
  * unknown value runs as blocked, with a line on stderr, because a camera never
  * fails a boot. The calibration path is a directory, the one the colour data a
- * Bayer still teaches is kept in (per lens, outside the guest's disks), or null
+ * Bayer still teaches is kept in (per lens, outside the guest's storage), or null
  * to keep it in memory. The runtime reads both only from a request whose
  * struct_size covers them; a Linux guest ignores them.
  *
@@ -179,8 +188,8 @@ enum {
  * installation's identity for a run that must have fixed values, which a test
  * or a measurement wants. An Android guest otherwise has an identity of its
  * own: the runtime keeps a random serial number and a random eth0 address in
- * identity.json beside the data disk, made at the first start of a data disk
- * (and of an installation that has none), and gives them to the guest. A
+ * identity.json in the data folder's parent, made when the data folder is made
+ * (and for an installation that has none), and gives them to the guest. A
  * request that states either value gets that one value, and the file is
  * neither read nor written. The other stays what the release and the user
  * network have without an identity: a request that states only the address
@@ -212,8 +221,7 @@ enum {
  * struct_size does not cover the field, boot the release's own ramdisk, so
  * Kernarium is unchanged. The runtime never takes a ramdisk from any other
  * file: a request for root against a release that carries none fails the run
- * with -UML_EMULATOR_INVALID_ARGUMENT, and recovery keeps its own ramdisk. A
- * Linux guest ignores the field.
+ * with -UML_EMULATOR_INVALID_ARGUMENT. A Linux guest ignores the field.
  *
  * host_sockets (runtime API 47) is how the guest's TCP and UDP reach the
  * network: KERNARIUM_RUNTIME_SOCKETS_GUEST keeps them on the guest's own stack
@@ -228,18 +236,12 @@ enum {
  * a Linux launch with a host forward keep their listeners on loopback in
  * either host mode. Another value fails the boot.
  *
- * android_host_media_path (runtime API 47) is a host directory, on a
- * case-sensitive volume, that holds an Android guest's shared storage
- * (/sdcard) through darwinfs in place of the data disk; null keeps it on the
- * data disk. A Linux guest ignores it. The runtime reads both only from a
- * request whose struct_size covers them.
- *
- * android_host_data_path (runtime API 47) is a host directory, on a
- * case-sensitive volume, that holds an Android guest's /data through darwinfs
- * in place of the data disk's userdata partition; the data disk keeps
- * /metadata. Only the guest may change the directory. Null keeps /data on the
- * data disk. A Linux guest ignores it, and the runtime reads it only from a
- * request whose struct_size covers it.
+ * android_host_media_path (runtime API 47) is a host directory that holds an
+ * Android guest's shared storage (/sdcard) through darwinfs, with the host's
+ * own names, in place of the data folder; null keeps it in /data. It is
+ * absolute and neither of the instance's folders, nor inside or around one. A
+ * Linux guest ignores it. The runtime reads it only from a request whose
+ * struct_size covers it.
  *
  * host_video_layers (runtime API 47), when nonzero, has the host show the
  * guest's video layers itself: an Android guest then leaves a layer that shows
@@ -270,13 +272,12 @@ typedef struct kernarium_runtime_boot {
     uint32_t dots_per_inch;
     uint32_t guest_memory_mib;
     uint32_t guest_processor_count;
-    uint32_t android_boot_mode;
     uint32_t auto_resize_guest;
     const char* rootfs_path;
     const char* overlay_path;
-    const char* android_data_disk_path;
     const char* android_release_path;
-    uint32_t android_data_gib;
+    const char* android_data_folder_path;
+    const char* android_metadata_folder_path;
     uint32_t gpu_budget_application_mib;
     uint32_t gpu_budget_engine_mib;
     uint32_t gpu_budget_headroom_mib;
@@ -294,7 +295,6 @@ typedef struct kernarium_runtime_boot {
     uint32_t host_sockets;
     uint32_t host_video_layers;
     const char* android_host_media_path;
-    const char* android_host_data_path;
     const char* android_display_cutout;
 } kernarium_runtime_boot;
 
@@ -320,7 +320,7 @@ typedef struct kernarium_runtime_gpu_budget {
 } kernarium_runtime_gpu_budget;
 
 /* Boots the guest and returns when it is over. A guest that restarts itself is
- * booted again inside this call, on the same view, disk and network, so the
+ * booted again inside this call, on the same view, storage and network, so the
  * call returns only when the guest powers off, the application stops it, a run
  * fails, or the restart-loop guard ends the loop. It returns the guest's own
  * status (0 for a power-off or a stop), a negated uml_emulator error constant
@@ -355,7 +355,39 @@ enum {
      * after a finished boot that lasted 15 seconds or more never counts. It is
      * outside the range of the negated uml_emulator errors (-1 through -4). */
     KERNARIUM_RUNTIME_RESULT_RESTART_LOOP = -100,
+    /* An Android guest's bootloader message holds RescueParty's request to
+     * ask the person whether to try again or wipe the data (runtime API 49),
+     * so the runtime did not boot it: the run ended before the first boot, or
+     * at a restart, the guest of the boot before it gone. The request stays
+     * in the metadata folder, and every run returns this until the application
+     * answers it (kernarium_runtime_answer_rescue_prompt_function). It is
+     * outside the range of the negated uml_emulator errors (-1 through -4). */
+    KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT = -102,
 };
+
+/* The application's answer to KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT. */
+enum {
+    /* Boot again with the data as it is: the bootloader message is cleared. */
+    KERNARIUM_RUNTIME_RESCUE_TRY_AGAIN = 0,
+    /* Wipe the data: both folders are emptied, but for misc, and the message
+     * is cleared, as Android's own factory reset does. The installation's
+     * identity beside the folders stays. */
+    KERNARIUM_RUNTIME_RESCUE_ERASE = 1,
+};
+
+/* Carries out `answer`, a KERNARIUM_RUNTIME_RESCUE_ value, on the instance
+ * whose folders are `android_data_folder_path` and
+ * `android_metadata_folder_path`, as a boot request names them (runtime API
+ * 49). The request need not be pending, so an application may also use it to
+ * erase an instance. Call it while no run uses the folders, then run again.
+ * Returns 0; -EINVAL for a null or invalid path or an unknown answer; -EBUSY
+ * while a run of this process is active; -ENOTSUP from a runtime for Linux
+ * guests; or a negated errno when the folders or misc cannot be read or
+ * changed. */
+typedef int (*kernarium_runtime_answer_rescue_prompt_function)(
+    const char* android_data_folder_path,
+    const char* android_metadata_folder_path,
+    uint32_t answer);
 
 /* Evaluates the host GPU's budget for a guest of `guest_memory_mib` and
  * `guest_processor_count` vCPUs with the launch parameters of
@@ -1349,6 +1381,7 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_set_video_layers_callback_function
         set_video_layers_callback;
     kernarium_runtime_set_held_video_layers_function set_held_video_layers;
+    kernarium_runtime_answer_rescue_prompt_function answer_rescue_prompt;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

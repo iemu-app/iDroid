@@ -2,7 +2,7 @@
 
 /* What tells one installation of the Android guest from another: the serial
  * number and eth0's hardware address, their formats, the file that keeps them
- * beside the data disk, and when a start keeps, makes or replaces it. Every
+ * beside the data folder, and when a start keeps, makes or replaces it. Every
  * value here is synthetic; no test states a value of a real installation. */
 
 #include "android_boot.hpp"
@@ -199,7 +199,9 @@ void testFileRoundTrip(const fs::path &directory)
 {
 	const auto file = directory / "identity.json";
 	require(!android::readIdentityFile(file), "an absent file has no identity");
-	require(android::identityFile("/instance/data.img") ==
+	require(android::identityFile("/instance/data") ==
+		fs::path{"/instance/identity.json"});
+	require(android::identityFile("/instance/data/") ==
 		fs::path{"/instance/identity.json"});
 
 	const android::InstallationIdentity identity{
@@ -339,7 +341,7 @@ void testResolution(const fs::path &directory)
 	      android::InstallationIdentity{
 		      "abcdef123456", android::MacAddress{0x0a, 1, 2, 3, 4, 5}}}) {
 		resolved = resolve(
-			{.file = file, .diskCreated = true, .stated = stated});
+			{.file = file, .dataCreated = true, .stated = stated});
 		require(resolved.outcome == android::IdentityOutcome::stated &&
 			resolved.identity == stated);
 		require(readText(file) == goodContent, "a stated value touched the file");
@@ -359,9 +361,9 @@ void testResolution(const fs::path &directory)
 	const auto again = resolve({.file = file});
 	require(again.outcome == android::IdentityOutcome::kept &&
 		again.identity == made.identity);
-	/* A start that made the data disk anew is a new installation: new values,
+	/* A start that made the data folder anew is a new installation: new values,
 	 * written over the file. */
-	const auto fresh = resolve({.file = file, .diskCreated = true});
+	const auto fresh = resolve({.file = file, .dataCreated = true});
 	require(fresh.outcome == android::IdentityOutcome::created);
 	require(fresh.identity.serial != made.identity.serial &&
 		fresh.identity.ethernetMac != made.identity.ethernetMac);
@@ -608,49 +610,54 @@ void testWritersDoNotCollide(const fs::path &directory)
 }
 
 
-/* A start's preparation of an installation: the lock is taken before the disk
- * is touched, the disk and the identity follow each other, and two starts of
- * one installation agree. */
-void testPrepareInstallation(const fs::path &directory, const fs::path &fixture)
+/* A start's preparation of an installation: the lock is taken before the
+ * folders are touched, the data folder and the identity follow each other, and
+ * two starts of one installation agree. */
+void testPrepareInstallation(const fs::path &directory)
 {
-	const auto layout =
-		android::readLayout(fixture / "release" / android::releaseLayout);
-	const auto disk = directory / "data.img";
-	const auto file = directory / "identity.json";
+	const android::InstanceFolders folders{directory / "data",
+					       directory / "metadata"};
+	const auto file = android::identityFile(folders.data);
+	require(file == directory / "identity.json");
 
-	/* A new installation: the disk and an identity. */
-	auto first = android::prepareInstallation(layout, disk, 0, {.file = file});
-	require(first.disk.change == android::DataDiskChange::created);
+	/* A new installation: the folders, the misc file and an identity. */
+	auto first = android::prepareInstallation(folders, {.file = file});
+	require(first.folders.dataCreated && first.folders.metadataCreated &&
+		first.folders.miscCreated);
 	require(first.identity.outcome == android::IdentityOutcome::created);
-	require(fs::exists(disk) && android::readIdentityFile(file) == first.identity.identity);
-	/* The next start finds both. */
-	auto again = android::prepareInstallation(layout, disk, 0, {.file = file});
-	require(again.disk.change == android::DataDiskChange::none);
+	require(fs::is_directory(folders.data) &&
+		fs::is_regular_file(android::miscFile(folders)) &&
+		android::readIdentityFile(file) == first.identity.identity);
+	/* The next start finds them all. */
+	auto again = android::prepareInstallation(folders, {.file = file});
+	require(!again.folders.dataCreated && !again.folders.metadataCreated &&
+		!again.folders.miscCreated);
 	require(again.identity.outcome == android::IdentityOutcome::kept &&
 		again.identity.identity == first.identity.identity);
-	/* A larger disk keeps the identity. */
-	const auto larger = layout.data.defaultGiB + 1U;
-	require(larger <= layout.data.maximumGiB);
-	auto grown = android::prepareInstallation(layout, disk, larger, {.file = file});
-	require(grown.disk.change == android::DataDiskChange::grown &&
-		grown.identity.outcome == android::IdentityOutcome::kept &&
-		grown.identity.identity == first.identity.identity);
-	/* An installation that has a disk and no file (one that predates the
+	/* A metadata folder made anew, as a guest that had /data alone gets it,
+	 * keeps the identity. */
+	fs::remove_all(folders.metadata);
+	auto converted = android::prepareInstallation(folders, {.file = file});
+	require(!converted.folders.dataCreated && converted.folders.metadataCreated &&
+		converted.identity.outcome == android::IdentityOutcome::kept &&
+		converted.identity.identity == first.identity.identity);
+	/* An installation that has its data and no file (one that predates the
 	 * identity) gets one and keeps it. */
 	fs::remove(file);
-	auto lazily = android::prepareInstallation(layout, disk, 0, {.file = file});
-	require(lazily.disk.change == android::DataDiskChange::none &&
+	auto lazily = android::prepareInstallation(folders, {.file = file});
+	require(!lazily.folders.dataCreated &&
 		lazily.identity.outcome == android::IdentityOutcome::created);
 	require(lazily.identity.identity != first.identity.identity);
-	/* A disk made anew is a new installation, whatever file lies beside it. */
-	fs::remove(disk);
-	auto anew = android::prepareInstallation(layout, disk, 0, {.file = file});
-	require(anew.disk.change == android::DataDiskChange::created &&
+	/* A data folder made anew is a new installation, whatever file lies
+	 * beside it. */
+	fs::remove_all(folders.data);
+	auto anew = android::prepareInstallation(folders, {.file = file});
+	require(anew.folders.dataCreated && !anew.folders.metadataCreated &&
 		anew.identity.outcome == android::IdentityOutcome::created &&
 		anew.identity.identity != lazily.identity.identity);
 
-	/* The lock comes before the disk: an installation that stays locked is
-	 * refused before anything of its disk exists. */
+	/* The lock comes before the folders: an installation that stays locked
+	 * is refused before anything of it exists. */
 	const auto busy = directory / "busy";
 	fs::create_directory(busy);
 	{
@@ -658,14 +665,15 @@ void testPrepareInstallation(const fs::path &directory, const fs::path &fixture)
 		require(held.has_value());
 		try {
 			(void)android::prepareInstallation(
-				layout, busy / "data.img", 0,
+				{busy / "data", busy / "metadata"},
 				{.file = busy / "identity.json"},
 				std::chrono::milliseconds{100});
 			require(false, "a locked installation was prepared");
 		} catch (const std::system_error &error) {
 			require(error.code().value() == ETIMEDOUT);
 		}
-		require(!fs::exists(busy / "data.img"), "the disk was made before the lock was held");
+		require(!fs::exists(busy / "data") && !fs::exists(busy / "metadata"),
+			"a folder was made before the lock was held");
 		require(!fs::exists(busy / "identity.json"));
 	}
 
@@ -673,20 +681,29 @@ void testPrepareInstallation(const fs::path &directory, const fs::path &fixture)
 	const auto stated = directory / "stated";
 	fs::create_directory(stated);
 	auto given = android::prepareInstallation(
-		layout, stated / "data.img", 0,
+		{stated / "data", stated / "metadata"},
 		{.file = stated / "identity.json",
 		 .stated = {"abcdef123456", std::nullopt}});
-	require(given.disk.change == android::DataDiskChange::created &&
+	require(given.folders.dataCreated &&
 		given.identity.outcome == android::IdentityOutcome::stated);
 	require(!fs::exists(stated / "identity.json") && !fs::exists(stated / "identity.lock"));
+
+	/* Folders that are one or nest are refused before the lock is taken or
+	 * anything is made. */
+	const auto nested = directory / "nested";
+	fs::create_directory(nested);
+	requireThrows([&] {
+		(void)android::prepareInstallation(
+			{nested / "data", nested / "data" / "metadata"},
+			{.file = nested / "identity.json"});
+	});
+	require(!fs::exists(nested / "data"));
 }
 
-/* Two starts of one new installation at once: the disk is made once, and both
- * start with the identity that was made with it. */
-void testTwoStartsOfOneInstallation(const fs::path &directory, const fs::path &fixture)
+/* Two starts of one new installation at once: the data folder is made once,
+ * and both start with the identity that was made with it. */
+void testTwoStartsOfOneInstallation(const fs::path &directory)
 {
-	const auto layout =
-		android::readLayout(fixture / "release" / android::releaseLayout);
 	for (int round = 0; round < 12; ++round) {
 		const auto installation = directory / ("round-" + std::to_string(round));
 		fs::create_directory(installation);
@@ -699,7 +716,7 @@ void testTwoStartsOfOneInstallation(const fs::path &directory, const fs::path &f
 				while (!go)
 					std::this_thread::yield();
 				result = android::prepareInstallation(
-					layout, installation / "data.img", 0,
+					{installation / "data", installation / "metadata"},
 					{.file = installation / "identity.json",
 					 .random = [base](std::span<std::uint8_t> out) {
 						 for (std::size_t index = 0; index < out.size(); ++index)
@@ -714,9 +731,8 @@ void testTwoStartsOfOneInstallation(const fs::path &directory, const fs::path &f
 		b.join();
 		require(one.identity.identity == two.identity.identity,
 			"two starts of one installation have different identities");
-		require((one.disk.change == android::DataDiskChange::created) !=
-				(two.disk.change == android::DataDiskChange::created),
-			"the disk was not made exactly once");
+		require(one.folders.dataCreated != two.folders.dataCreated,
+			"the data folder was not made exactly once");
 		require(android::readIdentityFile(installation / "identity.json") ==
 			one.identity.identity);
 	}
@@ -724,13 +740,8 @@ void testTwoStartsOfOneInstallation(const fs::path &directory, const fs::path &f
 
 } // namespace
 
-int main(int argc, char *argv[])
+int main()
 {
-	if (argc != 2) {
-		std::fprintf(stderr, "usage: %s FIXTURE_DIRECTORY\n", argv[0]);
-		return 2;
-	}
-	const fs::path fixtureRoot{argv[1]};
 	const uml::testing::ScratchSubdirectory scratch{
 		"uml-android-identity-tests.XXXXXX"};
 	const auto fresh = [&](const char *name) {
@@ -747,7 +758,7 @@ int main(int argc, char *argv[])
 	testReadSafety(fresh("read-safety"));
 	testTwoCreators(fresh("two-creators"));
 	testWritersDoNotCollide(fresh("writers"));
-	testPrepareInstallation(fresh("prepare"), fixtureRoot);
-	testTwoStartsOfOneInstallation(fresh("two-starts"), fixtureRoot);
+	testPrepareInstallation(fresh("prepare"));
+	testTwoStartsOfOneInstallation(fresh("two-starts"));
 	return 0;
 }

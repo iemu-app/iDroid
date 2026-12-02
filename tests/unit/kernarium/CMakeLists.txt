@@ -136,7 +136,7 @@ uml_add_unit_test(NAME kernarium-android-root
     LABELS kernarium)
 
 # The installation identity an Android guest is given: the boot request's
-# statements and the file beside the data disk.
+# statements and the file beside the data folder.
 add_executable(uml_kernarium_identity_tests identity_tests.cpp)
 target_include_directories(uml_kernarium_identity_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/Kernarium/Runtime

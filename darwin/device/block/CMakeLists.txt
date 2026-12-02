@@ -10,7 +10,7 @@ target_include_directories(uml_device_ubd_path INTERFACE
 
 add_library(uml_android_boot STATIC
     android_boot.cpp
-    android_data_disk.cpp
+    android_folders.cpp
     android_gpt.cpp
     android_identity.cpp
     android_layout.cpp

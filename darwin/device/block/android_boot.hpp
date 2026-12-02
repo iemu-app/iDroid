@@ -2,7 +2,7 @@
 #ifndef UML_DEVICE_BLOCK_ANDROID_BOOT_HPP
 #define UML_DEVICE_BLOCK_ANDROID_BOOT_HPP
 
-#include "android_data_disk.hpp"
+#include "android_folders.hpp"
 #include "android_identity.hpp"
 #include "android_layout.hpp"
 #include "android_release_identity.hpp"
@@ -17,21 +17,14 @@
 
 namespace uml::android {
 
-enum class BootMode : std::uint32_t {
-	automatic = 0,
-	normal = 1,
-	recovery = 2,
-};
-
 struct FileRange {
 	std::uint64_t offset;
 	std::uint64_t size;
 };
 
-/* Which normal-boot ramdisk the guest starts with: the release's own
- * `init_boot`, or the copy of it that has Magisk patched in, which the release
- * carries beside its system disk (`releaseRootBootImage`). Recovery always
- * boots its own ramdisk. */
+/* Which ramdisk the guest starts with: the release's own `init_boot`, or the
+ * copy of it that has Magisk patched in, which the release carries beside its
+ * system disk (`releaseRootBootImage`). */
 enum class RootMode : std::uint32_t {
 	off = 0,
 	on = 1,
@@ -41,35 +34,22 @@ enum class RootMode : std::uint32_t {
 enum class RamdiskKind : std::uint32_t {
 	stock = 0,
 	root = 1,
-	recovery = 2,
 };
 
 struct BootSelection {
-	BootMode mode;
 	FileRange ramdisk;
 	/* The boot image the ramdisk lies in, when it is not the system disk's
 	 * partition: the release's root image. Empty for the system disk. */
 	std::filesystem::path ramdiskFile;
 
-	/* What the boot that this selection starts runs: recovery's own
-	 * ramdisk, the root image's, or the system disk's `init_boot`. */
 	[[nodiscard]] RamdiskKind kind() const noexcept
 	{
-		if (mode == BootMode::recovery)
-			return RamdiskKind::recovery;
 		return ramdiskFile.empty() ? RamdiskKind::stock : RamdiskKind::root;
 	}
 };
 
-struct RestartBoot {
-	BootSelection boot;
-	/* The disk held a bootloader request, now cleared. */
-	bool bootloaderConsumed;
-};
-
 /* What a release carries, relative to its root: the read-only system disk, the
- * layout that describes it and the writable disk's template, and the kernel
- * command line. */
+ * layout that describes it, and the kernel command line. */
 inline constexpr std::string_view releaseSystemDisk{"guest/system.img"};
 inline constexpr std::string_view releaseLayout{"guest/partition-layout.json"};
 inline constexpr std::string_view releaseCommandLine{"boot/kernel-command-line.txt"};
@@ -79,24 +59,33 @@ inline constexpr std::string_view releaseCommandLine{"boot/kernel-command-line.t
  * no path of the caller's ever names one. */
 inline constexpr std::string_view releaseRootBootImage{"root/init_boot-magisk.img"};
 
-/* The only block devices an Android guest has: the release's system disk as
- * `ubd0r` and the instance's own data disk as `ubd1`, whose platform devices
- * the release's command line names to first-stage init. First-stage init
- * takes a partition by name from any Android GPT disk it finds, and waits
- * twenty seconds and reboots when one that matters is missing, so a third disk
- * (or a second instance's) must never be attached. Storage is the single
- * source of the guest's `ubd` arguments, and rejectStorageArguments refuses
+/* The darwinfs tag of the optional shared storage folder, and the kernel
+ * argument that has the guest's vold mount it over the primary user's shared
+ * storage. The share shows the host's own names (no escape_names). */
+inline constexpr std::string_view mediaShareTag{"media"};
+inline constexpr std::string_view hostMediaArgument{
+	"androidboot.kernarium.host_media=1"};
+
+/* The storage of an Android guest: the release's system disk, its only block
+ * device, as `ubd0r`, whose platform device the release's command line names to
+ * first-stage init, and the instance's data and metadata folders
+ * (android_folders.hpp) as darwinfs shares, with an optional shared storage
+ * folder. First-stage init takes a partition by name from any Android GPT disk
+ * it finds, so a second disk must never be attached. Storage is the single
+ * source of the guest's storage arguments, and rejectStorageArguments refuses
  * every other way to ask for one.
  *
- * Construction checks the layout, both disks and that they are two files; the
- * boot operations check them again, since a guest that restarts boots on
- * whatever the files are by then. Every check throws std::invalid_argument, or
+ * Construction checks the layout, the system disk and the folders; the boot
+ * operations check them again, since a guest that restarts boots on whatever
+ * the files are by then. Every check throws std::invalid_argument, or
  * std::system_error for an I/O failure. */
 class Storage final {
 public:
-	/* `release` is the release root and `dataDisk` an existing data disk
-	 * (prepareDataDisk creates one), both absolute. */
-	Storage(std::filesystem::path release, std::filesystem::path dataDisk);
+	/* `release` is the release root, `folders` the instance's folders
+	 * (prepareFolders makes them) and `media`, empty for none, the shared
+	 * storage folder, all absolute. */
+	Storage(std::filesystem::path release, InstanceFolders folders,
+		std::filesystem::path media = {});
 
 	const Layout &layout() const noexcept { return layout_; }
 	/* What this release says it is (android_release_identity.hpp), for the
@@ -109,80 +98,57 @@ public:
 	}
 	const std::filesystem::path &release() const noexcept { return release_; }
 	const std::filesystem::path &systemDisk() const noexcept { return systemDisk_; }
-	const std::filesystem::path &dataDisk() const noexcept { return dataDisk_; }
+	const InstanceFolders &folders() const noexcept { return folders_; }
+	const std::filesystem::path &media() const noexcept { return media_; }
 
-	/* Checks both disks and that they are different files. */
+	/* Checks the system disk and the folders (validateFolders). */
 	void validate() const;
 
 	/* Whether the release carries the root ramdisk (releaseRootBootImage). It
 	 * says nothing of the image's content: selectBoot validates that. */
 	bool carriesRoot() const noexcept;
 
-	/* The ramdisk of the boot the guest should make. In automatic mode the
-	 * data disk's bootloader message decides between recovery and a normal
-	 * boot.
-	 *
-	 * RootMode::on takes the normal boot's ramdisk from the release's root
-	 * image in place of the system disk's `init_boot`, on this boot and, by
-	 * the same argument to selectRestartBoot, on every restart. Only the
-	 * ramdisk is read: the image's kernel and command line are never used, and
-	 * recovery keeps the release's own ramdisk whatever the mode. The image
-	 * must be a regular file of at most 256 MiB, with the header of the
-	 * release's own `init_boot` form and a ramdisk in a format the kernel
-	 * unpacks; a release without one, and anything malformed, throw
-	 * std::invalid_argument. */
-	BootSelection selectBoot(BootMode requestedMode,
-				 RootMode root = RootMode::off) const;
+	/* What the bootloader message asks before a boot, acted on
+	 * (takeBootloaderRequest in android_folders.hpp). A launcher calls it
+	 * before each boot and restart, and does not boot on
+	 * BootloaderAction::rescuePrompt until the request is answered. */
+	BootloaderAction takeBootloaderRequest() const;
 
-	/* There is no bootloader to take the one-shot request that `reboot
-	 * bootloader` leaves in the misc partition's bootloader message (its
-	 * command field reads "bootonce-bootloader"). A bootloader that continues
-	 * clears the request and boots normally, and so does this: it clears the
-	 * 32-byte command field and returns true, or changes nothing and returns
-	 * false when the field holds anything else. Left in place, the request
-	 * makes Android's init skip the "boot-recovery" it writes for a later
-	 * `reboot recovery`. Throws std::system_error when the field cannot be
-	 * written. */
-	bool consumeBootloaderCommand() const;
+	/* The ramdisk the guest boots: the system disk's `init_boot`, or with
+	 * RootMode::on the release's root image in its place, on every boot and
+	 * restart of a run that asks for it. Only the ramdisk is read: the image's
+	 * kernel and command line are never used. The image must be a regular
+	 * file of at most 256 MiB, with the header of the release's own
+	 * `init_boot` form and a ramdisk in a format the kernel unpacks; a release
+	 * without one, and anything malformed, throw std::invalid_argument. */
+	BootSelection selectBoot(RootMode root = RootMode::off) const;
 
-	/* The boot after the guest restarted itself: consumes a bootloader
-	 * request, then selects the ramdisk in automatic mode whatever mode the
-	 * first boot was given, so that `reboot recovery` boots recovery and
-	 * anything else boots normally. Recovery clears its own "boot-recovery"
-	 * request when it is done. */
-	RestartBoot selectRestartBoot(RootMode root = RootMode::off) const;
-
-	/* With /data in a host directory the data disk's userdata partition
-	 * holds nothing, and only recovery writes it: its wipe of user data
-	 * formats the partition as it would the real /data. Returns true, and
-	 * clears the ext4 superblock, when the partition holds one: the guest
-	 * asked for its data to be wiped, from Settings or from recovery's menu.
-	 * Throws std::system_error when the disk cannot be read or written. */
-	bool takeDataWipe() const;
-
-	/* The kernel arguments that attach the two disks and give the guest
-	 * `boot`'s ramdisk. */
-	std::vector<std::string> kernelArguments(const BootSelection &boot) const;
+	/* The launch arguments that attach the system disk and share the folders
+	 * (emulator options and kernel arguments), and give the guest `boot`'s
+	 * ramdisk. */
+	std::vector<std::string> launchArguments(const BootSelection &boot) const;
 
 private:
 	std::filesystem::path release_;
 	std::filesystem::path systemDisk_;
-	std::filesystem::path dataDisk_;
+	InstanceFolders folders_;
+	std::filesystem::path media_;
 	Layout layout_;
 };
 
-/* The argument prefixes only Storage may set: the block devices and the
- * ramdisk they carry. */
+/* The argument prefixes only Storage may set: the block devices, the ramdisk
+ * they carry and the storage folders' shares. */
 std::span<const std::string_view> storageArgumentPrefixes() noexcept;
 
-/* Throws std::invalid_argument for a kernel argument of `arguments` that
- * names a block device or a ramdisk. */
+/* Throws std::invalid_argument for an argument of `arguments` that names a
+ * block device, a ramdisk, a storage folder's share, the guest's fstab or the
+ * boot devices. */
 void rejectStorageArguments(std::span<const std::string> arguments);
 
-/* The name of a release's two UBD platform devices as first-stage init takes
- * them: `uml-blkdev.0` is the system disk and `uml-blkdev.1` the data disk. */
+/* The name of the release's one UBD platform device, the system disk, as
+ * first-stage init takes it. */
 inline constexpr std::string_view bootDevicesArgument{
-	"androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1"};
+	"androidboot.boot_devices=uml-blkdev.0"};
 
 /* Throws std::invalid_argument naming `label`, for a path that a UBD kernel
  * argument cannot carry as itself (see uml::block::usable_ubd_path). */
@@ -219,16 +185,9 @@ std::vector<std::string> readKernelCommandLine(
 	std::span<const std::string_view> replacedPrefixes = {});
 
 /* The kernel argument that names the fstab Android reads,
- * /vendor/etc/fstab.<suffix>. */
+ * /vendor/etc/fstab.<suffix>: the release's own, which a launch never
+ * replaces. */
 inline constexpr std::string_view fstabSuffixPrefix{"androidboot.fstab_suffix="};
-
-/* A launch that keeps /data in a host directory shares it under
- * hostDataShareTag and replaces the release's fstab suffix with this one,
- * whose fstab mounts the share at /data. fs_mgr resolves a mount source with
- * realpath from /, so the tag names nothing there. */
-inline constexpr std::string_view hostDataFstabSuffixArgument{
-	"androidboot.fstab_suffix=uml_hostdata"};
-inline constexpr std::string_view hostDataShareTag{"hostdata"};
 
 /* The kernel argument that picks hwui's pipeline; the product's vendor init
  * copies it to debug.hwui.renderer. A launch whose guest GPU offers no Vulkan
@@ -319,12 +278,6 @@ inline constexpr std::string_view presetLoopsPerJiffyArgument{"lpj=67108864"};
  * sets the multiplier, so older releases keep booting. */
 inline constexpr std::string_view legacyHwTimeoutMultiplierArgument{
 	"androidboot.hw_timeout_multiplier=5"};
-
-/* Removes everything in `directory`, which holds a guest's /data, and the
- * guest metadata darwinfs keeps on the directory itself, so the next boot
- * starts from an empty /data. The directory stays. Throws
- * std::filesystem::filesystem_error when something cannot be removed. */
-void emptyHostData(const std::filesystem::path &directory);
 
 } // namespace uml::android
 

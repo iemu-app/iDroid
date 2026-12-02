@@ -105,22 +105,24 @@ settings already store is kept, and every image in Documents stays selectable.
 An Android guest is a `.kern` bundle directory in Documents; the
 [Android README](../android/lineage-24/README.md#apple-consumers-and-guest-bundles)
 owns its layout. A bundle holds the release's read-only system disk and the
-guest's persistent data disk (`guest/data.img`), which the runtime creates at
-the first launch and every later launch reopens, so rebuilding the application
-or a runtime framework must not erase it and a bundle is never recreated merely
-to relaunch it. When copying a bundle to a device, target the complete
+guest's persistent data and metadata folders (`guest/data` and
+`guest/metadata`), which the runtime makes at the first launch and every later
+launch reopens, so rebuilding the application or a runtime framework must not
+erase them and a bundle is never recreated merely to relaunch it. When copying a bundle to a device, target the complete
 `Documents/<name>.kern` destination; never copy into or replace the Documents
 directory itself, which can flatten the bundle or destroy other guests.
 
 Launch does not compare kernel, runtime, or rootfs release identities; missing
 or malformed inputs fail at their ordinary file or image boundary. The
-application chooses the Android data disk's capacity and passes it with the
-boot request; the runtime creates the disk or grows it to that capacity, keeps
-a disk that is already larger, and attaches exactly the system disk and the
-data disk (the
-[static disk contract](../android/lineage-24/README.md#static-disk-and-boot-contract)
-owns the layout). Compressed delivery is an application concern: `ZstdUtil`
-publishes its destination only after a complete decode.
+application passes the Android folders with the boot request; the runtime makes
+them when they are absent, attaches exactly the system disk and shares the
+folders ([`darwin/device/block`](../darwin/device/block/README.md)), and acts
+on the guest's bootloader message before every boot: a factory reset empties
+the folders, and RescueParty's request ends the run with
+`KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT` until the application answers it
+(`answer_rescue_prompt`, API 49). A folder has no capacity: the guest's data
+takes the device's free space. Compressed delivery is an application concern:
+`ZstdUtil` publishes its destination only after a complete decode.
 
 ## Guest boot
 
@@ -194,7 +196,7 @@ it, see [Display refresh rate](#display-refresh-rate)), and ignores the others;
 Kernarium sends none. The
 runtime validates the values (`KernariumAdbChannel.hpp`,
 `KernariumGuestTimeZone.hpp`). An Android guest has its own serial number and
-eth0 address, which the runtime keeps in `identity.json` beside the data disk
+eth0 address, which the runtime keeps in `identity.json` beside the data folder
 ([the identity](../darwin/device/block/README.md#installation-identity)); a
 request states values only for a run that needs fixed ones
 (`android_serial_number` and `android_ethernet_mac`, API 42). The launcher
@@ -210,9 +212,11 @@ use the host's own sockets (`host_sockets`); an Android guest always does,
 mirrors the host's network ([host network](../darwin/README.md#host-network))
 and joins no user network, so the Android runtime links no SLiRP and the
 identity's eth0 address has no device to go to. The request also chooses
-whether an Android guest's shared storage is a host directory
-(`android_host_media_path`, through darwinfs) and whether its /data is
-(`android_host_data_path`). Since API 48 it may state the shape of the host's
+whether an Android guest's shared storage is a host directory of its own
+(`android_host_media_path`, through darwinfs); since API 49 it names the data
+and metadata folders (`android_data_folder_path`,
+`android_metadata_folder_path`), which every Android run has. Since API 48 it
+may state the shape of the host's
 screens under a display that covers one (`android_display_cutout`), which the
 runtime passes as `androidboot.kernarium.display_cutout` and Android applies
 while its display has one of their sizes
@@ -308,9 +312,7 @@ into a palm before the lift, so Android reports `ACTION_CANCEL` and libinput a
 cancelled touch, and no tap or click follows (`guest-touch-cancel`,
 [`docs/testing.md`](../docs/testing.md)). Known limits: X11 has no per-touch
 cancel, so an X11 application under Xwayland can still read a cancelled touch
-as a click, and Android's Recovery menu ignores the tool type, so a cancelled
-still tap there still selects the item under it
-([`android/lineage-24/README.md`](../android/lineage-24/README.md)).
+as a click.
 
 The Metal and Mesa shader cache policies are in
 [`graphics.md`](../docs/graphics.md#metal-shader-cache). The guest view follows
@@ -486,17 +488,19 @@ decides what the lifecycle edges do and acts only through
 
 ### Low space on the device
 
-A guest's disk grows as the guest writes (the Linux overlay in the temporary
-directory, an Android bundle's `data.img`), and a write the device cannot take
-is held, with the guest's other disk I/O, until the device has room
+A guest's storage grows as the guest writes (the Linux overlay in the
+temporary directory, an Android bundle's folders). A write to the overlay disk
+the device cannot take is held, with the guest's other disk I/O, until the
+device has room
 ([kernel contract](../kernel/common/README.md#block-devices-and-filesystems));
-the pause is the guard. The thresholds and the pause itself are
+one to an Android folder fails in the guest as a full volume. The pause is the
+guard. The thresholds and the pause itself are
 [GuestHostCore](../GuestHost/README.md), which Andarium shares, as is the
 figure: the space a write can use (`HostStorage`), which leaves out the
 purgeable space iOS Settings counts.
 
 - A start needs room for the guest's first writes (`StartSpace`: 1.5 GiB, and
-  3 GiB for a bundle that has no data disk yet). On a device short of it a
+  3 GiB for a bundle that has no data folder yet). On a device short of it a
   notice covers the guest views, nothing starts, and Check again tries once
   more.
 - While a run is on, `GuestSpacePause` reads the free space now and then and

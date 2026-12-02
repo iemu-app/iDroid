@@ -319,16 +319,4 @@ void writeAll(int descriptor, std::uint64_t offset,
 	}
 }
 
-void writeGpt(int descriptor, const GptImage &image)
-{
-	writeAll(descriptor, 0, image.protectiveMbr);
-	writeAll(descriptor, 2U * sectorSize, image.entries);
-	writeAll(descriptor, image.backupEntriesLba() * sectorSize, image.entries);
-	writeAll(descriptor, (image.sectorCount() - 1U) * sectorSize,
-		 image.backupHeader);
-	/* The primary header last, so a table is never announced before its
-	 * entries are in place. */
-	writeAll(descriptor, sectorSize, image.primaryHeader);
-}
-
 } // namespace uml::android

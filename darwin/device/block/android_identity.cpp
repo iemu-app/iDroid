@@ -213,9 +213,12 @@ std::string render(const InstallationIdentity &identity)
 
 } // namespace
 
-std::filesystem::path identityFile(const std::filesystem::path &dataDisk)
+std::filesystem::path identityFile(const std::filesystem::path &dataFolder)
 {
-	return dataDisk.parent_path() / identityFileName;
+	auto folder = dataFolder.lexically_normal();
+	if (!folder.has_filename() && folder.has_relative_path())
+		folder = folder.parent_path();
+	return folder.parent_path() / identityFileName;
 }
 
 bool validSerial(std::string_view serial) noexcept
@@ -431,7 +434,7 @@ ResolvedIdentity resolveIdentity(const IdentityRequest &request)
 			"the lock held is another installation's");
 
 	auto outcome = IdentityOutcome::created;
-	if (!request.diskCreated) {
+	if (!request.dataCreated) {
 		try {
 			if (auto kept = readIdentityFile(request.file))
 				return {*kept, IdentityOutcome::kept};
@@ -510,8 +513,7 @@ InstallationLock::~InstallationLock()
 }
 
 PreparedInstallation prepareInstallation(
-	const Layout &layout, const std::filesystem::path &dataDisk,
-	std::uint32_t gib, IdentityRequest request,
+	const InstanceFolders &folders, IdentityRequest request,
 	std::chrono::milliseconds lockLimit)
 {
 	/* A request that states values has no file and takes no lock. */
@@ -522,10 +524,10 @@ PreparedInstallation prepareInstallation(
 			return std::optional<InstallationLock>{};
 		return acquireInstallationLock(request.file, lockLimit);
 	}();
-	const auto disk = prepareDataDisk(layout, dataDisk, gib);
-	request.diskCreated = disk.change == DataDiskChange::created;
+	const auto prepared = prepareFolders(folders);
+	request.dataCreated = prepared.dataCreated;
 	request.lock = held ? &*held : nullptr;
-	return {disk, resolveIdentity(request)};
+	return {prepared, resolveIdentity(request)};
 }
 
 std::string serialArgument(std::string_view serial)

@@ -329,7 +329,7 @@ public:
         if (hold_.joinable()) hold_.join();
     }
 
-    bool startBoot(unsigned number) override
+    kernarium::restart::BootStart startBoot(unsigned number) override
     {
         if (when_ == When::whileTheNextBootIsBuilt && number == 1) {
             /* The application leaves the foreground while the restarted guest's services are being made: the old
@@ -341,7 +341,7 @@ public:
             if (gateClosesBeforeAdmission_) letTheGateClose();
         }
         started.store(number + 1);
-        return true;
+        return kernarium::restart::BootStart::built;
     }
     int enter() override
     {

@@ -3,10 +3,8 @@
 """Assemble a small Android release for the host block-layer tests.
 
 The release is what android/lineage-24/tools/ubd-disk.py produces from the
-tracked disk policy, with synthetic partition contents: kernelless boot image
-v4 containers for init_boot and recovery, and filler for the filesystems. A
-reference data disk made by the same tool lets the tests compare the host's
-partition tables with the Python builder's.
+tracked disk policy, with synthetic partition contents: a kernelless boot image
+v4 container for init_boot and filler for the filesystems.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-RAMDISK_SIZES = {"init_boot": 8192, "recovery": 12288}
+RAMDISK_SIZES = {"init_boot": 8192}
 FILESYSTEM_SIZES = {
     "system": 65537,
     "system_ext": 40960,
@@ -30,7 +28,7 @@ FILESYSTEM_SIZES = {
 }
 COMMAND_LINE = (
     "console=ttyS0 androidboot.hardware=kernarium "
-    "androidboot.boot_devices=uml-blkdev.0,uml-blkdev.1\n"
+    "androidboot.boot_devices=uml-blkdev.0\n"
 )
 
 
@@ -80,17 +78,6 @@ def main() -> None:
     )
     (output / "release/boot").mkdir()
     (output / "release/boot/kernel-command-line.txt").write_text(COMMAND_LINE)
-    subprocess.run(
-        [
-            sys.executable, "-B", str(tool), "data",
-            "--layout", str(release_guest / "partition-layout.json"),
-            "--capacity-gib", "4",
-            "--output", str(output / "reference-data-4.img"),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-    )
 
 
 if __name__ == "__main__":

@@ -22,7 +22,6 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace uml::android {
@@ -30,17 +29,17 @@ namespace {
 
 constexpr std::uint64_t bootImagePageSize = 4096;
 constexpr std::size_t bootImageHeaderSize = 1584;
-constexpr std::string_view recoveryCommand = "boot-recovery";
-constexpr std::string_view bootloaderCommand = "bootonce-bootloader";
-/* The command field that opens the bootloader message (struct
- * bootloader_message in AOSP's bootloader_message.h). */
-constexpr std::size_t bootloaderCommandSize = 32;
-constexpr std::size_t bootloaderMessageSize = 2048;
 
 /* The release a launch boots is the one the launcher attached, so a caller
- * may not state another (the emulator's --aot-release=). */
-constexpr std::array<std::string_view, 5> storagePrefixes {
-	"ubd", "initrd", "root=", "rootfstype=", "--aot-release="};
+ * may not state another (the emulator's --aot-release=). The folders' shares,
+ * read-only or not, are the launcher's too, and so is the argument that tells
+ * the guest a shared storage folder is attached. */
+constexpr std::array<std::string_view, 12> storagePrefixes {
+	"ubd", "initrd", "root=", "rootfstype=", "--aot-release=",
+	"--host-directory=hostdata=", "--host-directory=hostmeta=",
+	"--host-directory=media=", "--host-directory-read-only=hostdata=",
+	"--host-directory-read-only=hostmeta=",
+	"--host-directory-read-only=media=", "androidboot.kernarium.host_media="};
 constexpr std::string_view bootDevicesPrefix{"androidboot.boot_devices="};
 
 void validateSystemDisk(const Layout &layout, const std::filesystem::path &path)
@@ -164,31 +163,6 @@ FileRange rootBootRamdisk(const File &file)
 	return range;
 }
 
-std::array<std::byte, bootloaderMessageSize> readBootloaderMessage(
-	const Layout &layout, const std::filesystem::path &dataDisk)
-{
-	std::array<std::byte, bootloaderMessageSize> message {};
-	const File disk(dataDisk);
-	disk.read(layout.data.partition("misc").offset, message);
-	return message;
-}
-
-/* The command field, or nothing when it has no terminator. */
-std::optional<std::string_view> commandOf(
-	const std::array<std::byte, bootloaderMessageSize> &message)
-{
-	const auto end = std::find(message.begin(),
-				   message.begin() + bootloaderCommandSize, std::byte{});
-	if (end == message.begin() + bootloaderCommandSize)
-		return std::nullopt;
-	return std::string_view{reinterpret_cast<const char *>(message.data()),
-				static_cast<std::size_t>(end - message.begin())};
-}
-
-/* The command views the message, which a temporary would not outlive. */
-std::optional<std::string_view> commandOf(
-	const std::array<std::byte, bootloaderMessageSize> &&) = delete;
-
 std::filesystem::path requireAbsolute(std::filesystem::path path, std::string_view label)
 {
 	if (!path.is_absolute())
@@ -207,21 +181,27 @@ bool startsWithAny(std::string_view argument,
 
 } // namespace
 
-Storage::Storage(std::filesystem::path release, std::filesystem::path dataDisk)
+Storage::Storage(std::filesystem::path release, InstanceFolders folders,
+		 std::filesystem::path media)
 	: release_(requireAbsolute(std::move(release), "Android release")),
 	  systemDisk_(release_ / releaseSystemDisk),
-	  dataDisk_(requireAbsolute(std::move(dataDisk), "Android data disk")),
+	  folders_(std::move(folders)),
+	  media_(std::move(media)),
 	  layout_(readLayout(release_ / releaseLayout))
 {
+	checkFolderPaths(folders_);
+	if (!media_.empty()) {
+		(void)requireAbsolute(media_, "Android shared storage folder");
+		checkFolderPaths({folders_.data, media_});
+		checkFolderPaths({folders_.metadata, media_});
+	}
 	validate();
 }
 
 void Storage::validate() const
 {
 	validateSystemDisk(layout_, systemDisk_);
-	/* The two checks cannot both pass for one file: a system disk's
-	 * partition tables are not a data disk's. */
-	(void)validateDataDisk(layout_, dataDisk_);
+	validateFolders(folders_);
 }
 
 bool Storage::carriesRoot() const noexcept
@@ -233,148 +213,39 @@ bool Storage::carriesRoot() const noexcept
 	}
 }
 
-BootSelection Storage::selectBoot(BootMode requestedMode, RootMode root) const
+BootloaderAction Storage::takeBootloaderRequest() const
 {
-	if (requestedMode != BootMode::automatic &&
-	    requestedMode != BootMode::normal && requestedMode != BootMode::recovery)
-		throw std::invalid_argument("unknown Android boot mode");
+	validateSystemDisk(layout_, systemDisk_);
+	return ::uml::android::takeBootloaderRequest(folders_);
+}
+
+BootSelection Storage::selectBoot(RootMode root) const
+{
 	if (root != RootMode::off && root != RootMode::on)
 		throw std::invalid_argument("unknown Android root mode");
 	validate();
 	const File system(systemDisk_);
 	const auto stock = bootRamdisk(system, layout_.systemPartition("init_boot"));
-	const auto recovery = bootRamdisk(system, layout_.systemPartition("recovery"));
+	if (root == RootMode::off)
+		return BootSelection{stock, {}};
 	/* Opened once: what is validated below is this descriptor's file. */
-	const std::optional<File> rootImage = root == RootMode::on
-		? openRootImage(release_)
-		: std::optional<File>{};
-	if (root == RootMode::on && !rootImage)
+	const auto rootImage = openRootImage(release_);
+	if (!rootImage)
 		throw std::invalid_argument(
 			"this Android release carries no root boot image");
-	auto selected = requestedMode;
-	if (requestedMode == BootMode::automatic) {
-		const auto message = readBootloaderMessage(layout_, dataDisk_);
-		const auto command = commandOf(message);
-		if (!command)
-			throw std::invalid_argument(
-				"Android bootloader message command is malformed");
-		selected = *command == recoveryCommand ? BootMode::recovery
-						       : BootMode::normal;
-	}
-	/* Only the normal boot's ramdisk is replaced: recovery stays the
-	 * release's own, and the root image is not read for it. */
-	if (selected == BootMode::recovery)
-		return BootSelection{selected, recovery, {}};
-	if (root == RootMode::off)
-		return BootSelection{selected, stock, {}};
 	const auto image = release_ / releaseRootBootImage;
 	validateUbdPath(image, "Android root boot image");
-	return BootSelection{selected, rootBootRamdisk(*rootImage), image};
+	return BootSelection{rootBootRamdisk(*rootImage), image};
 }
 
-bool Storage::consumeBootloaderCommand() const
+std::vector<std::string> Storage::launchArguments(const BootSelection &boot) const
 {
-	validate();
-	const auto message = readBootloaderMessage(layout_, dataDisk_);
-	if (commandOf(message) != bootloaderCommand)
-		return false;
-	const int descriptor = open(dataDisk_.c_str(), O_WRONLY | O_NOFOLLOW);
-	if (descriptor < 0)
-		throw std::system_error(errno, std::generic_category(),
-					"cannot open " + dataDisk_.string());
-	const std::array<std::byte, bootloaderCommandSize> cleared {};
-	const auto written = pwrite(
-		descriptor, cleared.data(), cleared.size(),
-		static_cast<off_t>(layout_.data.partition("misc").offset));
-	const int writeError = written < 0 ? errno : EIO;
-	const int syncError = fsync(descriptor) == 0 ? 0 : errno;
-	const int closeError = close(descriptor) == 0 ? 0 : errno;
-	if (written != static_cast<ssize_t>(cleared.size()))
-		throw std::system_error(writeError, std::generic_category(),
-					"cannot clear the bootloader command");
-	if (syncError != 0 || closeError != 0)
-		throw std::system_error(syncError != 0 ? syncError : closeError,
-					std::generic_category(),
-					"cannot flush the bootloader command");
-	return true;
-}
-
-bool Storage::takeDataWipe() const
-{
-	validate();
-	/* The primary ext4 superblock sits 1024 bytes into the filesystem, with
-	 * its magic, 0xef53 little-endian, 56 bytes into it. */
-	constexpr std::uint64_t superblockOffset = 1024;
-	constexpr std::size_t superblockSize = 1024;
-	constexpr std::size_t magicOffset = 56;
-	const auto partition = layout_.data.partition("userdata").offset;
-	std::array<std::byte, superblockSize> superblock {};
-	{
-		const File disk(dataDisk_);
-		disk.read(partition + superblockOffset, superblock);
-	}
-	if (superblock[magicOffset] != std::byte{0x53} ||
-	    superblock[magicOffset + 1] != std::byte{0xef})
-		return false;
-	const int descriptor = open(dataDisk_.c_str(), O_WRONLY | O_NOFOLLOW);
-	if (descriptor < 0)
-		throw std::system_error(errno, std::generic_category(),
-					"cannot open " + dataDisk_.string());
-	const std::array<std::byte, superblockSize> cleared {};
-	const auto written = pwrite(descriptor, cleared.data(), cleared.size(),
-				    static_cast<off_t>(partition + superblockOffset));
-	const int writeError = written < 0 ? errno : EIO;
-	const int syncError = fsync(descriptor) == 0 ? 0 : errno;
-	const int closeError = close(descriptor) == 0 ? 0 : errno;
-	if (written != static_cast<ssize_t>(cleared.size()))
-		throw std::system_error(writeError, std::generic_category(),
-					"cannot clear the userdata superblock");
-	if (syncError != 0 || closeError != 0)
-		throw std::system_error(syncError != 0 ? syncError : closeError,
-					std::generic_category(),
-					"cannot flush the userdata superblock");
-	return true;
-}
-
-void emptyHostData(const std::filesystem::path &directory)
-{
-	for (const auto &entry : std::filesystem::directory_iterator(directory))
-		std::filesystem::remove_all(entry.path());
-	/* darwinfs keeps the guest's owner, mode and labels of /data itself in
-	 * attributes of the directory, under this prefix. */
-	constexpr std::string_view guestPrefix{"com.kernarium.guest."};
-	const auto size = listxattr(directory.c_str(), nullptr, 0, XATTR_NOFOLLOW);
-	if (size <= 0)
-		return;
-	std::string names(static_cast<std::size_t>(size), '\0');
-	const auto listed = listxattr(directory.c_str(), names.data(), names.size(),
-				      XATTR_NOFOLLOW);
-	if (listed <= 0)
-		return;
-	names.resize(static_cast<std::size_t>(listed));
-	for (std::size_t start = 0; start < names.size();) {
-		const auto end = names.find('\0', start);
-		const std::string name = names.substr(start, end - start);
-		start = end == std::string::npos ? names.size() : end + 1;
-		if (std::string_view{name}.starts_with(guestPrefix) &&
-		    removexattr(directory.c_str(), name.c_str(), XATTR_NOFOLLOW) != 0)
-			throw std::filesystem::filesystem_error(
-				"cannot remove " + name, directory,
-				std::error_code(errno, std::generic_category()));
-	}
-}
-
-RestartBoot Storage::selectRestartBoot(RootMode root) const
-{
-	const bool consumed = consumeBootloaderCommand();
-	return RestartBoot{selectBoot(BootMode::automatic, root), consumed};
-}
-
-std::vector<std::string> Storage::kernelArguments(const BootSelection &boot) const
-{
-	return {
+	std::vector<std::string> arguments{
 		"ubd0r=" + systemDisk_.string(),
-		"ubd1=" + dataDisk_.string(),
+		"--host-directory=" + std::string{metadataShareTag} + "=" +
+			folders_.metadata.string(),
+		"--host-directory=" + std::string{dataShareTag} + "=" +
+			folders_.data.string(),
 		/* The kernel reopens this path when it loads the ramdisk. A file
 		 * replaced after the selection is not defended here, as for the
 		 * system disk's ramdisk: the release folder is trusted storage. */
@@ -385,6 +256,12 @@ std::vector<std::string> Storage::kernelArguments(const BootSelection &boot) con
 		"root=/dev/ram0",
 		"rootfstype=ramfs",
 	};
+	if (!media_.empty()) {
+		arguments.push_back("--host-directory=" + std::string{mediaShareTag} +
+				    "=" + media_.string());
+		arguments.emplace_back(hostMediaArgument);
+	}
+	return arguments;
 }
 
 std::span<const std::string_view> storageArgumentPrefixes() noexcept
@@ -396,10 +273,11 @@ void rejectStorageArguments(std::span<const std::string> arguments)
 {
 	for (const auto &argument : arguments)
 		if (startsWithAny(argument, storagePrefixes) ||
-		    argument.starts_with(bootDevicesPrefix))
+		    argument.starts_with(bootDevicesPrefix) ||
+		    argument.starts_with(fstabSuffixPrefix))
 			throw std::invalid_argument(
-				"the Android launcher attaches the guest's disks itself; "
-				"the kernel argument is refused: " + argument);
+				"the Android launcher attaches the guest's storage itself; "
+				"the argument is refused: " + argument);
 }
 
 void validateUbdPath(const std::filesystem::path &path, std::string_view label)

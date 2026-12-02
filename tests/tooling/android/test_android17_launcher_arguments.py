@@ -6,14 +6,15 @@ UML joins the launcher's arguments with spaces and Android removes quotes, so an
 argument that carries a word of `androidboot.serialno=`, the density, the
 timeout multiplier or the ADB authorization sets it whether it stands alone, is
 quoted or shares an argument with other words. The launcher refuses each of
-them before it does anything else, and the identity options are checked in the
-same place. The values here are synthetic.
+them before it does anything else, and the identity and storage options are
+checked in the same place. The values here are synthetic.
 """
 
 from __future__ import annotations
 
 __import__("sys").dont_write_bytecode = True
 
+import os
 import subprocess
 import sys
 import unittest
@@ -22,10 +23,11 @@ import unittest
 EMULATOR = ""
 
 
-def launcher(*arguments: str) -> subprocess.CompletedProcess:
+def launcher(*arguments: str, environment: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
         [EMULATOR, "--help", *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, timeout=30, check=False)
+        stderr=subprocess.STDOUT, text=True, timeout=30, check=False,
+        env=None if environment is None else {**os.environ, **environment})
 
 
 class LauncherArgumentTests(unittest.TestCase):
@@ -66,6 +68,36 @@ class LauncherArgumentTests(unittest.TestCase):
         result = launcher("--android-root", "--android-root")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("only once", result.stdout)
+
+    def test_the_storage_options_are_absolute_folders_given_once(self) -> None:
+        for option in ("--android-data-folder", "--android-metadata-folder", "--android-media-folder"):
+            with self.subTest(option):
+                result = launcher(f"{option}=/tmp/instance/folder")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                result = launcher(f"{option}=relative/folder")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("absolute", result.stdout)
+                result = launcher(f"{option}=/tmp/a", f"{option}=/tmp/b")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("only once", result.stdout)
+        self.assertEqual(launcher("--android-rescue-erase").returncode, 0)
+        result = launcher("--android-rescue-erase", "--android-rescue-erase")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("only once", result.stdout)
+
+    def test_the_data_disk_and_recovery_options_are_gone(self) -> None:
+        for argument in ("--android-data-disk=/tmp/instance/data.img", "--android-data-gib=8",
+                         "--android-disk=/tmp/instance/data.img", "--android-boot-mode=recovery",
+                         "--android-boot-mode=auto"):
+            with self.subTest(argument):
+                result = launcher(argument)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("no data disk", result.stdout)
+        for variable in ("UML_ANDROID17_DATA_DISK", "UML_ANDROID17_DISK", "UML_ANDROID17_BOOT_MODE"):
+            with self.subTest(variable):
+                result = launcher(environment={variable: "/tmp/instance/data.img"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("no data disk", result.stdout)
 
     def test_the_identity_options_are_checked(self) -> None:
         for arguments, reason in (

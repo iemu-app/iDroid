@@ -172,6 +172,14 @@ void tableTests()
     api.set_memory_pressure_callback = nullptr;
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without set_memory_pressure_callback was taken");
 
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.answer_rescue_prompt = nullptr;
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without answer_rescue_prompt was taken");
+
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.struct_size = offsetof(kernarium_runtime_api, answer_rescue_prompt);
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without the last entry was taken");
+
     std::puts("loader table: ok");
     std::fflush(stdout);
 }

@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -30,10 +29,17 @@ namespace {
  * default for that limit (main.cpp). */
 constexpr std::string_view android_default_guest_memory{"mem=4G"};
 constexpr std::string_view release_option{"--android-release="};
-constexpr std::string_view data_disk_option{"--android-data-disk="};
-constexpr std::string_view data_gib_option{"--android-data-gib="};
-constexpr std::string_view renamed_disk_option{"--android-disk="};
-constexpr std::string_view boot_mode_option{"--android-boot-mode="};
+constexpr std::string_view data_folder_option{"--android-data-folder="};
+constexpr std::string_view metadata_folder_option{"--android-metadata-folder="};
+constexpr std::string_view media_folder_option{"--android-media-folder="};
+/* A bare flag: RescueParty's request to wipe the data after the guest failed
+ * to boot several times is carried out, where without it the launcher, which
+ * has no person to ask, boots the guest again with its data. */
+constexpr std::string_view rescue_erase_option{"--android-rescue-erase"};
+/* Options of the data disk and of the recovery boot, which are gone. */
+constexpr std::array<std::string_view, 4> data_disk_options{
+	"--android-disk=", "--android-data-disk=", "--android-data-gib=",
+	"--android-boot-mode="};
 /* A bare flag: the normal boot's ramdisk is the release's own Magisk-patched
  * one, which only a release that carries root has. */
 constexpr std::string_view root_option{"--android-root"};
@@ -72,12 +78,12 @@ constexpr std::string_view high_refresh_prefix{
 
 struct AndroidOptions {
 	std::filesystem::path release;
-	std::filesystem::path data_disk;
-	/* 0 keeps an existing data disk's capacity and gives a new one the
-	 * release's default. */
-	std::uint32_t data_gib = 0;
-	uml::android::BootMode boot_mode = uml::android::BootMode::automatic;
-	bool boot_mode_set = false;
+	/* The instance's folders, made when absent, and the optional shared
+	 * storage folder. */
+	std::filesystem::path data_folder;
+	std::filesystem::path metadata_folder;
+	std::filesystem::path media_folder;
+	bool rescue_erase = false;
 	/* --android-root: boot the release's root ramdisk. */
 	uml::android::RootMode root = uml::android::RootMode::off;
 	/* The EDID density the GPU device advertises; 0 advertises none. */
@@ -93,26 +99,16 @@ struct AndroidOptions {
 	std::vector<std::string> forwarded;
 };
 
-uml::android::BootMode parse_boot_mode(std::string_view value)
+/* The path of a folder option given once. */
+void set_folder(std::filesystem::path &folder, std::string_view argument,
+		std::string_view option)
 {
-	if (value == "auto")
-		return uml::android::BootMode::automatic;
-	if (value == "normal")
-		return uml::android::BootMode::normal;
-	if (value == "recovery")
-		return uml::android::BootMode::recovery;
-	throw std::invalid_argument("Android boot mode must be auto, normal, or recovery");
-}
-
-std::uint32_t parse_data_gib(std::string_view text)
-{
-	std::uint32_t gib = 0;
-	const auto [end, error] =
-		std::from_chars(text.data(), text.data() + text.size(), gib);
-	if (error != std::errc{} || end != text.data() + text.size() || gib == 0)
-		throw std::invalid_argument(
-			"--android-data-gib must be a positive number of GiB");
-	return gib;
+	const std::string name{option.substr(0, option.size() - 1U)};
+	if (!folder.empty())
+		throw std::invalid_argument(name + " may be specified only once");
+	folder = argument.substr(option.size());
+	if (!folder.is_absolute())
+		throw std::invalid_argument(name + " must be an absolute path");
 }
 
 std::string environment_value(const char *name)
@@ -189,26 +185,34 @@ AndroidOptions parse_options(int argc, char *const argv[])
 					"--android-release requires a path");
 			continue;
 		}
-		if (argument.starts_with(renamed_disk_option))
+		if (std::ranges::any_of(data_disk_options,
+					[argument](std::string_view option) {
+						return argument.starts_with(option);
+					}))
 			throw std::invalid_argument(
-				"--android-disk is now --android-data-disk, the instance's "
-				"writable disk; the release carries the read-only system disk");
-		if (argument.starts_with(data_disk_option)) {
-			if (!options.data_disk.empty())
-				throw std::invalid_argument(
-					"--android-data-disk may be specified only once");
-			options.data_disk = argument.substr(data_disk_option.size());
-			if (options.data_disk.empty())
-				throw std::invalid_argument(
-					"--android-data-disk requires a path");
+				"there is no data disk and no recovery boot: the "
+				"instance's /data and /metadata are the folders "
+				"--android-data-folder and --android-metadata-folder "
+				"name, and the guest always boots normally");
+		if (argument.starts_with(data_folder_option)) {
+			set_folder(options.data_folder, argument, data_folder_option);
 			continue;
 		}
-		if (argument.starts_with(data_gib_option)) {
-			if (options.data_gib != 0)
+		if (argument.starts_with(metadata_folder_option)) {
+			set_folder(options.metadata_folder, argument,
+				   metadata_folder_option);
+			continue;
+		}
+		if (argument.starts_with(media_folder_option)) {
+			set_folder(options.media_folder, argument,
+				   media_folder_option);
+			continue;
+		}
+		if (argument == rescue_erase_option) {
+			if (options.rescue_erase)
 				throw std::invalid_argument(
-					"--android-data-gib may be specified only once");
-			options.data_gib = parse_data_gib(
-				argument.substr(data_gib_option.size()));
+					"--android-rescue-erase may be specified only once");
+			options.rescue_erase = true;
 			continue;
 		}
 		if (argument == root_option) {
@@ -216,15 +220,6 @@ AndroidOptions parse_options(int argc, char *const argv[])
 				throw std::invalid_argument(
 					"--android-root may be specified only once");
 			options.root = uml::android::RootMode::on;
-			continue;
-		}
-		if (argument.starts_with(boot_mode_option)) {
-			if (options.boot_mode_set)
-				throw std::invalid_argument(
-					"--android-boot-mode may be specified only once");
-			options.boot_mode = parse_boot_mode(
-				argument.substr(boot_mode_option.size()));
-			options.boot_mode_set = true;
 			continue;
 		}
 		has_gpu |= argument == "--gpu";
@@ -240,17 +235,14 @@ AndroidOptions parse_options(int argc, char *const argv[])
 	}
 	if (options.release.empty())
 		options.release = environment_value("UML_ANDROID17_RELEASE");
-	if (options.data_disk.empty())
-		options.data_disk = environment_value("UML_ANDROID17_DATA_DISK");
-	if (!environment_value("UML_ANDROID17_DISK").empty())
-		throw std::invalid_argument(
-			"UML_ANDROID17_DISK is now UML_ANDROID17_DATA_DISK, the "
-			"instance's writable disk");
-	if (!options.boot_mode_set) {
-		const auto environment_mode = environment_value("UML_ANDROID17_BOOT_MODE");
-		if (!environment_mode.empty())
-			options.boot_mode = parse_boot_mode(environment_mode);
-	}
+	for (const char *gone : {"UML_ANDROID17_DISK", "UML_ANDROID17_DATA_DISK",
+				 "UML_ANDROID17_BOOT_MODE"})
+		if (!environment_value(gone).empty())
+			throw std::invalid_argument(
+				std::string{gone} +
+				" is gone: there is no data disk and no recovery "
+				"boot; pass --android-data-folder and "
+				"--android-metadata-folder");
 	if (!options.identity_file.empty() &&
 	    (options.serial || options.net_mac_stated))
 		throw std::invalid_argument(
@@ -271,14 +263,6 @@ AndroidOptions parse_options(int argc, char *const argv[])
 	if (!has_video_encoder)
 		options.forwarded.emplace_back("--video-encoder");
 	return options;
-}
-
-std::filesystem::path validated_data_disk(
-	const std::filesystem::path &candidate)
-{
-	if (!candidate.is_absolute())
-		throw std::invalid_argument("--android-data-disk must be absolute");
-	return candidate;
 }
 
 std::filesystem::path validated_release_root(
@@ -303,17 +287,20 @@ void print_usage()
 	std::fputs(
 		"Android 17 options:\n"
 			"  --android-release=/absolute/release (system disk, layout, command line)\n"
-			"  --android-data-disk=/absolute/data.img (the instance's writable disk;\n"
-			"      created when absent)\n"
-			"  --android-data-gib=N (capacity of a new data disk, or growth of an\n"
-			"      existing one; a larger disk is kept, never shrunk)\n"
-			"  --android-boot-mode=auto|normal|recovery\n"
-			"  --android-root (the normal boot's ramdisk is the release's own with\n"
-			"      Magisk patched in, which only a release that carries root has;\n"
-			"      recovery keeps its own)\n"
+			"  --android-data-folder=/absolute/data and\n"
+			"  --android-metadata-folder=/absolute/metadata (the instance's /data and\n"
+			"      /metadata, made when absent; the metadata folder holds the\n"
+			"      bootloader message, misc)\n"
+			"  --android-media-folder=/absolute/media (the guest's shared storage,\n"
+			"      /sdcard, in a folder of its own)\n"
+			"  --android-rescue-erase (when the guest asks to wipe its data after\n"
+			"      failing to boot several times, wipe it; without it the request is\n"
+			"      printed and cleared and the guest boots again with its data)\n"
+			"  --android-root (the ramdisk is the release's own with Magisk patched\n"
+			"      in, which only a release that carries root has)\n"
 			"  --android-identity=/absolute/identity.json (this installation's serial\n"
-			"      number and eth0 address, made when absent or when the data disk is\n"
-			"      new; without it, or --android-serialno and --net-mac, the guest\n"
+			"      number and eth0 address, made when absent or when the data folder\n"
+			"      is new; without it, or --android-serialno and --net-mac, the guest\n"
 			"      keeps its fixed values)\n"
 			"  --android-serialno=S (6 to 20 letters and digits, for a run that states\n"
 			"      its own; excludes --android-identity)\n"
@@ -327,27 +314,25 @@ void print_usage()
 			"which a\n"
 			"      build that carries it runs unless DARWIN_UML_AOT=0 or "
 			"--aot=off)\n"
-			"The same values may be supplied through UML_ANDROID17_RELEASE, "
-			"UML_ANDROID17_DATA_DISK, "
-			"and UML_ANDROID17_BOOT_MODE.\n"
-			"The guest has exactly the release's system disk and this data disk; "
-			"ubd, initrd, root and boot-device arguments are refused.\n"
-			"The boot mode picks the first boot's ramdisk. A guest that "
-			"restarts itself boots again in the same process, and each "
-			"restart picks the ramdisk in auto mode; --android-root applies "
-			"to every normal boot.\n",
+			"The release may also be supplied through UML_ANDROID17_RELEASE.\n"
+			"The guest has exactly the release's system disk and these folders; "
+			"ubd, initrd, root, boot-device, fstab and their --host-directory "
+			"arguments are refused.\n"
+			"Before every boot, and every restart in the same process, the "
+			"launcher acts on the guest's bootloader message: a factory reset "
+			"empties both folders.\n",
 		stderr);
 }
 
-/* The kernel arguments that attach the guest's two disks and give it `boot`'s
- * ramdisk, appended to the host's arguments. */
+/* The arguments that attach the guest's storage and give it `boot`'s ramdisk,
+ * appended to the host's arguments. */
 std::vector<std::string> boot_command_line(
 	const std::vector<std::string> &host_arguments,
 	const uml::android::Storage &storage, const uml::android::BootSelection &boot,
 	std::uint32_t dots_per_inch, const std::optional<std::string> &serial)
 {
 	auto forwarded = host_arguments;
-	for (auto &argument : storage.kernelArguments(boot))
+	for (auto &argument : storage.launchArguments(boot))
 		forwarded.push_back(std::move(argument));
 	/* The release the guest boots, as its files state it: the ahead-of-time
 	 * component runs only with the release it was made from. A release that
@@ -368,20 +353,13 @@ std::vector<std::string> boot_command_line(
 		uml::android::lcdDensityPrefix,
 		uml::android::hwTimeoutMultiplierPrefix,
 		uml::android::displayCutoutPrefix};
-	/* A host argument naming the fstab (a /data in a host directory) stands
-	 * in place of the release's. */
-	std::vector<std::string_view> replaced;
-	if (std::ranges::any_of(host_arguments, [](const std::string &argument) {
-		    return argument.starts_with(uml::android::fstabSuffixPrefix);
-	    }))
-		replaced.push_back(uml::android::fstabSuffixPrefix);
 	/* A run that has a serial number of its own drops the release's fixed
 	 * one; a run with none leaves the release's command line as it is. */
 	if (serial)
 		launcher_prefixes.push_back(uml::android::serialPrefix);
 	for (auto &argument : uml::android::readKernelCommandLine(
 		     storage.release() / uml::android::releaseCommandLine,
-		     launcher_prefixes, replaced))
+		     launcher_prefixes))
 		forwarded.push_back(std::move(argument));
 	/* Android init imports this as ro.boot.lcd_density, which the vendor
 	 * init script publishes as ro.sf.lcd_density: a guest without it has an
@@ -401,39 +379,14 @@ std::vector<std::string> boot_command_line(
 		forwarded.emplace_back(uml::android::serialArgument(*serial));
 	std::fprintf(
 		stderr,
-			"Android rootfs %s, %s boot, system disk %s, data disk %s\n",
+			"Android release %s, %s boot, system disk %s, data folder %s, "
+			"metadata folder %s\n",
 			storage.release().c_str(),
-			boot.mode == uml::android::BootMode::recovery
-				? "recovery"
-				: boot.ramdiskFile.empty() ? "normal" : "normal (root)",
-			storage.systemDisk().c_str(), storage.dataDisk().c_str());
+			boot.ramdiskFile.empty() ? "normal" : "normal (root)",
+			storage.systemDisk().c_str(),
+			storage.folders().data.c_str(),
+			storage.folders().metadata.c_str());
 	return forwarded;
-}
-
-/* The directory a launch keeps /data in (its hostdata share), or an empty
- * path when /data is on the data disk. */
-std::filesystem::path host_data_directory(
-	const std::vector<std::string> &host_arguments)
-{
-	const std::string prefix = "--host-directory=" +
-		std::string{uml::android::hostDataShareTag} + "=";
-	for (const auto &argument : host_arguments)
-		if (argument.starts_with(prefix))
-			return argument.substr(prefix.size());
-	return {};
-}
-
-/* A guest that wiped its data (recovery formatted the userdata partition)
- * boots on with an empty /data directory. */
-void take_data_wipe(const uml::android::Storage &storage,
-		    const std::filesystem::path &host_data)
-{
-	if (host_data.empty() || !storage.takeDataWipe())
-		return;
-	uml::android::emptyHostData(host_data);
-	std::fputs("Android: the guest wiped its data; its /data directory is "
-		   "empty again\n",
-		   stderr);
 }
 
 /* What the identity file did, without the values: they are the installation's
@@ -460,35 +413,59 @@ void announce_identity(uml::android::IdentityOutcome outcome)
 	}
 }
 
-void announce_data_disk(const uml::android::PreparedDataDisk &prepared,
-			std::uint32_t requested_gib)
+void announce_folders(const uml::android::PreparedFolders &prepared)
 {
-	switch (prepared.change) {
-	case uml::android::DataDiskChange::created:
-		std::fprintf(stderr, "Android: created a %u GiB data disk\n",
-			     prepared.capacityGiB);
-		break;
-	case uml::android::DataDiskChange::grown:
-		std::fprintf(stderr, "Android: grew the data disk to %u GiB\n",
-			     prepared.capacityGiB);
-		break;
-	case uml::android::DataDiskChange::none:
-		if (requested_gib != 0 && requested_gib < prepared.capacityGiB)
-			std::fprintf(stderr,
-				     "Android: the data disk is %u GiB, above the "
-				     "%u GiB requested, and is kept\n",
-				     prepared.capacityGiB, requested_gib);
-		break;
-	}
+	if (prepared.dataCreated)
+		std::fputs("Android: made the instance's data folder\n", stderr);
+	if (prepared.metadataCreated)
+		std::fputs("Android: made the instance's metadata folder\n", stderr);
+	else if (prepared.miscCreated)
+		std::fputs("Android: made the bootloader message file again\n",
+			   stderr);
 }
 
-/* There is no bootloader to take the request `reboot bootloader` leaves, and
- * left in place it stops init from writing the next `reboot recovery`'s. */
-void say_bootloader_consumed()
+/* Acts on the guest's bootloader message before a boot. RescueParty's request
+ * has no person to ask here: it is printed, then cleared, and the guest boots
+ * again with its data, unless the launch says to erase it. */
+void take_bootloader_request(const uml::android::Storage &storage,
+			     bool rescue_erase)
 {
-	std::fputs("Android: the guest asked for the bootloader; there is none, "
-		   "so the request is cleared and the guest boots normally\n",
-		   stderr);
+	using uml::android::BootloaderAction;
+	switch (storage.takeBootloaderRequest()) {
+	case BootloaderAction::none:
+		break;
+	case BootloaderAction::bootloaderCleared:
+		std::fputs("Android: the guest asked for the bootloader; there is "
+			   "none, so the request is cleared and the guest boots "
+			   "normally\n",
+			   stderr);
+		break;
+	case BootloaderAction::recoveryCleared:
+		std::fputs("Android: the guest asked for recovery; there is none, "
+			   "so the request is cleared and the guest boots normally\n",
+			   stderr);
+		break;
+	case BootloaderAction::wiped:
+		std::fputs("Android: the guest asked for its data to be wiped; its "
+			   "data and metadata folders are empty again\n",
+			   stderr);
+		break;
+	case BootloaderAction::rescuePrompt:
+		std::fputs("Android: the guest failed to boot several times and asks "
+			   "whether to try again or wipe its data (RescueParty)\n",
+			   stderr);
+		uml::android::answerRescuePrompt(
+			storage.folders(), rescue_erase
+				? uml::android::RescueAnswer::erase
+				: uml::android::RescueAnswer::tryAgain);
+		std::fputs(rescue_erase
+				   ? "Android: wiping its data, as "
+				     "--android-rescue-erase says\n"
+				   : "Android: trying again with its data; "
+				     "--android-rescue-erase wipes it instead\n",
+			   stderr);
+		break;
+	}
 }
 
 } // namespace
@@ -509,29 +486,34 @@ int main(int argc, char *argv[], char *envp[])
 			.states_aot_release = true,
 		};
 		if (!information_only) {
-			if (options.release.empty() || options.data_disk.empty())
+			if (options.release.empty() || options.data_folder.empty() ||
+			    options.metadata_folder.empty())
 				throw std::invalid_argument(
-					"Android launch requires release and data disk paths");
+					"Android launch requires the release and the data and "
+					"metadata folders");
 			const auto release = validated_release_root(options.release);
-			const auto data_disk = validated_data_disk(options.data_disk);
-			/* The host's own arguments follow argv[0]; none may attach a
-			 * disk. */
+			const uml::android::InstanceFolders folders{
+				options.data_folder, options.metadata_folder};
+			uml::android::checkFolderPaths(folders);
+			/* The host's own arguments follow argv[0]; none may attach
+			 * storage. */
 			uml::android::rejectStorageArguments(
 				std::span{options.forwarded}.subspan(1));
-			/* The installation is locked from the data disk's preparation
-			 * to the identity's resolution, so that a start that creates
-			 * the disk and a start that finds it do not interleave, and
-			 * the tools' reset waits for both. A new data disk is a new
+			/* A release this host cannot start is refused before the
+			 * folders are touched. */
+			(void)uml::android::readLayout(
+				release / uml::android::releaseLayout);
+			/* The installation is locked from the folders' preparation
+			 * to the identity's resolution, so that a start that makes
+			 * them and a start that finds them do not interleave, and
+			 * the tools' reset waits for both. A new data folder is a new
 			 * installation, whatever file lies beside it. */
 			const auto installation = uml::android::prepareInstallation(
-				uml::android::readLayout(
-					release / uml::android::releaseLayout),
-				data_disk, options.data_gib,
+				folders,
 				{.file = options.identity_file,
 				 .stated = {options.serial, std::nullopt}});
-			const auto &prepared_disk = installation.disk;
 			const auto &resolved = installation.identity;
-			announce_data_disk(prepared_disk, options.data_gib);
+			announce_folders(installation.folders);
 			announce_identity(resolved.outcome);
 			/* The address is the user network's eth0. A guest that
 			 * mirrors the host's network has no user network: its
@@ -545,31 +527,26 @@ int main(int argc, char *argv[], char *envp[])
 					uml::android::formatMac(
 						*resolved.identity.ethernetMac));
 			const auto serial = resolved.identity.serial;
-			const uml::android::Storage storage{release, data_disk};
-			const auto host_data = host_data_directory(options.forwarded);
-			take_data_wipe(storage, host_data);
-			if (storage.consumeBootloaderCommand())
-				say_bootloader_consumed();
-			const auto boot =
-				storage.selectBoot(options.boot_mode, options.root);
+			const uml::android::Storage storage{release, folders,
+							     options.media_folder};
+			take_bootloader_request(storage, options.rescue_erase);
+			const auto boot = storage.selectBoot(options.root);
 			const auto host_arguments = options.forwarded;
 			options.forwarded =
 				boot_command_line(
 					host_arguments, storage, boot, options.dots_per_inch,
 					serial);
-			/* The mode the user gave picks the first boot's ramdisk only: a
-			 * guest that restarts has said what it wants in the disk's
-			 * bootloader message. */
+			/* A guest that restarts has said what it wants in its
+			 * bootloader message, which is acted on again. */
 			configuration.restart_command_line =
-				[host_arguments, storage, host_data, serial,
+				[host_arguments, storage, serial,
 				 dots_per_inch = options.dots_per_inch,
-				 root = options.root] {
-					take_data_wipe(storage, host_data);
-					const auto next = storage.selectRestartBoot(root);
-					if (next.bootloaderConsumed)
-						say_bootloader_consumed();
+				 root = options.root,
+				 rescue_erase = options.rescue_erase] {
+					take_bootloader_request(storage, rescue_erase);
 					return boot_command_line(
-						host_arguments, storage, next.boot, dots_per_inch,
+						host_arguments, storage,
+						storage.selectBoot(root), dots_per_inch,
 						serial);
 				};
 		}

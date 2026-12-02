@@ -433,7 +433,8 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
         api->display_alpha_at == nullptr ||
         api->set_video_frames_callback == nullptr ||
         api->set_video_layers_callback == nullptr ||
-        api->set_held_video_layers == nullptr) {
+        api->set_held_video_layers == nullptr ||
+        api->answer_rescue_prompt == nullptr) {
         std::fputs("Kernarium: runtime API validation failed\n", stderr);
         return false;
     }
@@ -1114,6 +1115,17 @@ extern "C" int kernarium_runtime_loader_set_held_video_layers(int on)
 {
     const kernarium_runtime_api* runtime = api();
     return runtime == nullptr ? -ENODEV : runtime->set_held_video_layers(on);
+}
+
+extern "C" int kernarium_runtime_loader_answer_rescue_prompt(
+    const char* dataFolder,
+    const char* metadataFolder,
+    uint32_t answer)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ?
+        -ENODEV :
+        runtime->answer_rescue_prompt(dataFolder, metadataFolder, answer);
 }
 
 extern "C" void kernarium_runtime_loader_set_display_layers_callback(

@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# The host's side of an Android guest's disks (android_disk_tool.cpp): the
-# runner creates and checks the data disk with the library both launchers use.
+# The host's side of an Android guest's storage (android_disk_tool.cpp): the
+# runner checks the system disk with the library both launchers use.
 add_executable(uml_android_disk_tool android_disk_tool.cpp)
 target_link_libraries(uml_android_disk_tool PRIVATE UML::AndroidBoot)
 target_compile_options(uml_android_disk_tool PRIVATE -Wall -Wextra -Werror)
 target_compile_features(uml_android_disk_tool PRIVATE cxx_std_20)
 add_dependencies(integration-test-binaries uml_android_disk_tool)
 
-# A guest boots on the release's read-only system disk and a blank data disk
-# the host created, then on the same data disk again.
+# A guest boots on the release's read-only system disk and finds exactly the
+# layout's partitions on it.
 uml_add_guest_integration_test(
     NAME guest-android-disks
     SCRIPT run_guest_android_disks.py
@@ -20,7 +20,7 @@ uml_add_guest_integration_test(
     CPUS 1)
 
 # The release's adb debugging setting and adbd's key rule (the p0007 and p0011
-# adb topics), on a fresh data disk and across reboots. It boots Android with
+# adb topics), on fresh data and across reboots. It boots Android with
 # the macOS launcher, so it is opt-in: name the release under test.
 set(UML_ANDROID_ADB_DEBUGGING_RELEASE "" CACHE PATH
     "Installed Android release directory that the android-adb-debugging test boots")
@@ -38,7 +38,7 @@ if(UML_ANDROID_ADB_DEBUGGING_RELEASE AND TARGET uml-darwin-android17)
 endif()
 
 # Every installation's serial number and eth0 address (identity.json beside the
-# data disk): the guest reports the file's values, a reboot and a new launch
+# data folder): the guest reports the file's values, a reboot and a new launch
 # keep them, and a second instance gets its own. It boots Android three times
 # with the macOS launcher, so it is opt-in: name the release under test.
 set(UML_ANDROID_INSTALLATION_IDENTITY_RELEASE "" CACHE PATH
@@ -235,7 +235,7 @@ endif()
 # shows only Android's Wi-Fi mark, also when a sign-in or block page answers the
 # probe; a suspend keeps the station and a restart joins it again; a joined network
 # keeps its settings, a forgotten one stays forgotten and Wi-Fi that is off
-# stays off. With previous releases named, the data disk of each is booted by the
+# stays off. With previous releases named, the data of each is booted by the
 # release under test: one that a release left with the network disabled is
 # repaired once, and one that never disables it is left alone, and a failed check
 # shows only the warning on both. It boots Android with the macOS launcher, so
@@ -244,7 +244,7 @@ endif()
 set(UML_ANDROID_WIFI_NETWORK_RELEASE "" CACHE PATH
     "Installed Android release directory that the android-wifi-network test boots")
 set(UML_ANDROID_WIFI_NETWORK_PREVIOUS_RELEASE "" CACHE STRING
-    "Installed Android release directories (a ;-separated list) whose data disks the android-wifi-network test upgrades (empty: no upgrade section)")
+    "Installed Android release directories (a ;-separated list) whose data the android-wifi-network test upgrades (empty: no upgrade section)")
 if(UML_ANDROID_WIFI_NETWORK_RELEASE AND TARGET uml-darwin-android17)
     set(wifi_network_previous)
     foreach(previous_release IN LISTS UML_ANDROID_WIFI_NETWORK_PREVIOUS_RELEASE)

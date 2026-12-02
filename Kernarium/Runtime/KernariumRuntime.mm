@@ -107,6 +107,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -1291,7 +1292,6 @@ const char* selectedGuestHibernation()
 void appendKernelCommandLine(
     std::vector<std::string>& arguments,
     const uml::android::Storage& storage,
-    bool hostData,
     uint32_t dotsPerInch,
     uint32_t guestProcessorCount,
     std::string_view adbPublicKey,
@@ -1320,13 +1320,9 @@ void appendKernelCommandLine(
         launcherPrefixes.push_back(uml::android::serialPrefix);
     for (const auto prefix : kernarium::hostfeatures::launcherPrefixes())
         launcherPrefixes.push_back(prefix);
-    /* A /data in a host directory has its own fstab, which the launch names
-     * in place of the release's. The software renderer's guest GPU has no
-     * Vulkan, so hwui draws with GLES there in place of the release's
-     * pipeline. */
+    /* The software renderer's guest GPU has no Vulkan, so hwui draws with
+     * GLES there in place of the release's pipeline. */
     std::vector<std::string_view> replaced;
-    if (hostData)
-        replaced.push_back(uml::android::fstabSuffixPrefix);
 #if UML_GPU_SOFTWARE_RENDERER
     replaced.push_back(uml::android::hwuiRendererPrefix);
 #endif
@@ -1561,18 +1557,14 @@ struct GuestRequest final {
     bool hostVideoLayers {};
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
     /* The host directory that holds Android's shared storage, empty for the
-     * data disk. */
+     * data folder. */
     std::string hostMediaPath;
-    /* The host directory that holds Android's /data, empty for the data
-     * disk's userdata partition. */
-    std::string hostDataPath;
     /* The shape of the host's screens (android_display_cutout), empty for
      * none. */
     std::string displayCutout;
-    /* The guest's two disks: the release's system disk and the instance's
-     * data disk. */
+    /* The guest's storage: the release's system disk and the instance's
+     * folders. */
     std::optional<uml::android::Storage> androidStorage;
-    uml::android::BootMode androidBootMode {};
     /* Whether the guest boots the release's root ramdisk (android_root). */
     uml::android::RootMode androidRoot {};
 #else
@@ -1588,16 +1580,33 @@ struct GuestRequest final {
 #endif
 };
 
-/* There is no bootloader to take the request `reboot bootloader` leaves in the
- * misc partition, and left in place it stops Android's init from writing the
- * next `reboot recovery`'s. */
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-void sayBootloaderConsumed()
+/* What the runtime did with the guest's bootloader message before a boot. */
+void sayBootloaderAction(uml::android::BootloaderAction action)
 {
-    std::fputs(
-        "Kernarium: the guest asked for the bootloader; there is none, so the "
-        "request is cleared and the guest boots normally\n",
-        stdout);
+    switch (action) {
+    case uml::android::BootloaderAction::bootloaderCleared:
+        std::fputs(
+            "Kernarium: the guest asked for the bootloader; there is none, so "
+            "the request is cleared and the guest boots normally\n",
+            stdout);
+        break;
+    case uml::android::BootloaderAction::recoveryCleared:
+        std::fputs(
+            "Kernarium: the guest asked for recovery; there is none, so the "
+            "request is cleared and the guest boots normally\n",
+            stdout);
+        break;
+    case uml::android::BootloaderAction::wiped:
+        std::fputs(
+            "Kernarium: the guest asked for its data to be wiped; its data and "
+            "metadata folders are empty again\n",
+            stdout);
+        break;
+    case uml::android::BootloaderAction::none:
+    case uml::android::BootloaderAction::rescuePrompt:
+        break;
+    }
 }
 #endif
 
@@ -1724,7 +1733,7 @@ public:
     }
 #endif
 
-    bool startBoot(unsigned restarts) override
+    kernarium::restart::BootStart startBoot(unsigned restarts) override
     {
         boot_.reset();
         bootIndex.store(restarts, std::memory_order_release);
@@ -1739,11 +1748,11 @@ public:
         try {
             ignoreBrokenPipes();
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-            chooseAndroidBoot(restarts);
+            if (!chooseAndroidBoot())
+                return kernarium::restart::BootStart::rescuePrompt;
             /* The record says which ramdisk this boot starts with, so that an
              * application reads from it, and not from what it asked for,
-             * whether a boot that did not finish was the root ramdisk's: a
-             * restart in place may have chosen recovery's. */
+             * whether a boot that did not finish was the root ramdisk's. */
             uml::runtime::set_session_boot_ramdisk(bootRamdisk(androidBoot_));
 #endif
             /* Ends the old guest's connection, which resets its device and
@@ -1752,7 +1761,7 @@ public:
             if (restarts != 0)
                 gpu_.startNextConnection();
             boot_ = buildBoot();
-            return true;
+            return kernarium::restart::BootStart::built;
         } catch (const std::exception& error) {
             boot_.reset();
             std::fprintf(
@@ -1760,13 +1769,13 @@ public:
                 restarts == 0 ? "Kernarium: startup failed: %s\n" :
                                 "Kernarium: unable to restart the guest: %s\n",
                 error.what());
-            return false;
+            return kernarium::restart::BootStart::failed;
         } catch (...) {
             boot_.reset();
             std::fputs(restarts == 0 ? "Kernarium: startup failed\n" :
                                        "Kernarium: unable to restart the guest\n",
                 stderr);
-            return false;
+            return kernarium::restart::BootStart::failed;
         }
     }
 
@@ -2013,22 +2022,6 @@ private:
         arguments.emplace_back("--host-network");
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-        /* The shared storage's directory, and the property that has vold
-         * mount it over /data/media/0, the primary user's shared storage. */
-        if (!request_.hostMediaPath.empty()) {
-            arguments.emplace_back(
-                "--host-directory=media=" + request_.hostMediaPath);
-            arguments.emplace_back("androidboot.kernarium.host_media=1");
-        }
-        /* /data's directory, and the fstab that mounts it, in place of the
-         * release's (appendKernelCommandLine drops that one). */
-        if (!request_.hostDataPath.empty()) {
-            arguments.emplace_back(
-                "--host-directory=" +
-                std::string{uml::android::hostDataShareTag} + "=" +
-                request_.hostDataPath);
-            arguments.emplace_back(uml::android::hostDataFstabSuffixArgument);
-        }
         /* Android tags heap pointers, so the guest must run with the top byte
          * ignored exactly as it does on the macOS Android product. */
         arguments.emplace_back("--guest-top-byte-ignore");
@@ -2173,11 +2166,12 @@ private:
         }
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-        /* The release's read-only system disk and the instance's data disk are
-         * the guest's only block devices. The selected ramdisk is exposed from
-         * the system disk without a standalone image. */
+        /* The release's read-only system disk is the guest's only block
+         * device, and the instance's folders (and the shared storage's, when
+         * the request names one) its darwinfs shares. The selected ramdisk is
+         * exposed from the system disk without a standalone image. */
         for (auto& argument :
-             request_.androidStorage->kernelArguments(androidBoot_))
+             request_.androidStorage->launchArguments(androidBoot_))
             arguments.push_back(std::move(argument));
         /* The release the guest boots, as its files state it: the
          * ahead-of-time component runs only with the release it was made
@@ -2195,7 +2189,6 @@ private:
         appendKernelCommandLine(
             arguments,
             *request_.androidStorage,
-            !request_.hostDataPath.empty(),
             request_.dotsPerInch,
             request_.guestProcessorCount,
             request_.adbPublicKey,
@@ -2254,34 +2247,19 @@ private:
     }
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-    /* The first boot asks for the mode the application chose. The ramdisk of
-     * every restart is picked again from the misc partition in automatic mode,
-     * so that `reboot recovery` boots recovery and anything else boots
-     * normally, and a bootloader request is consumed. A run that asked for
-     * root boots the release's root ramdisk for every normal boot. */
-    void chooseAndroidBoot(unsigned restarts)
+    /* Every boot, the first and each restart, acts on the guest's bootloader
+     * message first. False, with nothing chosen, when the message holds
+     * RescueParty's request, which the application answers before the guest
+     * boots again. A run that asked for root boots the release's root ramdisk
+     * every time. */
+    [[nodiscard]] bool chooseAndroidBoot()
     {
-        /* A guest that wiped its data (recovery formatted the userdata
-         * partition, which a /data in a host directory leaves unused) boots
-         * on with an empty /data directory. */
-        if (!request_.hostDataPath.empty() &&
-            request_.androidStorage->takeDataWipe()) {
-            uml::android::emptyHostData(request_.hostDataPath);
-            std::fputs("Kernarium: the guest wiped its data; its /data "
-                       "directory is empty again\n", stderr);
-        }
-        if (restarts == 0) {
-            if (request_.androidStorage->consumeBootloaderCommand())
-                sayBootloaderConsumed();
-            androidBoot_ = request_.androidStorage->selectBoot(
-                request_.androidBootMode, request_.androidRoot);
-            return;
-        }
-        const auto next =
-            request_.androidStorage->selectRestartBoot(request_.androidRoot);
-        if (next.bootloaderConsumed)
-            sayBootloaderConsumed();
-        androidBoot_ = next.boot;
+        const auto action = request_.androidStorage->takeBootloaderRequest();
+        if (action == uml::android::BootloaderAction::rescuePrompt)
+            return false;
+        sayBootloaderAction(action);
+        androidBoot_ = request_.androidStorage->selectBoot(request_.androidRoot);
+        return true;
     }
 
     static uml::runtime::BootRamdisk bootRamdisk(
@@ -2290,8 +2268,6 @@ private:
         switch (boot.kind()) {
         case uml::android::RamdiskKind::root:
             return uml::runtime::BootRamdisk::root;
-        case uml::android::RamdiskKind::recovery:
-            return uml::runtime::BootRamdisk::recovery;
         case uml::android::RamdiskKind::stock:
             break;
         }
@@ -2393,6 +2369,20 @@ int runtimePlanGpuBudget(
     return 0;
 }
 
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* The caller's absolute path, at most PATH_MAX - 1 bytes, read no further. */
+[[nodiscard]] bool absolutePath(const char* text, std::string& path)
+{
+    if (text == nullptr)
+        return false;
+    const std::size_t length = ::strnlen(text, PATH_MAX);
+    if (length == 0 || length == PATH_MAX || text[0] != '/')
+        return false;
+    path.assign(text, length);
+    return true;
+}
+#endif
+
 /* What a request states before the adb key was added to it. A request this
  * large states everything but the key. */
 constexpr std::size_t bootSizeBeforeAdbKey =
@@ -2417,14 +2407,6 @@ constexpr std::size_t bootSizeBeforeJit =
 constexpr std::size_t bootSizeWithHostMedia =
     offsetof(kernarium_runtime_boot, android_host_media_path) +
     sizeof(kernarium_runtime_boot::android_host_media_path);
-
-#if KERNARIUM_RUNTIME_ANDROID_GUEST
-/* What a request states with /data's host directory (runtime API 47). Only
- * an Android guest reads it. */
-constexpr std::size_t bootSizeWithHostData =
-    offsetof(kernarium_runtime_boot, android_host_data_path) +
-    sizeof(kernarium_runtime_boot::android_host_data_path);
-#endif
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
 /* What a request states with the display cutout (runtime API 48). Only an
@@ -2618,17 +2600,6 @@ int runtimeRun(
             boot->struct_size >= bootSizeWithHostVideoLayers &&
             boot->host_video_layers != 0;
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-        if (boot->struct_size >= bootSizeWithHostData &&
-            boot->android_host_data_path != nullptr) {
-            const std::size_t length =
-                ::strnlen(boot->android_host_data_path, PATH_MAX);
-            if (length == 0 || length == PATH_MAX ||
-                boot->android_host_data_path[0] != '/') {
-                std::fputs("Kernarium: invalid data directory\n", stderr);
-                return -UML_EMULATOR_INVALID_ARGUMENT;
-            }
-            request.hostDataPath.assign(boot->android_host_data_path, length);
-        }
         /* A shape the guest could not read, or one that would make more than
          * one argument, is dropped: the guest then has no cutout. */
         if (boot->struct_size >= bootSizeWithDisplayCutout &&
@@ -2703,34 +2674,41 @@ int runtimeRun(
                 "Kernarium: ignoring an invalid camera calibration path; "
                 "colour data stays in memory\n",
                 stderr);
-        if (boot->android_data_disk_path == nullptr ||
-            boot->android_release_path == nullptr) {
-            std::fputs("Kernarium: incomplete Android bundle\n", stderr);
+        std::string dataFolder;
+        std::string metadataFolder;
+        if (boot->android_release_path == nullptr ||
+            !absolutePath(boot->android_data_folder_path, dataFolder) ||
+            !absolutePath(boot->android_metadata_folder_path, metadataFolder)) {
+            std::fputs("Kernarium: incomplete Android bundle or invalid data or "
+                       "metadata folder\n", stderr);
             return -UML_EMULATOR_INVALID_ARGUMENT;
         }
-        request.androidBootMode =
-            static_cast<uml::android::BootMode>(boot->android_boot_mode);
         try {
             const std::filesystem::path release = boot->android_release_path;
-            const std::filesystem::path dataDisk = boot->android_data_disk_path;
-            /* Locked from the data disk's preparation to the identity's
-             * resolution: a start that creates the disk and a start that
-             * finds it are not interleaved. The identity comes from the file
-             * beside the data disk unless the request states values, and a
-             * data disk this start made is a new installation. The host's own
-             * messages never carry the values. */
+            const uml::android::InstanceFolders folders {
+                dataFolder, metadataFolder};
+            uml::android::checkFolderPaths(folders);
+            /* A release this runtime cannot start is refused before the
+             * folders are touched. */
+            (void)uml::android::readLayout(
+                release / uml::android::releaseLayout);
+            /* Locked from the folders' preparation to the identity's
+             * resolution: a start that makes them and a start that finds them
+             * are not interleaved. The identity comes from the file beside the
+             * data folder unless the request states values, and a data folder
+             * this start made is a new installation. The host's own messages
+             * never carry the values. */
             const auto prepared = uml::android::prepareInstallation(
-                uml::android::readLayout(release / uml::android::releaseLayout),
-                dataDisk,
-                boot->android_data_gib,
-                kernarium::identity::identityRequest(statedIdentity, dataDisk));
+                folders,
+                kernarium::identity::identityRequest(
+                    statedIdentity, folders.data));
             const auto& resolved = prepared.identity;
-            if (prepared.disk.change != uml::android::DataDiskChange::none)
-                std::printf(
-                    "Kernarium: %s the data disk, %u GiB\n",
-                    prepared.disk.change == uml::android::DataDiskChange::created
-                        ? "created" : "grew",
-                    prepared.disk.capacityGiB);
+            if (prepared.folders.dataCreated)
+                std::puts("Kernarium: made the instance's data folder");
+            if (prepared.folders.metadataCreated)
+                std::puts("Kernarium: made the instance's metadata folder");
+            else if (prepared.folders.miscCreated)
+                std::puts("Kernarium: made the bootloader message file again");
             switch (resolved.outcome) {
             case uml::android::IdentityOutcome::created:
                 std::puts("Kernarium: made the installation's identity");
@@ -2750,7 +2728,8 @@ int runtimeRun(
                 break;
             }
             request.identity = resolved.identity;
-            request.androidStorage.emplace(release, dataDisk);
+            request.androidStorage.emplace(
+                release, folders, request.hostMediaPath);
             /* The root ramdisk is the release's own file; a release that has
              * none cannot be asked for root. */
             request.androidRoot = kernarium::androidroot::rootMode(*boot);
@@ -2768,7 +2747,7 @@ int runtimeRun(
             }
         } catch (const std::exception& error) {
             std::fprintf(
-                stderr, "Kernarium: cannot prepare the Android disks: %s\n",
+                stderr, "Kernarium: cannot prepare the Android storage: %s\n",
                 error.what());
             return -UML_EMULATOR_INVALID_ARGUMENT;
         }
@@ -4001,6 +3980,57 @@ int runtimePrepareJit(
     return KERNARIUM_RUNTIME_JIT_FAILED;
 }
 
+int runtimeAnswerRescuePrompt(
+    const char* dataFolderPath,
+    const char* metadataFolderPath,
+    std::uint32_t answer)
+{
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    std::string dataFolder;
+    std::string metadataFolder;
+    if (!absolutePath(dataFolderPath, dataFolder) ||
+        !absolutePath(metadataFolderPath, metadataFolder) ||
+        (answer != KERNARIUM_RUNTIME_RESCUE_TRY_AGAIN &&
+         answer != KERNARIUM_RUNTIME_RESCUE_ERASE))
+        return -EINVAL;
+    /* Held as a run holds it: no run starts on the folders meanwhile. */
+    if (runtimeActive.exchange(true, std::memory_order_acq_rel))
+        return -EBUSY;
+    struct Inactive final {
+        ~Inactive() { runtimeActive.store(false, std::memory_order_release); }
+    } const inactive;
+    const bool erase = answer == KERNARIUM_RUNTIME_RESCUE_ERASE;
+    try {
+        uml::android::answerRescuePrompt(
+            {dataFolder, metadataFolder},
+            erase ? uml::android::RescueAnswer::erase
+                  : uml::android::RescueAnswer::tryAgain);
+    } catch (const std::invalid_argument& error) {
+        std::fprintf(stderr, "Kernarium: cannot answer the rescue request: %s\n",
+            error.what());
+        return -EINVAL;
+    } catch (const std::system_error& error) {
+        std::fprintf(stderr, "Kernarium: cannot answer the rescue request: %s\n",
+            error.what());
+        return error.code().value() > 0 ? -error.code().value() : -EIO;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Kernarium: cannot answer the rescue request: %s\n",
+            error.what());
+        return -EIO;
+    }
+    std::puts(erase ? "Kernarium: wiped the guest's data, as the rescue "
+                      "request asked"
+                    : "Kernarium: cleared the rescue request; the guest boots "
+                      "with its data");
+    return 0;
+#else
+    (void)dataFolderPath;
+    (void)metadataFolderPath;
+    (void)answer;
+    return -ENOTSUP;
+#endif
+}
+
 const kernarium_runtime_api runtimeApi {
     .abi_version = KERNARIUM_RUNTIME_API_VERSION,
     .struct_size = sizeof(kernarium_runtime_api),
@@ -4048,6 +4078,7 @@ const kernarium_runtime_api runtimeApi {
     .set_video_frames_callback = runtimeSetVideoFramesCallback,
     .set_video_layers_callback = runtimeSetVideoLayersCallback,
     .set_held_video_layers = runtimeSetHeldVideoLayers,
+    .answer_rescue_prompt = runtimeAnswerRescuePrompt,
 };
 
 } // namespace

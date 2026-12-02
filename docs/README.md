@@ -30,7 +30,7 @@ investigation date.
 | x86-64 instruction corpus, its masked-flags data and the producers of its cases | [`../tests/unit/x86_64/corpus/README.md`](../tests/unit/x86_64/corpus/README.md), [`../tests/unit/x86_64/masked_flags/README.md`](../tests/unit/x86_64/masked_flags/README.md), [`../tools/x86-tests/README.md`](../tools/x86-tests/README.md) and [`../tools/fex-tests/README.md`](../tools/fex-tests/README.md) |
 | Instruction corpus sources and their generator | [`../tools/instruction-corpus/README.md`](../tools/instruction-corpus/README.md) |
 | Darwin runtime details | [`../darwin/README.md`](../darwin/README.md) |
-| Android guest storage on the host: layout file, partition tables, data disk, exactly two disks | [`../darwin/device/block/README.md`](../darwin/device/block/README.md) |
+| Android guest storage on the host: layout file, system disk, data and metadata folders, bootloader message | [`../darwin/device/block/README.md`](../darwin/device/block/README.md) |
 | Kernarium iOS application | [`../Kernarium/README.md`](../Kernarium/README.md) |
 | Andarium iOS application (Android) | [`../Andarium/README.md`](../Andarium/README.md) |
 | Source both iOS applications share: the runtime loader, display and input, disk and zstd utilities | [`../GuestHost/README.md`](../GuestHost/README.md) |

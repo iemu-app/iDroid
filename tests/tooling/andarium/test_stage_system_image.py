@@ -52,13 +52,12 @@ def make_release(root: pathlib.Path, **overrides) -> pathlib.Path:
     (release / "guest/system.img").write_bytes(disk)
     (release / "boot/kernel-command-line.txt").write_text("init=/init console=ttyS0\n")
     layout = json.dumps({
-        "schema_version": overrides.get("layout_schema", 2),
+        "schema_version": overrides.get("layout_schema", 3),
         "sector_size": 512,
         "system_disk": {
             "size_bytes": overrides.get("layout_bytes", len(disk)),
             "sha256": overrides.get("layout_sha256", hashlib.sha256(disk).hexdigest()),
         },
-        "data_disk": {"filesystem": "ext4"},
     })
     (release / "guest/partition-layout.json").write_text(layout)
     inventory = [
@@ -262,7 +261,7 @@ class StageSystemImageTests(unittest.TestCase):
             "no system disk role": ({"disk_role": "guest-disk-archive"}, "system-disk"),
             "layout size": ({"layout_bytes": len(SYSTEM_DISK) + 1}, "size in the partition layout"),
             "layout sha256": ({"layout_sha256": "0" * 64}, "sha256 in the partition layout"),
-            "layout schema": ({"layout_schema": 1}, "schema 2"),
+            "layout schema": ({"layout_schema": 2}, "schema 3"),
         }
         for name, (overrides, message) in cases.items():
             with self.subTest(name):
@@ -474,7 +473,7 @@ class UnsignedProofTests(unittest.TestCase):
             "linked disk": (link_disk, "missing or unsafe"),
             "missing layout": (remove("guest/partition-layout.json"), "missing or unsafe"),
             "missing command line": (remove("boot/kernel-command-line.txt"), "missing or unsafe"),
-            "layout schema": (edited_layout(lambda _d, layout: layout.update(schema_version=1)), "schema 2"),
+            "layout schema": (edited_layout(lambda _d, layout: layout.update(schema_version=2)), "schema 3"),
             "stated page size": (set_path("kernel", "page_size", value=16384), "4096-byte-page"),
             "family": (set_path("product_family", value="aosp-17"), "product family"),
             "release ID": (set_path("release_id", value="20261101-los24-r5"), "does not start with"),
@@ -521,7 +520,7 @@ class UnsignedProofTests(unittest.TestCase):
         for name, relative, key, value in (
             ("manifest acceptance", "release-manifest.json", "acceptance", '"unsigned-proof"'),
             ("manifest release ID", "release-manifest.json", "release_id", '"unsigned-proof-other"'),
-            ("layout schema", "guest/partition-layout.json", "schema_version", "2"),
+            ("layout schema", "guest/partition-layout.json", "schema_version", "3"),
         ):
             with self.subTest(name):
                 proof = make_proof(self.root / name)

@@ -117,7 +117,7 @@ def main() -> int:
     parser.add_argument("--release", type=Path, required=True,
                         help="an installed Android release")
     parser.add_argument("--work", type=Path, required=True,
-                        help="scratch directory for the test release and disk")
+                        help="scratch directory for the test release and the instance's folders")
     parser.add_argument("--cxx", default="clang++",
                         help="a clang++ that targets aarch64 Linux with lld")
     parser.add_argument("--hold", type=float, default=5,
@@ -136,8 +136,9 @@ def main() -> int:
     release = work / "release"
     make_release(options.release.resolve(), release, boot_image(ramdisk))
     command = [str(options.emulator), f"--android-release={release}",
-               f"--android-data-disk={work / 'data.img'}",
-               "--android-boot-mode=normal", "ncpus=2", "mem=1G"]
+               f"--android-data-folder={work / 'data'}",
+               f"--android-metadata-folder={work / 'metadata'}",
+               "ncpus=2", "mem=1G"]
     output = bytearray()
     held: list[float] = []
     with open(work / "stderr.log", "wb") as errors:

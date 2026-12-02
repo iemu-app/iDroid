@@ -11,10 +11,9 @@
 #include <string_view>
 #include <vector>
 
-/* The GUID partition table of the two Android disks. The host builds the
- * table of a data disk it creates, and checks both disks' tables byte for byte
- * against the table their layout implies, so one builder serves both. The
- * layout is the release's partition-layout.json (android_layout.hpp). */
+/* The GUID partition table of the Android system disk. The host checks the
+ * disk's table byte for byte against the table its layout implies. The layout
+ * is the release's partition-layout.json (android_layout.hpp). */
 namespace uml::android {
 
 inline constexpr std::uint64_t sectorSize = 512;
@@ -95,10 +94,6 @@ private:
  * exactly the metadata of `expected` and has its size. */
 void verifyGpt(const File &disk, const GptImage &expected,
 	       std::string_view label);
-
-/* Writes the metadata of `image` to the descriptor of a file already extended
- * to image.diskBytes. */
-void writeGpt(int descriptor, const GptImage &image);
 
 /* pwrite of the whole payload; throws std::system_error. */
 void writeAll(int descriptor, std::uint64_t offset,

@@ -896,14 +896,16 @@ provenance do not become runtime compatibility keys.
 `android/lineage-24` owns the Android product, static GPT layout, ramdisks,
 rootfs release, and producer tools. Kernel and rootfs releases are selected
 independently. Apple emulator builds consume only the Android kernel artifact;
-rootfs and command-line paths are launch inputs. The `uml-darwin-android17`
-product opens one directly writable supplied GPT.
+rootfs and command-line paths are launch inputs. An Android guest's storage is
+the release's read-only system disk and the instance's data and metadata
+folders, which both the `uml-darwin-android17` product and the Kernarium
+runtime make, share and empty through `darwin/device/block`
+([`../darwin/device/block/README.md`](../darwin/device/block/README.md)); no
+product creates or grows a guest disk.
 
-Guest bundles, disk capacity, and compressed rootfs delivery belong to the
-application ([`../Kernarium/README.md`](../Kernarium/README.md)). Runtime
-frameworks receive an ordinary disk image and no capacity policy, and reject a
-GPT whose declared extent differs from its file; the guest only grows a
-filesystem after observing that its containing partition is larger.
+Guest bundles, instance directories and compressed rootfs delivery belong to
+the application ([`../Kernarium/README.md`](../Kernarium/README.md)). Runtime
+frameworks reject a GPT whose declared extent differs from its file.
 
 ## Devices and graphics
 
@@ -1311,9 +1313,12 @@ the boot had finished (`boot_completed`), however long it ran. The higher limit
 leaves Android's own boot-loop rescue its turn. A restart after a finished boot
 that lasted 15 s or more never counts, so a reboot suite is not limited; a
 Linux guest, or an Android console that shows nothing of init, keeps the 15 s
-rule alone. A stop request ends the loop at once. Android's boot control block
-is part of the loop: every restart reads the misc partition again (see the
-[Android boot contract](../android/lineage-24/README.md)). The Kernarium runtime
+rule alone. A stop request ends the loop at once. Android's bootloader message
+is part of the loop: every boot and restart acts on the metadata folder's misc
+file again, and RescueParty's request ends the Kernarium runtime's loop before
+the boot for the application to answer
+([`darwin/device/block`](../darwin/device/block/README.md#bootloader-message)).
+The Kernarium runtime
 runs the same loop inside its one `run` call
 (`Kernarium/Runtime/KernariumRestartLoop.hpp`, `kernarium-restart-loop`): a stop
 that arrives as the guest restarts wins, the next boot waits while the guest is

@@ -2,14 +2,13 @@
 
 # A small Android release that android/lineage-24/tools/ubd-disk.py assembles
 # from the tracked disk policy, so the host's layout parser and partition
-# table builder are tested against the producer's own output.
+# table check are tested against the producer's own output.
 set(_uml_android_fixture_dir ${CMAKE_CURRENT_BINARY_DIR}/android-release-fixture)
 set(_uml_android_producer_root ${PROJECT_SOURCE_DIR}/android/lineage-24)
 set(_uml_android_fixture_files
     ${_uml_android_fixture_dir}/release/guest/system.img
     ${_uml_android_fixture_dir}/release/guest/partition-layout.json
-    ${_uml_android_fixture_dir}/release/boot/kernel-command-line.txt
-    ${_uml_android_fixture_dir}/reference-data-4.img)
+    ${_uml_android_fixture_dir}/release/boot/kernel-command-line.txt)
 add_custom_command(
     OUTPUT ${_uml_android_fixture_files}
     COMMAND ${Python3_EXECUTABLE} -B
@@ -38,13 +37,12 @@ uml_add_unit_test(NAME boot-initramfs-archive
     LABELS boot;device)
 
 # The installation's identity: the serial number and eth0 address, the file that
-# keeps them beside the data disk, and when a start keeps, makes or replaces
+# keeps them beside the data folder, and when a start keeps, makes or replaces
 # the file.
 add_executable(uml_android_identity_tests android_identity_tests.cpp)
 target_link_libraries(uml_android_identity_tests PRIVATE UML::AndroidBoot)
-add_dependencies(uml_android_identity_tests uml_android_release_fixture)
 uml_add_unit_test(NAME android-installation-identity
-    COMMAND uml_android_identity_tests ${_uml_android_fixture_dir}
+    COMMAND uml_android_identity_tests
     LABELS android;device)
 
 # What a release says it is, as a launch states it to the emulator so that an

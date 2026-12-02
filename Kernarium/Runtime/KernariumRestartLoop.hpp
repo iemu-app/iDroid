@@ -47,6 +47,18 @@ struct RunEnd final {
         uml::emulator::BootCompletion::unobserved};
 };
 
+/* What building a boot came to. */
+enum class BootStart {
+    /* The boot is built and the loop runs it. */
+    built,
+    /* It could not be built; the reason is reported. */
+    failed,
+    /* An Android guest's bootloader message asks the person whether to try
+     * again or wipe the data (RescueParty): no boot is built until the
+     * application answers. */
+    rescuePrompt,
+};
+
 /* The delays the loop waits for. The runtime uses the defaults. */
 struct Timing final {
     /* How often the restarted guest's console is asked whether it answers,
@@ -169,10 +181,10 @@ public:
     /* Builds the boot: everything that belongs to one guest (its Virtio
      * services, its connection to the GPU, the registrations that route the
      * application's input to it) and its kernel command line. `restarts` is
-     * the number of restarts so far; a restarted boot also picks its Android
-     * ramdisk again and takes the GPU's next connection. False, with the
-     * reason reported, when it cannot be built. */
-    [[nodiscard]] virtual bool startBoot(unsigned restarts) = 0;
+     * the number of restarts so far; every Android boot acts on the guest's
+     * bootloader message first, and a restarted boot also takes the GPU's
+     * next connection. */
+    [[nodiscard]] virtual BootStart startBoot(unsigned restarts) = 0;
 
     /* Runs the guest of the boot: uml_emulator_run. */
     [[nodiscard]] virtual int enter() = 0;
@@ -321,8 +333,9 @@ private:
 /* Runs the loop and returns what the application's run returns: the last
  * guest's status, a negated uml_emulator error when a run or start-up failed,
  * KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED when the host refused the guest's
- * memory, or KERNARIUM_RUNTIME_RESULT_RESTART_LOOP when the loop guard ended
- * it. */
+ * memory, KERNARIUM_RUNTIME_RESULT_RESTART_LOOP when the loop guard ended it,
+ * or KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT when a boot waits for the person's
+ * answer to RescueParty. */
 [[nodiscard]] inline int run(Machine& machine, const Timing& timing = {})
 {
     using uml::emulator::RestartLoopGuard;
@@ -332,8 +345,17 @@ private:
     for (;;) {
         if (restarts != 0 && !detail::waitForRelease(machine, timing))
             return 0;
-        if (!machine.startBoot(restarts))
+        switch (machine.startBoot(restarts)) {
+        case BootStart::built:
+            break;
+        case BootStart::failed:
             return -UML_EMULATOR_RUNTIME_ERROR;
+        case BootStart::rescuePrompt:
+            machine.say(
+                "the guest asks whether to try again or wipe its data; it "
+                "boots once the application answers");
+            return KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT;
+        }
         /* The application may have asked for the hold while the boot was
          * built, after the look above: a restarted guest is not run behind a
          * hold either. A stop ends this wait as it ends a stop right after

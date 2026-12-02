@@ -1,25 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Boot a guest on an Android release's disks and a blank data disk.
+"""Boot a guest on an Android release's system disk.
 
 The release is the small one tests/support/android/android_release_fixture.py
-assembles with the producer's own tools. The host creates the data disk with
-the library both launchers use, and the guest, the Linux kernel on the test
-root filesystem, sees exactly the layout the release describes:
-
-- the system disk is read-only, holds the layout's partitions at the layout's
-  offsets and sizes, each partition hashes to the layout's sha256, and the
-  bytes after its image are zero;
-- the data disk is blank: its partitions are the template's for the capacity,
-  `misc` is zero, `metadata` and `userdata` carry no filesystem, and the queue
-  accepts discards;
-- the guest can format and use `metadata` and `userdata` itself, as Android's
-  first boot does;
-- after the guest has run, the library still accepts both disks, the system
-  disk is the release's bytes, and the data disk is still sparse;
-- the host grows the data disk, a second guest sees the larger table with the
-  first guest's file intact, grows the filesystem into the new space, and
-  a smaller request leaves the disk as it was.
+assembles with the producer's own tools. The host checks it, and makes the
+instance's folders, with the library both launchers use, and the guest, the
+Linux kernel on the test root filesystem, sees exactly the layout the release
+describes: the system disk is read-only, holds the layout's partitions at the
+layout's offsets and sizes, each partition hashes to the layout's sha256, and
+the bytes after its image are zero. After the guest has run, the library
+still accepts the disk and it is the release's bytes. The guest's /data and
+/metadata are darwinfs folders, which run_darwinfs.py covers.
 
 The contract is darwin/device/block/README.md.
 """
@@ -31,7 +22,6 @@ __import__("sys").dont_write_bytecode = True
 import argparse
 import hashlib
 import json
-import os
 import pathlib
 import re
 import subprocess
@@ -44,19 +34,10 @@ sys.path.insert(0, str(REPOSITORY / "tests" / "integration" / "support"))
 from guest import Guest  # noqa: E402
 
 FIXTURE = REPOSITORY / "tests" / "support" / "android" / "android_release_fixture.py"
-FIRST_GIB = 4
-GROWN_GIB = 5
 SECTOR = 512
-GIB = 1 << 30
 # The guest names its disks in the order of the arguments: the root filesystem
-# is ubd0, the system disk ubd1 and the data disk ubd2.
+# is ubd0 and the system disk ubd1.
 SYSTEM_DEVICE = "ubdb"
-DATA_DEVICE = "ubdc"
-PATTERN_BYTES = 8 << 20
-PATTERN_LINE = "ANDROID-DISK-PATTERN"
-MOUNT = "/mnt/userdata"
-# Hosts keep a sparse 4 GiB data disk far below its size after a mkfs.
-SPARSE_LIMIT_BYTES = 512 << 20
 GPT_WARNING = re.compile(
     r"GPT:|Alternate GPT|Primary GPT|invalid partition|corrupt", re.IGNORECASE
 )
@@ -103,23 +84,6 @@ def sha256_file(path: pathlib.Path) -> str:
         for block in iter(lambda: stream.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
-
-
-def data_expectation(layout: dict, gib: int) -> tuple[int, dict[str, tuple[int, int]]]:
-    """Sectors of the data disk and each partition's (start, size) sectors."""
-    data = layout["data_disk"]
-    total = gib * GIB
-    end = total - data["trailing_free_bytes"]
-    partitions = {}
-    for partition in data["partitions"]:
-        size = partition["size_bytes"]
-        if size is None:
-            size = end - partition["start_bytes"]
-        partitions[partition["name"]] = (
-            partition["start_bytes"] // SECTOR,
-            size // SECTOR,
-        )
-    return total // SECTOR, partitions
 
 
 def system_expectation(layout: dict) -> tuple[int, dict[str, dict]]:
@@ -195,95 +159,10 @@ def check_system_disk(guest: Guest, layout: dict, failures: Failures) -> None:
         )
 
 
-def check_data_disk(
-    guest: Guest, layout: dict, gib: int, failures: Failures
-) -> dict[str, str]:
-    sectors, expected = data_expectation(layout, gib)
-    failures.expect(
-        sysfs_number(guest, f"/sys/block/{DATA_DEVICE}/size") == sectors,
-        f"the data disk is not {gib} GiB",
-    )
-    failures.expect(
-        sysfs_number(guest, f"/sys/block/{DATA_DEVICE}/ro") == 0,
-        "the data disk is read-only",
-    )
-    failures.expect(
-        sysfs_number(guest, f"/sys/block/{DATA_DEVICE}/queue/discard_max_bytes") > 0,
-        "the data disk does not take discards",
-    )
-    found = partitions_of(guest, DATA_DEVICE)
-    failures.expect(
-        set(found) == set(expected),
-        f"the data disk's partitions are {sorted(found)}, expected {sorted(expected)}",
-    )
-    nodes = {}
-    for name, (start, size) in expected.items():
-        if name not in found:
-            continue
-        node, found_start, found_size = found[name]
-        nodes[name] = node
-        failures.expect(
-            (found_start, found_size) == (start, size),
-            f"{name} is at sector {found_start} for {found_size}, "
-            f"expected {start} for {size}",
-        )
-    return nodes
-
-
-def check_blank(guest: Guest, nodes: dict[str, str], failures: Failures) -> None:
-    for name, node in nodes.items():
-        stray = guest.check_command(
-            f"head -c 4096 /dev/{node} | tr -d '\\0' | wc -c", 30
-        ).strip().splitlines()[-1]
-        failures.expect(stray == "0", f"the blank {name} holds {stray} nonzero bytes")
-    for name in ("metadata", "userdata"):
-        signature = guest.run_command(
-            f"blkid -p -s TYPE -o value /dev/{nodes[name]}", 30
-        )
-        failures.expect(
-            signature.output.strip() == "",
-            f"the blank {name} carries a {signature.output.strip()} signature",
-        )
-
-
-def format_and_write(guest: Guest, nodes: dict[str, str]) -> str:
-    guest.check_command(f"mkfs.ext4 -q -F -L at-metadata /dev/{nodes['metadata']}", 120)
-    guest.check_command(f"mkfs.ext4 -q -F -L at-userdata /dev/{nodes['userdata']}", 300)
-    guest.check_command(
-        f"mkdir -p {MOUNT} && mount -t ext4 /dev/{nodes['userdata']} {MOUNT}", 60
-    )
-    guest.check_command(
-        f"yes {PATTERN_LINE} | head -c {PATTERN_BYTES} > {MOUNT}/pattern && sync", 120
-    )
-    digest = guest.check_command(f"sha256sum {MOUNT}/pattern", 60).split()[0]
-    guest.check_command(f"umount {MOUNT}", 60)
-    guest.check_command(f"e2fsck -fn /dev/{nodes['userdata']}", 120)
-    guest.check_command(f"e2fsck -fn /dev/{nodes['metadata']}", 60)
-    return digest
-
-
-def grow_and_verify(guest: Guest, nodes: dict[str, str], digest: str) -> int:
-    node = nodes["userdata"]
-    guest.check_command(f"e2fsck -fp /dev/{node}", 120)
-    guest.check_command(f"resize2fs /dev/{node}", 300)
-    guest.check_command(f"mkdir -p {MOUNT} && mount -t ext4 /dev/{node} {MOUNT}", 60)
-    kept = guest.check_command(f"sha256sum {MOUNT}/pattern", 60).split()[0]
-    if kept != digest:
-        raise RuntimeError("the first guest's file changed across the grow")
-    block_size, blocks = guest.check_command(
-        f"stat -f -c '%S %b' {MOUNT}", 30
-    ).split()[-2:]
-    capacity = int(block_size) * int(blocks)
-    guest.check_command(f"umount {MOUNT}", 60)
-    guest.check_command(f"e2fsck -fn /dev/{node}", 120)
-    return capacity
-
-
 def boot(
     emulator: pathlib.Path,
     rootfs: pathlib.Path,
     system_disk: str,
-    data_disk: str,
     engine: str,
 ) -> Guest:
     return Guest(
@@ -291,7 +170,7 @@ def boot(
         rootfs,
         "1G",
         "tmpfs",
-        ("ncpus=1", f"ubd1r={system_disk}", f"ubd2={data_disk}"),
+        ("ncpus=1", f"ubd1r={system_disk}"),
         init_shell=True,
         engine=engine,
     )
@@ -332,65 +211,33 @@ def main() -> int:
             timeout=120,
         )
         release = root / "fixture" / "release"
-        data_path = root / "instance" / "data.img"
-        data_path.parent.mkdir()
+        instance = root / "instance"
+        instance.mkdir()
+        folders = (instance / "data", instance / "metadata")
         layout = json.loads((release / "guest/partition-layout.json").read_text())
         system_hash = layout["system_disk"]["sha256"]
 
-        disks = tool_must_succeed(disk_tool, "prepare", release, data_path, FIRST_GIB)
-        if disks["capacity-gib"] != str(FIRST_GIB):
-            raise RuntimeError(f"the new data disk is {disks['capacity-gib']} GiB")
-        system_disk, data_disk = disks["system-disk"], disks["data-disk"]
+        disks = tool_must_succeed(disk_tool, "check", release, *folders)
+        system_disk = disks["system-disk"]
         if sha256_file(pathlib.Path(system_disk)) != system_hash:
             raise RuntimeError("the release's system disk is not the layout's")
+        if not all(folder.is_dir() for folder in folders):
+            raise RuntimeError("the library did not make the instance's folders")
 
-        with boot(emulator, rootfs, system_disk, data_disk, arguments.engine) as guest:
+        with boot(emulator, rootfs, system_disk, arguments.engine) as guest:
             guest.boot_to_shell(180)
             failures = Failures()
             check_system_disk(guest, layout, failures)
-            nodes = check_data_disk(guest, layout, FIRST_GIB, failures)
-            failures.raise_if_any("first boot")
-            check_blank(guest, nodes, failures)
-            digest = format_and_write(guest, nodes)
             warnings = GPT_WARNING.findall(guest.output())
             failures.expect(not warnings, f"the kernel reported {warnings}")
-            failures.raise_if_any("first boot")
-            power_off(guest, "first boot")
-        print(f"first boot: {FIRST_GIB} GiB blank data disk used, file {digest[:12]}")
+            failures.raise_if_any("boot")
+            power_off(guest, "boot")
+        print("boot: the system disk is the layout's, read-only")
 
-        tool_must_succeed(disk_tool, "check", release, data_path)
+        tool_must_succeed(disk_tool, "check", release, *folders)
         if sha256_file(pathlib.Path(system_disk)) != system_hash:
             raise RuntimeError("the guest changed the system disk")
-        allocated = os.stat(data_path).st_blocks * SECTOR
-        if allocated > SPARSE_LIMIT_BYTES:
-            raise RuntimeError(
-                f"the data disk holds {allocated} bytes of its {FIRST_GIB} GiB"
-            )
-        smaller = tool_must_succeed(disk_tool, "prepare", release, data_path, FIRST_GIB - 1)
-        if smaller["capacity-gib"] != str(FIRST_GIB) or os.stat(data_path).st_size != FIRST_GIB * GIB:
-            raise RuntimeError("the library changed the data disk for a smaller request")
-        tool_must_succeed(disk_tool, "prepare", release, data_path, GROWN_GIB)
-        if os.stat(data_path).st_size != GROWN_GIB * GIB:
-            raise RuntimeError("the data disk did not grow")
-        print(f"host: guest left both disks valid; grown to {GROWN_GIB} GiB; smaller request kept it")
-
-        with boot(emulator, rootfs, system_disk, data_disk, arguments.engine) as guest:
-            guest.boot_to_shell(180)
-            failures = Failures()
-            check_system_disk(guest, layout, failures)
-            nodes = check_data_disk(guest, layout, GROWN_GIB, failures)
-            failures.raise_if_any("second boot")
-            grown = grow_and_verify(guest, nodes, digest)
-            warnings = GPT_WARNING.findall(guest.output())
-            failures.expect(not warnings, f"the kernel reported {warnings}")
-            failures.expect(
-                grown > (GROWN_GIB - 1) * GIB,
-                f"the filesystem is {grown} bytes after the grow",
-            )
-            failures.raise_if_any("second boot")
-            power_off(guest, "second boot")
-        tool_must_succeed(disk_tool, "check", release, data_path)
-        print(f"second boot: file kept; filesystem grown to {grown >> 20} MiB")
+        print("host: the guest left the system disk valid")
     return 0
 
 

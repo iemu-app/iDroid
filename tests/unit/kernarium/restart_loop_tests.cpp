@@ -70,6 +70,9 @@ public:
     unsigned refusals {};
     /* Building the boot numbered this fails (-1: none does). */
     int failStart {-1};
+    /* The boot numbered this waits for the answer to RescueParty (-1: none
+     * does). */
+    int promptStart {-1};
     bool endUnknown {};
     std::atomic_bool stop {};
     std::atomic_bool held {};
@@ -112,12 +115,16 @@ public:
 
     [[nodiscard]] unsigned polls() const { return polls_.load(); }
 
-    bool startBoot(unsigned restarts) override
+    kernarium::restart::BootStart startBoot(unsigned restarts) override
     {
         record("start " + std::to_string(restarts));
         restarts_ = restarts;
         entered_.store(false);
-        return static_cast<int>(restarts) != failStart;
+        if (static_cast<int>(restarts) == failStart)
+            return kernarium::restart::BootStart::failed;
+        if (static_cast<int>(restarts) == promptStart)
+            return kernarium::restart::BootStart::rescuePrompt;
+        return kernarium::restart::BootStart::built;
     }
 
     int enter() override
@@ -720,6 +727,31 @@ void aBootThatCannotBeBuiltFailsTheLaunch()
             "a restarted boot that failed to build ran");
 }
 
+/* A boot that waits for the person's answer to RescueParty is not run, and the
+ * launch ends with a result of its own, whether it is the first boot or a
+ * restart. */
+void aBootThatWaitsForTheRescueAnswerEndsTheLaunchWithItsOwnResult()
+{
+    FakeMachine first;
+    first.script = {powersOff()};
+    first.promptStart = 0;
+    require(kernarium::restart::run(first, quickly) ==
+                KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT,
+            "a first boot that waits for the answer did not say so");
+    require(!first.called("enter"), "a boot that waits for the answer ran");
+
+    FakeMachine restarted;
+    restarted.script = {restarts(), powersOff()};
+    restarted.promptStart = 1;
+    require(kernarium::restart::run(restarted, quickly) ==
+                KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT,
+            "a restarted boot that waits for the answer did not say so");
+    require(restarted.count("enter") == 1U,
+            "a restarted boot that waits for the answer ran");
+    require(restarted.called("stop-services") && restarted.count("start") == 2U,
+            "the restart did not get to the next boot");
+}
+
 void theBootedEventFollowsTheNewGuestsConsole()
 {
     FakeMachine machine;
@@ -946,6 +978,8 @@ const uml::testing::NamedTest tests[] {
     {"a-guest-with-no-console-signal-keeps-the-window",
         aGuestWhoseConsoleSaysNothingKeepsTheWindowAlone},
     {"a-boot-that-cannot-be-built", aBootThatCannotBeBuiltFailsTheLaunch},
+    {"a-boot-that-waits-for-the-rescue-answer",
+     aBootThatWaitsForTheRescueAnswerEndsTheLaunchWithItsOwnResult},
     {"a-run-the-host-refused-for-memory", aRunTheHostRefusedForMemoryHasAResultOfItsOwn},
     {"a-bare-out-of-memory-is-no-refusal", aBareOutOfMemoryIsNotARefusalOfTheGuestsSize},
     {"a-restarted-boot-refused-for-memory", aRestartedBootTheHostRefusedForMemoryEndsTheLaunchWithTheResult},

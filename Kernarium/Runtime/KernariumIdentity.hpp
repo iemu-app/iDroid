@@ -74,15 +74,15 @@ struct Request {
 }
 
 /* What the runtime asks of the installation (uml::android::prepareInstallation,
- * which locks it, prepares the data disk and resolves the identity): the
- * request's stated values, or else the file beside `dataDisk`, which a new data
- * disk replaces. The host's own messages never contain the values: the outcome
- * is what the caller may say. */
+ * which locks it, prepares the folders and resolves the identity): the
+ * request's stated values, or else the file beside `dataFolder`, which a new
+ * data folder replaces. The host's own messages never contain the values: the
+ * outcome is what the caller may say. */
 [[nodiscard]] inline uml::android::IdentityRequest identityRequest(
-    const Request& request, const std::filesystem::path& dataDisk)
+    const Request& request, const std::filesystem::path& dataFolder)
 {
     return {
-        .file = uml::android::identityFile(dataDisk),
+        .file = uml::android::identityFile(dataFolder),
         .stated = request.stated,
     };
 }

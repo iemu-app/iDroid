@@ -19,7 +19,7 @@ namespace {
 
 constexpr std::size_t maximumLayoutBytes = mebibyte;
 constexpr unsigned int maximumJsonDepth = 8;
-constexpr std::uint64_t schemaVersion = 2;
+constexpr std::uint64_t schemaVersion = 3;
 constexpr std::uint64_t maximumEntryCount = 4096;
 
 [[noreturn]] void bad(const std::string &message)
@@ -309,100 +309,7 @@ std::uint32_t entryCountOf(const Json &object)
 	return static_cast<std::uint32_t>(count);
 }
 
-DataDiskTemplate parseDataDisk(const Json &data,
-			       const std::set<std::string> &systemNames)
-{
-	requireKeys(data,
-		    {"layout_version", "alignment_bytes", "partition_entry_count",
-		     "disk_guid", "trailing_free_bytes", "capacity_gib", "partitions"},
-		    "data disk");
-	DataDiskTemplate result {};
-	const auto version = integerOf(data, "layout_version", 1);
-	if (version > std::numeric_limits<std::uint32_t>::max())
-		bad("layout_version is too large");
-	result.layoutVersion = static_cast<std::uint32_t>(version);
-	result.alignment = integerOf(data, "alignment_bytes", 4096);
-	if (result.alignment % 4096U != 0)
-		bad("data disk alignment must be a multiple of 4 KiB");
-	result.entryCount = entryCountOf(data);
-	result.diskGuid = guidOf(data, "disk_guid");
-	result.trailingFreeBytes = integerOf(data, "trailing_free_bytes", 1);
-	if (result.trailingFreeBytes % result.alignment != 0)
-		bad("data disk trailing space must be aligned");
-	const auto &capacity = member(data, "capacity_gib");
-	requireKeys(capacity, {"minimum", "default", "maximum"}, "data disk capacity");
-	const auto minimum = integerOf(capacity, "minimum", 1);
-	const auto fallback = integerOf(capacity, "default", minimum);
-	const auto maximum = integerOf(capacity, "maximum", fallback);
-	if (maximum > 1U << 20U)
-		bad("data disk capacity range is unreasonable");
-	result.minimumGiB = static_cast<std::uint32_t>(minimum);
-	result.defaultGiB = static_cast<std::uint32_t>(fallback);
-	result.maximumGiB = static_cast<std::uint32_t>(maximum);
-
-	const auto &partitions = member(data, "partitions");
-	constexpr std::array<std::string_view, 3> expectedNames {
-		"misc", "metadata", "userdata"};
-	if (partitions.kind != Json::Kind::array ||
-	    partitions.array.size() != expectedNames.size())
-		bad("data disk partitions must be misc, metadata and userdata");
-	std::uint64_t previousEnd = 0;
-	std::set<std::array<std::uint8_t, 16>> uniques;
-	for (std::size_t index = 0; index < expectedNames.size(); ++index) {
-		const auto &item = partitions.array[index];
-		requireKeys(item,
-			    {"name", "start_bytes", "size_bytes", "type_guid",
-			     "unique_guid"},
-			    "data partition");
-		DataPartition partition {};
-		partition.name = nameOf(item);
-		if (partition.name != expectedNames[index])
-			bad("data partition " + std::to_string(index) + " must be " +
-			    std::string{expectedNames[index]});
-		if (systemNames.contains(partition.name))
-			bad("data partition " + partition.name +
-			    " repeats a system disk name");
-		partition.offset = integerOf(item, "start_bytes", result.alignment);
-		const bool last = index + 1U == expectedNames.size();
-		std::uint64_t size = 0;
-		const auto &sizeValue = member(item, "size_bytes");
-		if (last) {
-			if (sizeValue.kind != Json::Kind::null)
-				bad("the last data partition must fill the disk");
-		} else {
-			size = integerOf(item, "size_bytes", 1);
-			if (size % result.alignment != 0)
-				bad("data partition " + partition.name + " is not aligned");
-			partition.size = size;
-		}
-		if (partition.offset % result.alignment != 0 ||
-		    partition.offset < previousEnd)
-			bad("data partition " + partition.name +
-			    " is misaligned or out of order");
-		previousEnd = partition.offset + size;
-		partition.type = guidOf(item, "type_guid");
-		partition.unique = guidOf(item, "unique_guid");
-		if (!uniques.insert(partition.unique.bytes).second)
-			bad("data partition " + partition.name +
-			    " duplicates a unique GUID");
-		result.partitions.push_back(std::move(partition));
-	}
-	if (result.partitions.back().offset + result.trailingFreeBytes >=
-	    static_cast<std::uint64_t>(result.minimumGiB) * gibibyte)
-		bad("the smallest data disk leaves userdata no room");
-	return result;
-}
-
 } // namespace
-
-const DataPartition &DataDiskTemplate::partition(std::string_view name) const
-{
-	for (const auto &candidate : partitions)
-		if (candidate.name == name)
-			return candidate;
-	throw std::invalid_argument("the data disk has no partition " +
-				    std::string{name});
-}
 
 const SystemPartition &Layout::systemPartition(std::string_view name) const
 {
@@ -424,33 +331,27 @@ GptImage Layout::systemGpt() const
 	return buildGpt(systemDiskBytes, systemEntryCount, systemDiskGuid, partitions);
 }
 
-GptImage Layout::dataGpt(std::uint32_t gib) const
-{
-	if (gib < data.minimumGiB || gib > data.maximumGiB)
-		throw std::invalid_argument(
-			"the data disk capacity must be " +
-			std::to_string(data.minimumGiB) + " through " +
-			std::to_string(data.maximumGiB) + " GiB");
-	const auto bytes = static_cast<std::uint64_t>(gib) * gibibyte;
-	std::vector<GptPartition> partitions;
-	for (const auto &partition : data.partitions) {
-		const auto size = partition.size.value_or(
-			bytes - data.trailingFreeBytes - partition.offset);
-		partitions.push_back(GptPartition{partition.name, partition.offset, size,
-						  partition.type, partition.unique});
-	}
-	return buildGpt(bytes, data.entryCount, data.diskGuid, partitions);
-}
-
 Layout parseLayout(std::string_view jsonText)
 {
 	if (jsonText.size() > maximumLayoutBytes)
 		bad("the file is too large");
 	const auto document = JsonParser{jsonText}.parse();
-	requireKeys(document, {"schema_version", "sector_size", "system_disk", "data_disk"},
+	/* A release of schema 2 has a data disk, which a host that keeps the
+	 * guest's /data and /metadata in folders cannot start: said as such,
+	 * rather than as a key that differs. */
+	if (document.kind == Json::Kind::object) {
+		const auto *version = document.find("schema_version");
+		if (document.find("data_disk") != nullptr ||
+		    (version != nullptr && version->kind == Json::Kind::integer &&
+		     version->integer < schemaVersion))
+			bad("the release is older than this host: it has a data disk "
+			    "(layout schema 2), and this host keeps /data and /metadata "
+			    "in host folders and starts only a release of layout schema 3");
+	}
+	requireKeys(document, {"schema_version", "sector_size", "system_disk"},
 		    "layout");
 	if (integerOf(document, "schema_version") != schemaVersion)
-		bad("only schema version 2 is supported");
+		bad("only schema version 3 is supported");
 	if (integerOf(document, "sector_size") != sectorSize)
 		bad("the sector size must be 512 bytes");
 
@@ -513,10 +414,8 @@ Layout parseLayout(std::string_view jsonText)
 	if (alignUp(cursor + (tableSectors + 1U) * sectorSize, layout.systemAlignment) !=
 	    layout.systemDiskBytes)
 		bad("the system disk has bytes beyond its exact fit");
-	for (const char *required : {"init_boot", "recovery"})
-		if (!names.contains(required))
-			bad(std::string{"the system disk lacks "} + required);
-	layout.data = parseDataDisk(member(document, "data_disk"), names);
+	if (!names.contains("init_boot"))
+		bad("the system disk lacks init_boot");
 	return layout;
 }
 

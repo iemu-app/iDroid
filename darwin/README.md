@@ -395,12 +395,12 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
 ## Guest storage and lifecycle
 
 Sync, quiesce, resume, and the management console are in the
-[architecture](../docs/architecture.md#guest-lifecycle). Disk capacity is an
-application concern: the runtime validates that a GPT matches its file and
-boots it without rewriting either, and the
-[Android static disk contract](../android/lineage-24/README.md#static-disk-and-boot-contract)
-owns how an image and its filesystem grow. When Kernarium syncs, quiesces, and
-resumes is in [`../Kernarium/README.md`](../Kernarium/README.md#lifecycle).
+[architecture](../docs/architecture.md#guest-lifecycle). An Android guest's
+storage is the release's read-only system disk, whose GPT the host validates
+against the release's layout and never rewrites, and the instance's data and
+metadata folders ([`device/block`](device/block/README.md)); a folder has no
+capacity of its own. When Kernarium syncs, quiesces, and resumes is in
+[`../Kernarium/README.md`](../Kernarium/README.md#lifecycle).
 
 ## API and validation
 

@@ -8,8 +8,8 @@ installed release: the read-only system disk `guest/system.img`, its
 `release-manifest.json`, and, when the release carries them, the Magisk root
 files under `root/` (a patched copy of its `init_boot` and the official APK),
 which are checked against the manifest's root record, the release's own
-`init_boot` and the APK. The runtime boots from that directory and creates the
-writable data disk beside the guest's own files. The staged files are copies of
+`init_boot` and the APK. The runtime boots from that directory and keeps the
+guest's /data and /metadata in folders of their own. The staged files are copies of
 an accepted release, which is checked against its own manifest and layout; this
 script neither builds nor signs anything.
 
@@ -62,7 +62,7 @@ SYSTEM_DISK_ROLE = "system-disk"
 FILES = (MANIFEST, COMMAND_LINE, PARTITION_LAYOUT, SYSTEM_DISK)
 ROOT_DIRECTORY = "root"
 ROOT_RECORD = "root"
-LAYOUT_SCHEMA = 2
+LAYOUT_SCHEMA = 3
 GUEST_PAGE_SIZE = 4096
 UNSIGNED_PROOF = "unsigned-proof"
 PROOF_ID_PREFIX = "unsigned-proof-"
