@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import Darwin
+import Foundation
+import Testing
+@testable import AndariumCore
+
+// The native launcher: its host services messages, the files iDroidLauncher
+// writes and how the host reads them, Home's order and edits, the recent
+// tasks and their frames, the status bar's appearance, and the gesture bar.
+struct LauncherTests {
+    private static let mail = AndroidComponent(identifier: "com.example.mail/com.example.mail.MainActivity")!
+    private static let maps = AndroidComponent(identifier: "com.example.maps/com.example.maps.Maps")!
+    private static let notes = AndroidComponent(identifier: "com.example.notes/com.example.notes.List$Main")!
+    private static let clock = AndroidComponent(identifier: "com.example.clock/com.example.clock.Clock")!
+
+    private static func key(_ component: AndroidComponent, user: Int = 0) -> LauncherAppKey {
+        LauncherAppKey(component: component, user: user)
+    }
+
+    private static func app(_ component: AndroidComponent, _ label: String, user: Int = 0) -> LauncherApp {
+        LauncherApp(key: key(component, user: user), label: label)
+    }
+
+    private func roundTrip(_ message: HostServicesMessage) throws -> HostServicesMessage {
+        var decoder = HostServicesDecoder()
+        let messages = try decoder.feed(try message.frame())
+        #expect(messages.count == 1)
+        return try #require(messages.first)
+    }
+
+    private func header(_ message: HostServicesMessage) throws -> (String, Data) {
+        let frame = try message.frame()
+        let headerLength = Int(frame[0]) | Int(frame[1]) << 8
+        let header = String(decoding: frame[8..<(8 + headerLength)], as: UTF8.self)
+        return (header, frame.subdata(in: (8 + headerLength)..<frame.count))
+    }
+
+    private func decode(_ header: String, body: Data = Data()) throws -> HostServicesMessage {
+        try HostServicesMessage.decode(header: Data(header.utf8), body: body)
+    }
+
+    // MARK: Messages
+
+    @Test func everyLauncherMessageSurvivesItsFrame() throws {
+        let layout = LauncherLayout(items: [Self.key(Self.mail), Self.key(Self.maps, user: 10)],
+                                    hidden: [Self.key(Self.notes)])
+        let messages: [LauncherMessage] = [
+            .role(home: true),
+            .role(home: false),
+            .home(LauncherHomeState(visible: true, region: 7, navigation: .gestures, gestureInset: 66)),
+            .home(LauncherHomeState(visible: false, region: 7, navigation: .buttons, gestureInset: 0)),
+            .files(changed: ["apps", "icons"], generation: 12),
+            .tasks(LauncherTaskList(tasks: [
+                LauncherTask(id: 31, component: Self.mail, label: "Mail", user: 0),
+                LauncherTask(id: 29, component: nil, label: "", user: 10),
+            ], foreground: 31)),
+            .tasks(LauncherTaskList(tasks: [], foreground: nil)),
+            .overview(.toggle),
+            .overview(.show),
+            .overview(.hide),
+            .open(Self.key(Self.maps, user: 10)),
+            .task(id: 31, action: .front),
+            .task(id: 29, action: .remove),
+            .goHome,
+            .layout(layout),
+            .layout(LauncherLayout()),
+            .appearance(darkIcons: true),
+            .info(Self.key(Self.notes)),
+        ]
+        for message in messages {
+            #expect(try roundTrip(.launcher(message)) == .launcher(message))
+        }
+    }
+
+    @Test func theHostsMessagesAreTheProtocolsFrames() throws {
+        #expect(try header(.launcher(.goHome)).0 == #"{"t":"launcher.home.go"}"#)
+        #expect(try header(.launcher(.open(Self.key(Self.maps, user: 10)))).0
+            == #"{"component":"com.example.maps\/com.example.maps.Maps","t":"launcher.open","user":10}"#)
+        #expect(try header(.launcher(.task(id: 4, action: .remove))).0 == #"{"action":"remove","id":4,"t":"launcher.task"}"#)
+        #expect(try header(.launcher(.appearance(darkIcons: false))).0 == #"{"darkIcons":false,"t":"launcher.appearance"}"#)
+        let layout = LauncherLayout(items: [Self.key(Self.mail)], hidden: [])
+        let (layoutHeader, body) = try header(.launcher(.layout(layout)))
+        #expect(layoutHeader == #"{"t":"launcher.layout"}"#)
+        #expect(String(decoding: body, as: UTF8.self)
+            == #"{"hidden":[],"items":[{"component":"com.example.mail\/com.example.mail.MainActivity","user":0}],"version":1}"#)
+        #expect(HostServicesStream.capabilities.contains("launcher"))
+    }
+
+    @Test func theGuestsMessagesAreReadStrictly() throws {
+        let home = try decode(#"{"t":"launcher.home","visible":true,"region":3,"nav":"gestures","gestureInset":63}"#)
+        #expect(home == .launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .gestures, gestureInset: 63))))
+        // A number is no boolean, and a boolean no number.
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.home","visible":1,"region":3}"#)
+        }
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.home","visible":true,"region":true}"#)
+        }
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decode(#"{"t":"launcher.role"}"#) }
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.overview","action":"spin"}"#)
+        }
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.tasks","tasks":[{"label":"no id"}]}"#)
+        }
+        // A mode this side does not know leaves the guest its touches; an
+        // inset out of range is brought into it.
+        let unknown = try decode(#"{"t":"launcher.home","visible":false,"region":3,"nav":"pie","gestureInset":-5}"#)
+        #expect(unknown == .launcher(.home(LauncherHomeState(visible: false, region: 3, navigation: .buttons, gestureInset: 0))))
+        let huge = try decode(#"{"t":"launcher.home","visible":true,"region":3,"nav":"gestures","gestureInset":99999}"#)
+        #expect(huge == .launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .gestures,
+                                                           gestureInset: LauncherHomeState.largestInset))))
+        #expect(try decode(#"{"t":"launcher.spin"}"#) == .unknown(type: "launcher.spin"))
+    }
+
+    @Test func aTaskWithoutAComponentKeepsItsLabelAndTheListIsBounded() throws {
+        let entries = (0..<100).map { #"{"id":\#($0),"component":"not a component","label":"Task\n\#($0)","user":0}"# }
+        let message = try decode(#"{"t":"launcher.tasks","foreground":null,"tasks":[\#(entries.joined(separator: ","))]}"#)
+        guard case let .launcher(.tasks(list)) = message else {
+            Issue.record("not a task list: \(message)")
+            return
+        }
+        #expect(list.tasks.count == LauncherTaskList.maximumTasks)
+        #expect(list.tasks[0] == LauncherTask(id: 0, component: nil, label: "Task 0", user: 0))
+        #expect(list.foreground == nil)
+    }
+
+    // MARK: Files
+
+    @Test func appsAreReadInTheLaunchersOrder() throws {
+        let json = """
+        {"version": 1, "generation": 5, "future": [1, 2], "apps": [
+          {"component": "com.example.maps/com.example.maps.Maps", "label": "Maps", "user": 0, "badge": 3},
+          {"component": "com.example.mail/com.example.mail.MainActivity", "label": " Mail\\nbox ", "user": 10},
+          {"component": "com.example.maps/com.example.maps.Maps", "label": "Maps again", "user": 0}
+        ]}
+        """
+        let apps = try LauncherApps.decode(Data(json.utf8))
+        #expect(apps.generation == 5)
+        #expect(apps.apps == [
+            LauncherApp(key: Self.key(Self.maps), label: "Maps", badge: 3),
+            LauncherApp(key: Self.key(Self.mail, user: 10), label: "Mail box", badge: 0),
+        ])
+    }
+
+    @Test func anAppsFileOutOfShapeIsRefusedWhole() throws {
+        let good = #"{"component":"com.example.maps/com.example.maps.Maps","label":"Maps","user":0}"#
+        let cases: [(String, LauncherFileError)] = [
+            (#"{"version":2,"generation":1,"apps":[]}"#, .unsupportedVersion),
+            (#"{"generation":1,"apps":[]}"#, .malformed),
+            (#"{"version":1,"apps":[]}"#, .malformed),
+            (#"{"version":1,"generation":1,"apps":{}}"#, .malformed),
+            (#"{"version":1,"generation":1,"apps":[\#(good),{"component":"maps","label":"x","user":0}]}"#, .malformed),
+            (#"{"version":1,"generation":1,"apps":[{"component":"a.b/a.b.C","label":"x","user":true}]}"#, .malformed),
+            (#"{"version":1,"generation":1,"apps":[{"component":"a.b/a.b.C","label":"x","user":-1}]}"#, .malformed),
+            (#"{"version":1,"generation":1,"apps":[{"component":"a.b/a.b.C","label":"x","user":0,"badge":-2}]}"#, .malformed),
+            (#"{"version":1,"generation":1,"apps":[{"component":"a.b/a.b.C","user":0}]}"#, .malformed),
+            ("[1, 2]", .malformed),
+            ("not json", .malformed),
+        ]
+        for (json, error) in cases {
+            #expect(throws: error, "\(json)") { try LauncherApps.decode(Data(json.utf8)) }
+        }
+        let many = Array(repeating: good, count: LauncherApps.maximumApps + 1).joined(separator: ",")
+        #expect(throws: LauncherFileError.malformed) {
+            try LauncherApps.decode(Data(#"{"version":1,"generation":1,"apps":[\#(many)]}"#.utf8))
+        }
+        #expect(throws: LauncherFileError.tooLarge) {
+            try LauncherApps.decode(Data(count: LauncherApps.maximumBytes + 1))
+        }
+    }
+
+    @Test func aLabelIsOneLineOfAtMostTheLongestLabel() throws {
+        let long = String(repeating: "あ", count: 300)
+        let json = #"{"version":1,"generation":1,"apps":[{"component":"a.b/a.b.C","label":"\#(long)\t\u0007","user":0}]}"#
+        let label = try LauncherApps.decode(Data(json.utf8)).apps[0].label
+        #expect(label == String(repeating: "あ", count: LauncherApps.longestLabel))
+    }
+
+    @Test func aLayoutSurvivesItsFile() throws {
+        let layout = LauncherLayout(items: [Self.key(Self.maps), Self.key(Self.mail, user: 10)], hidden: [Self.key(Self.notes)])
+        #expect(try LauncherLayout.decode(layout.encoded()) == layout)
+        #expect(try LauncherLayout.decode(Data(#"{"version":1}"#.utf8)) == LauncherLayout())
+        #expect(throws: LauncherFileError.malformed) {
+            try LauncherLayout.decode(Data(#"{"version":1,"items":[{"component":"a.b/a.b.C"}]}"#.utf8))
+        }
+        #expect(throws: LauncherFileError.malformed) {
+            try LauncherLayout.decode(Data(#"{"version":1,"hidden":"all"}"#.utf8))
+        }
+        #expect(throws: LauncherFileError.unsupportedVersion) {
+            try LauncherLayout.decode(Data(#"{"version":3,"items":[]}"#.utf8))
+        }
+    }
+
+    @Test func anIconIsNamedByItsComponentsDigest() {
+        #expect(LauncherFiles.iconName(for: Self.mail)
+            == "301b76c96270c2719f1d1951d5f7374170a57f76d6b198d44b807efa5410490c.png")
+    }
+
+    @Test func onlyNamesThatNeedNoEscapeAreUsed() {
+        #expect(LauncherFiles.hostName("app.iemu.idroid.launcher") == "app.iemu.idroid.launcher")
+        #expect(LauncherFiles.hostName("layout.json") == "layout.json")
+        #expect(LauncherFiles.hostName("Layout.json") == nil)
+        #expect(LauncherFiles.hostName("é.json") == nil)
+        #expect(LauncherFiles.hostName("a/b") == nil)
+        #expect(LauncherFiles.hostName("..") == nil)
+        #expect(LauncherFiles.hostName("") == nil)
+    }
+
+    /// A data folder holding the launcher's folder, removed by the caller.
+    private func dataFolder() throws -> (root: URL, launcher: URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("launcher-\(UUID().uuidString)")
+        let launcher = LauncherFiles.folder.reduce(root) { $0.appendingPathComponent($1) }
+        try FileManager.default.createDirectory(at: launcher.appendingPathComponent("icons"),
+                                                withIntermediateDirectories: true)
+        return (root, launcher)
+    }
+
+    @Test func theHostReadsOnlyRegularFilesWithinTheirLimit() throws {
+        let (root, launcher) = try dataFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("{}".utf8).write(to: launcher.appendingPathComponent("apps.json"))
+        #expect(try LauncherFiles.read(["apps.json"], in: root, limit: 10) == Data("{}".utf8))
+        #expect(throws: LauncherFileError.missing) { try LauncherFiles.read(["layout.json"], in: root, limit: 10) }
+        #expect(throws: LauncherFileError.tooLarge) { try LauncherFiles.read(["apps.json"], in: root, limit: 1) }
+        #expect(throws: LauncherFileError.refused) { try LauncherFiles.read(["icons"], in: root, limit: 10) }
+        #expect(throws: LauncherFileError.refused) { try LauncherFiles.read(["Apps.json"], in: root, limit: 10) }
+        #expect(mkfifo(launcher.appendingPathComponent("fifo").path, 0o600) == 0)
+        #expect(throws: LauncherFileError.refused) { try LauncherFiles.read(["fifo"], in: root, limit: 10) }
+        #expect(throws: LauncherFileError.missing) {
+            try LauncherFiles.read(["apps.json"], in: root.appendingPathComponent("absent"), limit: 10)
+        }
+    }
+
+    @Test func aSymbolicLinkAnywhereInThePathIsRefused() throws {
+        let (root, launcher) = try dataFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.appendingPathComponent("outside.json")
+        try Data("secret".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: launcher.appendingPathComponent("apps.json"),
+                                                   withDestinationURL: outside)
+        #expect(throws: LauncherFileError.refused) { try LauncherFiles.read(["apps.json"], in: root, limit: 100) }
+        // A linked folder on the way.
+        let files = root.appendingPathComponent("data/app.iemu.idroid.launcher/files")
+        let moved = root.appendingPathComponent("elsewhere")
+        try FileManager.default.moveItem(at: files, to: moved)
+        try FileManager.default.createSymbolicLink(at: files, withDestinationURL: moved)
+        try Data("{}".utf8).write(to: moved.appendingPathComponent("launcher/layout.json"))
+        #expect(throws: LauncherFileError.refused) { try LauncherFiles.read(["layout.json"], in: root, limit: 100) }
+    }
+
+    // MARK: Home
+
+    @Test func homeFollowsTheLayoutThenTheLaunchersOrder() {
+        let apps = [Self.app(Self.mail, "Mail"), Self.app(Self.maps, "Maps"), Self.app(Self.notes, "Notes"),
+                    Self.app(Self.clock, "Clock")]
+        let layout = LauncherLayout(
+            items: [Self.key(Self.notes), Self.key(Self.clock, user: 10), Self.key(Self.mail), Self.key(Self.notes)],
+            hidden: [Self.key(Self.maps)])
+        #expect(LauncherArrangement.apps(apps, layout: layout).map(\.label) == ["Notes", "Mail", "Clock"])
+        #expect(LauncherArrangement.apps(apps, layout: LauncherLayout()).map(\.label) == ["Mail", "Maps", "Notes", "Clock"])
+    }
+
+    @Test func anEditWritesHomesWholeOrderAndKeepsWhatIsNotShown() {
+        let apps = [Self.app(Self.mail, "Mail"), Self.app(Self.maps, "Maps"), Self.app(Self.notes, "Notes")]
+        let absent = Self.key(Self.clock, user: 10)
+        let layout = LauncherLayout(items: [absent, Self.key(Self.maps)], hidden: [])
+        let shown = LauncherArrangement.apps(apps, layout: layout)
+        #expect(shown.map(\.label) == ["Maps", "Mail", "Notes"])
+
+        let removed = LauncherArrangement.removing(Self.key(Self.mail), shown: shown, layout: layout)
+        #expect(removed == LauncherLayout(items: [Self.key(Self.maps), Self.key(Self.notes), absent],
+                                          hidden: [Self.key(Self.mail)]))
+        #expect(LauncherArrangement.apps(apps, layout: removed).map(\.label) == ["Maps", "Notes"])
+
+        let restored = LauncherArrangement.restoringHidden(layout: removed)
+        #expect(LauncherArrangement.apps(apps, layout: restored).map(\.label) == ["Maps", "Notes", "Mail"])
+    }
+
+    @Test func aMovedAppTakesItsTargetsPlace() {
+        let apps = [Self.app(Self.mail, "Mail"), Self.app(Self.maps, "Maps"), Self.app(Self.notes, "Notes"),
+                    Self.app(Self.clock, "Clock")]
+        let shown = LauncherArrangement.apps(apps, layout: LauncherLayout())
+        func order(_ layout: LauncherLayout) -> [String] { LauncherArrangement.apps(apps, layout: layout).map(\.label) }
+        let forward = LauncherArrangement.moving(Self.key(Self.mail), to: Self.key(Self.notes), shown: shown,
+                                                 layout: LauncherLayout())
+        #expect(order(forward) == ["Maps", "Notes", "Mail", "Clock"])
+        let back = LauncherArrangement.moving(Self.key(Self.clock), to: Self.key(Self.maps), shown: shown,
+                                              layout: LauncherLayout())
+        #expect(order(back) == ["Mail", "Clock", "Maps", "Notes"])
+        let end = LauncherArrangement.moving(Self.key(Self.mail), to: nil, shown: shown, layout: LauncherLayout())
+        #expect(order(end) == ["Maps", "Notes", "Clock", "Mail"])
+        let same = LauncherLayout(items: [Self.key(Self.maps)])
+        #expect(LauncherArrangement.moving(Self.key(Self.maps), to: Self.key(Self.maps), shown: shown, layout: same) == same)
+    }
+
+    @Test func theStatusBarIconsAreDarkOverALightHome() {
+        #expect(abs(LauncherAppearance.luminance(red: 1, green: 1, blue: 1) - 1) < 1e-9)
+        #expect(LauncherAppearance.luminance(red: 0, green: 0, blue: 0) == 0)
+        #expect(LauncherAppearance.darkIcons(luminances: [0.9, 0.7]))
+        #expect(!LauncherAppearance.darkIcons(luminances: [0.02, 0.05]))
+        // Just either side of where black and white contrast alike.
+        #expect(LauncherAppearance.darkIcons(luminances: [0.18]))
+        #expect(!LauncherAppearance.darkIcons(luminances: [0.178]))
+        #expect(!LauncherAppearance.darkIcons(luminances: []))
+    }
+
+    // MARK: Tasks
+
+    @Test func aSidewaysSwipeGoesAlongTheRecentTasks() {
+        let tasks = [3, 2, 1].map { LauncherTask(id: $0, component: nil, label: "\($0)", user: 0) }
+        var list = LauncherTaskList(tasks: tasks, foreground: 3)
+        #expect(list.target(of: .previous)?.id == 2)
+        #expect(list.target(of: .next) == nil)
+        list.foreground = 2
+        #expect(list.target(of: .previous)?.id == 1)
+        #expect(list.target(of: .next)?.id == 3)
+        list.foreground = 1
+        #expect(list.target(of: .previous) == nil)
+        // From Home, to the most recent.
+        list.foreground = nil
+        #expect(list.target(of: .previous)?.id == 3)
+        #expect(list.target(of: .next) == nil)
+        list.foreground = 99
+        #expect(list.target(of: .previous)?.id == 3)
+        #expect(list.removing(3) == LauncherTaskList(tasks: Array(tasks.dropFirst()), foreground: 99))
+        #expect(LauncherTaskList(tasks: tasks, foreground: 2).removing(2).foreground == nil)
+    }
+
+    @Test func theFramesOfTheMostRecentlyShownTasksAreKept() {
+        var thumbnails = LauncherThumbnails<String>(capacity: 2)
+        thumbnails.record("a", for: 1)
+        thumbnails.record("b", for: 2)
+        thumbnails.record("a2", for: 1)
+        thumbnails.record("c", for: 3)
+        #expect(thumbnails[1] == "a2")
+        #expect(thumbnails[2] == nil)
+        #expect(thumbnails[3] == "c")
+        thumbnails.retain([3])
+        #expect(thumbnails[1] == nil)
+        #expect(thumbnails.count == 1)
+        thumbnails.record("d", for: 4)
+        #expect(thumbnails[3] == "c")
+    }
+
+    @Test func theFrameIsCopiedOnlyWhileATaskIsWhatShows() {
+        let list = LauncherTaskList(tasks: [LauncherTask(id: 5, component: nil, label: "", user: 0)], foreground: 5)
+        #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: false, active: true, gesture: false) == 5)
+        #expect(LauncherCapture.task(list, homeVisible: true, overviewShown: false, active: true, gesture: false) == nil)
+        #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: true, active: true, gesture: false) == nil)
+        #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: false, active: false, gesture: false) == nil)
+        #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: false, active: true, gesture: true) == nil)
+        let home = LauncherTaskList(tasks: list.tasks, foreground: nil)
+        #expect(LauncherCapture.task(home, homeVisible: false, overviewShown: false, active: true, gesture: false) == nil)
+    }
+
+    // MARK: Gesture bar
+
+    /// Plays a path of (x, y, time) points through a gesture.
+    private func play(_ path: [(Double, Double, Double)], ticks: [Double] = []) -> LauncherGesture.Outcome {
+        var gesture = LauncherGesture()
+        let first = path[0]
+        gesture.begin(at: CGPoint(x: first.0, y: first.1), time: first.2)
+        var pending = ticks
+        for point in path.dropFirst().dropLast() {
+            while let tick = pending.first, tick < point.2 {
+                gesture.tick(at: tick)
+                pending.removeFirst()
+            }
+            gesture.move(to: CGPoint(x: point.0, y: point.1), time: point.2)
+        }
+        let last = path[path.count - 1]
+        for tick in pending where tick < last.2 { gesture.tick(at: tick) }
+        return gesture.end(at: CGPoint(x: last.0, y: last.1), time: last.2)
+    }
+
+    @Test func aSwipeUpGoesHome() {
+        // Quick and short.
+        #expect(play([(200, 800, 0), (200, 780, 0.02), (200, 740, 0.05), (200, 700, 0.08)]) == .home)
+        // Slow but far.
+        #expect(play([(200, 800, 0), (200, 760, 0.3), (200, 720, 0.6), (200, 660, 0.9), (200, 650, 1.0)]) == .home)
+        // Slow and short.
+        #expect(play([(200, 800, 0), (200, 780, 0.3), (200, 760, 0.6), (200, 750, 0.9)]) == .cancel)
+        // A tap.
+        #expect(play([(200, 800, 0), (201, 801, 0.1)]) == .cancel)
+    }
+
+    @Test func aSwipeUpAndAPauseOpensTheCards() {
+        let up: [(Double, Double, Double)] = [(200, 800, 0), (200, 760, 0.05), (200, 700, 0.1)]
+        let ticks = stride(from: 0.116, to: 0.6, by: 0.016).map { $0 }
+        #expect(play(up + [(200, 700, 0.6)], ticks: ticks) == .overview)
+        // Paused, then flicked on up: Home.
+        #expect(play(up + [(200, 699, 0.5), (200, 640, 0.53), (200, 560, 0.56)], ticks: ticks) == .home)
+        // Paused, then pulled back down: back to the frame.
+        #expect(play(up + [(200, 700, 0.5), (200, 760, 0.53), (200, 820, 0.56)], ticks: ticks) == .cancel)
+        // Too low for a pause to count.
+        let low: [(Double, Double, Double)] = [(200, 800, 0), (200, 780, 0.05), (200, 760, 0.1), (200, 760, 0.6)]
+        #expect(play(low, ticks: ticks) == .cancel)
+    }
+
+    @Test func aSidewaysSwipeSwitchesTasks() {
+        #expect(play([(100, 800, 0), (140, 802, 0.05), (220, 805, 0.15), (230, 805, 0.2)]) == .switchTask(.previous))
+        #expect(play([(300, 800, 0), (260, 798, 0.05), (180, 796, 0.15), (170, 796, 0.2)]) == .switchTask(.next))
+        // Short and slow.
+        #expect(play([(100, 800, 0), (115, 800, 0.2), (130, 800, 0.4), (130, 800, 0.6)]) == .cancel)
+        // Short but quick.
+        #expect(play([(100, 800, 0), (115, 800, 0.01), (140, 800, 0.03), (160, 800, 0.05)]) == .switchTask(.previous))
+    }
+
+    @Test func theFrameShrinksWithTheSwipe() {
+        var gesture = LauncherGesture()
+        gesture.begin(at: CGPoint(x: 0, y: 800), time: 0)
+        #expect(gesture.progress == 0)
+        gesture.move(to: CGPoint(x: 0, y: 740), time: 0.1)
+        #expect(gesture.phase == .vertical)
+        #expect(abs(gesture.progress - 0.5) < 1e-9)
+        gesture.cancel()
+        #expect(gesture.phase == .idle)
+        #expect(gesture.end(at: .zero, time: 1) == .cancel)
+    }
+}

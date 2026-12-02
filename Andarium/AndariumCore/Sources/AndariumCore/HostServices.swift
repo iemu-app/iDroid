@@ -122,6 +122,8 @@ public enum HostServicesMessage: Equatable, Sendable {
     case shareReceive(ShareReceive)
     /// An Android WebView the device shows with one of its own.
     case webView(WebViewMessage)
+    /// The native launcher's Home and multitasking cards.
+    case launcher(LauncherMessage)
     /// Android's text-to-speech engine asks for the device's voices; answered
     /// with `speechVoicesReply`.
     case speechVoices(request: Int)
@@ -691,6 +693,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = ["t": "photos.dismiss", "req": request]
         case let .webView(message):
             (header, body) = message.encoded()
+        case let .launcher(message):
+            (header, body) = message.encoded()
         case let .speechVoices(request):
             header = ["t": "speech.voices", "req": request]
         case let .speechVoicesReply(request, voices):
@@ -1009,6 +1013,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             if type.hasPrefix("webview."), let message = try WebViewMessage.decode(type, fields, body) {
                 return .webView(message)
             }
+            if type.hasPrefix("launcher."), let message = try LauncherMessage.decode(type, fields, body) {
+                return .launcher(message)
+            }
             return .unknown(type: type)
         }
     }
@@ -1259,7 +1266,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
-        "speech", "link",
+        "speech", "link", "launcher",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import Foundation
+
+/// The native launcher (host services capability `launcher`): iDroidLauncher
+/// tells the host about its Home, its files and Android's recent tasks, and
+/// the host draws Home and the multitasking cards and sends back what the
+/// person does there.
+public enum LauncherMessage: Equatable, Sendable {
+    // The guest's.
+    /// Whether iDroidLauncher holds Android's Home role; the host releases
+    /// the native launcher when it does not.
+    case role(home: Bool)
+    /// iDroidLauncher's Home was resumed or paused.
+    case home(LauncherHomeState)
+    /// The launcher rewrote these files (`apps`, `icons`, `layout`).
+    case files(changed: [String], generation: Int)
+    case tasks(LauncherTaskList)
+    /// The navigation bar's Recents button.
+    case overview(LauncherOverviewAction)
+    // The host's.
+    case open(LauncherAppKey)
+    case task(id: Int, action: LauncherTaskAction)
+    /// Go to Android's Home.
+    case goHome
+    /// The whole new `layout.json`, which the launcher validates and writes.
+    case layout(LauncherLayout)
+    /// Whether the status bar's icons over the native Home are dark.
+    case appearance(darkIcons: Bool)
+    /// Opens Android's details of the app's package (a guest whose `hello`
+    /// names `launcher.info`).
+    case info(LauncherAppKey)
+}
+
+/// iDroidLauncher's Home: shown or not, the display-layer region its window
+/// leaves for the native Home, the navigation mode, and the height of the
+/// bottom gesture inset in guest pixels.
+public struct LauncherHomeState: Equatable, Sendable {
+    public enum Navigation: String, Sendable {
+        case buttons
+        case gestures
+    }
+
+    public static let largestInset = 4096
+
+    public var visible: Bool
+    public var region: Int
+    public var navigation: Navigation
+    public var gestureInset: Int
+
+    public init(visible: Bool, region: Int, navigation: Navigation, gestureInset: Int) {
+        self.visible = visible
+        self.region = region
+        self.navigation = navigation
+        self.gestureInset = gestureInset
+    }
+}
+
+public enum LauncherOverviewAction: String, Sendable {
+    case toggle, show, hide
+}
+
+public enum LauncherTaskAction: String, Sendable {
+    /// Bring the task to the front.
+    case front
+    /// Remove it from the recent tasks.
+    case remove
+}
+
+extension LauncherMessage {
+    /// The header fields and body of the message's frame.
+    func encoded() -> ([String: Any], Data) {
+        func app(_ type: String, _ key: LauncherAppKey) -> [String: Any] {
+            ["t": type, "component": key.component.identifier, "user": key.user]
+        }
+        switch self {
+        case let .role(home):
+            return (["t": "launcher.role", "home": home], Data())
+        case let .home(state):
+            return (["t": "launcher.home", "visible": state.visible, "region": state.region,
+                     "nav": state.navigation.rawValue, "gestureInset": state.gestureInset], Data())
+        case let .files(changed, generation):
+            return (["t": "launcher.files", "changed": changed, "generation": generation], Data())
+        case let .tasks(list):
+            let tasks = list.tasks.map { task -> [String: Any] in
+                var entry: [String: Any] = ["id": task.id, "label": task.label, "user": task.user]
+                if let component = task.component { entry["component"] = component.identifier }
+                return entry
+            }
+            return (["t": "launcher.tasks", "tasks": tasks, "foreground": list.foreground ?? NSNull()], Data())
+        case let .overview(action):
+            return (["t": "launcher.overview", "action": action.rawValue], Data())
+        case let .open(key):
+            return (app("launcher.open", key), Data())
+        case let .task(id, action):
+            return (["t": "launcher.task", "id": id, "action": action.rawValue], Data())
+        case .goHome:
+            return (["t": "launcher.home.go"], Data())
+        case let .layout(layout):
+            return (["t": "launcher.layout"], layout.encoded())
+        case let .appearance(darkIcons):
+            return (["t": "launcher.appearance", "darkIcons": darkIcons], Data())
+        case let .info(key):
+            return (app("launcher.info", key), Data())
+        }
+    }
+
+    /// The message of a `launcher.` frame; nil for one this side does not know.
+    static func decode(_ type: String, _ fields: [String: Any], _ body: Data) throws -> LauncherMessage? {
+        let malformed = HostServicesMessage.Failure.malformed
+        func int(_ key: String) throws -> Int {
+            guard let value = LauncherJSON.int(fields[key]) else { throw malformed }
+            return value
+        }
+        func bool(_ key: String) throws -> Bool {
+            guard let value = LauncherJSON.bool(fields[key]) else { throw malformed }
+            return value
+        }
+        func app() throws -> LauncherAppKey {
+            guard let key = LauncherJSON.key(fields) else { throw malformed }
+            return key
+        }
+        switch type {
+        case "launcher.role":
+            return .role(home: try bool("home"))
+        case "launcher.home":
+            let inset = LauncherJSON.int(fields["gestureInset"]) ?? 0
+            // A mode this side does not know leaves the guest its own touches.
+            let navigation = (fields["nav"] as? String).flatMap(LauncherHomeState.Navigation.init) ?? .buttons
+            return .home(LauncherHomeState(
+                visible: try bool("visible"), region: try int("region"), navigation: navigation,
+                gestureInset: min(max(inset, 0), LauncherHomeState.largestInset)))
+        case "launcher.files":
+            return .files(changed: fields["changed"] as? [String] ?? [],
+                          generation: LauncherJSON.int(fields["generation"]) ?? 0)
+        case "launcher.tasks":
+            guard let entries = fields["tasks"] as? [Any] else { throw malformed }
+            var tasks: [LauncherTask] = []
+            for entry in entries.prefix(LauncherTaskList.maximumTasks) {
+                guard let entry = entry as? [String: Any], let id = LauncherJSON.int(entry["id"]) else {
+                    throw malformed
+                }
+                let component = (entry["component"] as? String).flatMap(AndroidComponent.init(identifier:))
+                tasks.append(LauncherTask(
+                    id: id, component: component, label: LauncherJSON.line(entry["label"] as? String ?? ""),
+                    user: LauncherJSON.int(entry["user"]) ?? 0))
+            }
+            return .tasks(LauncherTaskList(tasks: tasks, foreground: LauncherJSON.int(fields["foreground"])))
+        case "launcher.overview":
+            guard let action = (fields["action"] as? String).flatMap(LauncherOverviewAction.init) else {
+                throw malformed
+            }
+            return .overview(action)
+        case "launcher.open":
+            return .open(try app())
+        case "launcher.task":
+            guard let action = (fields["action"] as? String).flatMap(LauncherTaskAction.init) else { throw malformed }
+            return .task(id: try int("id"), action: action)
+        case "launcher.home.go":
+            return .goHome
+        case "launcher.layout":
+            guard let layout = try? LauncherLayout.decode(body) else { throw malformed }
+            return .layout(layout)
+        case "launcher.appearance":
+            return .appearance(darkIcons: try bool("darkIcons"))
+        case "launcher.info":
+            return .info(try app())
+        default:
+            return nil
+        }
+    }
+}
