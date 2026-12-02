@@ -250,7 +250,11 @@ final class NativeLauncher {
     /// The navigation bar of a large screen, which the host draws
     /// (`LauncherBarView`); nil on a phone's, or before the guest says.
     var bar: LauncherBar? {
-        didSet { if bar != oldValue { overlay.stateChanged() } }
+        didSet {
+            guard bar != oldValue else { return }
+            overlay.stateChanged()
+            updateInsets()
+        }
     }
 
     var active: Bool {
@@ -473,8 +477,17 @@ final class NativeLauncher {
     private func updateInsets() {
         let window = homeContainer.window ?? screen?.window
         let top = max(window?.safeAreaInsets.top ?? 0, 28) + 8
-        let insets = UIEdgeInsets(top: top, left: 0, bottom: bottomInset + 8, right: 0)
+        let insets = UIEdgeInsets(top: top, left: 0, bottom: homeBottomInset + 8, right: 0)
         if homeModel.insets != insets { homeModel.insets = insets }
+    }
+
+    /// What Home's foot keeps clear of: the gesture inset, or on a large
+    /// screen the bar the host draws over the display while it shows.
+    private var homeBottomInset: CGFloat {
+        guard let bar, bar.kind != .none, bar.shown, bar.height > 0,
+              let rect = screen?.viewRect(forGuestPixels: CGRect(x: 0, y: 0, width: 1, height: bar.height))
+        else { return bottomInset }
+        return max(bottomInset, rect.height)
     }
 
     /// The bottom gesture inset in the view's points.
