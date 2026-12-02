@@ -243,8 +243,7 @@ struct SystemInfoTests {
         #expect(info.securityPatch == "1 October 2026")
 
         let layout = """
-            { "system_disk": { "sha256": "\(String(repeating: "a", count: 64))" },
-              "data_disk": { "layout_version": 1, "capacity_gib": { "minimum": 4, "default": 8, "maximum": 128 } } }
+            { "schema_version": 3, "system_disk": { "sha256": "\(String(repeating: "a", count: 64))" } }
             """
         let identity = try ReleaseIdentity(manifest: staged, layout: Data(layout.utf8))
         #expect(identity.releaseID == "unsigned-proof-ff1")

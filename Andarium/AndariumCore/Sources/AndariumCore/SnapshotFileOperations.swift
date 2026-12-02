@@ -14,6 +14,10 @@ struct SnapshotFileOperations: Sendable {
     /// (`CloneFile.Failure` carries the errno).
     var clone: @Sendable (_ source: URL, _ destination: URL) throws -> Void
     var rename: @Sendable (_ source: URL, _ destination: URL) throws -> Void
+    /// Exchanges two entries that both exist, in one step (`RENAME_SWAP`): a
+    /// folder's replacement takes its place, and the replacement's name then
+    /// holds what it replaced.
+    var swap: @Sendable (_ source: URL, _ destination: URL) throws -> Void
     /// Replaces the file's contents atomically; not yet flushed.
     var write: @Sendable (_ data: Data, _ file: URL) throws -> Void
     /// Makes a file's contents, or a directory's entries, survive a power loss.
@@ -29,6 +33,11 @@ struct SnapshotFileOperations: Sendable {
         clone: { try CloneFile.clone($0, to: $1) },
         rename: { source, destination in
             guard Darwin.rename(source.path, destination.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        },
+        swap: { source, destination in
+            guard renamex_np(source.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
         },

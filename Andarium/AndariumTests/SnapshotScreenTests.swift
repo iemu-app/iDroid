@@ -14,7 +14,7 @@ struct SnapshotWordsTests {
     nonisolated static let allRefusals: [SnapshotRefusal] = [
         .guestNotStopped, .busy, .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch,
         .volumeCannotClone, .notEnoughSpace, .newerAndroid, .olderDataLayout, .differentSystem,
-        .diskSizeNotAccepted(gib: 64), .missing, .incomplete, .restoreUnfinished, .invalidName, .dataInFolder,
+        .missing, .incomplete, .restoreUnfinished, .invalidName,
     ]
 
     @Test func everyRefusalHasWords() {
@@ -22,7 +22,7 @@ struct SnapshotWordsTests {
             switch refusal {
             case .guestNotStopped, .busy, .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch,
                  .volumeCannotClone, .notEnoughSpace, .newerAndroid, .olderDataLayout, .differentSystem,
-                 .diskSizeNotAccepted, .missing, .incomplete, .restoreUnfinished, .invalidName, .dataInFolder:
+                 .missing, .incomplete, .restoreUnfinished, .invalidName:
                 break
             }
             let text = SnapshotWords.refusal(refusal, snapshot: SnapshotSample.item("x", release: "20261110-los24-r22"),
@@ -88,7 +88,6 @@ struct SnapshotWordsTests {
         #expect(SnapshotWords.rowFlag(.refused(.newerAndroid)) == "Needs a newer \(AppName.display)")
         #expect(SnapshotWords.rowFlag(.refused(.olderDataLayout)) == "Needs a newer \(AppName.display)")
         #expect(SnapshotWords.rowFlag(.refused(.differentSystem)) == "Can\u{2019}t be restored")
-        #expect(SnapshotWords.rowFlag(.refused(.diskSizeNotAccepted(gib: 64))) == "Can\u{2019}t be restored")
         #expect(SnapshotWords.rowFlag(.refused(.incomplete)) == "Damaged")
     }
 

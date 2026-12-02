@@ -46,16 +46,9 @@ public struct Guest: Equatable, Codable, Sendable {
     public var includeInBackups: Bool
     /// Whether Android's shared storage (/sdcard) is the host directory the
     /// Files app shows (`GuestLocations.sharedStorage`) rather than part of
-    /// the data disk. Decided when the guest is created, so a guest never
-    /// loses sight of its files; a guest stored before it existed keeps its
-    /// disk.
+    /// /data. Decided when the guest is created, so a guest never loses sight
+    /// of its files; a guest stored before it existed keeps it in /data.
     public var sharedStorageInFiles: Bool
-    /// Whether Android's /data is a folder of the guest's directory
-    /// (`GuestLocations.dataFolder`) rather than the data disk's userdata
-    /// partition, the disk keeping /metadata. Decided when the guest is
-    /// created, where the volume tells names apart by case; a guest stored
-    /// before it existed keeps its disk.
-    public var dataInFolder: Bool
 
     // Measured when the guest is loaded; never stored.
 
@@ -65,14 +58,14 @@ public struct Guest: Equatable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case cores, memoryMiB, capacityGiB, pendingCapacityGiB, microphone
         case includeInBackups, location, haptics, camera, root
-        case sharedStorageInFiles, dataInFolder
+        case sharedStorageInFiles
     }
 
     public init(
         cores: Int, memoryMiB: Int, capacityGiB: Int, pendingCapacityGiB: Int? = nil,
         microphone: Bool = false, includeInBackups: Bool = false,
         location: Bool = false, haptics: Bool = true, camera: Bool = false, root: RootState = RootState(),
-        sharedStorageInFiles: Bool = false, dataInFolder: Bool = false, usedBytes: UInt64 = 0
+        sharedStorageInFiles: Bool = false, usedBytes: UInt64 = 0
     ) {
         self.cores = cores
         self.memoryMiB = memoryMiB
@@ -85,7 +78,6 @@ public struct Guest: Equatable, Codable, Sendable {
         self.root = root
         self.includeInBackups = includeInBackups
         self.sharedStorageInFiles = sharedStorageInFiles
-        self.dataInFolder = dataInFolder
         self.usedBytes = usedBytes
     }
 
@@ -102,7 +94,6 @@ public struct Guest: Equatable, Codable, Sendable {
         camera = try values.decodeIfPresent(Bool.self, forKey: .camera) ?? false
         root = try values.decodeIfPresent(RootState.self, forKey: .root) ?? RootState()
         sharedStorageInFiles = try values.decodeIfPresent(Bool.self, forKey: .sharedStorageInFiles) ?? false
-        dataInFolder = try values.decodeIfPresent(Bool.self, forKey: .dataInFolder) ?? false
     }
 
     public var usedGiB: Double { Double(usedBytes) / Double(Limits.bytesPerGiB) }
@@ -158,7 +149,7 @@ public struct Guest: Equatable, Codable, Sendable {
         // The data held the Magisk app and what it was given: the choice stays
         // and the application's memory of them goes.
         guest.root.attention = nil
-        guest.root.dataDiskReplaced()
+        guest.root.dataReplaced()
         return guest
     }
 

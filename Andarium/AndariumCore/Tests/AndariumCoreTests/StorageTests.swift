@@ -11,20 +11,17 @@ private func releaseIdentity(
 ) -> ReleaseIdentity {
     ReleaseIdentity(
         releaseID: id, buildFingerprint: "fp-\(id)", buildNumber: build, securityPatch: "2026-10-01",
-        systemDiskSHA256: sha, dataLayout: 1, minimumGiB: 4, defaultGiB: 8, maximumGiB: 64, isUnsignedProof: proof
+        systemDiskSHA256: sha, isUnsignedProof: proof
     )
 }
 
-private func makeStorage(
-    release: ReleaseIdentity = releaseIdentity(), dataInFolder: Bool = false
-) throws -> (TwoDiskStorage, URL) {
+private func makeStorage(release: ReleaseIdentity = releaseIdentity()) throws -> (TwoDiskStorage, URL) {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("andarium-core-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let storage = TwoDiskStorage(
         locations: GuestLocations(directory: root.appendingPathComponent("Guest")),
-        release: release, releaseDirectory: root.appendingPathComponent("andarium-system"),
-        keepsDataInFolder: { _ in dataInFolder }
+        release: release, releaseDirectory: root.appendingPathComponent("andarium-system")
     )
     return (storage, root)
 }
@@ -46,17 +43,17 @@ struct UnsignedProofSetUpTests {
     /// A guest `release` set up, its data written, and its settings file lost.
     private func guestWithoutSettings(
         _ release: ReleaseIdentity
-    ) async throws -> (TwoDiskStorage, URL, Data, Data) {
+    ) async throws -> (TwoDiskStorage, URL, String?, Data) {
         let (storage, root) = try makeStorage(release: release)
         _ = try await storage.create(Guest.fresh(on: host))
-        try Data("android data".utf8).write(to: storage.locations.data)
+        try storage.files.writeData("android data")
         try FileManager.default.removeItem(at: storage.locations.settings)
         #expect(try storage.load() == nil)
-        return (storage, root, try Data(contentsOf: storage.locations.data), try Data(contentsOf: storage.locations.directory.appendingPathComponent("instance.json")))
+        return (storage, root, storage.files.readData(), try Data(contentsOf: storage.locations.directory.appendingPathComponent("instance.json")))
     }
 
-    private func untouched(_ storage: TwoDiskStorage, data: Data, record: Data) throws {
-        #expect(try Data(contentsOf: storage.locations.data) == data)
+    private func untouched(_ storage: TwoDiskStorage, data: String?, record: Data) throws {
+        #expect(storage.files.readData() == data)
         #expect(try Data(contentsOf: storage.locations.directory.appendingPathComponent("instance.json")) == record)
         #expect(!FileManager.default.fileExists(atPath: storage.locations.settings.path))
     }
@@ -113,7 +110,7 @@ struct UnsignedProofSetUpTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = try await before.create(Guest.fresh(on: host))
         try await before.prepareStart(guest)
-        try Data("android data".utf8).write(to: before.locations.data)
+        try before.files.writeData("android data")
         try before.completeRun()
         let signed = TwoDiskStorage(
             locations: before.locations, release: releaseIdentity(id, build: 200, sha: String(repeating: "b", count: 64)),
@@ -122,9 +119,9 @@ struct UnsignedProofSetUpTests {
         try await signed.prepareStart(guest)
         let files = InstanceFiles(directory: before.locations.directory)
         let record = try Data(contentsOf: files.state)
-        let snapshot = files.snapshot(for: id)
+        let snapshot = files.dataSnapshot(for: id)
         #expect(try files.readState()?.pendingUpdate?.toReleaseID == id)
-        #expect(try Data(contentsOf: snapshot) == Data("android data".utf8))
+        #expect(files.snapshotData(for: id) == "android data")
 
         let proof = TwoDiskStorage(
             locations: before.locations,
@@ -138,8 +135,8 @@ struct UnsignedProofSetUpTests {
             try await proof.create(Guest.fresh(on: host))
         }
         #expect(try Data(contentsOf: files.state) == record)
-        #expect(try Data(contentsOf: before.locations.data) == Data("android data".utf8))
-        #expect(try Data(contentsOf: snapshot) == Data("android data".utf8))
+        #expect(before.files.readData() == "android data")
+        #expect(files.snapshotData(for: id) == "android data")
 
         // The signed release keeps Try Again, which changes the record's last start only.
         try await signed.prepareStart(guest)
@@ -154,10 +151,10 @@ struct UnsignedProofSetUpTests {
         try FileManager.default.createDirectory(at: storage.locations.directory, withIntermediateDirectories: true)
         let record = storage.locations.directory.appendingPathComponent("instance.json")
         try Data("not json".utf8).write(to: record)
-        try Data("android data".utf8).write(to: storage.locations.data)
+        try storage.files.writeData("android data")
         await #expect(throws: (any Error).self) { try await storage.create(Guest.fresh(on: host)) }
         #expect(try Data(contentsOf: record) == Data("not json".utf8))
-        #expect(try Data(contentsOf: storage.locations.data) == Data("android data".utf8))
+        #expect(storage.files.readData() == "android data")
     }
 }
 
@@ -168,39 +165,49 @@ struct StorageTests {
         #expect(try storage.load() == nil)
     }
 
-    @Test func createWritesTheSettingsAndTheInstanceButNoDisk() async throws {
+    @Test func createWritesTheSettingsAndTheInstanceButNoData() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
 
         let created = try await storage.create(Guest.fresh(on: host))
         #expect(created.usedBytes == 0)
-        // The runtime creates the data disk at the first start.
-        #expect(!FileManager.default.fileExists(atPath: storage.locations.data.path))
+        // The runtime makes both folders at the first start.
+        #expect(!FileManager.default.fileExists(atPath: storage.locations.dataFolder.path))
+        #expect(!FileManager.default.fileExists(atPath: storage.locations.metadataFolder.path))
+        #expect(storage.dataFolderPath == storage.locations.directory.appendingPathComponent("data").path)
+        #expect(storage.metadataFolderPath == storage.locations.directory.appendingPathComponent("metadata").path)
         let state = try #require(try InstanceFiles(directory: storage.locations.directory).readState())
         #expect(state.releaseID == "20261031-los24-r4" && state.createdWith == "20261031-los24-r4")
+        #expect(state.dataLayout == InstanceFiles.folderDataLayout)
         #expect(try storage.load()?.cores == created.cores)
-        #expect(storage.dataGiB(for: created) == UInt32(created.effectiveCapacityGiB))
     }
 
-    @Test func theDataIsWhatTheDataDiskOccupies() async throws {
+    @Test func theDataIsWhatTheFoldersOccupy() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try await storage.create(Guest.fresh(on: host))
-        try Data(repeating: 0x5A, count: 3 * 1024 * 1024).write(to: storage.locations.data)
+        let manager = FileManager.default
+        let app = storage.locations.dataFolder.appendingPathComponent("app/base.apk")
+        try manager.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0x5A, count: 3 * 1024 * 1024).write(to: app)
+        try manager.createDirectory(at: storage.locations.metadataFolder, withIntermediateDirectories: true)
+        try Data(repeating: 0, count: 1024 * 1024).write(to: storage.locations.metadataFolder.appendingPathComponent("misc"))
         let used = try #require(try storage.load()?.usedBytes)
-        #expect(used >= 3 * 1024 * 1024 && used < 8 * 1024 * 1024)
+        #expect(used >= 4 * 1024 * 1024 && used < 9 * 1024 * 1024)
     }
 
-    /// The figure Home shows after a run: the measure follows the disk as the
-    /// guest writes to it, with no reload of the guest.
-    @Test func theMeasureFollowsTheDataDiskAsItGrows() async throws {
+    /// The figure Home shows after a run: the measure follows the folders as
+    /// the guest writes to them, with no reload of the guest.
+    @Test func theMeasureFollowsTheDataAsItGrows() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try await storage.create(Guest.fresh(on: host))
         #expect(storage.measuredUsedBytes() == 0)
+        let file = storage.locations.dataFolder.appendingPathComponent("blob")
         let handle = try { () -> FileHandle in
-            FileManager.default.createFile(atPath: storage.locations.data.path, contents: Data(repeating: 1, count: 1 << 20))
-            return try FileHandle(forWritingTo: storage.locations.data)
+            try FileManager.default.createDirectory(at: storage.locations.dataFolder, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: file.path, contents: Data(repeating: 1, count: 1 << 20))
+            return try FileHandle(forWritingTo: file)
         }()
         defer { try? handle.close() }
         let first = storage.measuredUsedBytes()
@@ -212,18 +219,18 @@ struct StorageTests {
         #expect(second >= first + (8 << 20))
     }
 
-    /// The plan is the first start until the runtime has created the data
-    /// disk, and an erased and recreated guest is back to it.
-    @Test func theFirstStartLastsUntilTheDataDiskExistsAndAnEraseReturnsToIt() async throws {
+    /// The plan is the first start until the runtime has made the data
+    /// folder, and an erased and recreated guest is back to it.
+    @Test func theFirstStartLastsUntilTheDataFolderExistsAndAnEraseReturnsToIt() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = try await storage.create(Guest.fresh(on: host))
         #expect(storage.startPlan() == .firstStart)
-        // The first start is prepared and under way; the runtime creates the
-        // disk and Android sets itself up.
+        // The first start is prepared and under way; the runtime makes the
+        // folders and Android sets itself up.
         try await storage.prepareStart(guest)
         #expect(storage.startPlan() == .firstStart)
-        try Data("android data".utf8).write(to: storage.locations.data)
+        try storage.files.writeData("android data")
         #expect(storage.startPlan() == .normal)
         // The plan lasts across a clean shutdown and a new process.
         try storage.bootCompleted()
@@ -241,18 +248,25 @@ struct StorageTests {
         var guest = Guest.fresh(on: host)
         guest.cores = 3
         let created = try await storage.create(guest)
-        try Data(repeating: 1, count: 4096).write(to: storage.locations.data)
-        // A snapshot an update left is erased with the rest.
-        let snapshot = storage.locations.directory.appendingPathComponent(InstanceFiles.snapshotPrefix + "r2")
-        try Data(repeating: 2, count: 4096).write(to: snapshot)
+        try storage.files.writeData("android data")
+        try storage.files.writeMetadata("metadata")
+        // The copies an update left are erased with the rest, an earlier
+        // layout's data disk and its copy too.
+        let manager = FileManager.default
+        let copies = [InstanceFiles.snapshotPrefix + "r2", InstanceFiles.metadataSnapshotPrefix + "r2"]
+            .map { storage.locations.directory.appendingPathComponent($0) }
+        for copy in copies { try manager.createDirectory(at: copy, withIntermediateDirectories: true) }
+        let disks = [InstanceFiles.legacyDataDisk, InstanceFiles.legacyDiskSnapshotPrefix + "r1"]
+            .map { storage.locations.directory.appendingPathComponent($0) }
+        for disk in disks { try Data(repeating: 2, count: 4096).write(to: disk) }
         #expect(try storage.load()?.cores == 3 && created.cores == 3)
 
         try await storage.erase()
-        let manager = FileManager.default
-        #expect(!manager.fileExists(atPath: storage.locations.data.path))
+        #expect(!manager.fileExists(atPath: storage.locations.dataFolder.path))
+        #expect(!manager.fileExists(atPath: storage.locations.metadataFolder.path))
         #expect(!manager.fileExists(atPath: storage.locations.settings.path))
         #expect(!manager.fileExists(atPath: storage.locations.instance.path))
-        #expect(!manager.fileExists(atPath: snapshot.path))
+        for leftover in copies + disks { #expect(!manager.fileExists(atPath: leftover.path), "\(leftover.lastPathComponent)") }
         // The next launch finds no guest, so it shows the first-launch screen,
         // and a guest set up afterwards starts from the defaults.
         #expect(try storage.load() == nil)
@@ -261,47 +275,31 @@ struct StorageTests {
         #expect(next.cores == host.processorCount)
     }
 
-    @Test func aGuestOnACaseSensitiveVolumeKeepsDataInAFolderAndNeverStartsWithoutIt() async throws {
-        let (storage, root) = try makeStorage(dataInFolder: true)
+    @Test func aGuestWhoseDataFolderWentAwayStartsAfresh() async throws {
+        let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
-        let manager = FileManager.default
         let created = try await storage.create(Guest.fresh(on: host))
-        #expect(created.dataInFolder)
-        #expect(try storage.load()?.dataInFolder == true)
-        let folder = storage.locations.dataFolder
-        #expect(manager.fileExists(atPath: folder.path))
-        #expect(storage.dataFolderPath(for: created) == folder.path)
         try await storage.prepareStart(created)
-        // What the folder holds counts as the guest's data.
-        try Data(repeating: 7, count: 2 * 1024 * 1024).write(to: folder.appendingPathComponent("blob"))
-        #expect(storage.measuredUsedBytes() >= 2 * 1024 * 1024)
-        // Once the guest has started (the runtime made its disk), a folder
-        // that went away is a refusal, not an empty /data.
-        try Data("metadata".utf8).write(to: storage.locations.data)
-        try manager.removeItem(at: folder)
-        await #expect(throws: StorageError.missingDataFolder) { try await storage.prepareStart(created) }
-        // Erasing removes the folder with the rest.
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        try await storage.erase()
-        #expect(!manager.fileExists(atPath: folder.path))
+        try storage.files.writeData("android data")
+        try storage.files.writeMetadata("metadata")
+        try storage.completeRun()
+        #expect(storage.startPlan() == .normal)
+        // Data that is gone is no data: the start is a new installation's, and
+        // the metadata left without it goes.
+        try FileManager.default.removeItem(at: storage.locations.dataFolder)
+        #expect(storage.startPlan() == .firstStart)
+        try await storage.prepareStart(created)
+        #expect(!FileManager.default.fileExists(atPath: storage.locations.metadataFolder.path))
+        #expect(storage.files.firstBootPending)
     }
 
-    @Test func aGuestElsewhereKeepsItsDataDisk() async throws {
-        let (storage, root) = try makeStorage(dataInFolder: false)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let created = try await storage.create(Guest.fresh(on: host))
-        #expect(!created.dataInFolder)
-        #expect(storage.dataFolderPath(for: created) == nil)
-        #expect(!FileManager.default.fileExists(atPath: storage.locations.dataFolder.path))
-    }
-
-    @Test func anUpdateSnapshotsTheDataFolderAndARestorePutsItBack() async throws {
-        let (storage, root) = try makeStorage(dataInFolder: true)
+    @Test func anUpdateSnapshotsTheFoldersAndARestorePutsThemBack() async throws {
+        let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = FileManager.default
         let created = try await storage.create(Guest.fresh(on: host))
         try await storage.prepareStart(created)
-        try Data("metadata".utf8).write(to: storage.locations.data)
+        try storage.files.writeMetadata("metadata")
         let folder = storage.locations.dataFolder
         let packages = folder.appendingPathComponent("system/packages.xml")
         try manager.createDirectory(at: packages.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -310,35 +308,38 @@ struct StorageTests {
 
         let newer = TwoDiskStorage(
             locations: storage.locations, release: releaseIdentity("20261101-los24-r5", build: 200),
-            releaseDirectory: storage.releaseDirectory, keepsDataInFolder: { _ in true }
+            releaseDirectory: storage.releaseDirectory
         )
         try await newer.prepareStart(created)
         let saved = storage.locations.directory.appendingPathComponent("data.pre-20261101-los24-r5")
         #expect(try String(contentsOf: saved.appendingPathComponent("system/packages.xml"), encoding: .utf8) == "guest data")
         #expect(getxattr(saved.path, "com.kernarium.guest.stat", nil, 0, 0, XATTR_NOFOLLOW) == 4)
+        let savedMetadata = storage.locations.directory.appendingPathComponent("metadata.pre-20261101-los24-r5")
+        #expect(manager.fileExists(atPath: savedMetadata.path))
 
         try Data("damaged".utf8).write(to: packages)
+        try storage.files.writeMetadata("damaged")
         try newer.restoreUpdate()
         #expect(try String(contentsOf: packages, encoding: .utf8) == "guest data")
-        #expect(!manager.fileExists(atPath: saved.path))
+        #expect(storage.files.readMetadata() == "metadata")
+        #expect(!manager.fileExists(atPath: saved.path) && !manager.fileExists(atPath: savedMetadata.path))
     }
 
-    /// The serial number and eth0 address the runtime keeps beside the data disk
-    /// belong to the installation: a start, a resize and a clean shutdown leave
+    /// The serial number and eth0 address the runtime keeps beside the data
+    /// folder belong to the installation: a start and a clean shutdown leave
     /// them, and an erase deletes them so that the next installation has values
     /// of its own (the content is synthetic).
     @Test func theInstallationIdentityLastsUntilTheGuestIsErased() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
-        var guest = try await storage.create(Guest.fresh(on: host))
+        let guest = try await storage.create(Guest.fresh(on: host))
         let content = Data(#"{"ethernet_mac": "02:aa:bb:cc:dd:ee", "schema": 1, "serialno": "0123456789abcdef"}"#.utf8)
         let identity = storage.locations.directory.appendingPathComponent(InstanceFiles.identityFile)
         let leftover = storage.locations.directory.appendingPathComponent(InstanceFiles.identityFile + ".tmp-77")
-        try Data(repeating: 1, count: 4096).write(to: storage.locations.data)
+        try storage.files.writeData("android data")
         try content.write(to: identity)
 
         try await storage.prepareStart(guest)
-        guest.pendingCapacityGiB = guest.effectiveCapacityGiB + 8
         try storage.save(guest)
         try storage.bootCompleted()
         try storage.completeRun()
@@ -380,10 +381,10 @@ struct StorageTests {
         let (first, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = try await first.create(Guest.fresh(on: host))
-        // The first start finds no data disk and keeps the new instance; the
-        // runtime then creates the disk.
+        // The first start finds no data and keeps the new instance; the
+        // runtime then makes the folders.
         try await first.prepareStart(guest)
-        try Data("android data".utf8).write(to: first.locations.data)
+        try first.files.writeData("android data")
         try await first.prepareStart(guest)
         try first.completeRun()
         #expect(try InstanceFiles(directory: first.locations.directory).readState()?.lastCompleted != nil)
@@ -394,7 +395,7 @@ struct StorageTests {
             releaseDirectory: first.releaseDirectory
         )
         try await newer.prepareStart(guest)
-        #expect(FileManager.default.fileExists(atPath: InstanceFiles(directory: first.locations.directory).snapshot(for: "20261102-los24-r5").path))
+        #expect(FileManager.default.fileExists(atPath: InstanceFiles(directory: first.locations.directory).dataSnapshot(for: "20261102-los24-r5").path))
         // Until it completes, a start tries the update again, and the older
         // release is refused.
         try await newer.prepareStart(guest)
@@ -408,7 +409,7 @@ struct StorageTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = try await first.create(Guest.fresh(on: host))
         try await first.prepareStart(guest)
-        try Data("android data".utf8).write(to: first.locations.data)
+        try first.files.writeData("android data")
         try first.completeRun()
 
         let newer = TwoDiskStorage(
@@ -418,20 +419,20 @@ struct StorageTests {
         #expect(newer.startPlan() == .update(from: "20261031-los24-r4", to: "20261102-los24-r5"))
         try await newer.prepareStart(guest)
         // The update's start never completed; Android wrote to the data.
-        try Data("android data, upgraded".utf8).write(to: first.locations.data)
+        try first.files.writeData("android data, upgraded")
         #expect(newer.startPlan() == .unfinishedUpdate(to: "20261102-los24-r5", canRetry: true, canRestore: true))
 
         // Start tries it again, keeping the snapshot and the data as they are.
         try await newer.prepareStart(guest)
-        #expect(try String(contentsOf: first.locations.data, encoding: .utf8) == "android data, upgraded")
+        #expect(first.files.readData() == "android data, upgraded")
         #expect(newer.startPlan() == .unfinishedUpdate(to: "20261102-los24-r5", canRetry: true, canRestore: true))
 
         // Restore puts back the data the update started from and nothing
         // more: no snapshot, no pending update, the update waiting to start.
         try newer.restoreUpdate()
-        #expect(try String(contentsOf: first.locations.data, encoding: .utf8) == "android data")
+        #expect(first.files.readData() == "android data")
         #expect(newer.startPlan() == .update(from: "20261031-los24-r4", to: "20261102-los24-r5"))
-        #expect(!FileManager.default.fileExists(atPath: InstanceFiles(directory: first.locations.directory).snapshot(for: "20261102-los24-r5").path))
+        #expect(!FileManager.default.fileExists(atPath: InstanceFiles(directory: first.locations.directory).dataSnapshot(for: "20261102-los24-r5").path))
         // Nothing is left to restore, and the next start updates afresh.
         #expect(throws: InstanceError.self) { try newer.restoreUpdate() }
         try await newer.prepareStart(guest)
@@ -447,7 +448,7 @@ struct StorageTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let guest = try await first.create(Guest.fresh(on: host))
         try await first.prepareStart(guest)
-        try Data("android data".utf8).write(to: first.locations.data)
+        try first.files.writeData("android data")
         try first.completeRun()
 
         let older = TwoDiskStorage(
@@ -466,7 +467,8 @@ struct StorageTests {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
         var guest = try await storage.create(Guest.fresh(on: host))
-        try Data(count: 4096).write(to: storage.locations.data)
+        try storage.files.writeData("android data")
+        try storage.files.writeMetadata("metadata")
 
         // A URL caches the resource values it has read, so each read starts
         // from the path. macOS applies a cleared flag through the backup
@@ -484,7 +486,10 @@ struct StorageTests {
             return true
         }
         try storage.save(guest)
-        let paths = [storage.locations.directory, storage.locations.data, storage.locations.settings, storage.locations.instance]
+        let paths = [
+            storage.locations.directory, storage.locations.dataFolder, storage.locations.metadataFolder,
+            storage.locations.settings, storage.locations.instance,
+        ]
         for url in paths {
             #expect(try settles(url, to: true), "\(url.lastPathComponent)")
         }
@@ -499,17 +504,17 @@ struct StorageTests {
 
 struct DiskPathTests {
     @Test func theRuntimesKernelArgumentRefusesWhatItCannotCarry() {
-        #expect(DiskPath.isUsable("/var/mobile/Containers/Data/Application/0E1F-2A/Library/Guest/data.img"))
+        #expect(DiskPath.isUsable("/private/var/containers/Bundle/Application/0E1F-2A/Andarium.app/andarium-system/guest/system.img"))
         #expect(!DiskPath.isUsable(""))
-        // The Application Support directory has a space in its name, which is
-        // why a guest does not live there.
-        #expect(!DiskPath.isUsable("/Library/Application Support/Guest/data.img"))
-        for refused in ["/a\tb", "/a\nb", "/a,b", "/a:b", "/a\"b", "/caf\u{e0}/data.img"] {
+        #expect(!DiskPath.isUsable("/Library/Application Support/andarium-system/guest/system.img"))
+        for refused in ["/a\tb", "/a\nb", "/a,b", "/a:b", "/a\"b", "/caf\u{e0}/system.img"] {
             #expect(!DiskPath.isUsable(refused), "\(refused.debugDescription)")
         }
     }
 
-    @Test func aGuestIsNotWrittenToAPathTheRuntimeCannotBoot() async throws {
+    /// The guest's folders are shared with darwinfs, not named in a kernel
+    /// argument: any path will do.
+    @Test func aGuestMayLiveAtAPathWithASpace() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("andarium-core-tests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -518,14 +523,9 @@ struct DiskPathTests {
             locations: GuestLocations(directory: directory), release: releaseIdentity(),
             releaseDirectory: root.appendingPathComponent("andarium-system")
         )
-        let guest = Guest.fresh(on: host)
-        let expected = StorageError.unusableDiskPath(directory.appendingPathComponent("data.img").path)
-
-        await #expect(throws: expected) { try await storage.create(guest) }
-        await #expect(throws: expected) { try await storage.erase() }
-        await #expect(throws: expected) { try await storage.prepareStart(guest) }
-        #expect(!FileManager.default.fileExists(atPath: directory.path))
-        #expect(expected.errorDescription?.contains("Application Support") == true)
+        let guest = try await storage.create(Guest.fresh(on: host))
+        try await storage.prepareStart(guest)
+        try await storage.erase()
     }
 
     @Test func theReleaseDirectoryNeedsAUsablePathToo() async throws {
@@ -541,10 +541,9 @@ struct DiskPathTests {
     }
 }
 
-// Android's shared storage as host files: a new guest takes the folder when
-// its volume tells names apart by case, keeps that choice, and takes the
-// folder's files with it when erased; a guest stored before the choice
-// existed keeps its disk.
+// Android's shared storage as host files: a new guest takes the folder on
+// any volume, keeps that choice, and takes the folder's files with it when
+// erased; a guest stored before the choice existed keeps them in /data.
 struct SharedStorageTests {
     private func makeShared() throws -> (TwoDiskStorage, URL) {
         let root = FileManager.default.temporaryDirectory
@@ -559,19 +558,21 @@ struct SharedStorageTests {
         return (storage, root)
     }
 
-    @Test func aNewGuestKeepsItsFilesInTheFolderWhenTheVolumeAllowsIt() async throws {
+    @Test func aNewGuestKeepsItsFilesInTheFolder() async throws {
         let (storage, root) = try makeShared()
         defer { try? FileManager.default.removeItem(at: root) }
         let created = try await storage.create(Guest.fresh(on: host))
         let shared = try #require(storage.locations.sharedStorage)
-        let sensitive = SharedStorage.isCaseSensitive(shared)
-        #expect(created.sharedStorageInFiles == sensitive)
-        #expect(try storage.load()?.sharedStorageInFiles == sensitive)
-        let path = try storage.sharedStoragePath(for: created)
-        #expect(path == (sensitive ? shared.path : nil))
-        var forced = created
-        forced.sharedStorageInFiles = true
-        #expect(try storage.sharedStoragePath(for: forced) == shared.path)
+        #expect(created.sharedStorageInFiles)
+        #expect(try storage.load()?.sharedStorageInFiles == true)
+        #expect(try storage.sharedStoragePath(for: created) == shared.path)
+        var earlier = created
+        earlier.sharedStorageInFiles = false
+        #expect(try storage.sharedStoragePath(for: earlier) == nil)
+        // A guest made without the folder keeps its files in /data.
+        let (alone, otherRoot) = try makeStorage()
+        defer { try? FileManager.default.removeItem(at: otherRoot) }
+        #expect(try await alone.create(Guest.fresh(on: host)).sharedStorageInFiles == false)
     }
 
     @Test func eraseEmptiesTheFolderOnlyOfAGuestThatUsedIt() async throws {
@@ -593,10 +594,14 @@ struct SharedStorageTests {
         #expect(FileManager.default.fileExists(atPath: shared.path))
     }
 
-    @Test func aGuestStoredBeforeTheChoiceKeepsItsDisk() throws {
+    @Test func aGuestStoredBeforeTheChoiceKeepsItsFilesInData() throws {
         let stored = #"{"capacityGiB":8,"cores":4,"includeInBackups":false,"memoryMiB":4096,"microphone":false}"#
         let guest = try JSONDecoder().decode(Guest.self, from: Data(stored.utf8))
         #expect(!guest.sharedStorageInFiles)
+        // The choice of /data in a folder that an earlier version stored is
+        // no choice any more: every guest keeps it there.
+        let folder = #"{"capacityGiB":8,"cores":4,"dataInFolder":true,"includeInBackups":false,"memoryMiB":4096,"microphone":false,"sharedStorageInFiles":true}"#
+        #expect(try JSONDecoder().decode(Guest.self, from: Data(folder.utf8)).sharedStorageInFiles)
     }
 }
 

@@ -93,10 +93,9 @@ struct LaunchOverridesTests {
 
     @Test func startModes() {
         #expect(launch([.start: "normal"]).start == .normal)
-        #expect(launch([.start: "recovery"]).start == .recovery)
+        // There is no recovery to start.
+        #expect(launch([.start: "recovery"]).start == nil)
         #expect(launch([.start: "other"]).start == nil)
-        #expect(launch([.bootMode: "recovery"]).start == .recovery)
-        #expect(launch([.bootMode: "normal"]).start == nil)
     }
 
     @Test func erase() {

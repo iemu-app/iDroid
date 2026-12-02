@@ -127,9 +127,10 @@ struct SnapshotCrashTests {
         /// A second snapshot of the same data, made before the divergence, when asked for.
         var other: SnapshotID? = nil
 
-        /// A disk of 8 GiB, snapshotted, then moved on: other data, an
-        /// update that began and did not finish, and settings that say 4 GiB.
-        /// `io` is what the snapshot store of `app` calls.
+        /// A guest whose data holds a sparse file of 8 GiB, snapshotted, then
+        /// moved on: other data and metadata, an update that began and did not
+        /// finish, and the Magisk app put in since. `io` is what the snapshot
+        /// store of `app` calls.
         static func make(
             io: SnapshotFileOperations = .live, includeInBackups: Bool = false, withOther: Bool = false
         ) async throws -> Scenario {
@@ -141,9 +142,8 @@ struct SnapshotCrashTests {
             let app = fixture.app(using: io, on: snapshotNewer)
             try await app.prepareStart(fixture.guest)
             try TestDisk.write(fixture.data, at: 1 << 30, count: 1 << 20, value: 3)
+            try Data(repeating: 3, count: 4096).write(to: fixture.metadataFolder.appendingPathComponent("misc"))
             var choices = fixture.guest
-            choices.capacityGiB = 4
-            choices.pendingCapacityGiB = 6
             choices.root = Self.rootAfterTheDivergence
             try app.save(choices)
             return Scenario(fixture: fixture, app: app, snapshot: made.id, record: record, other: other)
@@ -152,14 +152,12 @@ struct SnapshotCrashTests {
         /// The guest as the application holds it before the restore.
         var guest: Guest {
             var choices = fixture.guest
-            choices.capacityGiB = 4
-            choices.pendingCapacityGiB = 6
             choices.root = Self.rootAfterTheDivergence
             return choices
         }
 
         /// Root on, with the Magisk app put in after the snapshot was taken:
-        /// the snapshot's data disk does not have it.
+        /// the snapshot's data does not have it.
         static var rootAfterTheDivergence: RootState {
             var root = RootState()
             root.on = true
@@ -180,14 +178,15 @@ struct SnapshotCrashTests {
         let fixture = scenario.fixture
         #expect(try TestDisk.read(fixture.data, at: 0) == [1], sourceLocation: sourceLocation)
         #expect(try TestDisk.read(fixture.data, at: 1 << 30) == [1], sourceLocation: sourceLocation)
+        #expect(fixture.metadataMarker() == 1, sourceLocation: sourceLocation)
         #expect(try Data(contentsOf: fixture.files.state) == scenario.record, sourceLocation: sourceLocation)
-        #expect(!fixture.names().contains { $0.hasPrefix("data.img.pre-") }, sourceLocation: sourceLocation)
+        #expect(
+            !fixture.names().contains { $0.hasPrefix("data.pre-") || $0.hasPrefix("metadata.pre-") },
+            sourceLocation: sourceLocation)
         #expect(!exists(scenario.intent), sourceLocation: sourceLocation)
         #expect(GuestDirectory.leftovers(fixture.directory).isEmpty, sourceLocation: sourceLocation)
-        // The capacity is the snapshot's disk and the stale growth is gone.
         let settings = try #require(try scenario.app.load(), sourceLocation: sourceLocation)
-        #expect(settings.capacityGiB == 8 && settings.pendingCapacityGiB == nil, sourceLocation: sourceLocation)
-        // The data disk is the snapshot's, so the Magisk app the application
+        // The data is the snapshot's, so the Magisk app the application
         // put in later is not on it; the person's switch stays as it was.
         #expect(settings.root.on, sourceLocation: sourceLocation)
         #expect(settings.root.appVersionCode == nil && !settings.root.appEverHandled, sourceLocation: sourceLocation)
@@ -198,11 +197,14 @@ struct SnapshotCrashTests {
         // The guest's backup choice is applied to the files that were put back,
         // and the snapshots are never backed up, whatever it is.
         let included = fixture.guest.includeInBackups
-        for url in [fixture.directory, fixture.data, fixture.files.state, fixture.storage.locations.settings] {
+        for url in [
+            fixture.directory, fixture.dataFolder, fixture.metadataFolder, fixture.files.state,
+            fixture.storage.locations.settings,
+        ] {
             #expect(fixture.settles(url, to: !included), "\(url.lastPathComponent) backup exclusion", sourceLocation: sourceLocation)
         }
         let snapshot = fixture.snapshots.appendingPathComponent(scenario.snapshot.rawValue)
-        for url in [fixture.snapshots, snapshot] + ["data.img", "instance.json", "snapshot.json"].map({ snapshot.appendingPathComponent($0) }) {
+        for url in [fixture.snapshots, snapshot] + ["data", "metadata", "instance.json", "snapshot.json"].map({ snapshot.appendingPathComponent($0) }) {
             #expect(fixture.settles(url, to: true), "\(url.lastPathComponent) is backed up", sourceLocation: sourceLocation)
         }
     }
@@ -231,7 +233,7 @@ struct SnapshotCrashTests {
         // the intent that finishes the restore.
         for (index, capture) in faults.captures.enumerated() {
             let intent = exists(capture.appendingPathComponent("Snapshots/restore.json"))
-            let replaced = try TestDisk.read(capture.appendingPathComponent("data.img"), at: 0) == [1]
+            let replaced = try TestDisk.read(capture.appendingPathComponent("data/\(TestDisk.blob)"), at: 0) == [1]
             let finished = GuestDirectory.describeIgnoringIdentities(capture) == final
             #expect(
                 !replaced || intent || finished,

@@ -73,6 +73,14 @@ final class StubDriver: RuntimeDriver {
         plan = .update(from: "r1", to: "r2")
     }
     var savedGuest: Guest?
+    /// The answers to Android's rescue the model gave, in order; a test makes
+    /// the next one fail.
+    private(set) var rescueAnswers: [RescueAnswer] = []
+    var rescueFails = false
+    func answerRescuePrompt(_ answer: RescueAnswer) async throws {
+        if rescueFails { throw POSIXError(.EACCES) }
+        rescueAnswers.append(answer)
+    }
     /// What the carried release holds for root, and the guest's shell, as a
     /// test with root plays them (`RootStartTests`); none for any other.
     var rootRelease: RootRelease?
@@ -610,6 +618,56 @@ final class UpdateFlowTests {
         model.start(.recovery)
         #expect(model.phase == .booting(.recovery))
         #expect(driver.begun.map(\.mode) == [.normal, .recovery])
+    }
+
+    /// Android's rescue after boots that failed ends the run before a boot:
+    /// the guest is released, Home asks, and the answer starts it again.
+    @Test func theRescueAsksOnHomeAndItsAnswerStartsAgain() async throws {
+        let end = LiveRuntime.runEnd(
+            result: Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT), memoryMiB: 2560, stoppedByUser: false)
+        #expect(end.rescuePrompt && end.released && !end.poweredOff && end.phase == .home)
+        #expect(!LiveRuntime.runEnd(result: 0, memoryMiB: 2560, stoppedByUser: false).rescuePrompt)
+
+        let (model, driver) = model(plan: .normal)
+        model.start(.normal)
+        model.restart()
+        model.runEnded(end, uptimeSeconds: 30)
+        #expect(model.phase == .home && model.rescuePrompt)
+        model.answerRescuePrompt(.tryAgain)
+        #expect(!model.rescuePrompt)
+        try await waitUntil { driver.begun.count == 2 }
+        #expect(driver.rescueAnswers == [.tryAgain])
+        #expect(model.phase == .booting(.normal))
+
+        // Erase empties Android's data: the guest forgets what was on it.
+        model.runEnded(end, uptimeSeconds: 30)
+        model.guest?.usedBytes = 3 * Limits.bytesPerGiB
+        model.guest?.root.appVersionCode = 31_100
+        model.answerRescuePrompt(.erase)
+        #expect(model.busy?.title == RescueWords.erasing)
+        try await waitUntil { driver.begun.count == 3 }
+        #expect(driver.rescueAnswers == [.tryAgain, .erase])
+        #expect(model.guest?.root.appVersionCode == nil && model.busy == nil)
+    }
+
+    @Test func anAnswerThatFailsSaysSoAndStartsNothing() async throws {
+        let (model, driver) = model(plan: .normal)
+        model.start(.normal)
+        model.runEnded(RunEnd(result: Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT), rescuePrompt: true), uptimeSeconds: 1)
+        driver.rescueFails = true
+        model.answerRescuePrompt(.erase)
+        try await waitUntil { model.alert != nil }
+        #expect(model.alert?.title == RescueWords.failed(.erase))
+        #expect(driver.begun.count == 1 && model.phase == .home && model.busy == nil)
+    }
+
+    /// Waits for `condition`, within a bound.
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            try #require(ContinuousClock.now < deadline, "the condition never held")
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     @Test func uncleanShutdownCannotStartAgainInThisProcess() {

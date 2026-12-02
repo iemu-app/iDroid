@@ -19,7 +19,7 @@ struct LaunchEnvironmentTests {
                 "KERNARIUM_GUEST_MEMORY_MIB": "1536",
                 "KERNARIUM_ANDROID_DISK_SIZE_GIB": "32",
                 "KERNARIUM_DISPLAY_SCALE": "1.5",
-                "ANDARIUM_START": "recovery",
+                "ANDARIUM_START": "normal",
                 "ANDARIUM_ERASE": "1",
                 "ANDARIUM_STATS": "1",
                 "ANDARIUM_GUEST_INSTANCE": "legacy-test",
@@ -30,7 +30,7 @@ struct LaunchEnvironmentTests {
         #expect(overrides.memoryMiB == 1536)
         #expect(overrides.capacityGiB == 32)
         #expect(overrides.displayScale == .factor(1.5))
-        #expect(overrides.start == .recovery)
+        #expect(overrides.start == .normal)
         #expect(overrides.erase)
         #expect(overrides.statistics == true)
         #expect(overrides.instance == "legacy-test")
@@ -164,11 +164,11 @@ struct LaunchEnvironmentTests {
         #expect(!own.isOn)
         #expect(own.keepsChanges)
         // A launch that states a setting through the overrides is a harness's too.
-        let stated = ["KERNARIUM_ANDROID_BOOT_MODE": "recovery"]
-        let recovery = AppEntry.translatedLibrariesLaunch(
+        let stated = ["ANDARIUM_START": "normal"]
+        let started = AppEntry.translatedLibrariesLaunch(
             overrides: LaunchOverrides(environment: stated, processorCount: 4), environment: stated, preference: preference)
-        #expect(recovery.isOn)
-        #expect(!recovery.keepsChanges)
+        #expect(started.isOn)
+        #expect(!started.keepsChanges)
     }
 
     /// The same through the model the application builds, with the person's
@@ -192,9 +192,10 @@ struct LaunchEnvironmentTests {
         #expect(!person.translatedLibrariesDecidedByLaunch)
     }
 
-    @Test func kernariumsBootModeAsksForARecoveryStartOnly() {
-        #expect(LaunchOverrides(environment: ["KERNARIUM_ANDROID_BOOT_MODE": "recovery"], processorCount: 4).start == .recovery)
-        #expect(LaunchOverrides(environment: ["KERNARIUM_ANDROID_BOOT_MODE": "normal"], processorCount: 4).start == nil)
+    @Test func thereIsNoRecoveryToStart() {
+        #expect(LaunchOverrides(environment: ["ANDARIUM_START": "recovery"], processorCount: 4).start == nil)
+        // Kernarium's boot mode is no setting of a launch any more.
+        #expect(LaunchOverrides(environment: ["KERNARIUM_ANDROID_BOOT_MODE": "recovery"], processorCount: 4).isEmpty)
         #expect(LaunchOverrides(environment: [:], processorCount: 4).isEmpty)
     }
 }

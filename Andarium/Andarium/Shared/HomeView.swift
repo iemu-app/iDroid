@@ -86,6 +86,7 @@ struct HomeView: View {
         .locationAccessAlert()
         .cameraAccessAlert()
         .rootWarningAlert()
+        .rescuePromptAlert()
         .alert("Erase virtual machine?", isPresented: $model.confirmingErase) {
             Button("Erase virtual machine", role: .destructive) { model.erase() }
             Button("Cancel", role: .cancel) {}

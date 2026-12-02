@@ -1454,7 +1454,7 @@ implementation, `BuildNumber.legacyRange` in AndariumCore, and
 | no instance | create it; the host makes the folders and the message, which the guest labels and fills on first boot |
 | same release | start |
 | newer build, same `data_layout` | snapshot, record the pending update, start; Android upgrades its own data |
-| newer build, newer `data_layout` | snapshot, run the registered migration (none exists yet), start |
+| newer build, newer `data_layout` | snapshot, run the registered migration, start: layout 1 to 2 keeps the `data` folder and deletes `data.img` and its snapshots; an instance with only `data.img` is refused, and a reset makes it anew |
 | older build | refuse: Android's key store, package manager and apexd do not go back |
 | same build, another release or system disk, or data without `instance.json` | refuse |
 | an unfinished update, same build | retry with its snapshot kept, restore, or reset |

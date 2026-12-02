@@ -699,8 +699,9 @@ final class LiveRuntime: RuntimeDriver {
         view.setGuestDisplay(width: width, height: height)
         UIApplication.shared.isIdleTimerDisabled = true
 
-        let dataDiskPath = storage.dataDiskPath
         let releasePath = storage.releaseDirectory.path
+        let dataFolderPath = storage.dataFolderPath
+        let metadataFolderPath = storage.metadataFolderPath
         let sharedStoragePath: String?
         do {
             sharedStoragePath = try storage.sharedStoragePath(for: run.guest)
@@ -709,8 +710,6 @@ final class LiveRuntime: RuntimeDriver {
             sharedStoragePath = nil
         }
         hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let dataFolderPath = storage.dataFolderPath(for: run.guest)
-        let dataGiB = storage.dataGiB(for: run.guest)
         reachedBootCompleted = false
         normalRun = run.mode == .normal
         beginPartialSweep()
@@ -742,7 +741,6 @@ final class LiveRuntime: RuntimeDriver {
             compassAvailable: motion.compassAvailable, highRefresh: asksForHighRefresh)
         let cameraMode = cameraBootMode()
         let cameraPath = cameraDirectory.map { Self.prepareCalibrationDirectory($0) }?.path
-        let bootMode: UInt32 = run.mode == .recovery ? 2 : 1
         // Root: the release's Magisk ramdisk for every normal boot of this run;
         // the model decided it before the start and wrote it with the guest.
         let rootBoot = run.mode == .normal && run.guest.root.startRooted && rootRelease != nil
@@ -781,12 +779,13 @@ final class LiveRuntime: RuntimeDriver {
                 return
             }
             let result = Self.runGuest(
-                view: view, dataDiskPath: dataDiskPath, releasePath: releasePath, dataGiB: dataGiB, bootMode: bootMode,
+                view: view, releasePath: releasePath, dataFolderPath: dataFolderPath,
+                metadataFolderPath: metadataFolderPath,
                 width: width, height: height, dotsPerInch: dotsPerInch, memoryMiB: memoryMiB,
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
                 sessionRecordPath: sessionRecordPath, hostFeatures: hostFeatures, cameraMode: cameraMode,
                 cameraPath: cameraPath, extras: extras, rootBoot: rootBoot,
-                sharedStoragePath: sharedStoragePath, dataFolderPath: dataFolderPath, displayCutout: displayCutout
+                sharedStoragePath: sharedStoragePath, displayCutout: displayCutout
             )
             stop.end()
             Task { @MainActor in self.finished(result: result) }
@@ -796,19 +795,19 @@ final class LiveRuntime: RuntimeDriver {
     }
 
     private nonisolated static func runGuest(
-        view: GuestMetalView, dataDiskPath: String, releasePath: String, dataGiB: UInt32, bootMode: UInt32,
+        view: GuestMetalView, releasePath: String, dataFolderPath: String, metadataFolderPath: String,
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
         hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBoot: Bool,
-        sharedStoragePath: String?, dataFolderPath: String?, displayCutout: String?
+        sharedStoragePath: String?, displayCutout: String?
     ) -> Int32 {
-        dataDiskPath.withCString { dataDisk in
+        dataFolderPath.withCString { dataFolder in
             releasePath.withCString { release in
+                metadataFolderPath.withCString { metadataFolder in
                 withOptionalCString(adbKeyLine) { adbKey in
                     withOptionalCString(timeZone) { zone in
                         withOptionalCString(sessionRecordPath) { record in
                         withOptionalCString(sharedStoragePath) { shared in
-                        withOptionalCString(dataFolderPath) { dataFolder in
                         withOptionalCString(displayCutout) { cutout in
                             withOptionalCString(cameraPath) { calibration in
                                 var request = kernarium_runtime_boot()
@@ -818,12 +817,13 @@ final class LiveRuntime: RuntimeDriver {
                                 request.dots_per_inch = dotsPerInch
                                 request.guest_memory_mib = memoryMiB
                                 request.guest_processor_count = processorCount
-                                request.android_boot_mode = bootMode
                                 // The guest's display always follows the window.
                                 request.auto_resize_guest = 1
-                                request.android_data_disk_path = dataDisk
                                 request.android_release_path = release
-                                request.android_data_gib = dataGiB
+                                // Android's /data and /metadata, which the runtime
+                                // makes when they are absent.
+                                request.android_data_folder_path = dataFolder
+                                request.android_metadata_folder_path = metadataFolder
                                 // The conservative launch parameters the default memory was computed with.
                                 let parameters = kernarium_runtime_loader_launch_memory_set()
                                 request.gpu_budget_application_mib = parameters.application_mib
@@ -860,8 +860,6 @@ final class LiveRuntime: RuntimeDriver {
                                 // Android's shared storage in the Files app, for a guest that
                                 // keeps it there.
                                 request.android_host_media_path = shared
-                                // Android's /data in a folder, for a guest that keeps it there.
-                                request.android_host_data_path = dataFolder
                                 // The shape of the screens the display can cover.
                                 request.android_display_cutout = cutout
                                 return withUnsafePointer(to: &request) { kernarium_runtime_loader_run(view, $0) }
@@ -1251,8 +1249,8 @@ final class LiveRuntime: RuntimeDriver {
         }
         let uptime = runStartedAt.map { Int(Date().timeIntervalSince($0)) }
         runStartedAt = nil
-        // The run wrote to the data disk, so the device has less free space
-        // than before it.
+        // The run wrote to the guest's folders, so the device has less free
+        // space than before it.
         model?.host.freeStorageBytes = freeSpace()
         let stopped = userStopped
         userStopped = false
@@ -1264,13 +1262,45 @@ final class LiveRuntime: RuntimeDriver {
     /// `memoryMiB` is the size the run asked for. The runtime says the host
     /// would not give the guest's memory with a result of its own: the run
     /// never started its kernel, and a smaller size is what starts. A bare
-    /// out-of-memory status of the library (-2) is not that.
+    /// out-of-memory status of the library (-2) is not that. Android's rescue
+    /// after boots that failed is a result of its own too: the runtime did not
+    /// boot the guest, and waits for the person's answer.
     static func runEnd(result: Int32, memoryMiB: Int, stoppedByUser: Bool) -> RunEnd {
         RunEnd(
             result: result,
             restartedInALoop: result == Int32(KERNARIUM_RUNTIME_RESULT_RESTART_LOOP),
             stoppedByUser: stoppedByUser,
-            memoryRefusedMiB: result == Int32(KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED) ? memoryMiB : nil)
+            memoryRefusedMiB: result == Int32(KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED) ? memoryMiB : nil,
+            rescuePrompt: result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT))
+    }
+
+    /// The person's answer to Android's rescue (`RunEnd.rescuePrompt`),
+    /// carried out by the runtime on the guest's folders while no run uses
+    /// them: try again clears the request, erase empties both folders as
+    /// Android's own factory reset does. The next start then boots.
+    func answerRescuePrompt(_ answer: RescueAnswer) async throws {
+        defer { model?.host.freeStorageBytes = freeSpace() }
+        try await withGuestFiles {
+            let data = storage.dataFolderPath
+            let metadata = storage.metadataFolderPath
+            let code: UInt32 = switch answer {
+            case .tryAgain: UInt32(KERNARIUM_RUNTIME_RESCUE_TRY_AGAIN)
+            case .erase: UInt32(KERNARIUM_RUNTIME_RESCUE_ERASE)
+            }
+            // Erasing walks the whole data folder: off the main actor.
+            let status = await Task.detached(priority: .userInitiated) {
+                kernarium_runtime_loader_answer_rescue_prompt(data, metadata, code)
+            }.value
+            guard status == 0 else {
+                print("Andarium: the rescue request was not answered: \(String(cString: strerror(-status)))")
+                throw POSIXError(POSIXErrorCode(rawValue: -status) ?? .EIO)
+            }
+            if answer == .erase {
+                // The partial files a walk was owed for went with the rest.
+                try? PartialSweepLedger.markSettled(in: storage.locations.directory)
+                partials.diskErased()
+            }
+        }
     }
 
     // MARK: Keys

@@ -59,12 +59,11 @@ struct BackgroundLockTests {
     /// outlasts its ten-second deadline included, and a while after it.
     private static let away = Duration.seconds(30)
 
-    /// The guest's two disks, as the runtime opens them.
+    /// The guest's one disk, the release's system disk, as the runtime opens
+    /// it; its data is in folders, which take no disk lock.
     private static func guestDisks() throws -> [URL] {
-        let entry = AppEntry.fromArguments()
-        let data = GuestLocations(directory: AppEntry.guestDirectory(instance: entry.overrides.instance)).data
         let release = try #require(Bundle.main.resourceURL).appendingPathComponent(SystemFolder.name)
-        return [data, release.appendingPathComponent(SystemFolder.systemDisk)]
+        return [release.appendingPathComponent(SystemFolder.systemDisk)]
     }
 
     @Test(.timeLimit(.minutes(30))) func noDiskLockOutlivesTheBackgroundEdge() async throws {

@@ -6,14 +6,14 @@ import Testing
 @testable import AndariumCore
 import AndariumCoreTestSupport
 
-/// The release the snapshot tests run on: a disk of 4 to 64 GiB.
+/// The release the snapshot tests run on.
 func snapshotRelease(
     _ id: String = "20261031-los24-r4", build: Int = 100, sha: String = String(repeating: "a", count: 64),
-    layout: Int = 1, minimumGiB: Int = 4, maximumGiB: Int = 64
+    layout: Int = 2
 ) -> ReleaseIdentity {
     ReleaseIdentity(
         releaseID: id, buildFingerprint: "fp-\(id)", buildNumber: build, securityPatch: "2026-10-01",
-        systemDiskSHA256: sha, dataLayout: layout, minimumGiB: minimumGiB, defaultGiB: 8, maximumGiB: maximumGiB
+        systemDiskSHA256: sha, dataLayout: layout
     )
 }
 
@@ -36,10 +36,13 @@ let temporaryVolumeClones: Bool = {
     return clonefile(source.path, directory.appendingPathComponent("b").path, 0) == 0
 }()
 
-/// Sparse files with known contents, written through to the volume.
+/// Sparse files with known contents, written through to the volume. The
+/// guest's data folder holds one, `blob`, as the file whose blocks a snapshot
+/// shares and the guest rewrites.
 enum TestDisk {
     static let mib: Int64 = 1 << 20
     static let gib: Int64 = 1 << 30
+    static let blob = "blob"
 
     private static func bytes(_ count: Int, _ value: UInt8) -> [UInt8] {
         [UInt8](repeating: value, count: count)
@@ -94,6 +97,8 @@ enum TestDisk {
 
 /// A guest in a temporary directory that has started and been shut down by
 /// Android: what a person has when they open Andarium on Home after a run.
+/// Its data folder holds a sparse file (`TestDisk.blob`) and its metadata
+/// folder the bootloader message.
 struct SnapshotFixture {
     let root: URL
     var storage: TwoDiskStorage
@@ -101,7 +106,10 @@ struct SnapshotFixture {
     /// The time the guest was set up; the timeline runs from it.
     let origin: Date
 
-    var data: URL { storage.locations.data }
+    /// The sparse file in the guest's data folder.
+    var data: URL { storage.locations.dataFolder.appendingPathComponent(TestDisk.blob) }
+    var dataFolder: URL { storage.locations.dataFolder }
+    var metadataFolder: URL { storage.locations.metadataFolder }
     var directory: URL { storage.locations.directory }
     var snapshots: URL { directory.appendingPathComponent("Snapshots") }
     var files: InstanceFiles { storage.files }
@@ -120,10 +128,15 @@ struct SnapshotFixture {
         var choices = Guest.fresh(on: snapshotHost)
         choices.includeInBackups = includeInBackups
         let made = try await storage.create(choices)
-        try TestDisk.make(at: storage.locations.data, gib: gib, marker: marker)
+        // What the runtime makes at the first start, and Android writes.
+        let manager = FileManager.default
+        try manager.createDirectory(at: storage.locations.dataFolder, withIntermediateDirectories: true)
+        try manager.createDirectory(at: storage.locations.metadataFolder, withIntermediateDirectories: true)
+        try TestDisk.make(at: storage.locations.dataFolder.appendingPathComponent(TestDisk.blob), gib: gib, marker: marker)
+        try Data(repeating: marker, count: 4096).write(to: storage.locations.metadataFolder.appendingPathComponent("misc"))
         let origin = Date()
         let fixture = SnapshotFixture(root: root, storage: storage, guest: made, origin: origin)
-        // The apply of the backup policy to a disk the runtime created.
+        // The apply of the backup policy to the folders the runtime made.
         try storage.save(made)
         if shutDown { try fixture.shutDown(at: origin.addingTimeInterval(30)) }
         return fixture
@@ -152,6 +165,21 @@ struct SnapshotFixture {
         TwoDiskStorage(
             locations: storage.locations, release: release ?? storage.release, releaseDirectory: storage.releaseDirectory,
             snapshotIO: io)
+    }
+
+    /// The sparse file in a snapshot's data folder.
+    func snapshotData(_ id: SnapshotID) -> URL {
+        snapshotFolder(id).appendingPathComponent(InstanceFiles.dataFolder).appendingPathComponent(TestDisk.blob)
+    }
+
+    /// A snapshot's directory.
+    func snapshotFolder(_ id: SnapshotID) -> URL {
+        snapshots.appendingPathComponent(id.rawValue, isDirectory: true)
+    }
+
+    /// The bootloader message in the guest's metadata folder, or nil.
+    func metadataMarker() -> UInt8? {
+        (try? Data(contentsOf: metadataFolder.appendingPathComponent("misc")))?.first
     }
 
     /// A directory under the fixture's root for what a test keeps apart.

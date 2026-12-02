@@ -112,14 +112,14 @@ struct ShutdownFlowTests {
                 #expect(model.runEnd.poweredOff)
                 #expect(model.plan == .normal)
                 if boot == 1 {
-                    // The first run created the data disk and Android wrote to
-                    // it: Home states what the disk holds now, not what it
+                    // The first run made the guest's folders and Android wrote
+                    // to them: Home states what they hold now, not what they
                     // held when the guest loaded.
-                    let disk = directory.appendingPathComponent(InstanceFiles.dataDisk)
-                    let held = try URL(fileURLWithPath: disk.path).resourceValues(forKeys: [.fileAllocatedSizeKey])
-                    let onDisk = UInt64(held.fileAllocatedSize ?? 0)
+                    let onDisk = [InstanceFiles.dataFolder, InstanceFiles.metadataFolder]
+                        .map { SnapshotMeasure.allocatedBytes(inTree: directory.appendingPathComponent($0)) }
+                        .reduce(0, +)
                     #expect(onDisk > 0 && model.guest?.usedBytes == onDisk, "Home states \(String(describing: model.guest?.usedBytes)) of \(onDisk)")
-                    print("ANDROID_SHUTDOWN: after the first run Home states \(model.guest?.usedBytes ?? 0) bytes of the data disk")
+                    print("ANDROID_SHUTDOWN: after the first run Home states \(model.guest?.usedBytes ?? 0) bytes of the guest's data")
                 }
                 if memorySnapshots {
                     try memorySnapshot("home-\(boot)-immediate")

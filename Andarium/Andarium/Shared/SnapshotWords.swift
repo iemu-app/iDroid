@@ -269,7 +269,6 @@ enum SnapshotWords {
             String(localized: "Not while the system image update is unfinished. Update and start tries it again, or use Restore on Home.")
         case .mismatch: String(localized: "Not while the virtual machine\u{2019}s files do not match this app version.")
         case .volumeCannotClone: String(localized: "The virtual machine\u{2019}s data cannot be snapshotted (it needs an APFS volume).")
-        case .dataInFolder: String(localized: "Snapshots aren\u{2019}t available yet for a virtual machine that keeps Android\u{2019}s data in a folder.")
         case .restoreUnfinished: unfinishedReason(restore)
         default: nil
         }
@@ -321,7 +320,7 @@ enum SnapshotWords {
             return String(localized: "The virtual machine is starting or running. Snapshots can be taken, restored and deleted only while it is stopped.")
         case .busy:
             return String(localized: "Another snapshot operation is under way. Try again in a moment.")
-        case .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch, .volumeCannotClone, .dataInFolder:
+        case .noData, .unreadableRecord, .notShutDown, .unfinishedUpdate, .mismatch, .volumeCannotClone:
             return takeReason(refusal, restore: restore) ?? ""
         case .notEnoughSpace:
             return String(localized: "There is not enough free space on this \(device). Free up space in Settings \u{203A} General \u{203A} \(device) Storage and try again.")
@@ -334,8 +333,6 @@ enum SnapshotWords {
             return String(localized: "This snapshot\u{2019}s data uses a newer layout than this app version can open. Update \(AppName.display) to restore it.")
         case .differentSystem:
             return String(localized: "This snapshot was taken with a different system image of the same release, so this app version can\u{2019}t restore it.")
-        case .diskSizeNotAccepted(let gib):
-            return String(localized: "This snapshot\u{2019}s disk is \(gib) GiB, a size this app version does not accept. It can only be deleted.")
         case .incomplete:
             return String(localized: "Some of this snapshot\u{2019}s files are missing, so it can\u{2019}t be restored. It can only be deleted.")
         case .missing:

@@ -33,7 +33,7 @@ struct SnapshotActivity: Equatable {
     }
 }
 
-/// What the screens call to work with the snapshots of the guest's data disk
+/// What the screens call to work with the snapshots of the guest's data
 /// (`Andarium/README.md#model-and-storage`). The runtime's driver acts on the
 /// guest's files; the preview's plays mock snapshots. Nothing here is words:
 /// a refusal is a `SnapshotRefusal`, and each screen says it in its own.
@@ -65,8 +65,8 @@ protocol SnapshotDriver: AnyObject {
     /// stopped and after Android's own shut down.
     func createSnapshot(named name: String) async -> SnapshotResult<SnapshotSummary>
     /// Puts the snapshot's data back in place of the guest's. `guest` is the
-    /// guest as the screens hold it; the result is the guest with the capacity
-    /// the restored disk needs. The state it replaces is not kept. A restore
+    /// guest as the screens hold it; the result is the guest as the restore
+    /// left it. The state it replaces is not kept. A restore
     /// that put the data in place and could not finish is refused with
     /// `restoreUnfinished` and completes at the next start or launch.
     func restoreSnapshot(_ id: SnapshotID, guest: Guest) async -> SnapshotResult<Guest>
@@ -90,14 +90,8 @@ extension SnapshotDriver {
 extension AppModel {
     func snapshotListing(measured: Bool = true) async -> SnapshotListing {
         guard let snapshotDriver else { return SnapshotListing(createRefusal: .noData, whileNotStopped: .noData) }
-        var listing = await snapshotDriver.snapshotListing(measured: measured)
-        if let snapshotsUnavailable { listing.createRefusal = snapshotsUnavailable }
-        return listing
+        return await snapshotDriver.snapshotListing(measured: measured)
     }
-
-    /// A guest that keeps Android's /data in a folder takes and restores no
-    /// snapshot (`SnapshotRefusal.dataInFolder`).
-    var snapshotsUnavailable: SnapshotRefusal? { guest?.dataInFolder == true ? .dataInFolder : nil }
 
     /// Why Create, Restore and Delete cannot run now (`SnapshotDriver.snapshotGate`),
     /// from the phase and the driver's activity, both of which a view observes.
@@ -109,16 +103,14 @@ extension AppModel {
 
     func takeSnapshot(named name: String) async -> SnapshotResult<SnapshotSummary> {
         guard let snapshotDriver else { return .refused(.noData) }
-        if let snapshotsUnavailable { return .refused(snapshotsUnavailable) }
         return await snapshotDriver.createSnapshot(named: name)
     }
 
-    /// Restores the snapshot and adopts what changed: the guest's capacity and
-    /// its used space, and what a start would now be (an older snapshot
-    /// updates at the next start). No start begins meanwhile (`start`).
+    /// Restores the snapshot and adopts what changed: the guest's used space,
+    /// and what a start would now be (an older snapshot updates at the next
+    /// start). No start begins meanwhile (`start`).
     func restoreSnapshot(_ id: SnapshotID) async -> SnapshotResult<Void> {
         guard let snapshotDriver, let guest else { return .refused(.noData) }
-        if let snapshotsUnavailable { return .refused(snapshotsUnavailable) }
         // The choices on disk are the ones the restore settles; a change
         // made a moment ago is not lost.
         persistNow()
@@ -136,12 +128,12 @@ extension AppModel {
             return .done(())
         case .refused(let refusal):
             // A restore that took effect and did not finish changed the files:
-            // the data disk is the snapshot's already, whether or not its
+            // the data is the snapshot's already, whether or not its
             // record could be written. The recovery that ends the restore at
             // the next start settles the settings on disk, and this guest is
             // saved over them before it, so it forgets the Magisk app now.
             if refusal == .restoreUnfinished {
-                self.guest?.root.dataDiskReplaced()
+                self.guest?.root.dataReplaced()
                 persistNow()
                 refreshPlan()
             }

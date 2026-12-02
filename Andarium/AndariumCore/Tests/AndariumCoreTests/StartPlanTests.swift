@@ -6,11 +6,11 @@ import Testing
 import AndariumCoreTestSupport
 
 private func identity(
-    _ id: String, build: Int, sha: String = String(repeating: "a", count: 64), layout: Int = 1
+    _ id: String, build: Int, sha: String = String(repeating: "a", count: 64), layout: Int = 2
 ) -> ReleaseIdentity {
     ReleaseIdentity(
         releaseID: id, buildFingerprint: "fp-\(id)", buildNumber: build, securityPatch: "2026-10-01",
-        systemDiskSHA256: sha, dataLayout: layout, minimumGiB: 4, defaultGiB: 8, maximumGiB: 64
+        systemDiskSHA256: sha, dataLayout: layout
     )
 }
 
@@ -34,7 +34,7 @@ struct StartPlanTests {
     private func unfinishedUpdate(in directory: URL) throws -> InstanceFiles {
         let files = InstanceFiles(directory: directory)
         try files.apply(InstanceDecision(.create, "new"), release: r1)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
         try files.complete(release: r1)
         try files.apply(files.decide(for: r2), release: r2)
         return files
@@ -48,7 +48,7 @@ struct StartPlanTests {
 
         try files.apply(InstanceDecision(.create, "new"), release: r1)
         #expect(files.startPlan(for: r1) == .firstStart)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
         #expect(files.startPlan(for: r1) == .normal)
         #expect(files.startPlan(for: r2) == .update(from: "r1", to: "r2"))
 
@@ -58,7 +58,7 @@ struct StartPlanTests {
         try files.apply(files.decide(for: r2), release: r2)
         try files.complete(release: r2)
         #expect(files.startPlan(for: r1) == .blocked(.olderAndroid))
-        #expect(files.startPlan(for: identity("r3", build: 300, layout: 2)) == .blocked(.newerDataLayout))
+        #expect(files.startPlan(for: identity("r3", build: 300, layout: 3)) == .blocked(.newerDataLayout))
         #expect(files.startPlan(for: identity("r2", build: 200, sha: String(repeating: "b", count: 64))) == .blocked(.mismatch))
     }
 
@@ -66,7 +66,7 @@ struct StartPlanTests {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let files = InstanceFiles(directory: directory)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
         #expect(files.startPlan(for: r1) == .blocked(.mismatch))
     }
 
@@ -87,7 +87,7 @@ struct StartPlanTests {
         // needing the intermediate release to finish first.
         #expect(files.startPlan(for: r3) == .update(from: "r1", to: "r3"))
         // Without its snapshot there is nothing to put back.
-        try FileManager.default.removeItem(at: files.snapshot(for: "r2"))
+        try FileManager.default.removeItem(at: files.dataSnapshot(for: "r2"))
         #expect(files.startPlan(for: r2) == .unfinishedUpdate(to: "r2", canRetry: true, canRestore: false))
         #expect(files.startPlan(for: r3) == .blocked(.mismatch))
     }

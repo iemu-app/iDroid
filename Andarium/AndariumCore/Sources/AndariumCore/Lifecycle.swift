@@ -63,8 +63,8 @@ public struct Lifecycle: Equatable, Sendable {
         notice = nil
     }
 
-    /// Android's own factory reset from Recovery: its data erased from
-    /// inside, the guest and its choices kept.
+    /// Android's data erased, by its own factory reset or the answer to its
+    /// rescue: the guest and its choices kept.
     public mutating func factoryReset() {
         guard let guest else { return }
         self.guest = guest.erased
@@ -132,6 +132,16 @@ public struct Lifecycle: Equatable, Sendable {
     }
 }
 
+/// The person's answer to Android's rescue (`RunEnd.rescuePrompt`).
+public enum RescueAnswer: Equatable, Sendable {
+    /// Start Android again with its data as it is.
+    case tryAgain
+    /// Erase Android's data, as its own factory reset does, and start it
+    /// afresh; the shared storage in the Files app and the installation's
+    /// identity stay.
+    case erase
+}
+
 /// How a run ended, from the runtime's result.
 public struct RunEnd: Equatable, Sendable {
     public var result: Int32
@@ -152,19 +162,30 @@ public struct RunEnd: Equatable, Sendable {
     /// the runtime does not admit. A smaller size starts, so the failure
     /// screen names the cause and what to change.
     public var memoryRefusedMiB: Int?
+    /// Android's rescue, after boots that failed, asks whether to try again
+    /// or to erase its data (RescueParty, the runtime's
+    /// `KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT`): the runtime booted nothing
+    /// more, and every start ends the same way until the person answers
+    /// (`RescueAnswer`). The guest is released, so Home asks.
+    public var rescuePrompt: Bool
 
     public init(
         result: Int32, restartedInALoop: Bool = false, startFailure: String? = nil, stoppedByUser: Bool = false,
-        memoryRefusedMiB: Int? = nil
+        memoryRefusedMiB: Int? = nil, rescuePrompt: Bool = false
     ) {
         self.result = result
         self.restartedInALoop = restartedInALoop
         self.startFailure = startFailure
         self.stoppedByUser = stoppedByUser
         self.memoryRefusedMiB = memoryRefusedMiB
+        self.rescuePrompt = rescuePrompt
     }
 
     public var poweredOff: Bool { result == 0 && !restartedInALoop && startFailure == nil }
+
+    /// The run released the guest: Android powered off, or its rescue waits
+    /// for an answer. Another start may run in this process.
+    public var released: Bool { poweredOff || rescuePrompt }
 
     /// Whether a size below the refused one is offered, so that the advice to
     /// lower the memory can be followed. `leastOfferedMiB` is the bottom of
@@ -174,7 +195,7 @@ public struct RunEnd: Equatable, Sendable {
         return memoryRefusedMiB > leastOfferedMiB
     }
 
-    public var phase: Phase { poweredOff ? .home : .failed }
+    public var phase: Phase { released ? .home : .failed }
 
     /// The lines the failure screen offers to copy, in the person's language.
     public func report(

@@ -123,13 +123,13 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     func startPlan() -> StartPlan?
     /// Whether the guest's first Android boot has not been seen to complete,
     /// which outlasts a start that ended before it: the next start is long by
-    /// its nature (`SlowStart`) though its disk exists.
+    /// its nature (`SlowStart`) though its data exists.
     func firstBootPending() -> Bool
-    /// What the guest's data disk occupies now, measured from its file; the
+    /// What the guest's data occupies now, measured from its folders; the
     /// guest changes it while it runs.
     func measuredUsedBytes() -> UInt64
     /// A run is wanted. The runtime starts once the guest's display has its
-    /// size, after the disk is ready.
+    /// size, after the guest's files are ready.
     func begin(guest: Guest, mode: StartMode, kind: BootKind)
     /// The person stops the start under way, from the boot screen's notice
     /// for a slow start. A run that is under way has its guest asked to write
@@ -142,6 +142,11 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     /// from; the guest does not start. It waits for a snapshot operation under
     /// way, as a start does.
     func restoreUpdate() async throws
+    /// The person's answer to Android's rescue after boots that failed
+    /// (`RunEnd.rescuePrompt`), carried out on the guest's data while no run
+    /// uses it; the next start boots. Throws when the data could not be
+    /// changed, and the question stands.
+    func answerRescuePrompt(_ answer: RescueAnswer) async throws
     /// The person resumes a guest paused for want of space. Reads the space
     /// again and wakes the guest when it is at least `RunSpace.resumeAtBytes`;
     /// returns whether it did. The guest stays paused otherwise.
@@ -288,6 +293,8 @@ extension RuntimeDriver {
     func setNetworkNotice(_ denial: NetworkDenial?) {}
     /// A driver with no thermal session tells Android nothing either way.
     func setHeatLimit(_ on: Bool) {}
+    /// A driver with no runtime has no request to answer.
+    func answerRescuePrompt(_ answer: RescueAnswer) async throws {}
     /// A driver with no release to read has no root to offer.
     var rootRelease: RootRelease? { nil }
     var rootApkURL: URL? { nil }

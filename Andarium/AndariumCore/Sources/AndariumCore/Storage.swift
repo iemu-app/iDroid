@@ -3,16 +3,14 @@
 import Foundation
 
 /// What a guest keeps on disk, and how the application reaches it: an
-/// instance directory holding the guest's choices (`settings.json`), its data
-/// disk (`data.img`) and the record of the Android that last started on it
-/// (`instance.json`, `Instance.swift`). The system disk is Android's, read-only,
-/// and stays in the application.
+/// instance directory holding the guest's choices (`settings.json`), the
+/// folders of Android's /data and /metadata (`data`, `metadata`) and the
+/// record of the Android that last started on it (`instance.json`,
+/// `Instance.swift`). The system disk is Android's, read-only, and stays in
+/// the application.
 public protocol GuestStorage: Sendable {
     /// Free space the host needs before a guest can be created.
     var createRequirementBytes: UInt64 { get }
-    /// The guest's writable data disk, which the runtime creates at the first
-    /// start and only grows afterwards.
-    var dataDiskPath: String { get }
     /// The guest on disk, with its measured data, or nil if there is none.
     func load() throws -> Guest?
     func create(_ guest: Guest, progress: @escaping @Sendable (Double) -> Void) async throws -> Guest
@@ -25,9 +23,9 @@ public protocol GuestStorage: Sendable {
     /// the start that completes it will find the guest: from the snapshot's
     /// record.
     func startPlan() -> StartPlan?
-    /// The data Android has written: what the data disk occupies now, which
-    /// the guest changes while it runs and `load` measures once. Zero where
-    /// there is no data disk.
+    /// The data Android has written: what its folders occupy now, which the
+    /// guest changes while it runs and `load` measures once. Zero where there
+    /// is no data yet.
     func measuredUsedBytes() -> UInt64
     /// Applies the update rules before a start; a refusal throws. A start
     /// whose update did not finish tries it again.
@@ -53,13 +51,11 @@ extension GuestStorage {
     }
 }
 
-/// Where a guest keeps its files. The paths of the data disk and of the
-/// release become part of a kernel argument (see `DiskPath`), so they must be
-/// ones the runtime accepts.
+/// Where a guest keeps its files.
 public struct GuestLocations: Equatable, Sendable {
     public var directory: URL
     /// Where Android's shared storage (/sdcard) can live as host files, the
-    /// folder the Files app shows; nil keeps it on the data disk.
+    /// folder the Files app shows; nil keeps it in /data.
     public var sharedStorage: URL?
 
     public init(directory: URL, sharedStorage: URL? = nil) {
@@ -67,9 +63,12 @@ public struct GuestLocations: Equatable, Sendable {
         self.sharedStorage = sharedStorage
     }
 
-    public var data: URL { directory.appendingPathComponent(InstanceFiles.dataDisk) }
-    /// Android's /data, for a guest that keeps it in a folder.
+    /// Android's /data.
     public var dataFolder: URL { directory.appendingPathComponent(InstanceFiles.dataFolder, isDirectory: true) }
+    /// Android's /metadata, with its bootloader message `misc`.
+    public var metadataFolder: URL {
+        directory.appendingPathComponent(InstanceFiles.metadataFolder, isDirectory: true)
+    }
     public var settings: URL { directory.appendingPathComponent("settings.json") }
     public var instance: URL { directory.appendingPathComponent(InstanceFiles.stateFile) }
     /// What the first release kept: the system and the data in one image.
@@ -78,14 +77,9 @@ public struct GuestLocations: Equatable, Sendable {
     }
 }
 
-/// Android's shared storage as host files, through darwinfs. The guest's
-/// files are the host's, so the volume must tell names apart by case as
-/// Linux does: an iPhone's and an iPad's do, and a Mac's usually does not.
+/// Android's shared storage as host files, through darwinfs, with the
+/// host's own names on either kind of volume.
 public enum SharedStorage {
-    public static func isCaseSensitive(_ directory: URL) -> Bool {
-        pathconf(directory.path, _PC_CASE_SENSITIVE) == 1
-    }
-
     /// Removes what the folder holds and keeps the folder.
     static func empty(_ directory: URL) throws {
         let manager = FileManager.default
@@ -96,8 +90,8 @@ public enum SharedStorage {
     }
 }
 
-/// Whether a host file path can name the guest's disk. The runtime passes
-/// the path to Linux in a `ubd<n>=` kernel argument, which the kernel splits
+/// Whether a host file path can name the release's system disk. The runtime
+/// passes the path to Linux in a `ubd<n>=` kernel argument, which the kernel splits
 /// at whitespace (its Latin-1 table, so also a byte 0xa0) and in which a
 /// double quote, a comma or a colon start something else. A path carrying
 /// one, or an empty one, is refused by the runtime at start; this is the same
@@ -114,11 +108,8 @@ public enum DiskPath {
 public enum StorageError: Error, Equatable, LocalizedError {
     case notEnoughSpace(neededBytes: UInt64)
     case missingRelease
-    /// The guest's disk or the release would sit at a path Android's kernel
-    /// cannot be given.
+    /// The release would sit at a path Android's kernel cannot be given.
     case unusableDiskPath(String)
-    /// The guest keeps /data in a folder that is no longer there.
-    case missingDataFolder
 
     public var errorDescription: String? {
         switch self {
@@ -128,46 +119,34 @@ public enum StorageError: Error, Equatable, LocalizedError {
             return String(localized: "This copy of \(AppName.display) does not carry a system.", bundle: .module)
         case .unusableDiskPath(let path):
             return String(localized: "The virtual machine cannot start from \(path): its name has a space, comma, colon or quotation mark.", bundle: .module)
-        case .missingDataFolder:
-            return String(localized: "The virtual machine’s data folder is missing. Erase the virtual machine to set it up again.", bundle: .module)
         }
     }
 }
 
 /// A guest's files for the layout with the system apart from the data: the
 /// release the application carries (`guest/system.img`, its layout, the kernel
-/// command line, the manifest) and the instance's data disk. Create and Erase
-/// write no disk, so they take no time; the runtime creates the data disk,
-/// sized by the guest's capacity, at the first start.
+/// command line, the manifest) and the instance's folders of /data and
+/// /metadata. Create and Erase write no data, so they take no time; the
+/// runtime makes both folders at the first start, and the data takes the
+/// volume's free space as Android writes it.
 public struct TwoDiskStorage: GuestStorage {
     public let locations: GuestLocations
     public let release: ReleaseIdentity
     /// The release directory inside the application.
     public let releaseDirectory: URL
-    /// Whether a guest created in a directory keeps its /data in a folder:
-    /// where the volume tells names apart by case, as Linux does.
-    private let keepsDataInFolder: @Sendable (URL) -> Bool
     /// The file calls of the snapshot store, which a test replaces.
     let snapshotIO: SnapshotFileOperations
 
-    public init(
-        locations: GuestLocations, release: ReleaseIdentity, releaseDirectory: URL,
-        keepsDataInFolder: @escaping @Sendable (URL) -> Bool = SharedStorage.isCaseSensitive
-    ) {
-        self.init(
-            locations: locations, release: release, releaseDirectory: releaseDirectory,
-            keepsDataInFolder: keepsDataInFolder, snapshotIO: .live)
+    public init(locations: GuestLocations, release: ReleaseIdentity, releaseDirectory: URL) {
+        self.init(locations: locations, release: release, releaseDirectory: releaseDirectory, snapshotIO: .live)
     }
 
     init(
-        locations: GuestLocations, release: ReleaseIdentity, releaseDirectory: URL,
-        keepsDataInFolder: @escaping @Sendable (URL) -> Bool = SharedStorage.isCaseSensitive,
-        snapshotIO: SnapshotFileOperations
+        locations: GuestLocations, release: ReleaseIdentity, releaseDirectory: URL, snapshotIO: SnapshotFileOperations
     ) {
         self.locations = locations
         self.release = release
         self.releaseDirectory = releaseDirectory
-        self.keepsDataInFolder = keepsDataInFolder
         self.snapshotIO = snapshotIO
     }
 
@@ -175,27 +154,20 @@ public struct TwoDiskStorage: GuestStorage {
 
     public var createRequirementBytes: UInt64 { Limits.firstStartReserveBytes }
 
-    public var dataDiskPath: String { locations.data.path }
+    /// The folder a start gives Android as its /data, which the runtime makes
+    /// when it is absent.
+    public var dataFolderPath: String { locations.dataFolder.path }
+    /// The folder a start gives Android as its /metadata, which the runtime
+    /// makes, with the bootloader message in it, when it is absent.
+    public var metadataFolderPath: String { locations.metadataFolder.path }
 
     /// The directory a start gives Android as its shared storage, or nil
-    /// when the guest keeps it on the data disk. The directory exists once
-    /// this returns it.
+    /// when the guest keeps it in /data. The directory exists once this
+    /// returns it.
     public func sharedStoragePath(for guest: Guest) throws -> String? {
         guard guest.sharedStorageInFiles, let directory = locations.sharedStorage else { return nil }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.path
-    }
-
-    /// The folder a start gives Android as its /data, or nil when the guest
-    /// keeps /data on its data disk. `prepareStart` has made sure it exists.
-    public func dataFolderPath(for guest: Guest) -> String? {
-        guest.dataInFolder ? locations.dataFolder.path : nil
-    }
-
-    /// The data disk's size in GiB for the runtime, which creates a disk that
-    /// is absent, grows one that is smaller and keeps one that is larger.
-    public func dataGiB(for guest: Guest) -> UInt32 {
-        UInt32(clamping: guest.effectiveCapacityGiB)
     }
 
     public func load() throws -> Guest? {
@@ -206,12 +178,11 @@ public struct TwoDiskStorage: GuestStorage {
         return guest
     }
 
-    /// Refuses a location the runtime could not boot, before anything is
-    /// written there.
+    /// Refuses a release the runtime could not boot, before anything is
+    /// written for it.
     private func requireUsablePaths() throws {
-        for path in [dataDiskPath, releaseDirectory.path] where !DiskPath.isUsable(path) {
-            throw StorageError.unusableDiskPath(path)
-        }
+        let path = releaseDirectory.path
+        if !DiskPath.isUsable(path) { throw StorageError.unusableDiskPath(path) }
     }
 
     /// Set up writes a new record over whatever is there, so for an unsigned
@@ -249,14 +220,10 @@ public struct TwoDiskStorage: GuestStorage {
         try files.apply(InstanceDecision(.create, "A new guest."), release: release)
         var created = guest.erased
         created.usedBytes = 0
-        created.dataInFolder = keepsDataInFolder(locations.directory)
-        if created.dataInFolder {
-            try manager.createDirectory(at: locations.dataFolder, withIntermediateDirectories: true)
-        }
         created.sharedStorageInFiles = false
         if let shared = locations.sharedStorage {
             try manager.createDirectory(at: shared, withIntermediateDirectories: true)
-            created.sharedStorageInFiles = SharedStorage.isCaseSensitive(shared)
+            created.sharedStorageInFiles = true
         }
         try save(created)
         progress(1)
@@ -272,8 +239,8 @@ public struct TwoDiskStorage: GuestStorage {
         let stored = try? JSONDecoder().decode(Guest.self, from: Data(contentsOf: locations.settings))
         try files.removeAll()
         // Shared storage the guest kept in the Files app goes with it; a
-        // guest that kept it on its disk leaves the folder as the person
-        // left it.
+        // guest that kept it in /data leaves the folder as the person left
+        // it.
         if stored?.sharedStorageInFiles == true, let shared = locations.sharedStorage {
             try SharedStorage.empty(shared)
         }
@@ -291,7 +258,7 @@ public struct TwoDiskStorage: GuestStorage {
         // then starts as the snapshot's record says, whatever the record it
         // replaces says, and Start is offered on that.
         if let restored = snapshotStore.recordOfUnfinishedRestore() {
-            return InstanceRules.plan(state: restored, dataDiskExists: true, snapshotExists: false, release: release)
+            return InstanceRules.plan(state: restored, dataExists: true, snapshotExists: false, release: release)
         }
         return files.startPlan(for: release)
     }
@@ -309,17 +276,6 @@ public struct TwoDiskStorage: GuestStorage {
             decision = try files.decide(for: release, flags: InstanceFlags(retry: true))
         }
         try files.apply(decision, release: release)
-        // A guest that keeps /data in a folder gets an empty one with new
-        // data, and never boots without it: an empty /data would set Android
-        // up afresh over the guest the person had.
-        if guest.dataInFolder {
-            let folder = locations.dataFolder
-            if decision.action == .create || decision.action == .reset {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            } else if !FileManager.default.fileExists(atPath: folder.path) {
-                throw StorageError.missingDataFolder
-            }
-        }
         progress(1)
     }
 
@@ -333,7 +289,7 @@ public struct TwoDiskStorage: GuestStorage {
 
     /// Whether the guest's first Android boot has not been seen to complete
     /// (`InstanceFiles.firstBootMarker`): a start of it is long by its nature
-    /// even when an earlier one ended, and the data disk exists.
+    /// even when an earlier one ended, and the data folder exists.
     public func firstBootPending() -> Bool {
         files.firstBootPending
     }
@@ -371,33 +327,35 @@ public struct TwoDiskStorage: GuestStorage {
         applyBackupPolicy(guest)
     }
 
-    /// The data Android has written: what the data disk occupies. The system
-    /// is not in it.
+    /// The data Android has written: what the folders of /data and /metadata
+    /// occupy, with the data disk an earlier layout left until the next start
+    /// removes it. The system is not in it.
     public func measuredUsedBytes() -> UInt64 {
-        // A URL caches the resource values it has read, and the disk changes
+        // A URL caches the resource values it has read, and the folders change
         // under it while the guest runs, so each measure starts from the path.
-        let values = try? URL(fileURLWithPath: locations.data.path).resourceValues(forKeys: [.fileAllocatedSizeKey])
-        var bytes = UInt64(values?.fileAllocatedSize ?? 0)
-        let folder = locations.dataFolder
-        if let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) {
-            for case let url as URL in walker {
-                bytes += UInt64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
-            }
+        let disk = URL(fileURLWithPath: files.legacyDataDisk.path)
+        var bytes = UInt64((try? disk.resourceValues(forKeys: [.fileAllocatedSizeKey]))?.fileAllocatedSize ?? 0)
+        for folder in [locations.dataFolder, locations.metadataFolder] {
+            bytes += SnapshotMeasure.allocatedBytes(inTree: URL(fileURLWithPath: folder.path, isDirectory: true))
         }
         return bytes
     }
 
     /// iCloud and computer backups include the guest's files only when the
     /// user chose that for the guest. The flag sits on the guest's directory,
-    /// which covers whatever is later put in it (the data disk), and on its
-    /// files. The user's snapshots are never backed up, whatever the choice:
-    /// a backup would hold each at its full size.
+    /// which covers whatever is later put in it (the folders the runtime
+    /// makes), and on its files and folders. The user's snapshots are never
+    /// backed up, whatever the choice: a backup would hold each at its full
+    /// size.
     func applyBackupPolicy(_ guest: Guest) {
         var excluded = URLResourceValues()
         excluded.isExcludedFromBackup = true
         var included = URLResourceValues()
         included.isExcludedFromBackup = false
-        var urls = [locations.directory, locations.data, locations.instance, locations.settings]
+        var urls = [
+            locations.directory, locations.dataFolder, locations.metadataFolder, locations.instance,
+            locations.settings,
+        ]
         if guest.sharedStorageInFiles, let shared = locations.sharedStorage { urls.append(shared) }
         for url in urls {
             var target = url

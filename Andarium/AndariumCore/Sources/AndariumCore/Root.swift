@@ -176,11 +176,11 @@ public struct RootState: Equatable, Codable, Sendable {
         }
     }
 
-    /// The data disk was replaced by another (a snapshot restored), which may
-    /// not have the Magisk app the application put in: what it remembers of
-    /// the app is forgotten, as in a new guest, and the next start with root
-    /// asks the guest again. The switch stays.
-    public mutating func dataDiskReplaced() {
+    /// The data was replaced by other data (a snapshot restored, Android's
+    /// data erased), which may not have the Magisk app the application put
+    /// in: what it remembers of the app is forgotten, as in a new guest, and
+    /// the next start with root asks the guest again. The switch stays.
+    public mutating func dataReplaced() {
         appVersionCode = nil
         appEverHandled = false
         appInstall = nil

@@ -108,6 +108,7 @@ final class SnapshotFaults: @unchecked Sendable {
             createDirectory: { [self] in try enter("createDirectory", $0); try live.createDirectory($0) },
             clone: { [self] in try enter("clone", $1); try live.clone($0, $1) },
             rename: { [self] in try enter("rename", $1); try live.rename($0, $1) },
+            swap: { [self] in try enter("swap", $1); try live.swap($0, $1) },
             write: { [self] in try enter("write", $1); try live.write($0, $1) },
             flush: { [self] in try enter("flush", $0); try live.flush($0) },
             remove: { [self] in try enter("remove", $0); try live.remove($0) },
@@ -118,7 +119,8 @@ final class SnapshotFaults: @unchecked Sendable {
 }
 
 /// What a guest's directory holds, for comparing two states: each file by
-/// its relative path and either its bytes or, for a disk, its fingerprint.
+/// its relative path and either its bytes or, for a sparse file, its
+/// fingerprint.
 /// Directories are implied by their files; `leftovers` names what a crash
 /// leaves under a name of its own.
 enum GuestDirectory {
@@ -135,7 +137,7 @@ enum GuestDirectory {
             guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
             if isDirectory.boolValue {
                 continue
-            } else if (path as NSString).lastPathComponent.hasPrefix("data.img") {
+            } else if (path as NSString).lastPathComponent == TestDisk.blob {
                 result[path] = "disk " + TestDisk.fingerprint(url)
             } else {
                 result[path] = ((try? Data(contentsOf: url))?.base64EncodedString()) ?? "unreadable"

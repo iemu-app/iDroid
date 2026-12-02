@@ -374,56 +374,26 @@ struct StoragePanel: View {
 }
 
 /// An existing guest's storage, the second row of Home's Virtual machine
-/// section: what the guest holds of its capacity, as words and on a bar, a
-/// pending growth or the largest size as a note under the bar, and Resize.
+/// section: the space Android's data takes. Its folders have no capacity of
+/// their own: they use the device's free storage, so Resize has nothing to
+/// offer.
 struct StorageRow: View {
     let guest: Guest
     /// The sizes Resize offers (`AppModel.capacityStopsGiB`).
     let stops: [Int]
     var resize: () -> Void = {}
 
-    /// Storage only grows, so at the largest size Resize has nothing to offer.
-    private var atMaximum: Bool {
-        guest.capacityGiB >= (stops.last ?? Limits.capacityRangeGiB.upperBound)
-    }
-
     var body: some View {
         SystemRow(
             symbol: "internaldrive", title: String(localized: "Storage"),
-            subtitle: guest.dataInFolder
-                ? String(
-                    localized: "\(Formats.size(bytes: guest.usedBytes)) used",
-                    comment: "The storage row of Home when Android's data is a folder on the device, with no capacity of its own: the space the data takes, as in 5.4 GiB used.")
-                : MeterWords.storage(Formats.size(bytes: guest.usedBytes), of: Formats.size(gib: guest.capacityGiB)),
+            subtitle: String(
+                localized: "\(Formats.size(bytes: guest.usedBytes)) used",
+                comment: "The storage row of Home: the space Android's data takes on the device, which has no capacity of its own, as in 5.4 GiB used."),
             button: SystemRowButton(
-                title: SystemRowButton.resize, identifier: "home-storage-resize",
-                isEnabled: !guest.dataInFolder && !atMaximum, action: resize
+                title: SystemRowButton.resize, identifier: "home-storage-resize", isEnabled: false, action: resize
             )
         ) {
-            if guest.dataInFolder {
-                // Android's /data is a folder of the device's: it has no
-                // capacity of its own to grow.
-                Text("Android's data is a folder on this device and uses its free storage.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
-                UsageBar(
-                    used: guest.usedGiB, capacity: Double(guest.capacityGiB),
-                    pending: guest.pendingCapacityGiB.map(Double.init), height: 8
-                )
-                note
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var note: some View {
-        if let pending = guest.pendingCapacityGiB {
-            Label("Grows to \(Formats.size(gib: pending)) at the next start", systemImage: "arrow.up.circle.fill")
-                .font(.footnote)
-                .foregroundStyle(Color.accentColor)
-        } else if atMaximum {
-            Text("\(Formats.size(gib: stops.last ?? guest.capacityGiB)) is the largest size")
+            Text("Android’s data uses this device’s free storage.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

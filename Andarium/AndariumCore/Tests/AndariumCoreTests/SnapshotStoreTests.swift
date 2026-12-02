@@ -17,15 +17,16 @@ private func writeIntent(for id: SnapshotID, in fixture: SnapshotFixture) throws
         .write(to: fixture.snapshots.appendingPathComponent("restore.json"))
 }
 
-/// The guest rewrites 2 MiB of data the disk holds: the first mebibyte and the
-/// one at 1 GiB (a hole would cost a snapshot nothing).
+/// The guest rewrites 2 MiB of its data: the first mebibyte of its sparse file
+/// and the one at 1 GiB (a hole would cost a snapshot nothing).
 private func rewriteTwoMiB(_ fixture: SnapshotFixture) throws {
     try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 9)
     try TestDisk.write(fixture.data, at: 1 << 30, count: 1 << 20, value: 9)
 }
 
-/// The operations on real files in a temporary directory: APFS clones of a
-/// sparse disk, the records and the settings they touch.
+/// The operations on real files in a temporary directory: APFS clones of the
+/// guest's folders (a sparse file in its data), the records and the settings
+/// they touch.
 @Suite(.enabled(if: temporaryVolumeClones, "needs a volume that clones files"))
 struct SnapshotStoreTests {
     // MARK: Create
@@ -38,25 +39,26 @@ struct SnapshotStoreTests {
         let made = try fixture.storage.createSnapshot(named: "  Before the update \n")
         let folder = fixture.snapshots.appendingPathComponent(made.id.rawValue)
         #expect(made.name == "Before the update")
-        #expect(made.diskGiB == 4 && made.releaseID == "20261031-los24-r4" && made.buildNumber == 100)
+        #expect(made.releaseID == "20261031-los24-r4" && made.buildNumber == 100)
         #expect(made.restore == .asIs && !made.isDamaged)
-        // A clone holds everything the disk held and costs nothing yet.
+        // A clone holds everything the data held and costs nothing yet.
         #expect(made.kept.bytes >= 3 << 20)
         #expect(made.freesWhenDeleted.bytes < 1 << 20)
         #expect(try contents(folder.appendingPathComponent("instance.json")) == record)
-        #expect(TestDisk.fingerprint(folder.appendingPathComponent("data.img")) == TestDisk.fingerprint(fixture.data))
+        #expect(TestDisk.fingerprint(fixture.snapshotData(made.id)) == TestDisk.fingerprint(fixture.data))
+        #expect(try contents(folder.appendingPathComponent("metadata/misc")) == contents(fixture.metadataFolder.appendingPathComponent("misc")))
         #expect(fixture.storage.snapshotListing().items.map(\.id) == [made.id])
-        // The live disk and its record are untouched.
+        // The live data and its record are untouched.
         #expect(try contents(fixture.files.state) == record)
         #expect(fixture.names().filter { $0.contains(".new-") || $0.contains(".gone-") }.isEmpty)
     }
 
-    @Test func laterWritesToTheDiskNeverReachTheSnapshot() async throws {
+    @Test func laterWritesToTheDataNeverReachTheSnapshot() async throws {
         let fixture = try await SnapshotFixture.make(marker: 1)
         defer { fixture.cleanUp() }
         let made = try fixture.storage.createSnapshot(named: "")
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 9)
-        let snapshot = fixture.snapshots.appendingPathComponent(made.id.rawValue).appendingPathComponent("data.img")
+        let snapshot = fixture.snapshotData(made.id)
         #expect(try TestDisk.read(snapshot, at: 0) == [1])
         #expect(try TestDisk.read(fixture.data, at: 0) == [9])
     }
@@ -69,7 +71,7 @@ struct SnapshotStoreTests {
         let folder = fixture.snapshots.appendingPathComponent(made.id.rawValue)
         // The guest's own files follow its choice.
         #expect(fixture.settles(fixture.data, to: !includeInBackups))
-        for url in [fixture.snapshots, folder] + ["data.img", "instance.json", "snapshot.json"].map({ folder.appendingPathComponent($0) }) {
+        for url in [fixture.snapshots, folder] + ["data", "metadata", "instance.json", "snapshot.json"].map({ folder.appendingPathComponent($0) }) {
             #expect(fixture.settles(url, to: true), "\(url.lastPathComponent)")
         }
         // A later save of the choices keeps the snapshots out, and a rename
@@ -81,7 +83,7 @@ struct SnapshotStoreTests {
         #expect(fixture.settles(fixture.data, to: !includeInBackups))
     }
 
-    @Test func createRefusesEachWayTheDiskIsNotOneToKeepAndChangesNothing() async throws {
+    @Test func createRefusesEachWayTheDataIsNotOneToKeepAndChangesNothing() async throws {
         let fixture = try await SnapshotFixture.make()
         defer { fixture.cleanUp() }
         let storage = fixture.storage
@@ -97,8 +99,8 @@ struct SnapshotStoreTests {
         // Android shut down again after it.
         try fixture.shutDown(at: fixture.origin.addingTimeInterval(120))
         #expect(storage.snapshotListing().createRefusal == nil)
-        // No data disk (a guest that has not started once).
-        try FileManager.default.removeItem(at: fixture.data)
+        // No data folder (a guest that has not started once).
+        try FileManager.default.removeItem(at: fixture.dataFolder)
         #expect(throws: SnapshotRefusal.noData) { try storage.createSnapshot(named: "") }
         #expect(!exists(fixture.snapshots), "a refusal makes nothing")
     }
@@ -279,13 +281,14 @@ struct SnapshotStoreTests {
 
     // MARK: Restore
 
-    /// The state a restore replaces: other data, an update that began and did
-    /// not finish (with its copy), and a larger capacity than the snapshot's disk.
+    /// The state a restore replaces: other data and metadata, and an update
+    /// that began and did not finish (with its copy).
     private func diverged(_ fixture: SnapshotFixture) async throws -> TwoDiskStorage {
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 2)
         let newer = fixture.app(on: snapshotNewer)
         try await newer.prepareStart(fixture.guest)
         try TestDisk.write(fixture.data, at: 1 << 30, count: 1 << 20, value: 3)
+        try Data(repeating: 3, count: 4096).write(to: fixture.metadataFolder.appendingPathComponent("misc"))
         return newer
     }
 
@@ -300,17 +303,20 @@ struct SnapshotStoreTests {
         let made = try fixture.storage.createSnapshot(named: "Good state")
         #expect(!exists(fixture.snapshots.appendingPathComponent(made.id.rawValue).appendingPathComponent(InstanceFiles.identityFile)))
         let newer = try await diverged(fixture)
-        #expect(fixture.names().contains("data.img.pre-20261102-los24-r5"))
+        #expect(fixture.names().contains("data.pre-20261102-los24-r5"))
+        #expect(fixture.names().contains("metadata.pre-20261102-los24-r5"))
         #expect(try TestDisk.read(fixture.data, at: 0) == [2])
 
         let guest = try newer.restoreSnapshot(made.id, guest: fixture.guest)
 
         #expect(try TestDisk.read(fixture.data, at: 0) == [1])
         #expect(try TestDisk.read(fixture.data, at: 1 << 30) == [1])
+        #expect(fixture.metadataMarker() == 1)
         #expect(try contents(fixture.files.state) == record)
         #expect(try contents(fixture.files.identity) == identity)
         // The unfinished update ended with its copy, and nothing of the replaced state was kept.
-        #expect(!fixture.names().contains { $0.hasPrefix("data.img.pre-") })
+        #expect(!fixture.names().contains { $0.hasPrefix("data.pre-") || $0.hasPrefix("metadata.pre-") })
+        #expect(!fixture.names().contains { $0.hasSuffix(".tmp") })
         #expect(newer.snapshotListing().items.map(\.id) == [made.id])
         #expect(!exists(fixture.snapshots.appendingPathComponent("restore.json")))
         #expect(newer.startPlan() == .update(from: "20261031-los24-r4", to: "20261102-los24-r5"))
@@ -319,36 +325,24 @@ struct SnapshotStoreTests {
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 4)
         _ = try fixture.storage.restoreSnapshot(made.id, guest: guest)
         #expect(try TestDisk.read(fixture.data, at: 0) == [1])
-        // The restored disk is independent of the snapshot.
+        // The restored data is independent of the snapshot.
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 5)
-        #expect(try TestDisk.read(fixture.snapshots.appendingPathComponent(made.id.rawValue).appendingPathComponent("data.img"), at: 0) == [1])
+        #expect(try TestDisk.read(fixture.snapshotData(made.id), at: 0) == [1])
     }
 
-    @Test func restoreRaisesTheCapacityToTheSnapshotsDiskAndKeepsALargerGrowth() async throws {
-        let fixture = try await SnapshotFixture.make(gib: 8, marker: 1)
+    /// A snapshot of a guest that had no metadata folder (one an earlier layout
+    /// made, not started since) puts none back: the runtime makes it anew.
+    @Test func aSnapshotWithoutMetadataRemovesTheMetadataFolderOnRestore() async throws {
+        let fixture = try await SnapshotFixture.make(marker: 1)
         defer { fixture.cleanUp() }
+        try FileManager.default.removeItem(at: fixture.metadataFolder)
         let made = try fixture.storage.createSnapshot(named: "")
-        #expect(made.diskGiB == 8)
-
-        // The choices say less than the disk the snapshot holds (and a growth that is no longer one).
-        var choices = fixture.guest
-        choices.capacityGiB = 4
-        choices.pendingCapacityGiB = 6
-        try fixture.storage.save(choices)
-        let restored = try fixture.storage.restoreSnapshot(made.id, guest: choices)
-        #expect(restored.capacityGiB == 8 && restored.pendingCapacityGiB == nil)
-        #expect(try fixture.storage.load()?.capacityGiB == 8)
-
-        // A growth still above the disk stays, and a larger capacity is never lowered.
-        choices.capacityGiB = 8
-        choices.pendingCapacityGiB = 16
-        try fixture.storage.save(choices)
-        let grown = try fixture.storage.restoreSnapshot(made.id, guest: choices)
-        #expect(grown.capacityGiB == 8 && grown.pendingCapacityGiB == 16)
-        choices.capacityGiB = 32
-        choices.pendingCapacityGiB = nil
-        try fixture.storage.save(choices)
-        #expect(try fixture.storage.restoreSnapshot(made.id, guest: choices).capacityGiB == 32)
+        #expect(!exists(fixture.snapshotFolder(made.id).appendingPathComponent("metadata")))
+        try FileManager.default.createDirectory(at: fixture.metadataFolder, withIntermediateDirectories: true)
+        try Data(repeating: 5, count: 4096).write(to: fixture.metadataFolder.appendingPathComponent("misc"))
+        _ = try fixture.storage.restoreSnapshot(made.id, guest: fixture.guest)
+        #expect(!exists(fixture.metadataFolder))
+        #expect(try TestDisk.read(fixture.data, at: 0) == [1])
     }
 
     @Test(arguments: [true, false])
@@ -359,10 +353,11 @@ struct SnapshotStoreTests {
         // The snapshot's own files are excluded, and its clone carries that.
         let restored = try fixture.storage.restoreSnapshot(made.id, guest: fixture.guest)
         #expect(restored.includeInBackups == includeInBackups)
-        #expect(fixture.settles(fixture.data, to: !includeInBackups))
+        #expect(fixture.settles(fixture.dataFolder, to: !includeInBackups))
+        #expect(fixture.settles(fixture.metadataFolder, to: !includeInBackups))
         #expect(fixture.settles(fixture.files.state, to: !includeInBackups))
         #expect(fixture.settles(fixture.snapshots, to: true))
-        #expect(fixture.settles(fixture.snapshots.appendingPathComponent(made.id.rawValue).appendingPathComponent("data.img"), to: true))
+        #expect(fixture.settles(fixture.snapshotData(made.id), to: true))
     }
 
     @Test func restoreRefusesWhatCannotBeRestoredHereAndChangesNothing() async throws {
@@ -372,9 +367,6 @@ struct SnapshotStoreTests {
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 2)
         let record = try contents(fixture.files.state)
 
-        // A disk size the release does not accept.
-        let small = fixture.app(on: snapshotRelease(minimumGiB: 1, maximumGiB: 3))
-        #expect(throws: SnapshotRefusal.diskSizeNotAccepted(gib: 4)) { try small.restoreSnapshot(made.id, guest: fixture.guest) }
         // Another system disk.
         let other = fixture.app(on: snapshotRelease(sha: String(repeating: "c", count: 64)))
         #expect(throws: SnapshotRefusal.differentSystem) { try other.restoreSnapshot(made.id, guest: fixture.guest) }
@@ -501,15 +493,15 @@ struct SnapshotStoreTests {
         near(after.space.snapshotsUse, 2 << 20)
     }
 
-    @Test func withNoLiveDiskTheSnapshotsHoldWhatTheyHoldTogether() async throws {
+    @Test func withNoLiveDataTheSnapshotsHoldWhatTheyHoldTogether() async throws {
         let fixture = try await SnapshotFixture.make(marker: 1)
         defer { fixture.cleanUp() }
         let first = try fixture.storage.createSnapshot(named: "first")
         _ = try fixture.storage.createSnapshot(named: "second")
-        try FileManager.default.removeItem(at: fixture.data)
+        try FileManager.default.removeItem(at: fixture.dataFolder)
 
         let listing = fixture.storage.snapshotListing()
-        // Both clones share every block and the live disk is gone: deleting
+        // Both clones share every block and the live data is gone: deleting
         // both frees them once, deleting one frees none of them.
         #expect(!listing.space.snapshotsUse.isLowerBound)
         #expect(listing.space.snapshotsUse.bytes >= 3 << 20 && listing.space.snapshotsUse.bytes < 4 << 20)
@@ -613,7 +605,8 @@ struct SnapshotStoreTests {
 
         try await fixture.storage.erase()
         #expect(!exists(fixture.snapshots))
-        #expect(!exists(fixture.data) && !exists(fixture.files.state) && !exists(fixture.storage.locations.settings))
+        #expect(!exists(fixture.dataFolder) && !exists(fixture.metadataFolder))
+        #expect(!exists(fixture.files.state) && !exists(fixture.storage.locations.settings))
         #expect(try fixture.storage.load() == nil)
         // A guest set up afterwards has no snapshot.
         _ = try await fixture.storage.create(Guest.fresh(on: snapshotHost))
@@ -628,14 +621,18 @@ struct SnapshotStoreTests {
         let staging = fixture.snapshots.appendingPathComponent(".new-\(SnapshotID().rawValue)")
         let gone = fixture.snapshots.appendingPathComponent(".gone-\(SnapshotID().rawValue)")
         for folder in [staging, gone] {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(count: 4096).write(to: folder.appendingPathComponent("data.img"))
+            try manager.createDirectory(at: folder.appendingPathComponent("data"), withIntermediateDirectories: true)
+            try Data(count: 4096).write(to: folder.appendingPathComponent("data/blob"))
         }
-        let tmp = fixture.data.appendingPathExtension("tmp")
-        try Data(count: 4096).write(to: tmp)
+        // A restore's staged clone, and a folder it replaced.
+        let staged = [fixture.dataFolder, fixture.metadataFolder].map { $0.appendingPathExtension("tmp") }
+        for folder in staged {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: 4096).write(to: folder.appendingPathComponent("blob"))
+        }
 
         try fixture.storage.recoverSnapshots()
-        #expect(!exists(staging) && !exists(gone) && !exists(tmp))
+        #expect(!exists(staging) && !exists(gone) && staged.allSatisfy { !exists($0) })
         #expect(fixture.storage.snapshotListing().items.map(\.id) == [kept.id])
         #expect(try TestDisk.read(fixture.data, at: 0) == [1])
     }
@@ -719,7 +716,7 @@ struct SnapshotStoreTests {
         #expect(fixture.storage.startPlan() == .blocked(.olderAndroid))
         // A snapshot that is no longer whole.
         try writeIntent(for: made.id, in: fixture)
-        try FileManager.default.removeItem(at: fixture.snapshots.appendingPathComponent(made.id.rawValue).appendingPathComponent("data.img"))
+        try FileManager.default.removeItem(at: fixture.snapshotFolder(made.id).appendingPathComponent("data"))
         #expect(fixture.storage.startPlan() == .blocked(.olderAndroid))
         // One that is not there at all.
         try FileManager.default.removeItem(at: fixture.snapshots.appendingPathComponent(made.id.rawValue))

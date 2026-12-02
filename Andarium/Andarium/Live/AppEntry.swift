@@ -106,8 +106,7 @@ struct AppEntry {
             locations: locations,
             release: carried?.identity ?? ReleaseIdentity(
                 releaseID: "unavailable", buildFingerprint: "unavailable", buildNumber: BuildNumber.oldest, securityPatch: "",
-                systemDiskSHA256: String(repeating: "0", count: 64), dataLayout: 1, minimumGiB: 4, defaultGiB: 8,
-                maximumGiB: 64
+                systemDiskSHA256: String(repeating: "0", count: 64)
             ),
             releaseDirectory: systemFolder ?? locations.directory
         )
@@ -128,9 +127,7 @@ struct AppEntry {
         }
         // A stored memory size above the bound of its vCPU count comes down to
         // it; a size the launch states stays as stated.
-        guest = guest.map {
-            launch.applied(to: $0, on: host, capacityMaximumGiB: storage.release.maximumGiB)
-        }
+        guest = guest.map { launch.applied(to: $0, on: host) }
 
         let model = AppModel(
             guest: guest, host: host, system: system, capabilities: Capabilities.device,
@@ -149,8 +146,6 @@ struct AppEntry {
         // engine when a debugger prepares its memory.
         model.jitAvailable = true
         #endif
-        // The rulers offer no size the carried system's data disk would refuse.
-        model.releaseMaximumGiB = storage.release.maximumGiB
         // The resolution is the person's choice where they made one (a Retina
         // mode an earlier version stored is none), else the choice nearest 1.5
         // where the system holds this application to 4 GiB or less and the one
@@ -284,8 +279,7 @@ struct AppEntry {
             locations: locations,
             release: ReleaseIdentity(
                 releaseID: "probe", buildFingerprint: "probe", buildNumber: BuildNumber.oldest, securityPatch: "",
-                systemDiskSHA256: String(repeating: "0", count: 64), dataLayout: 1, minimumGiB: 4, defaultGiB: 8,
-                maximumGiB: 64
+                systemDiskSHA256: String(repeating: "0", count: 64)
             ),
             releaseDirectory: directory
         )
@@ -362,13 +356,10 @@ struct AppEntry {
         }
     }
 
-    /// A new guest as the launch asks for it, within the carried system's data
-    /// disk.
+    /// A new guest as the launch asks for it.
     @MainActor
     private static func launchGuest(_ launch: LaunchOverrides, on model: AppModel) -> Guest {
-        launch.applied(
-            to: Guest.fresh(on: model.host), on: model.host, capacityMaximumGiB: model.releaseMaximumGiB
-        )
+        launch.applied(to: Guest.fresh(on: model.host), on: model.host)
     }
 
     /// Waits for the busy overlay to go, within a bound; false if it did not.

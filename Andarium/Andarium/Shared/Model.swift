@@ -143,6 +143,10 @@ final class AppModel {
     var startBlocked = false
     /// Erase guest is asking to be confirmed.
     var confirmingErase = false
+    /// Android's rescue, after boots that failed, asks Home whether to try
+    /// again or to erase its data (`RunEnd.rescuePrompt`); the question stands
+    /// until the person answers (`answerRescuePrompt`).
+    var rescuePrompt = false
     /// What a start would be, from the guest's files: Home words Start and
     /// shows the update notices by it.
     var plan: StartPlan = .normal
@@ -1931,7 +1935,7 @@ final class AppModel {
         runUptimeSeconds = uptimeSeconds
         rootAppInstalling = false
         bootRun &+= 1
-        if end.poweredOff {
+        if end.released {
             sheet = nil
             sessionPreset = SessionPreset()
             let showStats = session.showStats
@@ -1940,12 +1944,46 @@ final class AppModel {
         }
         lifecycle.phase = end.phase
         lifecycle.grewFromGiB = nil
-        // The run changed the data disk: what Home states of the storage is
-        // what the disk holds now, not what it held when the guest loaded.
+        // The run changed the data: what Home states of the storage is what
+        // the folders hold now, not what they held when the guest loaded.
         if let driver { lifecycle.guest?.usedBytes = driver.measuredUsedBytes() }
         rootRunEnded(end)
         persistNow()
         refreshPlan()
+        if end.rescuePrompt { rescuePrompt = true }
+    }
+
+    /// The answer to Android's rescue. Try Again clears its request and Erase
+    /// empties Android's data as its own factory reset does; the guest then
+    /// starts. A failure says why, and the next start asks again.
+    func answerRescuePrompt(_ answer: RescueAnswer) {
+        rescuePrompt = false
+        guard let driver else {
+            if answer == .erase { factoryReset() }
+            start(.normal)
+            return
+        }
+        guard busy == nil else { return }
+        if answer == .erase {
+            busy = BusyState(
+                title: RescueWords.erasing, detail: RescueWords.erasingDetail, progress: nil)
+        }
+        Task { [weak self] in
+            do {
+                try await driver.answerRescuePrompt(answer)
+                guard let self else { return }
+                self.busy = nil
+                if answer == .erase {
+                    self.factoryReset()
+                    self.lifecycle.guest?.usedBytes = driver.measuredUsedBytes()
+                }
+                self.start(.normal)
+            } catch {
+                guard let self else { return }
+                self.busy = nil
+                self.alert = AppAlert(title: RescueWords.failed(answer), message: error.localizedDescription)
+            }
+        }
     }
 
     /// Android's own Restart boots the guest again in place. ADB and the
@@ -2015,11 +2053,14 @@ final class AppModel {
         }
     }
 
+    /// Android's data was erased, by the answer to its rescue or, in the
+    /// preview, by its own factory reset.
     func factoryReset() {
         lifecycle.factoryReset()
         androidApps.invalidated()
-        // Only the preview knows the data is empty; on a device the data
-        // disk stays and Android sets itself up again by itself.
+        // Only the preview plays the start that follows as a first one; on a
+        // device the data folder stays, empty, and Android sets itself up
+        // again by itself.
         if driver == nil { plan = .firstStart }
         persistNow()
     }

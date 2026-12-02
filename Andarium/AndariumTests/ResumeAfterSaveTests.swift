@@ -9,9 +9,9 @@ import UIKit
 /// The guest's settings can be saved while the application is away with the
 /// guest quiesced: the boot screen saves them once Android has booted, and
 /// Android can report that just as the person leaves. A save sets the backup
-/// exclusion on the data disk, an extended attribute that moves the disk's
-/// change time, between the quiesce that released the disk locks and the
-/// resume that verifies them, and the guest must come back. A real guest runs
+/// exclusion on the data folder, an extended attribute that moves the
+/// folder's change time, between the quiesce that released the disk locks
+/// and the resume that verifies them, and the guest must come back. A real guest runs
 /// through the application's own lifecycle edges, as `BackgroundLockTests`
 /// does, and with the same switch:
 ///
@@ -44,7 +44,7 @@ struct ResumeAfterSaveTests {
     @Test(.timeLimit(.minutes(30))) func aSaveWhileAwayResumesTheGuest() async throws {
         guard Self.enabled else { return }
         let entry = AppEntry.fromArguments()
-        let disk = GuestLocations(directory: AppEntry.guestDirectory(instance: entry.overrides.instance)).data
+        let disk = GuestLocations(directory: AppEntry.guestDirectory(instance: entry.overrides.instance)).dataFolder
         try await withAndroidGuest { model, operations in
             let included = try #require(model.guest).includeInBackups
             _ = try await operations.shell("input keyevent KEYCODE_HOME", limit: .seconds(15))
@@ -67,8 +67,8 @@ struct ResumeAfterSaveTests {
             model.guest?.includeInBackups = !included
             model.persistNow()
             let after = try Self.times(of: disk)
-            try #require(after.change != before.change, "the save left the data disk's change time alone")
-            #expect(after.modification == before.modification, "the save wrote the data disk")
+            try #require(after.change != before.change, "the save left the data folder's change time alone")
+            #expect(after.modification == before.modification, "the save wrote into the data folder")
 
             center.post(name: UIApplication.willEnterForegroundNotification, object: UIApplication.shared)
             center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
@@ -97,7 +97,7 @@ struct ResumeAfterSaveTests {
         return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
 
-    /// Seconds and nanoseconds of the disk's modification and change times.
+    /// Seconds and nanoseconds of the folder's modification and change times.
     private struct Times {
         var modification: [Int]
         var change: [Int]

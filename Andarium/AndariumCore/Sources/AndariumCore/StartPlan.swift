@@ -15,6 +15,10 @@ public enum StartBlock: Equatable, Sendable {
     /// unsigned proof meeting data of another system (or the data a proof
     /// created meeting another system).
     case mismatch
+    /// The guest keeps its data on a disk image, as virtual machines made on a
+    /// volume that does not tell names apart by case once did, and this
+    /// build keeps the data in folders: there is no migration.
+    case dataOnDisk
 }
 
 extension StartBlock {
@@ -29,6 +33,8 @@ extension StartBlock {
             String(localized: "The virtual machine’s data uses a newer layout than this app version can open. Erase the virtual machine to start again with this one.", bundle: .module)
         case .mismatch:
             String(localized: "The virtual machine’s files do not match this app version. Erase the virtual machine to start again.", bundle: .module)
+        case .dataOnDisk:
+            String(localized: "This virtual machine keeps its data in a disk image, which this app version no longer opens. Erase the virtual machine and set it up again.", bundle: .module)
         }
     }
 }
@@ -86,27 +92,37 @@ public enum StartPlan: Equatable, Sendable {
 }
 
 extension InstanceRules {
+    /// Whether an instance of data layout `from` can be taken to `to`: the one
+    /// migration keeps the data folder of an instance of data layout 1 and
+    /// removes its data disk (`InstanceFiles.apply`).
+    public static func migrates(from: Int, to: Int) -> Bool {
+        from == InstanceFiles.diskDataLayout && to == InstanceFiles.folderDataLayout
+    }
+
     /// What a start would do, in the terms of Home. It follows `decide` and
     /// adds what Home needs to offer the ways out of an unfinished update.
     public static func plan(
-        state: InstanceState?, dataDiskExists: Bool, snapshotExists: Bool, release: ReleaseIdentity
+        state: InstanceState?, dataExists: Bool, snapshotExists: Bool, release: ReleaseIdentity
     ) -> StartPlan {
         let decision = decide(
-            state: state, dataDiskExists: dataDiskExists, snapshotExists: snapshotExists, release: release
+            state: state, dataExists: dataExists, snapshotExists: snapshotExists, release: release
         )
         switch decision.action {
         case .create: return .firstStart
         case .boot, .retry, .restore: return .normal
         case .update:
             return .update(from: state?.pendingUpdate?.from.releaseID ?? state?.releaseID ?? "", to: release.releaseID)
-        case .migrate: return .blocked(.newerDataLayout)
+        case .migrate:
+            let layout = state?.pendingUpdate?.from.dataLayout ?? state?.dataLayout ?? release.dataLayout
+            guard migrates(from: layout, to: release.dataLayout) else { return .blocked(.newerDataLayout) }
+            return .update(from: state?.pendingUpdate?.from.releaseID ?? state?.releaseID ?? "", to: release.releaseID)
         case .refuseDowngrade: return .blocked(.olderAndroid)
         case .refuseConflict: return .blocked(.mismatch)
         case .refusePending:
             guard let pending = state?.pendingUpdate else { return .blocked(.mismatch) }
             return .unfinishedUpdate(
                 to: pending.toReleaseID,
-                canRetry: release.releaseID == pending.toReleaseID && dataDiskExists,
+                canRetry: release.releaseID == pending.toReleaseID && dataExists,
                 canRestore: snapshotExists
             )
         case .reset: return .firstStart
@@ -117,7 +133,9 @@ extension InstanceRules {
 extension InstanceFiles {
     /// The plan for `release` from the files, or nil when `instance.json`
     /// cannot be read (a guest an earlier layout made): a start then fails
-    /// with the reason, as it always did.
+    /// with the reason, as it always did. A guest whose data is on a disk
+    /// image alone is blocked wherever a start would migrate it or put its
+    /// data back, since neither can take a disk image to the folders.
     public func startPlan(for release: ReleaseIdentity) -> StartPlan? {
         let recorded: InstanceState?
         do {
@@ -125,13 +143,16 @@ extension InstanceFiles {
         } catch {
             return nil
         }
-        let manager = FileManager.default
-        let snapshotExists = recorded?.pendingUpdate.map {
-            manager.fileExists(atPath: directory.appendingPathComponent($0.snapshot).path)
-        } ?? false
-        return InstanceRules.plan(
-            state: recorded, dataDiskExists: manager.fileExists(atPath: data.path),
-            snapshotExists: snapshotExists, release: release
+        let plan = InstanceRules.plan(
+            state: recorded, dataExists: hasData,
+            snapshotExists: recorded?.pendingUpdate.map(snapshotExists) ?? false, release: release
         )
+        switch plan {
+        case .update, .unfinishedUpdate:
+            if keepsDataOnDiskOnly { return .blocked(.dataOnDisk) }
+        case .normal, .firstStart, .blocked:
+            break
+        }
+        return plan
     }
 }

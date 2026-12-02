@@ -220,7 +220,7 @@ final class RootStartTests {
         model.guest?.root.appEverHandled = true
         let snapshot = SnapshotSummary(
             id: SnapshotID(), name: "before root", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1,
-            diskGiB: 16, restore: .asIs, kept: SnapshotFigure(bytes: 4096), freesWhenDeleted: SnapshotFigure(bytes: 4096))
+            restore: .asIs, kept: SnapshotFigure(bytes: 4096), freesWhenDeleted: SnapshotFigure(bytes: 4096))
         let fake = FakeSnapshotDriver(items: [snapshot])
         fake.restoreLeavesUnfinished = true
         model.snapshotDriver = fake
@@ -614,8 +614,7 @@ final class RootStartTests {
     private func liveRuntime(in directory: URL) -> (LiveRuntime, AppModel) {
         let identity = ReleaseIdentity(
             releaseID: "20261031-los24-r4", buildFingerprint: "fp", buildNumber: 100, securityPatch: "2026-10-01",
-            systemDiskSHA256: String(repeating: "a", count: 64), dataLayout: 1, minimumGiB: 1, defaultGiB: 1,
-            maximumGiB: 8)
+            systemDiskSHA256: String(repeating: "a", count: 64))
         let storage = TwoDiskStorage(
             locations: GuestLocations(directory: directory.appendingPathComponent("Guest")),
             release: identity, releaseDirectory: directory.appendingPathComponent("system"))

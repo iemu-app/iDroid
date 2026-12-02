@@ -1242,6 +1242,28 @@
         }
       }
     },
+    "This virtual machine keeps its data in a disk image, which this app version no longer opens. Erase the virtual machine and set it up again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この仮想マシンはデータをディスクイメージに保存していますが、このバージョンのアプリではもう開けません。仮想マシンを消去して、もう一度設定してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此虚拟机将数据保存在磁盘映像中，此App版本已无法打开。请抹掉虚拟机并重新设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此虛擬機器將資料儲存在磁碟映像檔中，此App版本已無法打開。請清除虛擬機器並重新設定。"
+          }
+        }
+      }
+    },
     "Virtual machine ended: %@" : {
       "comment" : "The line of the report the end screen offers to copy that says why the run ended. %@ is a clause such as \"it was stopped from the boot screen\".",
       "localizations" : {

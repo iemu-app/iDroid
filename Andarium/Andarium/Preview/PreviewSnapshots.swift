@@ -65,7 +65,7 @@ extension PreviewSnapshotSeed {
             plan = .updatesAtNextStart(from: release, to: PreviewData.systemRelease)
         }
         return SnapshotSummary(
-            id: SnapshotID(), name: name, created: created, releaseID: release, buildNumber: 1_793_463_800, diskGiB: 16,
+            id: SnapshotID(), name: name, created: created, releaseID: release, buildNumber: 1_793_463_800,
             restore: plan, kept: SnapshotFigure(bytes: kept), freesWhenDeleted: SnapshotFigure(bytes: frees))
     }
 
@@ -191,7 +191,7 @@ final class PreviewSnapshotDriver: SnapshotDriver {
             let kept = self.seed.items.map(\.kept.bytes).max() ?? 0
             let made = SnapshotSummary(
                 id: SnapshotID(), name: name, created: self.seed.now ?? Date(), releaseID: PreviewData.systemRelease,
-                buildNumber: 1_793_463_800, diskGiB: 16, restore: .asIs, kept: SnapshotFigure(bytes: kept),
+                buildNumber: 1_793_463_800, restore: .asIs, kept: SnapshotFigure(bytes: kept),
                 freesWhenDeleted: SnapshotFigure(bytes: 16384))
             self.seed.items.append(made)
             return .done(made)
@@ -204,7 +204,6 @@ final class PreviewSnapshotDriver: SnapshotDriver {
             guard let item = self.seed.items.first(where: { $0.id == id }) else { return .refused(.missing) }
             if case .refused(let reason) = item.restore { return .refused(reason) }
             var restored = guest
-            restored.capacityGiB = max(guest.capacityGiB, item.diskGiB)
             restored.usedBytes = item.kept.bytes
             return .done(restored)
         }

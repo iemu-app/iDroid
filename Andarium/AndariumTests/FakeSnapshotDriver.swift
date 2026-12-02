@@ -113,7 +113,7 @@ final class FakeSnapshotDriver: SnapshotDriver {
             if let refusal = self.createRefusal { return .refused(refusal) }
             let made = SnapshotSummary(
                 id: SnapshotID(), name: name, created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1,
-                diskGiB: 16, restore: .asIs, kept: SnapshotFigure(bytes: 4096), freesWhenDeleted: SnapshotFigure(bytes: 4096))
+                restore: .asIs, kept: SnapshotFigure(bytes: 4096), freesWhenDeleted: SnapshotFigure(bytes: 4096))
             self.items.append(made)
             return .done(made)
         }
@@ -193,7 +193,7 @@ enum SnapshotSample {
             ? .asIs : .updatesAtNextStart(from: release, to: "20261109-los24-r20"))
         return SnapshotSummary(
             id: SnapshotID(), name: name, created: Date(timeIntervalSince1970: 1_794_000_000 - ago * 86_400),
-            releaseID: release, buildNumber: 1, diskGiB: 16, restore: plan,
+            releaseID: release, buildNumber: 1, restore: plan,
             kept: SnapshotFigure(bytes: kept), freesWhenDeleted: SnapshotFigure(bytes: frees))
     }
 }

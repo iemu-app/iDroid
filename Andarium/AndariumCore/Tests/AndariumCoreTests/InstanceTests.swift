@@ -5,13 +5,12 @@ import Testing
 @testable import AndariumCore
 
 private func release(
-    _ id: String = "rel-b", build: Int = 200, layout: Int = 1, sha: String = String(repeating: "b", count: 64),
+    _ id: String = "rel-b", build: Int = 200, layout: Int = 2, sha: String = String(repeating: "b", count: 64),
     proof: Bool = false
 ) -> ReleaseIdentity {
     ReleaseIdentity(
         releaseID: id, buildFingerprint: "fp-\(id)", buildNumber: build, securityPatch: "2026-10-01",
-        systemDiskSHA256: sha, dataLayout: layout, minimumGiB: 4, defaultGiB: 8, maximumGiB: 64,
-        isUnsignedProof: proof
+        systemDiskSHA256: sha, dataLayout: layout, isUnsignedProof: proof
     )
 }
 
@@ -134,20 +133,19 @@ struct DecisionVectorTests {
                 )
                 if let target = instance.pendingToReleaseID {
                     state.pendingUpdate = InstanceState.Pending(
-                        toReleaseID: target, snapshot: "data.img.pre-\(target)",
+                        toReleaseID: target, snapshot: "data.pre-\(target)",
                         from: InstanceState.Origin(
                             releaseID: "rel-0", buildFingerprint: "fp", buildIncremental: "50",
-                            systemDiskSHA256: String(repeating: "0", count: 64), dataLayout: 1,
+                            systemDiskSHA256: String(repeating: "0", count: 64), dataLayout: 2,
                             lastBooted: "2026-10-01T00:00:00Z"
                         )
                     )
                 }
                 try files.write(state)
-                try Data("guest data".utf8).write(to: files.data)
+                try files.writeData("guest data")
             }
             if transition.snapshot {
-                try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: true)
-                try Data("snapshot".utf8).write(to: files.snapshot(for: "rel-b"))
+                try FileManager.default.createDirectory(at: files.dataSnapshot(for: "rel-b"), withIntermediateDirectories: true)
             }
             let target = release(
                 transition.release.releaseID, build: transition.release.buildNumber,
@@ -162,10 +160,10 @@ struct DecisionVectorTests {
             let after = try #require(try files.readState())
             #expect(after.pendingUpdate?.toReleaseID == expected.pendingToReleaseID, "\(transition.name)")
             #expect(
-                FileManager.default.fileExists(atPath: files.snapshot(for: "rel-b").path) == expected.snapshot,
+                FileManager.default.fileExists(atPath: files.dataSnapshot(for: "rel-b").path) == expected.snapshot,
                 "\(transition.name)"
             )
-            #expect(try Data(contentsOf: files.data) == Data("guest data".utf8), "\(transition.name)")
+            #expect(files.readData() == "guest data", "\(transition.name)")
         }
     }
 
@@ -203,7 +201,7 @@ struct DecisionVectorTests {
                 )
                 if let target = instance.pendingToReleaseID {
                     state.pendingUpdate = InstanceState.Pending(
-                        toReleaseID: target, snapshot: "data.img.pre-\(target)",
+                        toReleaseID: target, snapshot: "data.pre-\(target)",
                         from: InstanceState.Origin(
                             releaseID: "rel-a", buildFingerprint: "fp", buildIncremental: "100",
                             systemDiskSHA256: String(repeating: "a", count: 64), dataLayout: instance.dataLayout,
@@ -222,7 +220,7 @@ struct DecisionVectorTests {
                 sha: vector.release.systemDiskSHA256
             )
             let decision = InstanceRules.decide(
-                state: state, dataDiskExists: vector.data, snapshotExists: vector.snapshot, release: target, flags: flags
+                state: state, dataExists: vector.data, snapshotExists: vector.snapshot, release: target, flags: flags
             )
             #expect(decision.action.rawValue == vector.expect, "\(vector.name)")
         }
@@ -237,7 +235,8 @@ struct InstanceFileTests {
         let decision = try files.decide(for: first)
         #expect(decision.action == .create)
         try files.apply(decision, release: first)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
+        try files.writeMetadata("metadata")
         return (files, root, first)
     }
 
@@ -268,9 +267,12 @@ struct InstanceFileTests {
         let decision = try files.decide(for: second)
         #expect(decision.action == .update)
         let updated = try files.apply(decision, release: second)
-        let snapshot = files.snapshot(for: "rel-b")
+        let snapshot = files.dataSnapshot(for: "rel-b")
         #expect(FileManager.default.fileExists(atPath: snapshot.path))
-        #expect(try Data(contentsOf: snapshot) == Data("android data".utf8))
+        #expect(files.snapshotData(for: "rel-b") == "android data")
+        // The metadata folder goes with it, and the record names the data folder's.
+        #expect(try String(contentsOf: files.metadataSnapshot(for: "rel-b").appendingPathComponent("misc"), encoding: .utf8) == "metadata")
+        #expect(updated.pendingUpdate?.snapshot == "data.pre-rel-b")
         #expect(updated.pendingUpdate?.toReleaseID == "rel-b" && updated.pendingUpdate?.from.releaseID == "rel-a")
         // Until the update completes, starting is refused.
         #expect(try files.decide(for: second).action == .refusePending)
@@ -278,6 +280,7 @@ struct InstanceFileTests {
         let done = try files.complete(release: second)
         #expect(done.pendingUpdate == nil && done.lastCompleted?.releaseID == "rel-b")
         #expect(!FileManager.default.fileExists(atPath: snapshot.path))
+        #expect(!FileManager.default.fileExists(atPath: files.metadataSnapshot(for: "rel-b").path))
         #expect(try files.decide(for: second).action == .boot)
     }
 
@@ -290,7 +293,7 @@ struct InstanceFileTests {
         let old = release("rel-a", build: 2_026_110_817, sha: String(repeating: "a", count: 64))
         let numbered = release("rel-b", build: 26, sha: String(repeating: "b", count: 64))
         try files.apply(try files.decide(for: old), release: old)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
         try files.complete(release: old)
 
         let update = try files.decide(for: numbered)
@@ -313,31 +316,31 @@ struct InstanceFileTests {
         let r15 = release("r15", build: 15, sha: String(repeating: "b", count: 64))
         let r16 = release("r16", build: 16, sha: String(repeating: "c", count: 64))
         try files.apply(try files.decide(for: r13), release: r13)
-        try Data("data written on r13".utf8).write(to: files.data)
+        try files.writeData("data written on r13")
         try files.complete(release: r13)
 
         let update = try files.decide(for: r15)
         #expect(update.action == .update)
         try files.apply(update, release: r15)
-        #expect(FileManager.default.fileExists(atPath: files.snapshot(for: "r15").path))
+        #expect(FileManager.default.fileExists(atPath: files.dataSnapshot(for: "r15").path))
         // r15 reaches boot_completed: the update is applied.
         let booted = try files.booted(release: r15)
         #expect(booted.pendingUpdate == nil)
-        #expect(!FileManager.default.fileExists(atPath: files.snapshot(for: "r15").path))
-        try Data("r15 upgraded data and a week of user data".utf8).write(to: files.data)
+        #expect(!FileManager.default.fileExists(atPath: files.dataSnapshot(for: "r15").path))
+        try files.writeData("r15 upgraded data and a week of user data")
         // The host dies without a clean power-off; the next start is an
         // ordinary one, not a retry.
         let next = try files.decide(for: r15)
         #expect(next.action == .boot)
         try files.apply(next, release: r15)
-        try Data("r15 upgraded data and a month of user data".utf8).write(to: files.data)
+        try files.writeData("r15 upgraded data and a month of user data")
 
         let newer = try files.decide(for: r16)
         #expect(newer.action == .update)
         let updated = try files.apply(newer, release: r16)
-        let month = Data("r15 upgraded data and a month of user data".utf8)
-        #expect(try Data(contentsOf: files.data) == month)
-        #expect(try Data(contentsOf: files.snapshot(for: "r16")) == month)
+        let month = "r15 upgraded data and a month of user data"
+        #expect(files.readData() == month)
+        #expect(files.snapshotData(for: "r16") == month)
         #expect(updated.pendingUpdate?.from.releaseID == "r15" && updated.pendingUpdate?.toReleaseID == "r16")
         // The update to r16 is now the pending one, with a snapshot of its own.
         #expect(try files.startPlan(for: r16) == .unfinishedUpdate(to: "r16", canRetry: true, canRestore: true))
@@ -348,7 +351,7 @@ struct InstanceFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let second = release("rel-b", build: 200)
         try files.apply(try files.decide(for: second), release: second)
-        try Data("data written by the update".utf8).write(to: files.data)
+        try files.writeData("data written by the update")
 
         let retry = try files.decide(for: second, flags: InstanceFlags(retry: true))
         #expect(retry.action == .retry)
@@ -358,15 +361,17 @@ struct InstanceFileTests {
         let restore = try files.decide(for: second, flags: InstanceFlags(restoreSnapshot: true))
         #expect(restore.action == .restore)
         // The data goes back and nothing else happens.
+        try files.writeMetadata("metadata written by the update")
         let restored = try files.apply(restore, release: second)
-        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
+        #expect(files.readData() == "android data")
+        #expect(files.readMetadata() == "metadata")
         #expect(restored.releaseID == "rel-a" && restored.pendingUpdate == nil)
         // A normal start then decides afresh: the update again, which is what
         // a restore that went straight on to update would have reached.
         let next = try files.decide(for: second)
         #expect(next.action == .update)
         let again = try files.apply(next, release: second)
-        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
+        #expect(files.readData() == "android data")
         #expect(again.pendingUpdate?.toReleaseID == "rel-b")
     }
 
@@ -376,18 +381,18 @@ struct InstanceFileTests {
         let second = release("rel-b", build: 200)
         let newer = release("rel-d", build: 10000, sha: String(repeating: "d", count: 64))
         try files.apply(try files.decide(for: second), release: second)
-        try Data("partially upgraded data".utf8).write(to: files.data)
+        try files.writeData("partially upgraded data")
 
         let decision = try files.decide(for: newer)
         #expect(decision.action == .update)
         let updated = try files.apply(decision, release: newer)
-        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
-        #expect(try Data(contentsOf: files.snapshot(for: "rel-d")) == Data("android data".utf8))
-        #expect(!FileManager.default.fileExists(atPath: files.snapshot(for: "rel-b").path))
+        #expect(files.readData() == "android data")
+        #expect(files.snapshotData(for: "rel-d") == "android data")
+        #expect(!FileManager.default.fileExists(atPath: files.dataSnapshot(for: "rel-b").path))
         #expect(updated.releaseID == "rel-d" && updated.pendingUpdate?.from.releaseID == first.releaseID)
         #expect(updated.pendingUpdate?.toReleaseID == "rel-d" && updated.createdWith == first.releaseID)
         try files.complete(release: newer)
-        #expect(!FileManager.default.fileExists(atPath: files.snapshot(for: "rel-d").path))
+        #expect(!FileManager.default.fileExists(atPath: files.dataSnapshot(for: "rel-d").path))
     }
 
     @Test func aMissingSnapshotLeavesTheUnfinishedUpdatesDataAlone() throws {
@@ -395,15 +400,15 @@ struct InstanceFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let second = release("rel-b", build: 200)
         try files.apply(try files.decide(for: second), release: second)
-        try Data("partially upgraded data".utf8).write(to: files.data)
-        try FileManager.default.removeItem(at: files.snapshot(for: "rel-b"))
+        try files.writeData("partially upgraded data")
+        try FileManager.default.removeItem(at: files.dataSnapshot(for: "rel-b"))
         let state = try Data(contentsOf: files.state)
         let newer = release("rel-d", build: 10000, sha: String(repeating: "d", count: 64))
         let decision = try files.decide(for: newer)
         #expect(decision.action == .refuseConflict)
         #expect(throws: InstanceError.self) { try files.apply(decision, release: newer) }
         #expect(try Data(contentsOf: files.state) == state)
-        #expect(try Data(contentsOf: files.data) == Data("partially upgraded data".utf8))
+        #expect(files.readData() == "partially upgraded data")
     }
 
     @Test func aRefusalChangesNothing() throws {
@@ -426,11 +431,12 @@ struct InstanceFileTests {
         #expect(reset.action == .reset)
         let created = try files.apply(reset, release: second)
         #expect(created.releaseID == "rel-b" && created.createdWith == "rel-b" && created.pendingUpdate == nil)
-        #expect(!FileManager.default.fileExists(atPath: files.data.path))
-        #expect(!FileManager.default.fileExists(atPath: files.snapshot(for: "rel-b").path))
+        #expect(!FileManager.default.fileExists(atPath: files.dataFolder.path))
+        #expect(!FileManager.default.fileExists(atPath: files.metadataFolder.path))
+        #expect(!FileManager.default.fileExists(atPath: files.dataSnapshot(for: "rel-b").path))
     }
 
-    /// What the runtime keeps beside the data disk: a synthetic one, since no
+    /// What the runtime keeps beside the data folder: a synthetic one, since no
     /// real installation's values belong in a test.
     private static let identityContent = Data(
         #"{"ethernet_mac": "02:aa:bb:cc:dd:ee", "schema": 1, "serialno": "0123456789abcdef"}"#.utf8)
@@ -463,7 +469,7 @@ struct InstanceFileTests {
         #expect(manager.fileExists(atPath: files.identity.path))
     }
 
-    @Test func resetAndANewDataDiskEndTheInstallationIdentity() throws {
+    @Test func resetAndANewDataFolderEndTheInstallationIdentity() throws {
         let (files, root, first) = try started()
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = FileManager.default
@@ -477,25 +483,161 @@ struct InstanceFileTests {
         try files.apply(reset, release: first)
         #expect(!manager.fileExists(atPath: files.identity.path) && !manager.fileExists(atPath: leftover.path))
 
-        // A data disk that is gone starts a new installation, whatever lies beside it.
+        // A data folder that is gone starts a new installation, whatever lies beside it.
         try Self.identityContent.write(to: files.identity)
-        try Data("disk".utf8).write(to: files.data)
-        try manager.removeItem(at: files.data)
+        try files.writeData("data")
+        try files.writeMetadata("metadata")
+        try manager.removeItem(at: files.dataFolder)
         let created = try files.decide(for: first)
         #expect(created.action == .create)
         try files.apply(created, release: first)
         #expect(!manager.fileExists(atPath: files.identity.path))
+        // A metadata folder left without its data belongs to no installation.
+        #expect(!manager.fileExists(atPath: files.metadataFolder.path))
     }
 
     @Test func aReleaseIdentityIsReadFromTheManifestAndTheLayout() throws {
         let manifest = #"{"release_id": "20261102-los24-r5", "android": {"fingerprint": "Andarium/lineage_andarium/andarium:17/a/b:user/release-keys", "build_number": 1793463711, "security_patch": "2026-10-01"}}"#
-        let layout = #"{"system_disk": {"sha256": "\#(String(repeating: "c", count: 64))"}, "data_disk": {"layout_version": 1, "capacity_gib": {"minimum": 4, "default": 8, "maximum": 64}}}"#
+        let layout = #"{"schema_version": 3, "sector_size": 512, "system_disk": {"sha256": "\#(String(repeating: "c", count: 64))"}}"#
         let identity = try ReleaseIdentity(manifest: Data(manifest.utf8), layout: Data(layout.utf8))
         #expect(identity.releaseID == "20261102-los24-r5" && identity.buildNumber == 1_793_463_711)
-        #expect(identity.dataLayout == 1 && identity.minimumGiB == 4 && identity.defaultGiB == 8 && identity.maximumGiB == 64)
+        #expect(identity.dataLayout == InstanceFiles.folderDataLayout)
         // A manifest of an earlier schema has no build number.
         let old = #"{"release_id": "20261031-los24-r4", "android": {"fingerprint": "f"}}"#
         #expect(throws: InstanceError.self) { try ReleaseIdentity(manifest: Data(old.utf8), layout: Data(layout.utf8)) }
+        // A layout with a data disk is an older release's, whatever its schema says.
+        let disk = #"{"schema_version": 2, "system_disk": {"sha256": "\#(String(repeating: "c", count: 64))"}, "data_disk": {"layout_version": 1, "capacity_gib": {"minimum": 4, "default": 8, "maximum": 64}}}"#
+        #expect(throws: InstanceError.self) { try ReleaseIdentity(manifest: Data(manifest.utf8), layout: Data(disk.utf8)) }
+        let mixed = #"{"schema_version": 3, "system_disk": {"sha256": "\#(String(repeating: "c", count: 64))"}, "data_disk": {}}"#
+        #expect(throws: InstanceError.self) { try ReleaseIdentity(manifest: Data(manifest.utf8), layout: Data(mixed.utf8)) }
+    }
+}
+
+/// An instance of data layout 1 kept its data on a data disk, `data.img`, and,
+/// where it was made so, /data in its data folder. The one migration keeps
+/// that folder and removes the disk and its snapshots; an instance that has
+/// only the disk is refused and must be made anew.
+struct DataLayoutMigrationTests {
+    private func layoutOne(folder: Bool, pendingTo pending: String? = nil) throws -> (InstanceFiles, URL) {
+        let root = try temporaryDirectory()
+        let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
+        var state = InstanceState(
+            dataLayout: 1, releaseID: "rel-a", buildFingerprint: "fp", buildIncremental: "100",
+            systemDiskSHA256: String(repeating: "a", count: 64), createdWith: "rel-a",
+            lastBooted: "2026-10-01T00:00:00Z"
+        )
+        if let pending {
+            state = InstanceState(
+                dataLayout: 1, releaseID: pending, buildFingerprint: "fp", buildIncremental: "150",
+                systemDiskSHA256: String(repeating: "e", count: 64), createdWith: "rel-a",
+                lastBooted: "2026-10-02T00:00:00Z",
+                pendingUpdate: InstanceState.Pending(
+                    toReleaseID: pending, snapshot: InstanceFiles.legacyDiskSnapshotPrefix + pending,
+                    from: InstanceState.Origin(
+                        releaseID: "rel-a", buildFingerprint: "fp", buildIncremental: "100",
+                        systemDiskSHA256: String(repeating: "a", count: 64), dataLayout: 1,
+                        lastBooted: "2026-10-01T00:00:00Z")))
+        }
+        try files.write(state)
+        try Data("disk with metadata".utf8).write(to: files.legacyDataDisk)
+        if folder { try files.writeData("android data") }
+        if let pending {
+            try Data("disk snapshot".utf8).write(
+                to: files.directory.appendingPathComponent(InstanceFiles.legacyDiskSnapshotPrefix + pending))
+            if folder {
+                try FileManager.default.createDirectory(at: files.dataSnapshot(for: pending), withIntermediateDirectories: true)
+                try Data("data before the update".utf8).write(to: files.dataSnapshot(for: pending).appendingPathComponent("payload"))
+            }
+        }
+        return (files, root)
+    }
+
+    @Test func aFolderGuestMigratesKeepingItsDataAndLosingItsDisk() throws {
+        let (files, root) = try layoutOne(folder: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("old copy".utf8).write(to: files.directory.appendingPathComponent("data.img.pre-rel-0"))
+        let next = release("rel-b", build: 200)
+        #expect(files.startPlan(for: next) == .update(from: "rel-a", to: "rel-b"))
+        let decision = try files.decide(for: next)
+        #expect(decision.action == .migrate)
+        let migrated = try files.apply(decision, release: next)
+        #expect(migrated.dataLayout == InstanceFiles.folderDataLayout && migrated.pendingUpdate?.from.dataLayout == 1)
+        #expect(files.readData() == "android data")
+        #expect(files.snapshotData(for: "rel-b") == "android data")
+        // The disk and its copies are gone; the runtime makes the metadata folder anew.
+        let manager = FileManager.default
+        #expect(!manager.fileExists(atPath: files.legacyDataDisk.path))
+        #expect(!manager.fileExists(atPath: files.directory.appendingPathComponent("data.img.pre-rel-0").path))
+        #expect(!manager.fileExists(atPath: files.metadataFolder.path))
+        #expect(!manager.fileExists(atPath: files.metadataSnapshot(for: "rel-b").path))
+        // The update ends as any other.
+        try files.booted(release: next)
+        #expect(!manager.fileExists(atPath: files.dataSnapshot(for: "rel-b").path))
+        #expect(try files.decide(for: next).action == .boot)
+    }
+
+    @Test func aDiskOnlyGuestIsRefusedBeforeAnythingChanges() throws {
+        let (files, root) = try layoutOne(folder: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let next = release("rel-b", build: 200)
+        #expect(files.keepsDataOnDiskOnly)
+        #expect(files.startPlan(for: next) == .blocked(.dataOnDisk))
+        let decision = try files.decide(for: next)
+        #expect(decision.action == .migrate)
+        let before = try Data(contentsOf: files.state)
+        #expect(throws: InstanceError.refused(StartBlock.dataOnDisk.explanation)) {
+            try files.apply(decision, release: next)
+        }
+        #expect(try Data(contentsOf: files.state) == before)
+        #expect(FileManager.default.fileExists(atPath: files.legacyDataDisk.path))
+        // Erasing it is the way out: the next start makes a new guest.
+        try files.removeAll()
+        #expect(!FileManager.default.fileExists(atPath: files.legacyDataDisk.path))
+        #expect(files.startPlan(for: next) == .firstStart)
+    }
+
+    @Test func anUnfinishedUpdateOfAFolderGuestIsPutBackFromItsFolderThenMigrated() throws {
+        let (files, root) = try layoutOne(folder: true, pendingTo: "rel-p")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let next = release("rel-b", build: 200)
+        let decision = try files.decide(for: next)
+        #expect(decision.action == .migrate)
+        let migrated = try files.apply(decision, release: next)
+        // The data the unfinished update started from, then the migration over it.
+        #expect(files.readData() == "data before the update")
+        #expect(migrated.releaseID == "rel-b" && migrated.pendingUpdate?.from.releaseID == "rel-a")
+        #expect(migrated.dataLayout == InstanceFiles.folderDataLayout)
+        let manager = FileManager.default
+        #expect(!manager.fileExists(atPath: files.legacyDataDisk.path))
+        #expect(!manager.fileExists(atPath: files.directory.appendingPathComponent("data.img.pre-rel-p").path))
+        #expect(!manager.fileExists(atPath: files.dataSnapshot(for: "rel-p").path))
+    }
+
+    @Test func anUnfinishedUpdateOfADiskOnlyGuestIsRefused() throws {
+        let (files, root) = try layoutOne(folder: false, pendingTo: "rel-p")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let next = release("rel-b", build: 200)
+        #expect(files.startPlan(for: next) == .blocked(.dataOnDisk))
+        let before = try Data(contentsOf: files.state)
+        #expect(throws: InstanceError.self) { try files.apply(try files.decide(for: next), release: next) }
+        #expect(try Data(contentsOf: files.state) == before)
+        #expect(FileManager.default.fileExists(atPath: files.legacyDataDisk.path))
+    }
+
+    @Test func aNewGuestOverAnEarlierLayoutsDiskLeavesNoDisk() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
+        try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: true)
+        try Data("stale disk".utf8).write(to: files.legacyDataDisk)
+        try Data("stale copy".utf8).write(to: files.directory.appendingPathComponent("data.img.pre-rel-0"))
+        let first = release("rel-a", build: 100)
+        let reset = try files.decide(for: first, flags: InstanceFlags(reset: true))
+        try files.apply(reset, release: first)
+        let manager = FileManager.default
+        #expect(!manager.fileExists(atPath: files.legacyDataDisk.path))
+        #expect(!manager.fileExists(atPath: files.directory.appendingPathComponent("data.img.pre-rel-0").path))
+        #expect(try files.readState()?.dataLayout == InstanceFiles.folderDataLayout)
     }
 }
 
@@ -511,15 +653,15 @@ struct UnsignedProofInstanceTests {
         _ id: String, build: Int, sha: String, pending: String? = nil, proof: Bool = false
     ) -> InstanceState {
         var state = InstanceState(
-            dataLayout: 1, releaseID: id, buildFingerprint: "fp", buildIncremental: String(build),
+            dataLayout: 2, releaseID: id, buildFingerprint: "fp", buildIncremental: String(build),
             systemDiskSHA256: sha, createdWith: id, lastBooted: "2026-10-01T00:00:00Z", isUnsignedProof: proof
         )
         if let pending {
             state.pendingUpdate = InstanceState.Pending(
-                toReleaseID: pending, snapshot: "data.img.pre-\(pending)",
+                toReleaseID: pending, snapshot: "data.pre-\(pending)",
                 from: InstanceState.Origin(
                     releaseID: "rel-0", buildFingerprint: "fp", buildIncremental: "50",
-                    systemDiskSHA256: String(repeating: "0", count: 64), dataLayout: 1, lastBooted: "2026-09-01T00:00:00Z"
+                    systemDiskSHA256: String(repeating: "0", count: 64), dataLayout: 2, lastBooted: "2026-09-01T00:00:00Z"
                 )
             )
         }
@@ -534,14 +676,14 @@ struct UnsignedProofInstanceTests {
         flags: InstanceFlags = InstanceFlags()
     ) -> InstanceAction {
         InstanceRules.decide(
-            state: state, dataDiskExists: data, snapshotExists: snapshot, release: release, flags: flags
+            state: state, dataExists: data, snapshotExists: snapshot, release: release, flags: flags
         ).action
     }
 
     @Test func aFreshInstanceStartsTheProof() {
         let proof = release(Self.proof, build: 300, sha: sha, proof: true)
         #expect(decide(nil, data: false, proof) == .create)
-        #expect(InstanceRules.plan(state: nil, dataDiskExists: false, snapshotExists: false, release: proof) == .firstStart)
+        #expect(InstanceRules.plan(state: nil, dataExists: false, snapshotExists: false, release: proof) == .firstStart)
         // A record with no data behind it holds nothing to keep, whichever system wrote it.
         #expect(decide(state("rel-a", build: 100, sha: otherSHA), data: false, proof) == .create)
         #expect(decide(state("unsigned-proof-p0", build: 250, sha: otherSHA, proof: true), data: false, proof) == .create)
@@ -553,7 +695,7 @@ struct UnsignedProofInstanceTests {
         let proof = release(Self.proof, build: 300, sha: sha, proof: true)
         let created = state(Self.proof, build: 300, sha: sha, proof: true)
         #expect(decide(created, proof) == .boot)
-        #expect(InstanceRules.plan(state: created, dataDiskExists: true, snapshotExists: false, release: proof) == .normal)
+        #expect(InstanceRules.plan(state: created, dataExists: true, snapshotExists: false, release: proof) == .normal)
         // One proof ID, two disks is the same conflict as for a release.
         #expect(decide(created, release(Self.proof, build: 300, sha: otherSHA, proof: true)) == .refuseConflict)
     }
@@ -565,7 +707,7 @@ struct UnsignedProofInstanceTests {
             let proof = release(Self.proof, build: build, layout: layout, sha: sha, proof: true)
             #expect(decide(real, proof) == .refuseConflict, "build \(build) layout \(layout)")
             #expect(
-                InstanceRules.plan(state: real, dataDiskExists: true, snapshotExists: false, release: proof)
+                InstanceRules.plan(state: real, dataExists: true, snapshotExists: false, release: proof)
                     == .blocked(.mismatch), "build \(build) layout \(layout)")
         }
         // An update that did not finish, with or without its snapshot, and the ways out of it.
@@ -588,12 +730,12 @@ struct UnsignedProofInstanceTests {
             release("rel-c", build: 400, sha: otherSHA),
             release("rel-c", build: 200, sha: otherSHA),
             release("rel-c", build: 300, sha: otherSHA),
-            release("rel-c", build: 400, layout: 2, sha: otherSHA),
+            release("rel-c", build: 400, layout: 3, sha: otherSHA),
         ]
         for candidate in candidates {
             #expect(decide(created, candidate) == .refuseConflict, "\(candidate.releaseID) \(candidate.buildNumber)")
             #expect(
-                InstanceRules.plan(state: created, dataDiskExists: true, snapshotExists: false, release: candidate)
+                InstanceRules.plan(state: created, dataExists: true, snapshotExists: false, release: candidate)
                     == .blocked(.mismatch))
         }
         // The data is gone: a real release starts a new instance.
@@ -614,7 +756,7 @@ struct UnsignedProofInstanceTests {
         #expect(decide(real, release("rel-b", build: 200, sha: sha)) == .update)
         #expect(decide(real, release("rel-b", build: 50, sha: sha)) == .refuseDowngrade)
         #expect(decide(real, release("rel-b", build: 100, sha: sha)) == .refuseConflict)
-        #expect(decide(real, release("rel-b", build: 200, layout: 2, sha: sha)) == .migrate)
+        #expect(decide(real, release("rel-b", build: 200, layout: 3, sha: sha)) == .migrate)
         // A release ID that only contains the words is no proof.
         let named = state("rel-unsigned-proof-a", build: 100, sha: otherSHA)
         #expect(decide(named, release("rel-b", build: 200, sha: sha)) == .update)
@@ -635,7 +777,7 @@ struct UnsignedProofInstanceTests {
                 #expect(decide(unfinished, snapshot: snapshot, proof, flags: flags) == .refuseConflict, "\(snapshot) \(flags)")
             }
             #expect(
-                InstanceRules.plan(state: unfinished, dataDiskExists: true, snapshotExists: snapshot, release: proof)
+                InstanceRules.plan(state: unfinished, dataExists: true, snapshotExists: snapshot, release: proof)
                     == .blocked(.mismatch))
         }
         // The same ID and the same disk is no different: the marker says it.
@@ -656,7 +798,7 @@ struct UnsignedProofInstanceTests {
         for signed in [release(sharedID, build: 200, sha: otherSHA), release(sharedID, build: 200, sha: sha)] {
             #expect(decide(created, signed) == .refuseConflict)
             #expect(
-                InstanceRules.plan(state: created, dataDiskExists: true, snapshotExists: false, release: signed)
+                InstanceRules.plan(state: created, dataExists: true, snapshotExists: false, release: signed)
                     == .blocked(.mismatch))
             #expect(decide(created, signed, flags: InstanceFlags(retry: true)) == .refuseConflict)
             #expect(decide(created, signed, flags: InstanceFlags(restoreSnapshot: true)) == .refuseConflict)
@@ -695,10 +837,10 @@ struct UnsignedProofInstanceTests {
         let first = release("rel-a", build: 100, sha: otherSHA)
         let second = release(sharedID, build: 200, sha: sha)
         try files.apply(try files.decide(for: first), release: first)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
         try files.complete(release: first)
         try files.apply(try files.decide(for: second), release: second)
-        let snapshot = files.snapshot(for: sharedID)
+        let snapshot = files.dataSnapshot(for: sharedID)
         #expect(FileManager.default.fileExists(atPath: snapshot.path))
         let record = try Data(contentsOf: files.state)
 
@@ -711,8 +853,8 @@ struct UnsignedProofInstanceTests {
         }
         #expect(files.startPlan(for: proof) == .blocked(.mismatch))
         #expect(try Data(contentsOf: files.state) == record)
-        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
-        #expect(try Data(contentsOf: snapshot) == Data("android data".utf8))
+        #expect(files.readData() == "android data")
+        #expect(files.snapshotData(for: sharedID) == "android data")
         // The signed release keeps Try Again and the restore of its own update.
         #expect(try files.decide(for: second, flags: InstanceFlags(retry: true)).action == .retry)
         #expect(try files.decide(for: second, flags: InstanceFlags(restoreSnapshot: true)).action == .restore)
@@ -724,7 +866,7 @@ struct UnsignedProofInstanceTests {
         let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
         let first = release("rel-a", build: 100, sha: otherSHA)
         try files.apply(try files.decide(for: first), release: first)
-        try Data("android data".utf8).write(to: files.data)
+        try files.writeData("android data")
 
         let proof = release(Self.proof, build: 300, sha: sha, proof: true)
         let refused = try files.decide(for: proof)
@@ -732,23 +874,23 @@ struct UnsignedProofInstanceTests {
         let before = try Data(contentsOf: files.state)
         #expect(throws: InstanceError.self) { try files.apply(refused, release: proof) }
         #expect(try Data(contentsOf: files.state) == before)
-        #expect(try Data(contentsOf: files.data) == Data("android data".utf8))
+        #expect(files.readData() == "android data")
         #expect(files.startPlan(for: proof) == .blocked(.mismatch))
 
         // Erase, then the proof starts a fresh instance, and starts it again.
         try files.removeAll()
         try files.apply(try files.decide(for: proof), release: proof)
-        try Data("proof data".utf8).write(to: files.data)
+        try files.writeData("proof data")
         #expect(try files.readState()?.releaseID == Self.proof)
         #expect(try files.decide(for: proof).action == .boot)
         // And a real release is refused by it, the data kept.
         let next = release("rel-c", build: 400, sha: otherSHA)
         #expect(try files.decide(for: next).action == .refuseConflict)
-        #expect(try Data(contentsOf: files.data) == Data("proof data".utf8))
+        #expect(files.readData() == "proof data")
     }
 
     @Test func aReleaseIdentityKnowsAProofFromItsManifestsAcceptanceAlone() throws {
-        let layout = #"{"system_disk": {"sha256": "\#(String(repeating: "c", count: 64))"}, "data_disk": {"layout_version": 1, "capacity_gib": {"minimum": 4, "default": 8, "maximum": 64}}}"#
+        let layout = #"{"schema_version": 3, "system_disk": {"sha256": "\#(String(repeating: "c", count: 64))"}}"#
         func identity(_ id: String, acceptance: String?) throws -> ReleaseIdentity {
             let field = acceptance.map { #""acceptance": "\#($0)", "# } ?? ""
             let manifest = #"{\#(field)"release_id": "\#(id)", "android": {"fingerprint": "f", "build_number": 29, "security_patch": "2026-10-01"}}"#
@@ -885,7 +1027,7 @@ struct UnsignedProofInstanceTests {
         let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
         let proof = release(Self.proof, build: 300, sha: sha, proof: true)
         try files.apply(try files.decide(for: proof), release: proof)
-        try Data("proof data".utf8).write(to: files.data)
+        try files.writeData("proof data")
         #expect(try files.readState()?.isUnsignedProof == true)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: files.state)) as? [String: Any])
         #expect(object["schema"] as? Int == 2 && object["unsigned_proof"] as? Bool == true)
@@ -902,7 +1044,7 @@ struct UnsignedProofInstanceTests {
 
 /// Whether a guest's first Android boot has been seen to complete, which the
 /// slow-start notice reads to give a first boot its longer time: a persisted
-/// fact, since the plan from the files says only that the data disk exists.
+/// fact, since the plan from the files says only that the data folder exists.
 struct FirstBootMarkerTests {
     @Test func aGuestsFirstBootIsPendingUntilAndroidBootedOnce() throws {
         let root = try temporaryDirectory()
@@ -912,10 +1054,10 @@ struct FirstBootMarkerTests {
         #expect(!files.firstBootPending)
         try files.apply(files.decide(for: first), release: first)
         #expect(files.firstBootPending)
-        // The runtime made the data disk and the process ended before the
+        // The runtime made the data folder and the process ended before the
         // kernel ran: the files say an ordinary start, and the boot is still
         // the first.
-        try Data("data".utf8).write(to: files.data)
+        try files.writeData("data")
         let again = try files.decide(for: first)
         #expect(again.action == .boot && files.startPlan(for: first) == .normal)
         try files.apply(again, release: first)
@@ -934,7 +1076,7 @@ struct FirstBootMarkerTests {
         let files = InstanceFiles(directory: root)
         let first = release()
         try files.apply(files.decide(for: first), release: first)
-        try Data("data".utf8).write(to: files.data)
+        try files.writeData("data")
         try files.complete(release: first)
         #expect(!files.firstBootPending)
     }
@@ -945,7 +1087,7 @@ struct FirstBootMarkerTests {
         let files = InstanceFiles(directory: root)
         let first = release()
         try files.apply(files.decide(for: first), release: first)
-        try Data("data".utf8).write(to: files.data)
+        try files.writeData("data")
         try files.booted(release: first)
         #expect(!files.firstBootPending)
         // A reset makes a new instance: its first boot is pending.
@@ -964,7 +1106,7 @@ struct FirstBootMarkerTests {
         let first = release()
         try files.apply(files.decide(for: first), release: first)
         try FileManager.default.removeItem(at: files.firstBoot)
-        try Data("data".utf8).write(to: files.data)
+        try files.writeData("data")
         #expect(!files.firstBootPending)
         try files.apply(files.decide(for: first), release: first)
         #expect(!files.firstBootPending)

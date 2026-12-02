@@ -847,7 +847,7 @@ final class AndroidAppsModelTests {
     @Test func aRequestHeldForARestoreStartsOnlyOnceTheRestoredGuestIsAdopted() async throws {
         let rig = try rig(phase: .home, plan: .normal)
         let item = SnapshotSummary(
-            id: SnapshotID(), name: "Before", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1, diskGiB: 16,
+            id: SnapshotID(), name: "Before", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1,
             restore: .asIs, kept: SnapshotFigure(bytes: 7_000_000_000), freesWhenDeleted: SnapshotFigure(bytes: 4096))
         let fake = FakeSnapshotDriver(items: [item])
         rig.model.snapshotDriver = fake
@@ -872,7 +872,7 @@ final class AndroidAppsModelTests {
     @Test func aRestoreThatRefusesStillReleasesTheHeldRequest() async throws {
         let rig = try rig(phase: .home, plan: .normal)
         let item = SnapshotSummary(
-            id: SnapshotID(), name: "Before", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1, diskGiB: 16,
+            id: SnapshotID(), name: "Before", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1,
             restore: .asIs, kept: SnapshotFigure(bytes: 4096), freesWhenDeleted: SnapshotFigure(bytes: 4096))
         let fake = FakeSnapshotDriver(items: [item])
         rig.model.snapshotDriver = fake
@@ -890,7 +890,7 @@ final class AndroidAppsModelTests {
     @Test func aTapBetweenTheUnlockAndTheAdoptionOfARestoredGuestWaitsForTheAdoption() async throws {
         let rig = try rig(phase: .home, plan: .normal)
         let item = SnapshotSummary(
-            id: SnapshotID(), name: "Before", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1, diskGiB: 16,
+            id: SnapshotID(), name: "Before", created: Date(), releaseID: "20261109-los24-r20", buildNumber: 1,
             restore: .asIs, kept: SnapshotFigure(bytes: 7_000_000_000), freesWhenDeleted: SnapshotFigure(bytes: 4096))
         let fake = FakeSnapshotDriver(items: [item])
         rig.model.snapshotDriver = fake

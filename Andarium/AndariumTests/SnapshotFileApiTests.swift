@@ -123,12 +123,12 @@ struct SnapshotFileApiTests {
         let disk = fixture.disk
 
         let made = try storage.createSnapshot(named: "Test")
-        #expect(made.restore == .asIs && made.diskGiB == 1)
+        #expect(made.restore == .asIs)
         try SnapshotTestDisk.write(disk, at: 0, count: 1 << 20, value: 2)
         #expect(try SnapshotTestDisk.read(disk, at: 0) == 2)
         let restored = try storage.restoreSnapshot(made.id, guest: fixture.guest)
         #expect(try SnapshotTestDisk.read(disk, at: 0) == 1)
-        #expect(restored.capacityGiB >= 1)
+        #expect(restored.usedBytes >= 1 << 20)
 
         let listing = storage.snapshotListing()
         let item = try #require(listing.items.first)

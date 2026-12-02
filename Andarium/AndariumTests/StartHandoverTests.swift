@@ -168,8 +168,9 @@ struct StartHandoverTests {
     }
 
     /// A guest whose update did not finish: the record says so, the snapshot
-    /// holds the data the update started from, and `data.img` is what the
-    /// update's start wrote since. A Restore puts the snapshot back.
+    /// holds the data the update started from, and the data folder is what
+    /// the update's start wrote since. A Restore puts the snapshot back. The
+    /// file returned is the one in the data folder that tells the two apart.
     private func unfinishedUpdate(in directory: URL) throws -> URL {
         let systemDirectory = try #require(Bundle.main.resourceURL).appendingPathComponent(SystemFolder.name)
         let current = try SystemFolder.release(in: systemDirectory).identity
@@ -177,14 +178,15 @@ struct StartHandoverTests {
         let earlier = ReleaseIdentity(
             releaseID: "earlier-release", buildFingerprint: "earlier", buildNumber: current.buildNumber - 1,
             securityPatch: "2026-01-01", systemDiskSHA256: String(repeating: "a", count: 64),
-            dataLayout: current.dataLayout, minimumGiB: current.minimumGiB, defaultGiB: current.defaultGiB,
-            maximumGiB: current.maximumGiB)
+            dataLayout: current.dataLayout)
         let files = InstanceFiles(directory: directory)
+        let marker = files.dataFolder.appendingPathComponent("marker")
         try files.apply(files.decide(for: earlier), release: earlier)
-        try Data("before-update".utf8).write(to: files.data)
+        try FileManager.default.createDirectory(at: files.dataFolder, withIntermediateDirectories: true)
+        try Data("before-update".utf8).write(to: marker)
         try files.apply(files.decide(for: current), release: current)
-        try Data("after-update".utf8).write(to: files.data)
-        return files.data
+        try Data("after-update".utf8).write(to: marker)
+        return marker
     }
 
     /// The review's sequence on the real storage: a start is stopped while its
@@ -312,7 +314,7 @@ struct StartHandoverTests {
 
     // MARK: The first boot
 
-    /// The guest's data disk exists and its record says the first boot did
+    /// The guest's data folder exists and its record says the first boot did
     /// not complete (an earlier start ended before Android booted): the start
     /// the model begins is long by its nature, as the first start is.
     @Test func aGuestWhoseFirstBootDidNotCompleteStartsWithTheLongerTime() throws {
@@ -322,7 +324,7 @@ struct StartHandoverTests {
         let current = try SystemFolder.release(in: systemDirectory).identity
         let files = InstanceFiles(directory: rig.directory)
         try files.apply(files.decide(for: current), release: current)
-        try Data("data".utf8).write(to: files.data)
+        try FileManager.default.createDirectory(at: files.dataFolder, withIntermediateDirectories: true)
         #expect(rig.runtime.firstBootPending())
         rig.model.start(.normal)
         #expect(rig.model.slowStart.longByNature && rig.model.slowStart.patience == SlowStart.firstStartThreshold)

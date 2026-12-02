@@ -402,58 +402,56 @@ control out.
   VoiceOver's increment and decrement then move to the next labelled one.
 - **Storage.** A guest's files live in `Library/Guest/` of the application's
   container behind `GuestStorage`. The system disk is Android's, read-only, and
-  stays in the release directory; the runtime creates the data disk `data.img`
-  at the first start, sized by the guest's capacity, and only grows it after.
-  A larger size chosen in Resize waits on Home and applies as the next start,
-  of any kind, is handed to the runtime (`Lifecycle.start`), which grows the
-  disk then; the guest records the new capacity at that point, so a start that
-  ends early leaves no growth pending beside a disk that already has it.
-  The runtime passes both paths to Linux in a kernel argument, so they stay at
-  paths free of spaces and the other characters `DiskPath` refuses (which is
-  why the guest is not in `Application Support`).
-  Android's shared storage (/sdcard) of a guest created on a volume that tells
-  names apart by case, an iPhone's or an iPad's, is the application's
+  stays in the release directory, whose path the runtime passes to Linux in a
+  kernel argument, so it stays free of spaces and the other characters
+  `DiskPath` refuses. Android's /data and /metadata are the guest's folders
+  `data` and `metadata`, which the runtime makes at the first start and shares
+  through darwinfs (`android_data_folder_path`,
+  `android_metadata_folder_path`), the bootloader message being the file
+  `metadata/misc`. They have no capacity: the data takes the device's free
+  space as Android writes it, and the used size Home shows is what the two
+  folders hold. A guest an earlier version kept on a data disk (`data.img`)
+  and with /data in its folder, an iPhone's or an iPad's, is converted by its
+  next start (the data layout's migration): the folder stays, the disk and
+  its update copies go, and the runtime makes /metadata anew. A guest that has
+  only the disk is not converted: Home says it must be erased and set up again
+  (`StartBlock.dataOnDisk`).
+  Android's shared storage (/sdcard) of a guest is the application's
   `Documents` folder, which the Files app shows as Andarium's: the runtime
-  mounts it over Android's media through darwinfs (`android_host_media_path`),
-  and the files are the device's. The choice is made at creation and stored
-  (`Guest.sharedStorageInFiles`); a guest on a volume that does not, a Mac's,
-  and one created before the choice keep it on the data disk. Such a guest
-  also keeps Android's /data in a folder beside its data disk, `data`
-  (`Guest.dataInFolder`, `android_host_data_path`), the disk keeping
-  /metadata: an update snapshots the folder with the disk, erasing removes
-  it, a start refuses a guest whose folder is gone, and Android's own factory
-  reset empties it. The used size is the data disk's and the folder's, and
-  Home shows no capacity for such a guest, whose /data uses the device's free
-  storage. A test instance keeps its folders beside its guest. While the guest runs, `SharedStorageWatcher` (a
+  mounts it over Android's media through darwinfs with the host's own names
+  (`android_host_media_path`), and the files are the device's. The choice is
+  made at creation and stored (`Guest.sharedStorageInFiles`); a guest created
+  before the choice keeps it in /data. A test instance keeps its folders
+  beside its guest. While the guest runs, `SharedStorageWatcher` (a
   file presenter of the folder) sends what the Files app and other
   applications change in it, through file coordination, to Android's media
   index; Android scans the whole volume itself when it boots.
 - **Updates.** `InstanceRules.decide` applies the rules of the
   [Android README](../android/lineage-24/README.md#guest-instance-storage) and
-  `StartPlan` is what Home shows of them before Start. An update clones
-  `data.img` first, and /data's folder of a guest that keeps /data in one (the
-  update's copy, until the updated Android has booted), and Erase virtual
-  machine deletes everything the guest has stored, its snapshots, the adb key,
-  its installation identity and the shared storage folder's contents of a
-  guest that kept its shared storage there included.
+  `StartPlan` is what Home shows of them before Start. An update clones both
+  folders first (the update's copy, until the updated Android has booted), and
+  Erase virtual machine deletes everything the guest has stored, its
+  snapshots, the adb key, its installation identity and the shared storage
+  folder's contents of a guest that kept its shared storage there included.
 - **Backup.** The guest, its shared storage folder included, is left out of
   iCloud and computer backups unless the user turns on Include in backups. Its
   snapshots are never backed up.
-- **Snapshots.** A snapshot is an APFS clone of `data.img` with a copy of
-  `instance.json`, in `Library/Guest/Snapshots/` (`SnapshotStore`): it costs
-  nothing when made and then the blocks the guest rewrites. It keeps the data
-  and the record of its Android, not the guest's choices, the system disk or
-  the adb key; a restore keeps the installation's identity. Create, Restore and
-  Delete run only while the guest is stopped
-  (Home, with no run active, pending or launching, since iOS takes no file lock
-  on the disk), and Create only after Android's own shut down and with no
-  update unfinished and on a volume that clones. Restore replaces the data and
-  keeps nothing of the state it replaces; a snapshot of an older Android then
-  updates at the next start, and one of a newer Android or an older layout is
-  refused. Rename runs at any time.
+- **Snapshots.** A snapshot is an APFS clone of the `data` and `metadata`
+  folders with a copy of `instance.json`, in `Library/Guest/Snapshots/`
+  (`SnapshotStore`): it costs nothing when made and then the blocks the guest
+  rewrites. It keeps the data and the record of its Android, not the guest's
+  choices, the system disk, the shared storage in the Files app or the adb
+  key; a restore keeps the installation's identity. Create, Restore and Delete
+  run only while the guest is stopped (Home, with no run active, pending or
+  launching, since iOS takes no file lock on the folders), and Create only
+  after Android's own shut down and with no update unfinished and on a volume
+  that clones. Restore replaces the data and keeps nothing of the state it
+  replaces; a snapshot of an older Android then updates at the next start, and
+  one of a newer Android or an older layout is refused. Rename runs at any
+  time.
   Each operation has one commit point (the snapshot's rename into place, the
-  set-aside rename of a delete, the rename of a restore's clone over
-  `data.img`): an error before it changes nothing, and one after it does not
+  set-aside rename of a delete, the swap of a restore's clone with the `data`
+  folder): an error before it changes nothing, and one after it does not
   fail the operation. A restore that took effect and did not finish completes
   at the next start or launch (`TwoDiskStorage.recoverSnapshots` runs before
   the guest is read); until then Create and Restore are refused and every
@@ -501,10 +499,10 @@ control out.
 ## Runtime
 
 The device application drives the Android runtime through the same loader as
-Kernarium. A run starts when the guest's display has its size and the disk is
-ready, on a thread of its own. Android's clean power-off releases the kernel's
+Kernarium. A run starts when the guest's display has its size and the guest's
+files are ready, on a thread of its own. Android's clean power-off releases the kernel's
 resources and guest RAM and returns to Home, which states the storage the data
-disk then holds and where Start boots again in the same process; an unclean
+then takes and where Start boots again in the same process; an unclean
 shutdown, a host stop or a cleanup that fails keeps the failure screen and
 requires reopening Andarium. A run the host cannot give the guest's memory
 ends before the kernel starts with a result of its own
@@ -556,6 +554,18 @@ address space holds, so this is a fallback.
   session, as the launch's recovery mode does, whatever the start was: `adb
   reboot recovery`, the recovery image's own menu, Android's rescue after
   failed boots. The recovery's reboot is a restart into a normal session.
+- **Android's rescue.** After boots that failed, Android's RescueParty asks
+  to try again or to erase its data: the runtime boots nothing more and ends
+  the run, at the first boot or at a restart
+  (`KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT`, `RunEnd.rescuePrompt`). The guest
+  is released, so the run ends at Home, which asks Try Again, Erase Data or
+  Cancel; Cancel leaves the question, which the next start meets again. The
+  answer goes to the runtime (`kernarium_runtime_loader_answer_rescue_prompt`)
+  and the guest starts: Erase Data empties both folders but `misc`, as
+  Android's own factory reset does, and keeps the installation's identity and
+  the shared storage in the Files app. Android's own factory reset is the
+  runtime's before the boot that follows, and Home learns of it only from the
+  storage the data takes.
 - **Time zone.** Every start gives the guest the host's zone
   (`GuestTimeZone`, the boot request's `android_time_zone`); the system image
   applies it unless the guest's user chose a zone
@@ -1050,10 +1060,11 @@ address space holds, so this is a fallback.
   Settings may show more. Once Android has booted a normal start, the
   application reads it (`RunSpace.nextCheck`: every 2 s near the limit, every
   30 s on a roomy device) and pauses the guest below 1 GiB
-  (`RunSpace.pauseBelowBytes`), before the data disk can fail to grow. A full
-  volume holds the guest's disk I/O until it has room instead of
-  failing it ([kernel contract](../kernel/common/README.md#block-devices-and-filesystems)),
-  and the pause stays the guard. The pause is the runtime's
+  (`RunSpace.pauseBelowBytes`): a write to Android's folders that the device
+  cannot take fails in the guest as a full volume, so the pause is the guard.
+  A start needs room for Android's own writes (`RunSpace.startReserveBytes`),
+  and setting a guest up room for its first start
+  (`RunSpace.firstStartReserveBytes`). The pause is the runtime's
   suspension with the storage written back first and the RAM kept in the
   process: no image of it goes to the device that is short of space
   ([lifecycle](../docs/architecture.md#guest-lifecycle)). The suspension is

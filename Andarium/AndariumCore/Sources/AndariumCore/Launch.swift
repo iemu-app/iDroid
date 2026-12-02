@@ -16,10 +16,8 @@ public struct LaunchOverrides: Equatable, Sendable {
         /// stated before `displayScale`, which is read where this is stated
         /// and that is not.
         case retinaMode
-        /// "normal" or "recovery": start at launch.
+        /// "normal": start at launch.
         case start
-        /// Kernarium's boot mode, whose "recovery" also asks for a start.
-        case bootMode
         /// "1" erases the guest's data before the start.
         case erase
         /// "1" opens the session with its statistics on screen and prints
@@ -73,14 +71,7 @@ public struct LaunchOverrides: Equatable, Sendable {
         capacityGiB = integer(.diskGiB, in: Limits.capacityRangeGiB)
         displayScale = value(.displayScale).flatMap { GuestDisplayScale(text: $0) }
             ?? flag(.retinaMode).map { $0 ? .native : .points }
-        switch value(.start) {
-        case "normal"?: start = .normal
-        case "recovery"?: start = .recovery
-        default:
-            // Kernarium's boot-mode name asks for a start only where the
-            // launch names Recovery; the others leave Home alone.
-            if value(.bootMode) == "recovery" { start = .recovery }
-        }
+        if value(.start) == "normal" { start = .normal }
         erase = value(.erase) == "1"
         statistics = flag(.stats)
         followsDeviceOrientation = flag(.followsOrientation)

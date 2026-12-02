@@ -52,90 +52,88 @@ struct SnapshotRulesTests {
     // MARK: Create
 
     @Test func createIsAllowedOnAShutDownDiskOfThisRelease() {
-        #expect(SnapshotRules.createRefusal(state: state(), dataDiskExists: true, release: older) == nil)
+        #expect(SnapshotRules.createRefusal(state: state(), dataExists: true, release: older) == nil)
     }
 
     @Test func createRefusesWhatIsNotAShutDownDiskOfAKnownRecord() {
-        #expect(SnapshotRules.createRefusal(state: state(), dataDiskExists: false, release: older) == .noData)
-        #expect(SnapshotRules.createRefusal(state: nil, dataDiskExists: true, release: older) == .mismatch)
-        #expect(SnapshotRules.createRefusal(state: state(completed: nil), dataDiskExists: true, release: older) == .notShutDown)
+        #expect(SnapshotRules.createRefusal(state: state(), dataExists: false, release: older) == .noData)
+        #expect(SnapshotRules.createRefusal(state: nil, dataExists: true, release: older) == .mismatch)
+        #expect(SnapshotRules.createRefusal(state: state(completed: nil), dataExists: true, release: older) == .notShutDown)
         // Another system disk under the same release.
         let other = snapshotRelease(older.releaseID, build: older.buildNumber, sha: String(repeating: "c", count: 64))
-        #expect(SnapshotRules.createRefusal(state: state(), dataDiskExists: true, release: other) == .mismatch)
+        #expect(SnapshotRules.createRefusal(state: state(), dataExists: true, release: other) == .mismatch)
     }
 
     @Test func createRefusesAnUnfinishedUpdateWhateverTheRelease() {
         let origin = InstanceState.Origin(
             releaseID: older.releaseID, buildFingerprint: older.buildFingerprint, buildIncremental: "100",
-            systemDiskSHA256: older.systemDiskSHA256, dataLayout: 1, lastBooted: "2026-11-10T10:00:00Z")
-        let pending = InstanceState.Pending(toReleaseID: newer.releaseID, snapshot: "data.img.pre-\(newer.releaseID)", from: origin)
+            systemDiskSHA256: older.systemDiskSHA256, dataLayout: 2, lastBooted: "2026-11-10T10:00:00Z")
+        let pending = InstanceState.Pending(toReleaseID: newer.releaseID, snapshot: "data.pre-\(newer.releaseID)", from: origin)
         let updating = state(release: newer, pending: pending)
         for release in [older, newer] {
-            #expect(SnapshotRules.createRefusal(state: updating, dataDiskExists: true, release: release) == .unfinishedUpdate)
+            #expect(SnapshotRules.createRefusal(state: updating, dataExists: true, release: release) == .unfinishedUpdate)
         }
     }
 
     @Test func createIsAllowedWhileAnUpdateWaitsAndWhenTheDataIsIntactButBlocked() {
         // A newer Android waits to update the data: the snapshot is what a
         // careful person takes first.
-        #expect(SnapshotRules.createRefusal(state: state(release: older), dataDiskExists: true, release: newer) == nil)
+        #expect(SnapshotRules.createRefusal(state: state(release: older), dataExists: true, release: newer) == nil)
         // An app older than the data, and an app whose data layout cannot take the
         // data forward: the data is intact, and a newer app restores it.
-        #expect(SnapshotRules.createRefusal(state: state(release: newer), dataDiskExists: true, release: older) == nil)
-        let layout2 = snapshotRelease("20261103-los24-r6", build: 300, sha: String(repeating: "d", count: 64), layout: 2)
-        #expect(SnapshotRules.createRefusal(state: state(release: older), dataDiskExists: true, release: layout2) == nil)
-        #expect(SnapshotRules.createRefusal(state: state(release: layout2), dataDiskExists: true, release: older) == nil)
+        #expect(SnapshotRules.createRefusal(state: state(release: newer), dataExists: true, release: older) == nil)
+        let layout3 = snapshotRelease("20261103-los24-r6", build: 300, sha: String(repeating: "d", count: 64), layout: 3)
+        #expect(SnapshotRules.createRefusal(state: state(release: older), dataExists: true, release: layout3) == nil)
+        #expect(SnapshotRules.createRefusal(state: state(release: layout3), dataExists: true, release: older) == nil)
     }
 
     // MARK: Restore
 
     @Test func aSnapshotOfThisAndroidRestoresAsItIs() {
-        #expect(SnapshotRules.restorePlan(of: state(release: older), diskGiB: 8, release: older) == .asIs)
+        #expect(SnapshotRules.restorePlan(of: state(release: older), release: older) == .asIs)
     }
 
     @Test func aSnapshotOfAnOlderAndroidRestoresAndUpdatesAtTheNextStart() {
         #expect(
-            SnapshotRules.restorePlan(of: state(release: older), diskGiB: 8, release: newer)
+            SnapshotRules.restorePlan(of: state(release: older), release: newer)
                 == .updatesAtNextStart(from: older.releaseID, to: newer.releaseID))
     }
 
     @Test func aSnapshotThisAppCannotOpenIsRefusedWithTheReason() {
-        #expect(SnapshotRules.restorePlan(of: state(release: newer), diskGiB: 8, release: older) == .refused(.newerAndroid))
-        let layout2 = snapshotRelease("20261103-los24-r6", build: 300, sha: String(repeating: "d", count: 64), layout: 2)
+        #expect(SnapshotRules.restorePlan(of: state(release: newer), release: older) == .refused(.newerAndroid))
+        let layout3 = snapshotRelease("20261103-los24-r6", build: 300, sha: String(repeating: "d", count: 64), layout: 3)
         // The app's layout is newer than the snapshot's and there is no migration.
-        #expect(SnapshotRules.restorePlan(of: state(release: older), diskGiB: 8, release: layout2) == .refused(.olderDataLayout))
+        #expect(SnapshotRules.restorePlan(of: state(release: older), release: layout3) == .refused(.olderDataLayout))
         // The snapshot's layout is newer than the app's: an older app.
-        #expect(SnapshotRules.restorePlan(of: state(release: layout2), diskGiB: 8, release: older) == .refused(.newerAndroid))
+        #expect(SnapshotRules.restorePlan(of: state(release: layout3), release: older) == .refused(.newerAndroid))
         let other = snapshotRelease(older.releaseID, build: older.buildNumber, sha: String(repeating: "c", count: 64))
-        #expect(SnapshotRules.restorePlan(of: state(release: older), diskGiB: 8, release: other) == .refused(.differentSystem))
+        #expect(SnapshotRules.restorePlan(of: state(release: older), release: other) == .refused(.differentSystem))
     }
 
     @Test func aSnapshotOfTheOldCounterUpdatesToAReleaseNumberAndNotBack() {
         let counted = snapshotRelease("20261110-los24-r22", build: 2_026_110_817)
         let numbered = snapshotRelease("20261114-los24-r26", build: 26, sha: String(repeating: "b", count: 64))
         #expect(
-            SnapshotRules.restorePlan(of: state(release: counted), diskGiB: 8, release: numbered)
+            SnapshotRules.restorePlan(of: state(release: counted), release: numbered)
                 == .updatesAtNextStart(from: counted.releaseID, to: numbered.releaseID))
-        #expect(SnapshotRules.restorePlan(of: state(release: numbered), diskGiB: 8, release: counted) == .refused(.newerAndroid))
+        #expect(SnapshotRules.restorePlan(of: state(release: numbered), release: counted) == .refused(.newerAndroid))
     }
 
-    @Test func aDiskSizeTheReleaseDoesNotAcceptIsRefused() {
-        let release = snapshotRelease(minimumGiB: 4, maximumGiB: 16)
-        #expect(SnapshotRules.restorePlan(of: state(release: release), diskGiB: 16, release: release) == .asIs)
-        #expect(SnapshotRules.restorePlan(of: state(release: release), diskGiB: 4, release: release) == .asIs)
-        #expect(SnapshotRules.restorePlan(of: state(release: release), diskGiB: 32, release: release) == .refused(.diskSizeNotAccepted(gib: 32)))
-        #expect(SnapshotRules.restorePlan(of: state(release: release), diskGiB: 2, release: release) == .refused(.diskSizeNotAccepted(gib: 2)))
-        // The size of an update's target counts as well.
-        let target = snapshotRelease(newer.releaseID, build: 200, sha: newer.systemDiskSHA256, minimumGiB: 4, maximumGiB: 16)
-        #expect(SnapshotRules.restorePlan(of: state(release: older), diskGiB: 32, release: target) == .refused(.diskSizeNotAccepted(gib: 32)))
+    /// A snapshot taken before a guest's data layout 1 was migrated (its data
+    /// folder, its data disk gone) restores and is migrated at the next start.
+    @Test func aSnapshotOfDataLayoutOneRestoresAndIsMigratedAtTheNextStart() {
+        let earlier = snapshotRelease("20261020-los24-r3", build: 90, layout: 1)
+        #expect(
+            SnapshotRules.restorePlan(of: state(release: earlier), release: older)
+                == .updatesAtNextStart(from: earlier.releaseID, to: older.releaseID))
     }
 
     @Test func aRecordThatNamesAnUnfinishedUpdateIsDamaged() {
         let origin = InstanceState.Origin(
             releaseID: older.releaseID, buildFingerprint: older.buildFingerprint, buildIncremental: "100",
-            systemDiskSHA256: older.systemDiskSHA256, dataLayout: 1, lastBooted: "2026-11-10T10:00:00Z")
-        let pending = InstanceState.Pending(toReleaseID: newer.releaseID, snapshot: "data.img.pre-x", from: origin)
-        #expect(SnapshotRules.restorePlan(of: state(release: newer, pending: pending), diskGiB: 8, release: newer) == .refused(.incomplete))
+            systemDiskSHA256: older.systemDiskSHA256, dataLayout: 2, lastBooted: "2026-11-10T10:00:00Z")
+        let pending = InstanceState.Pending(toReleaseID: newer.releaseID, snapshot: "data.pre-x", from: origin)
+        #expect(SnapshotRules.restorePlan(of: state(release: newer, pending: pending), release: newer) == .refused(.incomplete))
     }
 
     // MARK: Names, gate
@@ -167,11 +165,11 @@ struct SnapshotRulesTests {
     @Test func aSnapshotRecordKeepsTheSchemaAndRoundTrips() throws {
         let record = SnapshotRecord(
             name: "Before r5", created: Date(timeIntervalSince1970: 1_793_000_000.25), releaseID: older.releaseID,
-            buildIncremental: "100", diskGiB: 8)
+            buildIncremental: "100")
         let bytes = try SnapshotStore.encoded(record)
         let object = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        #expect(Set(object.keys) == ["schema", "name", "created", "release_id", "build_incremental", "disk_gib"])
-        #expect(object["schema"] as? Int == 1)
+        #expect(Set(object.keys) == ["schema", "name", "created", "release_id", "build_incremental"])
+        #expect(object["schema"] as? Int == 2)
         let decoded = try JSONDecoder().decode(SnapshotRecord.self, from: bytes)
         #expect(decoded == record)
         #expect(decoded.buildNumber == 100)
@@ -181,11 +179,13 @@ struct SnapshotRulesTests {
         func decode(_ text: String) throws -> SnapshotRecord {
             try JSONDecoder().decode(SnapshotRecord.self, from: Data(text.utf8))
         }
-        let good = #"{"schema": 1, "name": "", "created": "2026-11-10T10:00:00Z", "release_id": "r", "build_incremental": "1", "disk_gib": 4}"#
+        let good = #"{"schema": 2, "name": "", "created": "2026-11-10T10:00:00Z", "release_id": "r", "build_incremental": "1"}"#
         #expect(throws: Never.self) { try decode(good) }
-        #expect(throws: InstanceError.self) { try decode(good.replacingOccurrences(of: #""schema": 1"#, with: #""schema": 2"#)) }
+        #expect(throws: InstanceError.self) { try decode(good.replacingOccurrences(of: #""schema": 2"#, with: #""schema": 3"#)) }
         #expect(throws: InstanceError.self) { try decode(good.replacingOccurrences(of: "2026-11-10T10:00:00Z", with: "later")) }
-        #expect(throws: InstanceError.self) { try decode(good.replacingOccurrences(of: #""disk_gib": 4"#, with: #""disk_gib": 0"#)) }
+        // A snapshot of a data disk, which no guest has any more, reads as damaged.
+        let disk = #"{"schema": 1, "name": "", "created": "2026-11-10T10:00:00Z", "release_id": "r", "build_incremental": "1", "disk_gib": 4}"#
+        #expect(throws: InstanceError.self) { try decode(disk) }
     }
 
     @Test func anIdentityIsALowercaseUUIDSoNoNameReachesOutsideTheStore() {

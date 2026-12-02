@@ -10,6 +10,7 @@ struct SnapshotEntry: Sendable {
     /// The copy of `instance.json`, as bytes and as the record it holds.
     var instanceBytes: Data?
     var state: InstanceState?
+    /// The snapshot has its data folder.
     var hasData: Bool
 
     var isComplete: Bool { record != nil && state != nil && hasData }
@@ -22,14 +23,18 @@ struct RestoreIntent: Codable, Equatable {
     var snapshot: SnapshotID
 }
 
-/// The user's snapshots of a guest's data disk, in `Guest/Snapshots/`:
+/// The user's snapshots of a guest's data, in `Guest/Snapshots/`:
 ///
 /// ```text
 /// Snapshots/
-///   <uuid>/data.img  instance.json  snapshot.json
+///   <uuid>/data/  metadata/  instance.json  snapshot.json
 ///   .new-<uuid>/  .gone-<uuid>/     a create or a delete that did not finish
 ///   restore.json                    a restore that did not finish
 /// ```
+///
+/// `data` and `metadata` are APFS clones of the guest's folders; a guest that
+/// had no metadata folder when the snapshot was taken (one an earlier layout
+/// made, not started since) gives a snapshot without one.
 ///
 /// Each operation is a sequence of steps that leave a state `recover` completes
 /// or discards, so nothing reads a half-made snapshot. The store never looks
@@ -104,7 +109,7 @@ struct SnapshotStore: Sendable {
             .flatMap { try? JSONDecoder().decode(SnapshotRecord.self, from: $0) }
         let bytes = try? Data(contentsOf: folder.appendingPathComponent(InstanceFiles.stateFile))
         let state = bytes.flatMap { try? JSONDecoder().decode(InstanceState.self, from: $0) }
-        let data = manager.fileExists(atPath: folder.appendingPathComponent(InstanceFiles.dataDisk).path)
+        let data = InstanceFiles.isDirectory(dataURL(id))
         return SnapshotEntry(id: id, record: record, instanceBytes: bytes, state: state, hasData: data)
     }
 
@@ -123,9 +128,19 @@ struct SnapshotStore: Sendable {
         }
     }
 
-    /// The data disk of a snapshot, a file for the measures.
+    /// The data folder of a snapshot.
     func dataURL(_ id: SnapshotID) -> URL {
-        directory(id).appendingPathComponent(InstanceFiles.dataDisk)
+        directory(id).appendingPathComponent(InstanceFiles.dataFolder, isDirectory: true)
+    }
+
+    /// The metadata folder of a snapshot, when it has one.
+    func metadataURL(_ id: SnapshotID) -> URL {
+        directory(id).appendingPathComponent(InstanceFiles.metadataFolder, isDirectory: true)
+    }
+
+    /// The folders of a snapshot's data, for the measures.
+    func dataTrees(_ id: SnapshotID) -> [URL] {
+        [dataURL(id), metadataURL(id)]
     }
 
     /// The small files of a snapshot.
@@ -173,16 +188,11 @@ struct SnapshotStore: Sendable {
 
     // MARK: Create
 
-    private struct CreateInputs {
-        var instanceBytes: Data
-        var diskBytes: Int64
-    }
-
-    /// What Create needs from the guest's files, or the reason it refuses.
-    private func checkCreate() throws -> CreateInputs {
+    /// What Create needs from the guest's files, or the reason it refuses: the
+    /// bytes of `instance.json`.
+    private func checkCreate() throws -> Data {
         if restoreUnderWay { throw SnapshotRefusal.restoreUnfinished }
-        var details = stat()
-        let dataExists = lstat(files.data.path, &details) == 0 && (details.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
+        let dataExists = InstanceFiles.isDirectory(files.dataFolder)
         // The volume's own answer: no state of the guest makes a clone work on one that cannot.
         if dataExists, io.volumeClones(locations.directory) == false { throw SnapshotRefusal.volumeCannotClone }
         var state: InstanceState?
@@ -194,11 +204,11 @@ struct SnapshotStore: Sendable {
             bytes = read
             state = decoded
         }
-        if let refusal = SnapshotRules.createRefusal(state: state, dataDiskExists: dataExists, release: release) {
+        if let refusal = SnapshotRules.createRefusal(state: state, dataExists: dataExists, release: release) {
             throw refusal
         }
         guard let bytes else { throw SnapshotRefusal.mismatch }
-        return CreateInputs(instanceBytes: bytes, diskBytes: Int64(details.st_size))
+        return bytes
     }
 
     /// Why Create refuses on the guest's files now, or nil.
@@ -213,21 +223,18 @@ struct SnapshotStore: Sendable {
         }
     }
 
-    /// A snapshot of the data as it is: a clone of `data.img` and a copy of
+    /// A snapshot of the data as it is: a clone of each folder and a copy of
     /// `instance.json`, in a directory that takes its name only when it is
     /// whole.
     @discardableResult
     func create(name rawName: String, now: Date = Date()) throws -> SnapshotID {
         guard let name = SnapshotRules.normalizedName(rawName) else { throw SnapshotRefusal.invalidName }
-        let inputs = try checkCreate()
-        let state = try JSONDecoder().decode(InstanceState.self, from: inputs.instanceBytes)
+        let instanceBytes = try checkCreate()
+        let state = try JSONDecoder().decode(InstanceState.self, from: instanceBytes)
         let id = SnapshotID()
         let staging = root.appendingPathComponent(Self.stagingPrefix + id.rawValue, isDirectory: true)
-        let gib = Int64(Limits.bytesPerGiB)
         let record = SnapshotRecord(
-            name: name, created: now, releaseID: state.releaseID, buildIncremental: state.buildIncremental,
-            diskGiB: Int((inputs.diskBytes + gib - 1) / gib)
-        )
+            name: name, created: now, releaseID: state.releaseID, buildIncremental: state.buildIncremental)
         do {
             let rootIsNew = !FileManager.default.fileExists(atPath: root.path)
             try io.createDirectory(staging)
@@ -235,13 +242,16 @@ struct SnapshotStore: Sendable {
             Self.excludeFromBackup(staging)
             if rootIsNew { try? io.flush(locations.directory) }
 
-            let clone = staging.appendingPathComponent(InstanceFiles.dataDisk)
-            try io.clone(files.data, clone)
-            Self.excludeFromBackup(clone)
-            try io.flush(clone)
+            for (folder, name) in [(files.dataFolder, InstanceFiles.dataFolder), (files.metadataFolder, InstanceFiles.metadataFolder)]
+            where InstanceFiles.isDirectory(folder) {
+                let clone = staging.appendingPathComponent(name, isDirectory: true)
+                try io.clone(folder, clone)
+                Self.excludeFromBackup(clone)
+                try io.flush(clone)
+            }
 
             let copy = staging.appendingPathComponent(InstanceFiles.stateFile)
-            try durablyWrite(inputs.instanceBytes, to: copy)
+            try durablyWrite(instanceBytes, to: copy)
             Self.excludeFromBackup(copy)
 
             let metadata = staging.appendingPathComponent(Self.metadataFile)
@@ -308,77 +318,110 @@ struct SnapshotStore: Sendable {
 
     // MARK: Restore
 
-    private var dataTemporary: URL { files.data.appendingPathExtension("tmp") }
+    /// Where a folder's replacement is staged beside it, and where what it
+    /// replaced waits to be removed.
+    private func temporary(_ folder: URL) -> URL { folder.appendingPathExtension("tmp") }
 
     /// Puts the snapshot's data and record in place of the guest's. `settle`
-    /// is the step that touches the guest's choices (the capacity, the
-    /// backup policy); it runs once the files are in place and may run again
-    /// after a crash. The snapshot stays, and the state it replaces is gone.
+    /// is the step that touches the guest's choices (the backup policy, what
+    /// is remembered of the Magisk app); it runs once the files are in place
+    /// and may run again after a crash. The snapshot stays, and the state it
+    /// replaces is gone.
     ///
-    /// The rename of the clone over `data.img` is the commit point. An error
-    /// before it, in writing the intent too, forgets the restore and changes
-    /// nothing; an error after it leaves the intent for roll-forward and is
-    /// thrown as `SnapshotRestoreUnfinished`.
+    /// The swap of the data folder's clone with the guest's data folder is
+    /// the commit point. An error before it, in writing the intent too,
+    /// forgets the restore and changes nothing; an error after it leaves the
+    /// intent for roll-forward and is thrown as `SnapshotRestoreUnfinished`.
     func restore(_ id: SnapshotID, settle: (SnapshotRecord) throws -> Void) throws {
         if restoreUnderWay { throw SnapshotRefusal.restoreUnfinished }
         guard let found = entry(id) else { throw SnapshotRefusal.missing }
-        guard found.isComplete, let state = found.state, let record = found.record else { throw SnapshotRefusal.incomplete }
-        if case .refused(let reason) = SnapshotRules.restorePlan(of: state, diskGiB: record.diskGiB, release: release) {
+        guard found.isComplete, let state = found.state else { throw SnapshotRefusal.incomplete }
+        if case .refused(let reason) = SnapshotRules.restorePlan(of: state, release: release) {
             throw reason
         }
+        let data = files.dataFolder
         do {
             try io.write(JSONEncoder().encode(RestoreIntent(snapshot: id)), restoreURL)
             try io.flush(restoreURL)
             try io.flush(root)
             Self.excludeFromBackup(restoreURL)
-            try stageData(of: id)
+            try stage(dataURL(id), for: data)
             // The snapshot's data may hold partial files of earlier runs: the
             // record of the walk the guest owes says so before it is in place.
             try PartialSweepLedger.markOwed(in: locations.directory)
-            try io.rename(dataTemporary, files.data)
+            try commit(data)
         } catch {
-            try? io.remove(dataTemporary)
+            try? io.remove(temporary(data))
             try? io.remove(restoreURL)
             throw translated(error)
         }
         do {
-            try io.flush(files.data)
-            try? io.flush(locations.directory)
+            try settleFolders(of: id)
             try finishRestore(found, settle: settle)
         } catch {
             throw SnapshotRestoreUnfinished(cause: error)
         }
     }
 
-    /// The clone of the snapshot's data beside `data.img`, flushed.
-    private func stageData(of id: SnapshotID) throws {
-        try? io.remove(dataTemporary)
-        try io.clone(dataURL(id), dataTemporary)
-        try io.flush(dataTemporary)
+    /// The clone of `source` beside `folder`, flushed.
+    private func stage(_ source: URL, for folder: URL) throws {
+        try? io.remove(temporary(folder))
+        try io.clone(source, temporary(folder))
+        try io.flush(temporary(folder))
     }
 
-    /// The clone renamed over `data.img`, for a roll-forward.
+    /// Puts the staged clone in the folder's place in one step: swapped with
+    /// the folder where there is one, which the clone's place then holds until
+    /// it is removed, and renamed to it where there is none.
+    private func commit(_ folder: URL) throws {
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try io.swap(temporary(folder), folder)
+        } else {
+            try io.rename(temporary(folder), folder)
+        }
+    }
+
+    /// What follows the commit of the data folder: the folder it replaced
+    /// removed, then the metadata folder replaced by the snapshot's, or
+    /// removed where the snapshot has none (the runtime makes it anew).
+    private func settleFolders(of id: SnapshotID) throws {
+        let data = files.dataFolder
+        try io.flush(data)
+        try? io.flush(locations.directory)
+        if FileManager.default.fileExists(atPath: temporary(data).path) { try io.remove(temporary(data)) }
+        let metadata = files.metadataFolder
+        if InstanceFiles.isDirectory(metadataURL(id)) {
+            try stage(metadataURL(id), for: metadata)
+            try commit(metadata)
+            try? io.flush(locations.directory)
+            if FileManager.default.fileExists(atPath: temporary(metadata).path) { try io.remove(temporary(metadata)) }
+        } else if FileManager.default.fileExists(atPath: metadata.path) {
+            try io.remove(metadata)
+        }
+    }
+
+    /// The data folder replaced by the snapshot's again, for a roll-forward.
     private func replaceData(of id: SnapshotID) throws {
+        let data = files.dataFolder
         do {
-            try stageData(of: id)
+            try stage(dataURL(id), for: data)
             try PartialSweepLedger.markOwed(in: locations.directory)
-            try io.rename(dataTemporary, files.data)
+            try commit(data)
         } catch {
-            try? io.remove(dataTemporary)
+            try? io.remove(temporary(data))
             throw error
         }
-        try io.flush(files.data)
-        try? io.flush(locations.directory)
+        try settleFolders(of: id)
     }
 
-    /// What follows the data: the record, the update copies, the guest's
+    /// What follows the folders: the record, the update copies, the guest's
     /// choices and the end of the intent. Each can run again with the same
     /// result while the snapshot is whole, because it is only read.
     private func finishRestore(_ found: SnapshotEntry, settle: (SnapshotRecord) throws -> Void) throws {
         guard let bytes = found.instanceBytes, let record = found.record else { throw SnapshotRefusal.incomplete }
         try durablyWrite(bytes, to: files.state)
         // The replaced state's update copy has no record naming it now.
-        for name in try io.list(locations.directory) where name.hasPrefix(InstanceFiles.snapshotPrefix) {
+        for name in try io.list(locations.directory) where InstanceFiles.isUpdateCopy(name) {
             try io.remove(locations.directory.appendingPathComponent(name))
         }
         try settle(record)
@@ -389,14 +432,15 @@ struct SnapshotStore: Sendable {
     // MARK: Launch
 
     /// Completes what a crash left, before the guest is read: the leftovers of
-    /// a create or a delete (and a clone's temporary file) are removed first,
+    /// a create or a delete (and a restore's staged or replaced folders) are
+    /// removed first,
     /// whatever follows, as they hold space; a restore that began is then
     /// carried through (the snapshot is intact, so every step can run again).
     /// A restore whose snapshot is gone or damaged cannot be carried on and is
     /// forgotten. A roll-forward that fails throws `SnapshotRestoreUnfinished`
     /// and leaves the intent.
     func recover(settle: (SnapshotRecord) throws -> Void) throws {
-        try? io.remove(dataTemporary)
+        for folder in [files.dataFolder, files.metadataFolder] { try? io.remove(temporary(folder)) }
         for name in (try? io.list(root)) ?? []
         where name.hasPrefix(Self.stagingPrefix) || name.hasPrefix(Self.removalPrefix) {
             try? io.remove(root.appendingPathComponent(name))

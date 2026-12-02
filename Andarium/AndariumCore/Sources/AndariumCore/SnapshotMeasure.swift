@@ -139,27 +139,79 @@ public enum SnapshotMeasure {
         return UInt64(values?.fileAllocatedSize ?? 0)
     }
 
+    /// What the file system has allocated to the files under `root` (or to
+    /// `root`, a file): what the tree would take on its own. Zero where
+    /// nothing can be read.
+    public static func allocatedBytes(inTree root: URL) -> UInt64 {
+        files(under: [root]).reduce(0) { $0 + allocatedBytes(of: $1) }
+    }
+
+    /// The regular files under `roots`, each root a directory or a file;
+    /// symbolic links are neither followed nor counted, and a root that is
+    /// absent has none. The guest's folders hold its data as plain host files
+    /// (`darwin/README.md#host-directories`), so these are where its blocks
+    /// are.
+    public static func files(under roots: [URL]) -> [URL] {
+        var result: [URL] = []
+        for root in roots {
+            var details = stat()
+            guard lstat(root.path, &details) == 0 else { continue }
+            switch details.st_mode & S_IFMT {
+            case S_IFREG:
+                result.append(root)
+            case S_IFDIR:
+                let keys: [URLResourceKey] = [.isRegularFileKey]
+                guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) else {
+                    continue
+                }
+                for case let url as URL in walker where (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                    result.append(url)
+                }
+            default:
+                continue
+            }
+        }
+        return result
+    }
+
     /// What deleting `held` frees while `others` stay: the held files' bytes
     /// that no other file shares.
     ///
-    /// One file is its private size, which the file system keeps exactly.
-    /// Several are what their extents hold together less what `others` hold,
-    /// which is exact too; if the extent map is refused, the sum of the
-    /// private sizes, which is a lower bound because blocks that only two of
-    /// them share belong to neither. Without either, zero as a lower bound.
-    public static func freed(by held: [URL], keeping others: [URL], using calls: Primitives = .live) -> SnapshotFigure {
+    /// Files that share no block among themselves (one file, or the files of
+    /// one snapshot, each a clone of a different file of the guest's:
+    /// `heldShareNoBlocks`) free the sum of their private sizes, which the
+    /// file system keeps exactly. Others are what their extents hold together
+    /// less what `others` hold, which is exact too; if the extent map is
+    /// refused, the sum of the private sizes, which is a lower bound because
+    /// blocks that only two of them share belong to neither. Without either,
+    /// zero as a lower bound. `others` is read only where the extents are
+    /// needed. A task cancelled while the extents are read gets a lower
+    /// bound.
+    public static func freed(
+        by held: [URL], keeping others: @autoclosure () -> [URL], heldShareNoBlocks: Bool = false,
+        using calls: Primitives = .live
+    ) -> SnapshotFigure {
         guard !held.isEmpty else { return SnapshotFigure(bytes: 0) }
-        if held.count == 1, let size = calls.privateSize(held[0]) {
-            return SnapshotFigure(bytes: size)
+        if held.count == 1 || heldShareNoBlocks {
+            let sizes = held.map { calls.privateSize($0) }
+            if sizes.allSatisfy({ $0 != nil }) { return SnapshotFigure(bytes: sizes.reduce(0) { $0 + ($1 ?? 0) }) }
         }
-        let heldMaps = held.map { calls.extents($0) }
-        let otherMaps = others.map { calls.extents($0) }
-        if heldMaps.allSatisfy({ $0 != nil }), otherMaps.allSatisfy({ $0 != nil }) {
-            let mine = merged(heldMaps.flatMap { $0 ?? [] })
-            let theirs = merged(otherMaps.flatMap { $0 ?? [] })
+        if let mine = extents(of: held, using: calls), let theirs = extents(of: others(), using: calls) {
             return SnapshotFigure(bytes: bytes(of: mine, notIn: theirs))
         }
         let sizes = held.compactMap { calls.privateSize($0) }
         return SnapshotFigure(bytes: sizes.reduce(0, +), isLowerBound: true)
+    }
+
+    /// Where the data of all of `files` lies, merged; nil when a map is
+    /// refused or the task is cancelled.
+    private static func extents(of files: [URL], using calls: Primitives) -> [PhysicalExtent]? {
+        var all: [PhysicalExtent] = []
+        for file in files {
+            if Task.isCancelled { return nil }
+            guard let map = calls.extents(file) else { return nil }
+            all.append(contentsOf: map)
+        }
+        return merged(all)
     }
 }

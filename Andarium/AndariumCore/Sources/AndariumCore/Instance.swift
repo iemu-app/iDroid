@@ -3,9 +3,10 @@
 import Darwin
 import Foundation
 
-/// A guest instance of the Android release: the data disk (`data.img`) and
-/// `instance.json`, which says which release the disk was last started with.
-/// The rules are those of `android/lineage-24/README.md#guest-instance-storage`;
+/// A guest instance of the Android release: the folders of its /data and
+/// /metadata (`data`, `metadata`) and `instance.json`, which says which release
+/// the data was last started with. The rules are those of
+/// `android/lineage-24/README.md#guest-instance-storage`;
 /// `tools/android_instance.py` is the reference implementation and
 /// `support/instance/update-decisions.json` holds the vectors both reproduce.
 
@@ -41,17 +42,17 @@ public enum BuildNumber {
 }
 
 /// What an instance records about the release it starts with, read from the
-/// release's manifest (schema 6) and its partition layout (schema 2).
+/// release's manifest (schema 6) and its partition layout (schema 3).
 public struct ReleaseIdentity: Equatable, Sendable {
     public var releaseID: String
     public var buildFingerprint: String
     public var buildNumber: Int
     public var securityPatch: String
     public var systemDiskSHA256: String
+    /// The data layout of the release: every release of partition layout
+    /// schema 3 keeps /data and /metadata in folders
+    /// (`InstanceFiles.folderDataLayout`); the vectors also name others.
     public var dataLayout: Int
-    public var minimumGiB: Int
-    public var defaultGiB: Int
-    public var maximumGiB: Int
     /// Whether the manifest says the system is an unsigned proof image
     /// (`acceptance` "unsigned-proof", staged by `Andarium/scripts/
     /// stage-system-image.py --unsigned-proof` for a developer build). Such a
@@ -63,8 +64,7 @@ public struct ReleaseIdentity: Equatable, Sendable {
 
     public init(
         releaseID: String, buildFingerprint: String, buildNumber: Int, securityPatch: String,
-        systemDiskSHA256: String, dataLayout: Int, minimumGiB: Int, defaultGiB: Int, maximumGiB: Int,
-        isUnsignedProof: Bool = false
+        systemDiskSHA256: String, dataLayout: Int = InstanceFiles.folderDataLayout, isUnsignedProof: Bool = false
     ) {
         self.releaseID = releaseID
         self.buildFingerprint = buildFingerprint
@@ -72,15 +72,17 @@ public struct ReleaseIdentity: Equatable, Sendable {
         self.securityPatch = securityPatch
         self.systemDiskSHA256 = systemDiskSHA256
         self.dataLayout = dataLayout
-        self.minimumGiB = minimumGiB
-        self.defaultGiB = defaultGiB
-        self.maximumGiB = maximumGiB
         self.isUnsignedProof = isUnsignedProof
     }
 
+    /// The partition layout schema of a release whose layout describes the
+    /// system disk alone; an older one also describes a data disk.
+    public static let layoutSchema = 3
+
     /// The identity from a release's `release-manifest.json` and
     /// `guest/partition-layout.json`. It is never computed by hashing the
-    /// disk at launch.
+    /// disk at launch. A layout with a data disk is an older release's, which
+    /// this application does not start.
     public init(manifest: Data, layout: Data) throws {
         func object(_ data: Data, _ label: String) throws -> [String: Any] {
             guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -95,6 +97,10 @@ public struct ReleaseIdentity: Equatable, Sendable {
         }
         let manifest = try object(manifest, "manifest")
         let layout = try object(layout, "partition layout")
+        guard layout["data_disk"] == nil, integer(layout["schema_version"]) == Self.layoutSchema else {
+            throw InstanceError.release(
+                "This copy of \(AppName.display) carries a system release of an older layout, with a data disk.")
+        }
         guard
             let id = manifest["release_id"] as? String, Self.releaseIDIsValid(id),
             let android = manifest["android"] as? [String: Any],
@@ -102,20 +108,13 @@ public struct ReleaseIdentity: Equatable, Sendable {
             let buildNumber = integer(android["build_number"]),
             let patch = android["security_patch"] as? String,
             let system = layout["system_disk"] as? [String: Any],
-            let sha = system["sha256"] as? String, Self.sha256IsValid(sha),
-            let data = layout["data_disk"] as? [String: Any],
-            let dataLayout = integer(data["layout_version"]),
-            let capacity = data["capacity_gib"] as? [String: Any],
-            let minimum = integer(capacity["minimum"]),
-            let standard = integer(capacity["default"]),
-            let maximum = integer(capacity["maximum"])
+            let sha = system["sha256"] as? String, Self.sha256IsValid(sha)
         else {
             throw InstanceError.release("This copy of \(AppName.display) carries a system release without a usable identity.")
         }
         self.init(
             releaseID: id, buildFingerprint: fingerprint, buildNumber: buildNumber, securityPatch: patch,
-            systemDiskSHA256: sha, dataLayout: dataLayout, minimumGiB: minimum, defaultGiB: standard,
-            maximumGiB: maximum, isUnsignedProof: manifest["acceptance"] as? String == "unsigned-proof"
+            systemDiskSHA256: sha, isUnsignedProof: manifest["acceptance"] as? String == "unsigned-proof"
         )
     }
 
@@ -321,14 +320,14 @@ public struct InstanceDecision: Equatable, Sendable {
 }
 
 public enum InstanceRules {
-    /// What to do before starting `release` on an instance. `dataDiskExists`
+    /// What to do before starting `release` on an instance. `dataExists`
     /// says whether the instance holds data (the vectors' `data`: its data
     /// folder, or the data disk of an instance of data layout 1). Pure: it
     /// looks at nothing else, so every implementation reproduces it from the
     /// vectors (the rule for an unsigned proof, below, is the application's
     /// own).
     public static func decide(
-        state: InstanceState?, dataDiskExists: Bool, snapshotExists: Bool,
+        state: InstanceState?, dataExists: Bool, snapshotExists: Bool,
         release: ReleaseIdentity, flags: InstanceFlags = InstanceFlags()
     ) -> InstanceDecision {
         if [flags.retry, flags.restoreSnapshot, flags.reset].filter({ $0 }).count > 1 {
@@ -338,7 +337,7 @@ public enum InstanceRules {
             return InstanceDecision(.reset, "The guest is deleted and created anew.")
         }
         guard let state else {
-            if dataDiskExists {
+            if dataExists {
                 return InstanceDecision(.refuseConflict, "The virtual machine's data has no record of which system wrote it.")
             }
             return InstanceDecision(.create, "A new guest.")
@@ -352,7 +351,7 @@ public enum InstanceRules {
         // retry or a restore of a pending update is looked at.
         if release.isUnsignedProof || state.isUnsignedProof,
            release.isUnsignedProof != state.isUnsignedProof || release.releaseID != state.releaseID,
-           dataDiskExists || snapshotExists {
+           dataExists || snapshotExists {
             return InstanceDecision(.refuseConflict, StartBlock.mismatch.explanation)
         }
         if let pending = state.pendingUpdate {
@@ -363,7 +362,7 @@ public enum InstanceRules {
                 return InstanceDecision(.restore, "The data the update started from is put back.")
             }
             if flags.retry {
-                guard release.releaseID == pending.toReleaseID, dataDiskExists else {
+                guard release.releaseID == pending.toReleaseID, dataExists else {
                     return InstanceDecision(.refuseConflict, "A retry starts the system whose update did not complete.")
                 }
                 return InstanceDecision(.retry, "The update starts again, its snapshot kept.")
@@ -388,8 +387,8 @@ public enum InstanceRules {
         if flags.retry || flags.restoreSnapshot {
             return InstanceDecision(.refuseConflict, "No update is pending.")
         }
-        if !dataDiskExists {
-            return InstanceDecision(.create, "The guest has no data disk.")
+        if !dataExists {
+            return InstanceDecision(.create, "The guest has no data.")
         }
         if release.releaseID == state.releaseID {
             if release.systemDiskSHA256 != state.systemDiskSHA256 {
@@ -436,27 +435,42 @@ enum CloneFile {
     }
 }
 
-/// An instance's files: `data.img`, `instance.json`, the installation's
-/// identity and the snapshot of an update, in one directory, with `data`
-/// beside them for a guest that keeps /data in a folder; an update snapshots
-/// the folder with the disk.
+/// An instance's files: the folders `data` and `metadata` (Android's /data
+/// and /metadata, which the runtime makes at a start with the bootloader
+/// message `metadata/misc`), `instance.json`, the installation's identity and
+/// the snapshot of an update, in one directory. An instance of data layout 1
+/// kept them on a data disk, `data.img`, with its update snapshots
+/// `data.img.pre-<release>`, and /data in the folder `data` when it was made
+/// so; the one migration keeps that folder and removes the disk.
 public struct InstanceFiles: Sendable {
-    public static let dataDisk = "data.img"
     public static let stateFile = "instance.json"
-    public static let snapshotPrefix = "data.img.pre-"
     public static let dataFolder = "data"
-    public static let folderSnapshotPrefix = "data.pre-"
+    public static let metadataFolder = "metadata"
+    /// An update's snapshot of each folder, an APFS clone named after the
+    /// release it updates to; `instance.json` records the data folder's.
+    public static let snapshotPrefix = "data.pre-"
+    public static let metadataSnapshotPrefix = "metadata.pre-"
+    /// The data layout of every release this application starts: /data and
+    /// /metadata in folders.
+    public static let folderDataLayout = 2
+    /// The data layout of an instance that kept them on a data disk.
+    public static let diskDataLayout = 1
+    /// What an instance of data layout 1 kept: the data disk and its update
+    /// snapshots.
+    public static let legacyDataDisk = "data.img"
+    public static let legacyDiskSnapshotPrefix = "data.img.pre-"
     /// Present from the guest's creation until its first start was seen to
     /// reach `sys.boot_completed`: a first start that ended before it, even one
     /// that ended before the kernel ran, is still the first when the guest
     /// starts again. A guest an earlier version made has none, and is past it.
     public static let firstBootMarker = "first-boot-pending"
     /// The installation's serial number and eth0 address, which the runtime
-    /// makes beside the data disk (`darwin/device/block/android_identity.hpp`
-    /// owns the file). It belongs to the data disk's life: an update, a resize,
-    /// a snapshot restore and the guest's own factory reset leave it, and an
-    /// erase deletes it, so the next installation gets values of its own. The
-    /// temporary name a write of it uses starts with the same text.
+    /// makes beside the data folder when it makes the folder
+    /// (`darwin/device/block/android_identity.hpp` owns the file). It belongs
+    /// to the data's life: an update, a snapshot restore and the guest's own
+    /// factory reset leave it, and an erase deletes it, so the next
+    /// installation gets values of its own. The temporary name a write of it
+    /// uses starts with the same text.
     public static let identityFile = "identity.json"
 
     public var directory: URL
@@ -465,14 +479,11 @@ public struct InstanceFiles: Sendable {
         self.directory = directory
     }
 
-    public var data: URL { directory.appendingPathComponent(Self.dataDisk) }
     public var state: URL { directory.appendingPathComponent(Self.stateFile) }
-    public var folder: URL { directory.appendingPathComponent(Self.dataFolder, isDirectory: true) }
-
-    /// The folder snapshot taken with the disk snapshot `name`.
-    func folderSnapshot(for name: String) -> URL {
-        directory.appendingPathComponent(Self.folderSnapshotPrefix + name.dropFirst(Self.snapshotPrefix.count))
-    }
+    public var dataFolder: URL { directory.appendingPathComponent(Self.dataFolder, isDirectory: true) }
+    public var metadataFolder: URL { directory.appendingPathComponent(Self.metadataFolder, isDirectory: true) }
+    /// The data disk an instance of data layout 1 kept.
+    public var legacyDataDisk: URL { directory.appendingPathComponent(Self.legacyDataDisk) }
     public var firstBoot: URL { directory.appendingPathComponent(Self.firstBootMarker) }
     /// Whether the guest's first Android boot has not been seen to complete.
     public var firstBootPending: Bool { FileManager.default.fileExists(atPath: firstBoot.path) }
@@ -481,8 +492,62 @@ public struct InstanceFiles: Sendable {
     /// deletes with the rest.
     public var snapshots: URL { directory.appendingPathComponent(SnapshotStore.directoryName, isDirectory: true) }
 
-    public func snapshot(for releaseID: String) -> URL {
-        directory.appendingPathComponent(Self.snapshotPrefix + releaseID)
+    /// Whether the instance holds data, as `decide` reads it: its data
+    /// folder, or the data disk an instance of data layout 1 kept.
+    public var hasData: Bool {
+        Self.isDirectory(dataFolder) || Self.isRegularFile(legacyDataDisk)
+    }
+
+    static func isDirectory(_ url: URL) -> Bool {
+        var details = stat()
+        return lstat(url.path, &details) == 0 && (details.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    static func isRegularFile(_ url: URL) -> Bool {
+        var details = stat()
+        return lstat(url.path, &details) == 0 && (details.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// The release a recorded update snapshot is for: the data folder's
+    /// (`data.pre-`) or, for an update an instance of data layout 1 began,
+    /// the data disk's (`data.img.pre-`).
+    static func snapshotRelease(_ snapshot: String) -> String? {
+        for prefix in [legacyDiskSnapshotPrefix, snapshotPrefix] where snapshot.hasPrefix(prefix) {
+            return String(snapshot.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    /// Whether `name`, an entry of the instance's directory, is an update's
+    /// copy of the data: a folder's or, from an instance of data layout 1, the
+    /// data disk's.
+    public static func isUpdateCopy(_ name: String) -> Bool {
+        name.hasPrefix(snapshotPrefix) || name.hasPrefix(metadataSnapshotPrefix)
+            || name.hasPrefix(legacyDiskSnapshotPrefix)
+    }
+
+    /// The release an update's copy (`isUpdateCopy`) is for.
+    static func updateRelease(of name: String) -> String? {
+        for prefix in [legacyDiskSnapshotPrefix, snapshotPrefix, metadataSnapshotPrefix] where name.hasPrefix(prefix) {
+            return String(name.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    /// The data folder's snapshot of an update to `releaseID`.
+    func dataSnapshot(for releaseID: String) -> URL {
+        directory.appendingPathComponent(Self.snapshotPrefix + releaseID, isDirectory: true)
+    }
+
+    /// The metadata folder's snapshot of an update to `releaseID`.
+    func metadataSnapshot(for releaseID: String) -> URL {
+        directory.appendingPathComponent(Self.metadataSnapshotPrefix + releaseID, isDirectory: true)
+    }
+
+    /// Whether the snapshot a pending update records is there, as `decide`
+    /// reads it.
+    func snapshotExists(_ pending: InstanceState.Pending) -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent(pending.snapshot).path)
     }
 
     public func readState() throws -> InstanceState? {
@@ -507,35 +572,25 @@ public struct InstanceFiles: Sendable {
     /// The decision's inputs as the files have them.
     public func decide(for release: ReleaseIdentity, flags: InstanceFlags = InstanceFlags()) throws -> InstanceDecision {
         let state = try readState()
-        let manager = FileManager.default
-        let snapshotExists = state?.pendingUpdate.map { manager.fileExists(atPath: directory.appendingPathComponent($0.snapshot).path) } ?? false
         return InstanceRules.decide(
-            state: state, dataDiskExists: manager.fileExists(atPath: data.path), snapshotExists: snapshotExists,
+            state: state, dataExists: hasData, snapshotExists: state?.pendingUpdate.map(snapshotExists) ?? false,
             release: release, flags: flags
         )
     }
 
-    /// An APFS clone renamed over `destination`: instant, it costs only the
-    /// blocks that diverge, and a failure leaves `destination` as it was. The
-    /// update's snapshot and the user's snapshots (`SnapshotStore`) share it.
-    static func clone(_ source: URL, to destination: URL) throws {
-        let temporary = destination.appendingPathExtension("tmp")
-        try? FileManager.default.removeItem(at: temporary)
-        do {
-            try CloneFile.clone(source, to: temporary)
-        } catch let failure as CloneFile.Failure {
-            throw InstanceError.cannotClone(String(cString: strerror(failure.code)))
-        }
-        guard rename(temporary.path, destination.path) == 0 else {
-            let message = String(cString: strerror(errno))
-            try? FileManager.default.removeItem(at: temporary)
-            throw InstanceError.cannotClone(message)
-        }
+    /// Whether the instance keeps its data on a data disk alone (data layout
+    /// 1 with no data folder), which this application no longer starts: the
+    /// guest must be erased and set up again.
+    public var keepsDataOnDiskOnly: Bool {
+        !Self.isDirectory(dataFolder) && Self.isRegularFile(legacyDataDisk)
     }
 
-    /// An APFS clone of a whole folder, the guest's metadata (extended
-    /// attributes) included, replacing what `destination` held.
-    private func cloneFolder(_ source: URL, to destination: URL) throws {
+    /// An APFS clone renamed over `destination`: instant, it costs only the
+    /// blocks that diverge, and a failure leaves `destination` as it was. A
+    /// folder is cloned whole, the guest's metadata (extended attributes)
+    /// included. The update's snapshot and the user's snapshots
+    /// (`SnapshotStore`) share it.
+    static func clone(_ source: URL, to destination: URL) throws {
         let manager = FileManager.default
         let temporary = destination.appendingPathExtension("tmp")
         try? manager.removeItem(at: temporary)
@@ -544,7 +599,7 @@ public struct InstanceFiles: Sendable {
         } catch let failure as CloneFile.Failure {
             throw InstanceError.cannotClone(String(cString: strerror(failure.code)))
         }
-        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
+        if isDirectory(destination) { try manager.removeItem(at: destination) }
         guard rename(temporary.path, destination.path) == 0 else {
             let message = String(cString: strerror(errno))
             try? manager.removeItem(at: temporary)
@@ -552,10 +607,56 @@ public struct InstanceFiles: Sendable {
         }
     }
 
-    /// Deletes an update's snapshot: the disk's and the folder's.
-    private func removeSnapshot(_ name: String) {
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-        try? FileManager.default.removeItem(at: folderSnapshot(for: name))
+    /// Clones both folders for an update to `releaseID`, the metadata folder
+    /// only when there is one. Returns the name `instance.json` records.
+    private func takeSnapshot(for releaseID: String) throws -> String {
+        try Self.clone(dataFolder, to: dataSnapshot(for: releaseID))
+        let metadata = metadataSnapshot(for: releaseID)
+        if Self.isDirectory(metadataFolder) {
+            try Self.clone(metadataFolder, to: metadata)
+        } else {
+            try? FileManager.default.removeItem(at: metadata)
+        }
+        return Self.snapshotPrefix + releaseID
+    }
+
+    /// Puts both folders back from an update's snapshot. A metadata folder the
+    /// snapshot has none of (an instance of data layout 1 had none) is
+    /// removed, and the runtime makes it anew.
+    private func restoreSnapshot(_ snapshot: String) throws {
+        guard let releaseID = Self.snapshotRelease(snapshot), Self.isDirectory(dataSnapshot(for: releaseID)) else {
+            throw InstanceError.refused(StartBlock.dataOnDisk.explanation)
+        }
+        try Self.clone(dataSnapshot(for: releaseID), to: dataFolder)
+        let metadata = metadataSnapshot(for: releaseID)
+        if Self.isDirectory(metadata) {
+            try Self.clone(metadata, to: metadataFolder)
+        } else if FileManager.default.fileExists(atPath: metadataFolder.path) {
+            try FileManager.default.removeItem(at: metadataFolder)
+        }
+    }
+
+    /// Deletes an update's snapshot: both folders' and, for an update an
+    /// instance of data layout 1 began, the data disk's.
+    private func removeSnapshot(_ snapshot: String) {
+        guard let releaseID = Self.snapshotRelease(snapshot) else { return }
+        let manager = FileManager.default
+        try? manager.removeItem(at: directory.appendingPathComponent(Self.legacyDiskSnapshotPrefix + releaseID))
+        try? manager.removeItem(at: dataSnapshot(for: releaseID))
+        try? manager.removeItem(at: metadataSnapshot(for: releaseID))
+    }
+
+    /// The migration from data layout 1 to 2, after the update's snapshot:
+    /// the data folder stays, and the data disk, which held /metadata and the
+    /// bootloader message, goes with the disk's snapshots. The runtime makes
+    /// the metadata folder anew.
+    private func removeDataDisk() throws {
+        let manager = FileManager.default
+        try? manager.removeItem(at: legacyDataDisk)
+        for entry in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
+        where entry.hasPrefix(Self.legacyDiskSnapshotPrefix) {
+            try manager.removeItem(at: directory.appendingPathComponent(entry))
+        }
     }
 
     public static func timestamp(_ date: Date = Date()) -> String {
@@ -565,21 +666,21 @@ public struct InstanceFiles: Sendable {
         return formatter.string(from: date)
     }
 
-    /// Deletes the data disk, /data's folder, the record, the installation's
-    /// identity, the copies an update left, the user's snapshots and the text
-    /// message notice, trying each of them; the first failure is thrown once the rest
-    /// are done.
+    /// Deletes both folders, the record, the installation's identity, the
+    /// copies an update left, the user's snapshots and the text message
+    /// notice, and what an instance of data layout 1 kept (its data disk and
+    /// the disk's snapshots), trying each of them; the first failure is thrown
+    /// once the rest are done.
     public func removeAll() throws {
         let manager = FileManager.default
-        var doomed = [data, state, folder]
+        var doomed = [state, dataFolder, metadataFolder, legacyDataDisk]
         for entry in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
-        where entry.hasPrefix(Self.snapshotPrefix) || entry.hasPrefix(Self.folderSnapshotPrefix)
-            || entry.hasPrefix(Self.identityFile) {
+        where Self.isUpdateCopy(entry) || entry.hasPrefix(Self.identityFile) {
             doomed.append(directory.appendingPathComponent(entry))
         }
         doomed.append(snapshots)
         // The record of the walk the guest owes (`PartialSweepLedger`) is the
-        // disk's: a guest made after this one starts with a record of its own.
+        // data's: a guest made after this one starts with a record of its own.
         doomed.append(PartialSweepLedger.url(in: directory))
         doomed.append(firstBoot)
         var failure: Error?
@@ -606,12 +707,9 @@ public struct InstanceFiles: Sendable {
             guard let current = try readState(), let pending = current.pendingUpdate else {
                 throw InstanceError.refused("No update is pending.")
             }
-            let snapshot = directory.appendingPathComponent(pending.snapshot)
             // The data it puts back may hold partial files of earlier runs.
             try PartialSweepLedger.markOwed(in: directory)
-            try Self.clone(snapshot, to: data)
-            let savedFolder = folderSnapshot(for: pending.snapshot)
-            if manager.fileExists(atPath: savedFolder.path) { try cloneFolder(savedFolder, to: folder) }
+            try restoreSnapshot(pending.snapshot)
             var restored = InstanceState(
                 dataLayout: pending.from.dataLayout, releaseID: pending.from.releaseID,
                 buildFingerprint: pending.from.buildFingerprint, buildIncremental: pending.from.buildIncremental,
@@ -628,16 +726,20 @@ public struct InstanceFiles: Sendable {
         }
         if action == .create {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? manager.removeItem(at: data)
-            try? manager.removeItem(at: folder)
-            // A disk made at the next start is a new installation, whatever
-            // identity an earlier one left beside it.
+            // The runtime makes both folders at the next start; what is there
+            // belongs to no installation, an earlier layout's data disk
+            // included.
+            try? manager.removeItem(at: dataFolder)
+            try? manager.removeItem(at: metadataFolder)
+            try? removeDataDisk()
+            // A data folder made at the next start is a new installation,
+            // whatever identity an earlier one left beside it.
             for entry in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
             where entry.hasPrefix(Self.identityFile) {
                 try? manager.removeItem(at: directory.appendingPathComponent(entry))
             }
-            // A data disk that is made at the next start holds nothing.
-            if !manager.fileExists(atPath: data.path) { try PartialSweepLedger.markSettled(in: directory) }
+            // A data folder that is made at the next start holds nothing.
+            if !manager.fileExists(atPath: dataFolder.path) { try PartialSweepLedger.markSettled(in: directory) }
             let created = InstanceState(creating: release, at: when)
             // Before the record: a guest whose record exists has the marker,
             // and one without a record is created again.
@@ -657,12 +759,15 @@ public struct InstanceFiles: Sendable {
             return try apply(decide(for: release), release: release, now: now)
         }
         if action == .migrate {
-            // No data layout other than 1 exists, so there is no migration.
-            throw InstanceError.refused("This system needs a newer data layout than \(AppName.display) can migrate to; erase the virtual machine.")
+            // The one migration takes data layout 1 to 2, and only an instance
+            // that keeps /data in its folder: one that has only its data disk
+            // is refused before anything changes.
+            guard current.dataLayout == Self.diskDataLayout, release.dataLayout == Self.folderDataLayout else {
+                throw InstanceError.refused(StartBlock.newerDataLayout.explanation)
+            }
+            guard Self.isDirectory(dataFolder) else { throw InstanceError.refused(StartBlock.dataOnDisk.explanation) }
         }
-        let name = Self.snapshotPrefix + release.releaseID
-        if manager.fileExists(atPath: folder.path) { try cloneFolder(folder, to: folderSnapshot(for: name)) }
-        try Self.clone(data, to: directory.appendingPathComponent(name))
+        let name = try takeSnapshot(for: release.releaseID)
         let pending = InstanceState.Pending(
             toReleaseID: release.releaseID, snapshot: name,
             from: InstanceState.Origin(
@@ -671,13 +776,18 @@ public struct InstanceFiles: Sendable {
                 dataLayout: current.dataLayout, lastBooted: current.lastBooted
             )
         )
-        let updated = InstanceState(
+        var updated = InstanceState(
             dataLayout: current.dataLayout, releaseID: release.releaseID, buildFingerprint: release.buildFingerprint,
             buildIncremental: String(release.buildNumber), systemDiskSHA256: release.systemDiskSHA256,
             createdWith: current.createdWith, lastBooted: when, lastCompleted: current.lastCompleted,
             pendingUpdate: pending
         )
         try write(updated)
+        if action == .migrate {
+            try removeDataDisk()
+            updated.dataLayout = release.dataLayout
+            try write(updated)
+        }
         return updated
     }
 

@@ -244,8 +244,8 @@ struct PartialSweepLedgerTests {
     }
 }
 
-/// What puts an older data disk in place owes the walk, and it is on disk
-/// before the disk is in place.
+/// What puts older data in place owes the walk, and it is on disk before the
+/// data is in place.
 @Suite(.enabled(if: temporaryVolumeClones, "needs a volume that clones files"))
 struct PartialSweepRestoreTests {
     @Test func aSnapshotRestoreOwesTheWalk() async throws {
@@ -271,14 +271,14 @@ struct PartialSweepRestoreTests {
         try PartialSweepLedger.markSettled(in: fixture.directory)
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 2)
 
-        // The step that cannot be taken back is the rename over `data.img`.
+        // The step that cannot be taken back is the swap with the data folder.
         let seen = Seen()
         let directory = fixture.directory
         var io = SnapshotFileOperations.live
-        let rename = io.rename
-        io.rename = { source, destination in
-            if destination.lastPathComponent == InstanceFiles.dataDisk { seen.owed = onDisk(directory)?.owed }
-            try rename(source, destination)
+        let swap = io.swap
+        io.swap = { source, destination in
+            if destination.lastPathComponent == InstanceFiles.dataFolder { seen.owed = onDisk(directory)?.owed }
+            try swap(source, destination)
         }
         _ = try fixture.app(using: io).restoreSnapshot(made.id, guest: fixture.guest)
         #expect(seen.owed == true)
@@ -292,10 +292,10 @@ struct PartialSweepRestoreTests {
         try TestDisk.write(fixture.data, at: 0, count: 1 << 20, value: 2)
 
         var io = SnapshotFileOperations.live
-        let rename = io.rename
-        io.rename = { source, destination in
-            if destination.lastPathComponent == InstanceFiles.dataDisk { throw POSIXError(.EIO) }
-            try rename(source, destination)
+        let swap = io.swap
+        io.swap = { source, destination in
+            if destination.lastPathComponent == InstanceFiles.dataFolder { throw POSIXError(.EIO) }
+            try swap(source, destination)
         }
         #expect(throws: (any Error).self) { try fixture.app(using: io).restoreSnapshot(made.id, guest: fixture.guest) }
 

@@ -36,32 +36,34 @@ enum SnapshotTestDisk {
 }
 
 /// A guest in a temporary directory that has run once and been shut down by
-/// Android: a 1 GiB data disk with its first mebibyte written, a release that
-/// accepts it, and the record of a completed run.
+/// Android: its data folder with a sparse file of 1 GiB whose first mebibyte
+/// is written, and the record of a completed run.
 struct SnapshotTestGuest {
     let directory: URL
     let storage: TwoDiskStorage
     let guest: Guest
-    var disk: URL { storage.locations.data }
+    var disk: URL { storage.locations.dataFolder.appendingPathComponent("blob") }
 
     static func make() async throws -> SnapshotTestGuest {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("andarium-snapshot-test-\(UUID().uuidString)", isDirectory: true)
         let release = ReleaseIdentity(
             releaseID: "20261031-los24-r4", buildFingerprint: "fp", buildNumber: 100, securityPatch: "2026-10-01",
-            systemDiskSHA256: String(repeating: "a", count: 64), dataLayout: 1, minimumGiB: 1, defaultGiB: 1,
-            maximumGiB: 8)
+            systemDiskSHA256: String(repeating: "a", count: 64))
         let storage = TwoDiskStorage(
             locations: GuestLocations(directory: directory.appendingPathComponent("Guest")),
             release: release, releaseDirectory: directory.appendingPathComponent("system"))
         let guest = try await storage.create(Guest.fresh(on: AppEntry.hostDevice()))
-        // The guest was set up an hour ago, the runtime made the disk, and
+        // The guest was set up an hour ago, the runtime made its folders, and
         // Android shut itself down a minute later: a later start is told
         // from this run by the clock.
         let files = InstanceFiles(directory: storage.locations.directory)
         let setUp = Date().addingTimeInterval(-3600)
         try files.apply(InstanceDecision(.create, "A new guest."), release: release, now: setUp)
-        try SnapshotTestDisk.make(at: storage.locations.data, size: 1 << 30, firstMiB: 1)
+        try FileManager.default.createDirectory(at: storage.locations.dataFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: storage.locations.metadataFolder, withIntermediateDirectories: true)
+        try SnapshotTestDisk.make(
+            at: storage.locations.dataFolder.appendingPathComponent("blob"), size: 1 << 30, firstMiB: 1)
         try files.complete(release: release, now: setUp.addingTimeInterval(60))
         return SnapshotTestGuest(directory: directory, storage: storage, guest: guest)
     }

@@ -20,14 +20,14 @@ struct SnapshotFaultTests {
     // MARK: Restore
 
     /// What one restore's calls are, from an uninterrupted run: how many, and
-    /// which one renames the clone over `data.img`.
+    /// which one swaps the clone with the data folder.
     private func learnRestoreCalls() async throws -> (count: Int, commit: Int) {
         let faults = SnapshotFaults(guestDirectory: URL(fileURLWithPath: "/"))
         let scenario = try await SnapshotCrashTests.Scenario.make(io: faults.operations)
         defer { scenario.fixture.cleanUp() }
         faults.restart()
         _ = try scenario.app.restoreSnapshot(scenario.snapshot, guest: scenario.guest)
-        let commit = try #require(faults.calls.firstIndex { $0.name == "rename" && $0.path.hasSuffix("/data.img") })
+        let commit = try #require(faults.calls.firstIndex { $0.name == "swap" && $0.path.hasSuffix("/data") })
         return (faults.calls.count, commit + 1)
     }
 
@@ -233,8 +233,8 @@ struct SnapshotUnfinishedRestoreTests {
         // A half-deleted snapshot and a half-made one hold space.
         for prefix in [".gone-", ".new-"] {
             let leftover = scenario.fixture.snapshots.appendingPathComponent(prefix + SnapshotID().rawValue)
-            try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
-            try Data(count: 1 << 20).write(to: leftover.appendingPathComponent("data.img"))
+            try FileManager.default.createDirectory(at: leftover.appendingPathComponent("data"), withIntermediateDirectories: true)
+            try Data(count: 1 << 20).write(to: leftover.appendingPathComponent("data/blob"))
         }
         // A restore that took effect and stopped after the commit.
         faults.restart()
@@ -322,7 +322,7 @@ struct SnapshotUnfinishedRestoreTests {
         #expect(try TestDisk.read(scenario.fixture.data, at: 0) == [1])
         #expect(try Data(contentsOf: scenario.fixture.files.state) == scenario.record)
         #expect(!FileManager.default.fileExists(atPath: scenario.intent.path))
-        #expect(!scenario.fixture.names().contains { $0.hasPrefix("data.img.pre-") })
+        #expect(!scenario.fixture.names().contains { $0.hasPrefix("data.pre-") || $0.hasPrefix("metadata.pre-") })
         #expect(try scenario.app.load() == nil)
     }
 
@@ -354,14 +354,14 @@ struct SnapshotEraseTests {
         _ = try fixture.storage.createSnapshot(named: "one")
         let two = try fixture.storage.createSnapshot(named: "two")
         // A file the volume will not remove: immutable.
-        let stuck = fixture.snapshots.appendingPathComponent(two.id.rawValue).appendingPathComponent("data.img")
+        let stuck = fixture.snapshotData(two.id)
         #expect(chflags(stuck.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { _ = chflags(stuck.path, 0) }
 
         await #expect(throws: (any Error).self) { try await fixture.storage.erase() }
         // The data and the record are gone and the snapshots stay as far as the
         // file system went; the guest is still in view, for another try.
-        #expect(!FileManager.default.fileExists(atPath: fixture.data.path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.dataFolder.path))
         #expect(!FileManager.default.fileExists(atPath: fixture.files.state.path))
         #expect(FileManager.default.fileExists(atPath: stuck.path))
         #expect(try fixture.storage.load() != nil)
@@ -377,13 +377,13 @@ struct SnapshotEraseTests {
         defer { fixture.cleanUp() }
         _ = try fixture.storage.createSnapshot(named: "kept")
         // A crash after the data and the record were removed, the snapshots and the choices not yet.
-        try FileManager.default.removeItem(at: fixture.data)
+        try FileManager.default.removeItem(at: fixture.dataFolder)
         try FileManager.default.removeItem(at: fixture.files.state)
         #expect(try fixture.storage.load() != nil)
 
         try await fixture.storage.erase()
         #expect(try fixture.storage.load() == nil)
         #expect(!FileManager.default.fileExists(atPath: fixture.snapshots.path))
-        #expect(fixture.names().allSatisfy { !$0.hasPrefix("Snapshots") && !$0.hasPrefix("data.img") })
+        #expect(fixture.names().allSatisfy { !$0.hasPrefix("Snapshots") && !$0.hasPrefix("data") && !$0.hasPrefix("metadata") })
     }
 }

@@ -290,28 +290,6 @@
         }
       }
     },
-    "%@ is the largest size" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@が最大サイズです"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@是最大容量"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@是最大容量"
-          }
-        }
-      }
-    },
     "%@ of %@" : {
       "comment" : "A meter or progress readout, the part first: the memory or graphics memory in use of its limit, the bytes moved of a file's size. Written 1.4 GiB / 2.5 GiB. The storage rows use another key.",
       "localizations" : {
@@ -376,6 +354,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@已就緒"
+          }
+        }
+      }
+    },
+    "%@ used" : {
+      "comment" : "The storage row of Home: the space Android's data takes on the device, which has no capacity of its own, as in 5.4 GiB used.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@使用済み"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已使用%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已使用%@"
           }
         }
       }
@@ -1860,6 +1861,28 @@
         }
       }
     },
+    "Android could not start" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidを起動できませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android无法启动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android無法啟動"
+          }
+        }
+      }
+    },
     "Android did not finish starting with root, so it starts without root until you choose. Try root again, or turn it off." : {
       "comment" : "Text of Home's card after a start with root ended before Android finished starting.",
       "localizations" : {
@@ -2170,6 +2193,28 @@
         }
       }
     },
+    "Android stopped several times while starting. Try again with its data as it is, or erase Android’s apps and data to start it afresh." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidは起動中に何度も停止しました。データをそのままにしてもう一度試すか、Androidのアプリとデータを消去して最初からやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android在启动时多次停止。你可以保留数据重试，或抹掉Android的应用和数据，让它从头开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android在啟動時多次停止。你可以保留資料再試一次，或清除Android的應用程式和資料，讓它從頭開始。"
+          }
+        }
+      }
+    },
     "Android took too long. Try again, or open it from Android’s home screen." : {
       "localizations" : {
         "ja" : {
@@ -2276,6 +2321,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android的無障礙設定"
+          }
+        }
+      }
+    },
+    "Android’s data could not be erased" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidのデータを消去できませんでした"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法抹掉Android的数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法清除Android的資料"
+          }
+        }
+      }
+    },
+    "Android’s data uses this device’s free storage." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidのデータはこのデバイスの空き容量を使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android的数据使用此设备的可用存储空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android的資料使用此裝置的可用儲存空間。"
           }
         }
       }
@@ -2749,24 +2838,68 @@
         }
       }
     },
-    "Snapshots aren’t available yet for a virtual machine that keeps Android’s data in a folder." : {
+    "Deleting Android’s apps and data. Android then starts as it did the first time." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Androidのデータをフォルダに保存している仮想マシンでは、スナップショットはまだ使用できません。"
+            "value" : "Androidのアプリとデータを削除しています。その後、Androidは初回と同じように起動します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将Android数据保存在文件夹中的虚拟机暂不支持快照。"
+            "value" : "正在删除Android的应用和数据。之后Android会像第一次那样启动。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將Android資料存放在資料夾中的虛擬機器暫不支援快照。"
+            "value" : "正在刪除Android的應用程式和資料。之後Android會像第一次那樣啟動。"
+          }
+        }
+      }
+    },
+    "Erase Data" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データを消去"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "抹掉数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除資料"
+          }
+        }
+      }
+    },
+    "Erasing Android’s data" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidのデータを消去中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在抹掉Android的数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在清除Android的資料"
           }
         }
       }
@@ -12428,28 +12561,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此快照的資料格式比此App版本支援的更新。請更新%@以回復此快照。"
-          }
-        }
-      }
-    },
-    "This snapshot’s disk is %lld GiB, a size this app version does not accept. It can only be deleted." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このスナップショットのディスクは%lld GiBで、このバージョンのアプリでは受け付けられないサイズです。削除のみ可能です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此快照的磁盘为%lld GiB，此App版本不接受该大小。只能将其删除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此快照的磁碟為%lld GiB，此App版本不接受該大小。只能將其刪除。"
           }
         }
       }
