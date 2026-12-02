@@ -51,6 +51,13 @@ enum LauncherBackground {
 final class LauncherHomeContainer: UIView {
     private let hosting: UIHostingController<LauncherHomeView>
     private let laidOut: () -> Void
+    /// The cards' backdrop over Home while they are open, so the part of the
+    /// screen they leave to Android's navigation bar matches them.
+    private let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterialDark))
+
+    var dimmed = false {
+        didSet { backdrop.isHidden = !dimmed }
+    }
 
     init(model: LauncherHomeModel, laidOut: @escaping () -> Void) {
         hosting = UIHostingController(rootView: LauncherHomeView(model: model))
@@ -63,6 +70,10 @@ final class LauncherHomeContainer: UIView {
         hosting.view.frame = bounds
         hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(hosting.view)
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isHidden = true
+        addSubview(backdrop)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Self, _: UITraitCollection) in
             view.laidOut()
         }

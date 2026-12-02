@@ -16,13 +16,19 @@ public enum LauncherMessage: Equatable, Sendable {
     /// The launcher rewrote these files (`apps`, `icons`, `layout`).
     case files(changed: [String], generation: Int)
     case tasks(LauncherTaskList)
-    /// The navigation bar's Recents button.
+    /// The navigation bar's Recents button; for a guest that takes `cards`,
+    /// Android's Home or Back over the cards.
     case overview(LauncherOverviewAction)
     // The host's.
     case open(LauncherAppKey)
     case task(id: Int, action: LauncherTaskAction)
     /// Go to Android's Home.
     case goHome
+    /// The cards opened or closed (a guest whose `hello` names
+    /// `launcher.cards`): while they are open Android's Home is in front, as
+    /// it is under Launcher3's overview, so Android's Home and Back act on
+    /// them.
+    case cards(shown: Bool)
     /// The whole new `layout.json`, which the launcher validates and writes.
     case layout(LauncherLayout)
     /// Whether the status bar's icons over the native Home are dark.
@@ -58,6 +64,8 @@ public struct LauncherHomeState: Equatable, Sendable {
 
 public enum LauncherOverviewAction: String, Sendable {
     case toggle, show, hide
+    /// Back over the cards: they close and the task they opened over returns.
+    case back
 }
 
 public enum LauncherTaskAction: String, Sendable {
@@ -96,6 +104,8 @@ extension LauncherMessage {
             return (["t": "launcher.task", "id": id, "action": action.rawValue], Data())
         case .goHome:
             return (["t": "launcher.home.go"], Data())
+        case let .cards(shown):
+            return (["t": "launcher.cards", "shown": shown], Data())
         case let .layout(layout):
             return (["t": "launcher.layout"], layout.encoded())
         case let .appearance(darkIcons):
@@ -158,6 +168,8 @@ extension LauncherMessage {
             return .task(id: try int("id"), action: action)
         case "launcher.home.go":
             return .goHome
+        case "launcher.cards":
+            return .cards(shown: try bool("shown"))
         case "launcher.layout":
             guard let layout = try? LauncherLayout.decode(body) else { throw malformed }
             return .layout(layout)

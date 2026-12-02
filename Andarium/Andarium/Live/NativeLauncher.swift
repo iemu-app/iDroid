@@ -18,6 +18,7 @@ final class LauncherHost {
     private var holdsHome = true
     private var tasks = LauncherTaskList()
     private var offersInfo = false
+    private var offersCards = false
     private var active = false
 
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
@@ -34,7 +35,9 @@ final class LauncherHost {
 
     func connected(capabilities: Set<String>) {
         offersInfo = capabilities.contains("launcher.info")
+        offersCards = capabilities.contains("launcher.cards")
         launcher?.offersInfo = offersInfo
+        launcher?.offersCards = offersCards
         launcher?.connected()
     }
 
@@ -67,6 +70,7 @@ final class LauncherHost {
                                           tasks: tasks, offersInfo: offersInfo, active: active)
                 launcher = made
                 NativeLauncher.current = made
+                made.offersCards = offersCards
                 made.start()
             } else {
                 launcher?.home = state
@@ -78,7 +82,7 @@ final class LauncherHost {
             launcher?.tasks = list
         case let .overview(action):
             launcher?.overview(action)
-        case .open, .task, .goHome, .layout, .appearance, .info:
+        case .open, .task, .goHome, .cards, .layout, .appearance, .info:
             break
         }
     }
@@ -126,6 +130,9 @@ final class NativeLauncher {
     private var captureTask: Task<Void, Never>?
     private var capturing: Int?
     private(set) var overviewShown = false
+    /// The task in front when the cards opened, which Back over them and the
+    /// Recents button return to.
+    private var returnTask: Int?
     private(set) var gestureMoving = false
 
     var home: LauncherHomeState {
@@ -135,6 +142,8 @@ final class NativeLauncher {
             updateInsets()
             overlay.stateChanged()
             updateCapture()
+            // Android went Home over the cards; a guest that takes `cards` says so itself.
+            if home.visible, !oldValue.visible, overviewShown, !offersCards { overlay.hideOverview(animated: true) }
         }
     }
 
@@ -150,6 +159,9 @@ final class NativeLauncher {
     var offersInfo: Bool {
         didSet { homeModel.offersInfo = offersInfo }
     }
+
+    /// The guest brings its Home to the front while the cards are open.
+    var offersCards = false
 
     var active: Bool {
         didSet {
@@ -382,18 +394,34 @@ final class NativeLauncher {
         switch action {
         case .show: showOverview()
         case .hide: overlay.hideOverview(animated: true)
-        case .toggle: if overviewShown { overlay.hideOverview(animated: true) } else { showOverview() }
+        // As under Launcher3: Recents again switches to the last task.
+        case .toggle: if overviewShown { leaveOverview(to: returnTask ?? tasks.tasks.first?.id) } else { showOverview() }
+        case .back: leaveOverview(to: returnTask)
         }
     }
 
     func showOverview() {
         guard !overviewShown else { return }
         if let id = captureTarget(active: active) { capture(id) }
+        returnTask = home.visible ? nil : tasks.foregroundTask?.id
         overlay.showOverview()
+        // Android's Home comes to the front under the cards, its frame copied above.
+        if offersCards { send(.cards(shown: true)) }
+    }
+
+    /// Closes the cards and brings task `id` to the front, or stays Home.
+    private func leaveOverview(to id: Int?) {
+        overlay.hideOverview(animated: true)
+        if let id, tasks.tasks.contains(where: { $0.id == id }) { send(.task(id: id, action: .front)) }
     }
 
     func overviewDidChange(shown: Bool) {
         overviewShown = shown
+        homeContainer.dimmed = shown
+        if !shown {
+            returnTask = nil
+            if offersCards { send(.cards(shown: false)) }
+        }
         updateCapture()
     }
 
