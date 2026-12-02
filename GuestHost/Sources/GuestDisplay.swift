@@ -307,6 +307,12 @@ final class GuestDisplayViewController: UIViewController {
             self?.videos = layers
             self?.place(in: view)
         }
+        metalView.displayLayerViewsDidReload = { [weak self] view in
+            guard let self else { return }
+            for (_, region) in self.layerViews { region.removeFromSuperview() }
+            self.layerViews = [:]
+            self.place(in: view)
+        }
     }
 
     /// Puts each region's and video layer's view under it, in their order,
@@ -451,6 +457,12 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     var videoLayersDidChange: (@MainActor (GuestMetalView, [GuestVideoLayer]) -> Void)?
     private var videoLayers: [GuestVideoLayer] = []
     private var receivesDisplayLayers = false
+    fileprivate var displayLayerViewsDidReload:
+        (@MainActor (GuestMetalView) -> Void)?
+    /// Parts of the view, in its points, where the application's own views
+    /// over the display take touches even where a region shows through the
+    /// frame: a gesture area along an edge, say.
+    var reservedTouchRects: [CGRect] = []
 
     private var hardwareFocusWanted = false
     private var hoverRecognizer: UIHoverGestureRecognizer?
@@ -605,6 +617,12 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         )
     }
 
+    /// Asks the application again for the view of each region shown, as
+    /// after it made one for a region it had none for.
+    func reloadDisplayLayerViews() {
+        displayLayerViewsDidReload?(self)
+    }
+
     func stopDisplayLayers() {
         guard receivesDisplayLayers else { return }
         receivesDisplayLayers = false
@@ -655,6 +673,9 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     /// to the application's view under it; anywhere else, to the guest.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard super.point(inside: point, with: event) else { return false }
+        if reservedTouchRects.contains(where: { $0.contains(point) }) {
+            return true
+        }
         guard !displayLayers.isEmpty, let guest = guestPoint(forViewPoint: point),
               displayLayers.contains(where: { $0.rect.contains(guest) }) else { return true }
         let alpha = kernarium_runtime_loader_display_alpha_at(
@@ -677,6 +698,48 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
             width: rect.width * scale * x,
             height: rect.height * scale * y
         )
+    }
+
+    /// The guest's screen in this view's points; nil before it has one.
+    var guestScreenRect: CGRect? {
+        guard let content = guestContentSize else { return nil }
+        return viewRect(forGuestPixels: CGRect(origin: .zero, size: content))
+    }
+
+    /// What the display shows now, the views under its regions and its video
+    /// layers included, as a view for an animation; nil while it is in no
+    /// window. It covers the display's container, whose bounds this view's
+    /// match.
+    func snapshotShownFrame() -> UIView? {
+        guard window != nil else { return nil }
+        return (superview ?? self).snapshotView(afterScreenUpdates: false)
+    }
+
+    /// What the display shows now of the guest's screen, as an image
+    /// `pixelWidth` pixels wide; nil while it shows none. It is drawn from
+    /// what is on screen (the display's own drawable is not readable), so the
+    /// application's views over the display are in it too, and it takes the
+    /// main thread a moment.
+    func copyShownFrame(pixelWidth: CGFloat) -> UIImage? {
+        let container = superview ?? self
+        guard window != nil, pixelWidth > 0, let screen = guestScreenRect,
+              screen.width > 0, screen.height > 0 else { return nil }
+        let rect = container.convert(screen, from: self)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = pixelWidth / rect.width
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
+        return renderer.image { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(origin: .zero, size: rect.size))
+            container.drawHierarchy(
+                in: CGRect(
+                    origin: CGPoint(x: -rect.minX, y: -rect.minY),
+                    size: container.bounds.size
+                ),
+                afterScreenUpdates: false
+            )
+        }
     }
 
     /// The rows of the guest's screen, in guest pixels, that lie below `y`

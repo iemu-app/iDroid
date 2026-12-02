@@ -40,9 +40,10 @@ Sources/KernariumRuntimeLoader.h/.mm   loads the embedded runtime framework and
                                        wraps its C API (Runtime/KernariumRuntime.h)
 Sources/GuestDisplay.swift             the Metal view that shows the guest's display,
                                        its view controller, which keeps the views of
-                                       the display's regions under it, and the
-                                       SwiftUI wrapper; the application gives it a
-                                       scale (GuestDisplayScale)
+                                       the display's regions under it, copies of
+                                       what it shows, and the SwiftUI wrapper; the
+                                       application gives it a scale
+                                       (GuestDisplayScale)
 Sources/GuestInput.swift               touch and pointer mapping onto the guest's
                                        touchscreen range, display viewport geometry
 Sources/GuestHardwareInput.swift       what the display does with hardware keys and

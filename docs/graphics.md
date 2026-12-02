@@ -267,7 +267,9 @@ that shows it.
   opacity at a guest pixel (`display_alpha_at`).
 - GuestHost puts each region's view under the guest's display, in the
   regions' order, and gives a touch inside a region to that view where the
-  frame is transparent there, and to the guest elsewhere.
+  frame is transparent there, and to the guest elsewhere; a part of the
+  display the application reserves for its own views over it
+  (`reservedTouchRects`) is theirs whatever the frame shows.
 
 The Android image's composer names a region for a sideband stream whose
 handle holds the "KHOL" magic and an id
