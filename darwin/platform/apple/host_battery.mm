@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
@@ -16,6 +18,8 @@
 #else
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
+#include <dispatch/dispatch.h>
+#include <notify.h>
 #endif
 
 namespace uml::platform {
@@ -25,6 +29,27 @@ HostBatteryState fallbackState() noexcept
 {
     return {};
 }
+
+/* The provider's change observer, shared with the blocks that call it. It is
+ * called under the lock, so once set() returns the observer it replaced is
+ * not called again. */
+struct ObserverSlot final {
+    std::mutex mutex;
+    HostBatteryProvider::ChangeObserver observer;
+
+    void set(HostBatteryProvider::ChangeObserver next)
+    {
+        std::lock_guard lock(mutex);
+        observer = std::move(next);
+    }
+
+    void notify()
+    {
+        std::lock_guard lock(mutex);
+        if (observer)
+            observer();
+    }
+};
 
 #if TARGET_OS_IPHONE
 
@@ -76,13 +101,15 @@ struct BatteryStateCache final {
     static_assert(std::atomic<HostBatteryState>::is_always_lock_free);
 
     std::atomic<HostBatteryState> state {fallbackState()};
+    ObserverSlot changes;
     id levelObserver;
     id stateObserver;
 
     /* Main thread only. */
-    void refresh() noexcept
+    void refresh()
     {
         state.store(readIOSBattery(), std::memory_order_relaxed);
+        changes.notify();
     }
 };
 
@@ -140,6 +167,11 @@ public:
         return cache_->state.load(std::memory_order_relaxed);
     }
 
+    void setChangeObserver(ChangeObserver observer) override
+    {
+        cache_->changes.set(std::move(observer));
+    }
+
 private:
     std::shared_ptr<BatteryStateCache> cache_;
 };
@@ -168,6 +200,34 @@ bool dictionaryInteger(
 
 class AppleHostBatteryProvider final : public HostBatteryProvider {
 public:
+    /* IOKit posts the notify(3) key on every change of a power source, its
+     * charge among them. */
+    AppleHostBatteryProvider()
+        : changes_(std::make_shared<ObserverSlot>())
+    {
+        const std::shared_ptr<ObserverSlot> changes = changes_;
+        registered_ = notify_register_dispatch(kIOPSNotifyAnyPowerSource, &token_,
+                          dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                          ^(int) {
+                            changes->notify();
+                          }) == NOTIFY_STATUS_OK;
+    }
+
+    ~AppleHostBatteryProvider() override
+    {
+        if (registered_)
+            notify_cancel(token_);
+    }
+
+    AppleHostBatteryProvider(const AppleHostBatteryProvider&) = delete;
+    AppleHostBatteryProvider& operator=(
+        const AppleHostBatteryProvider&) = delete;
+
+    void setChangeObserver(ChangeObserver observer) override
+    {
+        changes_->set(std::move(observer));
+    }
+
     HostBatteryState state() noexcept override
     {
         const auto information = IOPSCopyPowerSourcesInfo();
@@ -228,6 +288,11 @@ public:
         CFRelease(information);
         return found ? result : fallbackState();
     }
+
+private:
+    std::shared_ptr<ObserverSlot> changes_;
+    int token_ {};
+    bool registered_ {};
 };
 
 #endif

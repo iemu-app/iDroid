@@ -9,6 +9,12 @@ namespace uml::battery::protocol {
 // The Virtio specification reserves 65535 for local experimental devices.
 inline constexpr std::uint32_t deviceId = 65535;
 inline constexpr std::uint32_t version = 1;
+/* With the watch feature the driver sends watch requests, which carry the
+ * state it has; the device answers one once its own state differs. */
+inline constexpr std::uint32_t watchVersion = 2;
+inline constexpr unsigned watchFeature = 0;
+/* A watch request's percentage while the driver has no state yet. */
+inline constexpr std::uint8_t noState = 255;
 inline constexpr std::uint32_t statusQueue = 0;
 inline constexpr std::size_t queueCount = 1;
 
@@ -24,6 +30,14 @@ struct [[gnu::packed]] Request final {
     std::uint32_t version;
 };
 
+struct [[gnu::packed]] WatchRequest final {
+    std::uint32_t version;
+    std::uint8_t percentage;
+    ChargeStatus status;
+    std::uint8_t present;
+    std::uint8_t externalPower;
+};
+
 struct [[gnu::packed]] State final {
     std::uint32_t version;
     std::uint8_t percentage;
@@ -33,6 +47,7 @@ struct [[gnu::packed]] State final {
 };
 
 static_assert(sizeof(Request) == 4);
+static_assert(sizeof(WatchRequest) == 8);
 static_assert(sizeof(State) == 8);
 
 } // namespace uml::battery::protocol
