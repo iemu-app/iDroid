@@ -10,8 +10,8 @@ import Testing
 /// fake adbd). Runs alone with ANDARIUM_FILES_TESTS=1 and
 /// ANDARIUM_GUEST_INSTANCE=files, on a Mac (Designed for iPad: the Simulator
 /// has no Android guest). The large-file test also needs
-/// ANDARIUM_FILES_BIG=1 and a guest disk of 12 GiB or more
-/// (KERNARIUM_ANDROID_DISK_SIZE_GIB), and runs in a guest of its own. The
+/// ANDARIUM_FILES_BIG=1 and 12 GiB or more of free space on the host, and
+/// runs in a guest of its own. The
 /// storage-readiness test runs alone with ANDARIUM_FILES_STORAGE=1 and
 /// ANDARIUM_GUEST_INSTANCE=filex-store (a first boot and a restart in place).
 /// The sweep of the partial files earlier runs left runs alone with

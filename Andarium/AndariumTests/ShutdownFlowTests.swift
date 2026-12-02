@@ -55,7 +55,7 @@ struct ShutdownFlowTests {
         defer { lease.give() }
         let window = lease.window
         window.rootViewController = UIHostingController(rootView: RootView(entry: entry).environment(model))
-        model.create(Guest(cores: 2, memoryMiB: 1536, capacityGiB: 8))
+        model.create(Guest(cores: 2, memoryMiB: 1536))
         let createDeadline = ContinuousClock.now + .seconds(30)
         while model.busy != nil && ContinuousClock.now < createDeadline {
             try await Task.sleep(for: .milliseconds(100))

@@ -19,7 +19,7 @@ final class AccessibilityUITests: XCTestCase {
         ("welcome", ""), ("home", ""), ("home-new", ""), ("home-update", ""), ("home-update-failed", ""),
         ("home-blocked", ""), ("home-ended", ""), ("home-memory-warning", ""), ("home-mic-denied", ""),
         ("home-aot", ""), ("home-aot-off", ""), ("home-aot-jit", ""),
-        ("create", ""), ("resize", ""), ("system-edit", ""), ("info", ""), ("info-acknowledgements", ""),
+        ("create", ""), ("system-edit", ""), ("info", ""), ("info-acknowledgements", ""),
         ("info-license", ""), ("boot", ""), ("boot-first", ""), ("boot-recovery", ""),
         ("session", "side-keys"), ("session-open", "side-keys-power"), ("session-stats", ""),
         ("session-graphics-notice", ""), ("settings", "Settings"),

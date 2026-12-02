@@ -35,7 +35,7 @@ nonisolated enum PackageInstallMessages {
         ),
         (
             ["FAILED_INSUFFICIENT_STORAGE"],
-            String(localized: "The virtual machine doesn\u{2019}t have enough free space. Free some up in the virtual machine, or give it more storage with Resize.")
+            String(localized: "The virtual machine doesn\u{2019}t have enough free space. Free some up in the virtual machine or on this device.")
         ),
         (
             ["FAILED_MISSING_SPLIT"],

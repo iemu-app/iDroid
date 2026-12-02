@@ -246,12 +246,6 @@ struct AppEntry {
         case "home-new":
             model.guest = Guest.fresh(on: host)
             model.plan = .firstStart
-        case "home-grow":
-            model.guest?.pendingCapacityGiB = 24
-        case "resize":
-            model.resizePreset = 24
-        case "home-max":
-            model.guest?.capacityGiB = Limits.capacityRangeGiB.upperBound
         case "home-update":
             model.plan = .update(from: PreviewData.previousSystemRelease, to: PreviewData.systemRelease)
         case "home-update-failed":
@@ -331,13 +325,10 @@ struct AppEntry {
         case "home-camera-unavailable":
             model.cameraAccess = .unavailable
         case "busy-create":
-            model.busy = BusyState(title: String(localized: "Creating virtual machine"), detail: String(localized: "Setting up \(AppName.display) with \(Formats.size(gib: 16))."), progress: 0.42)
+            model.busy = BusyState(title: String(localized: "Creating virtual machine"), detail: String(localized: "Setting up \(AppName.display)."), progress: 0.42)
         case "busy-erase":
             model.busy = BusyState(title: String(localized: "Erasing virtual machine"), detail: String(localized: "Deleting everything the virtual machine stored."), progress: 0.65)
         case "boot":
-            // The start applied the growth as it began.
-            model.guest?.setCapacity(24)
-            model.lifecycle.grewFromGiB = model.guest?.applyPendingGrowth()
             boot(.normal, stage: 3, seconds: 9)
         case "boot-single-vcpu":
             model.guest?.cores = 1
@@ -706,8 +697,6 @@ struct AppEntry {
         switch screen {
         case "create", "create-low-space":
             model.sheet = .create
-        case "resize":
-            model.sheet = .resize
         case "system-edit", "system-memory-warning":
             model.sheet = .system
         case "system-edit-camera":

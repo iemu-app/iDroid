@@ -137,7 +137,7 @@ struct BootView: View {
     /// The steps, with the first saying what the disk write is doing while
     /// one is under way.
     private func shownSteps(guest: Guest) -> [Step] {
-        var steps = Self.steps(kind, guest: guest, system: model.system, grewFromGiB: model.lifecycle.grewFromGiB)
+        var steps = Self.steps(kind, guest: guest, system: model.system)
         if model.preparingDisk {
             let detail = model.diskProgress.map { String(localized: "Preparing \u{00B7} \(Int(($0 * 100).rounded()))%") }
                 ?? String(localized: "Preparing")
@@ -489,11 +489,9 @@ struct BootView: View {
         }
     }
 
-    /// `grewFromGiB` is the capacity this start grew the storage from
-    /// (`Lifecycle.grewFromGiB`): the runtime grows the disk in every kind of
-    /// start but the first, which creates it, and the guest's capacity is
-    /// already the new one.
-    static func steps(_ kind: BootKind, guest: Guest, system info: SystemInfo, grewFromGiB: Int? = nil) -> [Step] {
+    /// The Storage step says what Android's data takes, or, at the first
+    /// start, that the runtime makes its folders.
+    static func steps(_ kind: BootKind, guest: Guest, system info: SystemInfo) -> [Step] {
         let system = Step(
             title: String(localized: "System image"), detail: String(localized: "\(info.releaseRevision) · read-only"), seconds: 0.7)
         let kernelVersion = info.kernel.replacingOccurrences(of: "Linux ", with: "")
@@ -501,31 +499,25 @@ struct BootView: View {
             title: String(localized: "Linux kernel"),
             detail: String(localized: "\(kernelVersion) · \(CountWords.vcpus(guest.cores)) · \(Formats.size(mib: guest.memoryMiB)) RAM"),
             seconds: 0.9)
-        let used = MeterWords.storage(Formats.size(bytes: guest.usedBytes), of: Formats.size(gib: guest.capacityGiB))
-        let growing = grewFromGiB.map {
-            String(localized: "Grows from \(Formats.size(gib: $0)) to \(Formats.size(gib: guest.capacityGiB))")
-        }
+        let used = MeterWords.used(Formats.size(bytes: guest.usedBytes))
         let storage = String(localized: "Storage")
         let startup = String(localized: "Startup")
         switch kind {
         case .recovery:
             return [system, kernel,
-                    Step(title: storage, detail: growing ?? used, seconds: growing == nil ? 0.6 : 1.2),
+                    Step(title: storage, detail: used, seconds: 0.6),
                     Step(title: String(localized: "Recovery"), detail: String(localized: "Loads the recovery system"), seconds: 1.4)]
         case .firstStart:
             return [system, kernel,
-                    Step(
-                        title: storage,
-                        detail: String(localized: "Prepares \(Formats.size(gib: guest.effectiveCapacityGiB)) for first use"),
-                        seconds: 0.9),
+                    Step(title: storage, detail: String(localized: "Made for first use"), seconds: 0.9),
                     Step(title: startup, detail: String(localized: "Sets up for the first time"), seconds: 4.0)]
         case .upgrade:
             return [system, kernel,
-                    Step(title: storage, detail: growing ?? used, seconds: growing == nil ? 0.7 : 1.2),
+                    Step(title: storage, detail: used, seconds: 0.7),
                     Step(title: startup, detail: String(localized: "Updates apps for \(info.releaseRevision)"), seconds: 3.6)]
         case .normal, .restart:
             return [system, kernel,
-                    Step(title: storage, detail: growing ?? used, seconds: growing == nil ? 0.6 : 1.2),
+                    Step(title: storage, detail: used, seconds: 0.6),
                     Step(title: startup, detail: String(localized: "Starts services"), seconds: 1.8)]
         }
     }

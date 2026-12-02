@@ -17,7 +17,6 @@ struct LaunchEnvironmentTests {
             environment: [
                 "KERNARIUM_VCPU_COUNT": "2",
                 "KERNARIUM_GUEST_MEMORY_MIB": "1536",
-                "KERNARIUM_ANDROID_DISK_SIZE_GIB": "32",
                 "KERNARIUM_DISPLAY_SCALE": "1.5",
                 "ANDARIUM_START": "normal",
                 "ANDARIUM_ERASE": "1",
@@ -28,7 +27,6 @@ struct LaunchEnvironmentTests {
         )
         #expect(overrides.vCPUCount == 2)
         #expect(overrides.memoryMiB == 1536)
-        #expect(overrides.capacityGiB == 32)
         #expect(overrides.displayScale == .factor(1.5))
         #expect(overrides.start == .normal)
         #expect(overrides.erase)
@@ -194,8 +192,9 @@ struct LaunchEnvironmentTests {
 
     @Test func thereIsNoRecoveryToStart() {
         #expect(LaunchOverrides(environment: ["ANDARIUM_START": "recovery"], processorCount: 4).start == nil)
-        // Kernarium's boot mode is no setting of a launch any more.
+        // Kernarium's boot mode and data disk size are no settings of a launch any more.
         #expect(LaunchOverrides(environment: ["KERNARIUM_ANDROID_BOOT_MODE": "recovery"], processorCount: 4).isEmpty)
+        #expect(LaunchOverrides(environment: ["KERNARIUM_ANDROID_DISK_SIZE_GIB": "32"], processorCount: 4).isEmpty)
         #expect(LaunchOverrides(environment: [:], processorCount: 4).isEmpty)
     }
 }

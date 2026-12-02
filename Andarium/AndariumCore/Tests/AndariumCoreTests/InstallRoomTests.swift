@@ -32,8 +32,9 @@ struct InstallRoomTests {
         #expect(device.message(device: "iPad")
             == "There isn\u{2019}t enough free space on this iPad to install this app (5.25 GiB needed, 2 GiB available). Free up space in Settings \u{203A} General \u{203A} iPad Storage and try again.")
         let machine = InstallRoom.Shortage.virtualMachine(needed: 3 * Bytes.gib + 512 * Bytes.mib, free: 900 * Bytes.mib)
+        // The machine's /data takes the device's free space, so the way out is on either side.
         #expect(machine.message(device: "iPad")
-            == "The virtual machine doesn\u{2019}t have enough free space to install this app (3.5 GiB needed, 900 MiB available). Free some up in the virtual machine, or give it more storage with Resize.")
-        #expect(!machine.message(device: "iPhone").contains("iPhone"))
+            == "The virtual machine doesn\u{2019}t have enough free space to install this app (3.5 GiB needed, 900 MiB available). Free some up in the virtual machine, or in Settings \u{203A} General \u{203A} iPad Storage, and try again.")
+        #expect(machine.message(device: "iPhone").contains("iPhone Storage"))
     }
 }

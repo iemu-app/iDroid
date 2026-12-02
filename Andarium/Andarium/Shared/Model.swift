@@ -13,7 +13,7 @@ enum StatisticsViewer: Hashable {
 }
 
 enum SheetKind: String, Identifiable, Hashable, CaseIterable {
-    case create, resize, info, system, resolution, whatsNew, snapshots, appUpdate
+    case create, info, system, resolution, whatsNew, snapshots, appUpdate
 
     var id: String { rawValue }
 }
@@ -134,11 +134,6 @@ final class AppModel {
     /// Free space a new guest needs, which the storage behind the screens
     /// decides.
     var createRequirementBytes: UInt64
-    /// The largest data disk the carried system accepts, in GiB; the storage
-    /// rulers stop there when it is below `Limits.capacityRangeGiB`.
-    var releaseMaximumGiB = Limits.capacityRangeGiB.upperBound
-    /// The sizes the storage rulers offer, in steps of 4 GiB.
-    var capacityStopsGiB: [Int] { Limits.capacityStopsGiB(releaseMaximumGiB: releaseMaximumGiB) }
     var sheet: SheetKind?
     var startBlocked = false
     /// Erase guest is asking to be confirmed.
@@ -476,8 +471,6 @@ final class AppModel {
     /// How the last run ended, for the screen that says so.
     var runEnd = RunEnd(result: 0)
     var runUptimeSeconds: Int?
-    /// Where Resize opens; nil opens at the current capacity.
-    var resizePreset: Int?
     /// Holds the boot screen at one stage instead of animating (screenshots).
     var frozenBootStage: Int?
     /// Seconds the boot screen shows when it is held.
@@ -1065,7 +1058,7 @@ final class AppModel {
         runBusy(
             BusyState(
                 title: String(localized: "Creating virtual machine"),
-                detail: String(localized: "Setting up \(AppName.display) with \(Formats.size(gib: guest.effectiveCapacityGiB))."), progress: 0
+                detail: String(localized: "Setting up \(AppName.display)."), progress: 0
             ),
             failure: String(localized: "The virtual machine could not be created")
         ) { progress in
@@ -1118,7 +1111,6 @@ final class AppModel {
             self.lifecycle.erase()
             self.forgetSnapshots()
             self.androidAppsErased()
-            self.resizePreset = nil
             self.sheet = nil
             self.refreshPlan()
         }
@@ -1813,10 +1805,8 @@ final class AppModel {
     }
 
     /// Starts the guest in `mode`. Start on an update that did not finish
-    /// tries the update again. The start carries any storage growth the
-    /// person chose: the lifecycle applies it as the start begins, and the
-    /// guest is saved with the new capacity before the runtime, which grows
-    /// the data disk in every kind of start, is handed it. A snapshot
+    /// tries the update again. The guest is saved before the runtime is
+    /// handed the start. A snapshot
     /// operation under way is not a reason to say anything: the start is
     /// ignored, as the screens offer none while one runs (`snapshotGate`); a
     /// rename is not one, and the start waits for it.
@@ -1943,7 +1933,6 @@ final class AppModel {
             session.showStats = showStats
         }
         lifecycle.phase = end.phase
-        lifecycle.grewFromGiB = nil
         // The run changed the data: what Home states of the storage is what
         // the folders hold now, not what they held when the guest loaded.
         if let driver { lifecycle.guest?.usedBytes = driver.measuredUsedBytes() }

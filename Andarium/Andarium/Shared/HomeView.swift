@@ -65,7 +65,6 @@ struct HomeView: View {
             Group {
                 switch kind {
                 case .create: NewGuestSheet()
-                case .resize: ResizeSheet()
                 case .system: SystemSheet()
                 case .resolution: ResolutionSheet()
                 case .info: InfoSheet(page: hints.infoPage)

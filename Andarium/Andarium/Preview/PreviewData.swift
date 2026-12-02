@@ -139,7 +139,7 @@ enum PreviewData {
     static func sampleGuest(on host: HostDevice) -> Guest {
         Guest(
             cores: host.processorCount, memoryMiB: host.memory.defaultMemoryMiB(vCPUs: host.processorCount),
-            capacityGiB: 16, usedBytes: gibibytes(5.4)
+            usedBytes: gibibytes(5.4)
         )
     }
 

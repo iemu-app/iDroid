@@ -217,7 +217,7 @@ struct LegacyApkInstallOperationTests {
             Issue.record("expected a shortage")
             return
         }
-        #expect((error as? AdbFailure)?.message.contains("Resize") == true)
+        #expect((error as? AdbFailure)?.message.contains("Storage") == true)
         #expect(adbd.installBytes == before)
     }
 

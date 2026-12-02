@@ -622,7 +622,7 @@ struct NoRoomMemoryIsNotKeptTests {
     @Test func aLaunchWithNoRoomDoesNotReplaceTheSizeThePersonHad() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
-        _ = try await storage.create(Guest(cores: 4, memoryMiB: 3072, capacityGiB: 8))
+        _ = try await storage.create(Guest(cores: 4, memoryMiB: 3072))
         let shown = LaunchOverrides().applied(to: try #require(try storage.load()), on: device(none))
         #expect(shown.memoryMiB == 0)
         // The run's end saves the guest it shows.
@@ -644,7 +644,7 @@ struct NoRoomMemoryIsNotKeptTests {
     @Test func aRecordThatCannotBeReadIsNotReplacedByTheZeroOfALaunchWithNoRoom() async throws {
         let (storage, root) = try makeStorage()
         defer { try? FileManager.default.removeItem(at: root) }
-        _ = try await storage.create(Guest(cores: 4, memoryMiB: 3072, capacityGiB: 8))
+        _ = try await storage.create(Guest(cores: 4, memoryMiB: 3072))
         let file = storage.locations.settings
         let shown = LaunchOverrides().applied(to: try #require(try storage.load()), on: device(none))
         #expect(shown.memoryMiB == 0)
@@ -664,7 +664,7 @@ struct NoRoomMemoryIsNotKeptTests {
         #expect(try Data(contentsOf: file) == garbage)
 
         // A size to keep needs no reading, and is saved as it is.
-        try storage.save(Guest(cores: 4, memoryMiB: 2048, capacityGiB: 8))
+        try storage.save(Guest(cores: 4, memoryMiB: 2048))
         #expect(try #require(try storage.load()).memoryMiB == 2048)
     }
 

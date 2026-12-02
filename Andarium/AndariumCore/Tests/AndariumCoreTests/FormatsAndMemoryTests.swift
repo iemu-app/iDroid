@@ -47,28 +47,14 @@ struct FormatsTests {
         #expect(Formats.size(mib: 0) == "0 MiB")
     }
 
-    /// The host's free space, the guest's data and capacity and the system
-    /// are all binary: a figure the host reports in bytes is the figure in
-    /// gibibytes, not in the decimal gigabytes iOS Settings uses.
+    /// The host's free space, the guest's data and the system are all binary:
+    /// a figure the host reports in bytes is the figure in gibibytes, not in
+    /// the decimal gigabytes iOS Settings uses.
     @Test func hostAndGuestSizesShareOneUnit() {
         #expect(Formats.size(bytes: 1_500_000_000) == "1.4 GiB")
-        let guest = Guest(cores: 2, memoryMiB: 1536, capacityGiB: 8, usedBytes: Limits.bytesPerGiB)
-        #expect(guest.effectiveCapacityBytes == 8 * Limits.bytesPerGiB)
-        #expect(Formats.size(bytes: guest.effectiveCapacityBytes) == "8 GiB")
+        let guest = Guest(cores: 2, memoryMiB: 1536, usedBytes: Limits.bytesPerGiB)
         #expect(Formats.size(bytes: guest.usedBytes) == "1 GiB")
-        var growing = guest
-        growing.setCapacity(24)
-        #expect(growing.effectiveCapacityBytes == 24 * Limits.bytesPerGiB)
-        #expect(Formats.size(bytes: growing.effectiveCapacityBytes) == "24 GiB")
-    }
-
-    @Test func theGuestsFreeSpaceIsWhatIsLeftOfItsCapacity() {
-        let guest = Guest(cores: 2, memoryMiB: 1536, capacityGiB: 8, usedBytes: bytes(gib: 5.4))
-        #expect(Formats.size(bytes: guest.freeBytes) == "2.6 GiB")
-        var full = guest
-        full.usedBytes = 9 * Limits.bytesPerGiB
-        #expect(full.freeBytes == 0)
-        #expect(Formats.size(bytes: full.freeBytes) == "0 B")
+        #expect(Formats.size(bytes: Guest(cores: 2, memoryMiB: 1536, usedBytes: bytes(gib: 5.4)).usedBytes) == "5.4 GiB")
     }
 
     /// Home states these two figures.
@@ -147,12 +133,12 @@ struct MemoryPolicyTests {
             memory: MemoryPolicy(maximumsMiB: [4096, 4096, 4096, 4096, 4096, 4096, 3840, 3584]),
             freeStorageBytes: 40_000_000_000
         )
-        let stored = Guest(cores: 10, memoryMiB: 4096, capacityGiB: 8)
+        let stored = Guest(cores: 10, memoryMiB: 4096)
         let loaded = LaunchOverrides().applied(to: stored, on: device)
         #expect(loaded.cores == 8 && loaded.memoryMiB == 3584)
         // A count within the limit is kept, and so is a stored zero's floor of one.
-        #expect(LaunchOverrides().applied(to: Guest(cores: 4, memoryMiB: 2048, capacityGiB: 8), on: device).cores == 4)
-        #expect(LaunchOverrides().applied(to: Guest(cores: 0, memoryMiB: 2048, capacityGiB: 8), on: device).cores == 1)
+        #expect(LaunchOverrides().applied(to: Guest(cores: 4, memoryMiB: 2048), on: device).cores == 4)
+        #expect(LaunchOverrides().applied(to: Guest(cores: 0, memoryMiB: 2048), on: device).cores == 1)
     }
 
     @Test func aNewGuestTakesTheHostsVCPULimit() {
@@ -222,7 +208,7 @@ struct MemoryPolicyTests {
         #expect(Guest.fresh(on: device).memoryMiB == 0)
         // A stored size is held to the bound, which is no size: the runtime
         // refuses the start with the reason of no room.
-        #expect(Guest(cores: 4, memoryMiB: 4096, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 0)
+        #expect(Guest(cores: 4, memoryMiB: 4096).memoryWithinBound(on: device).memoryMiB == 0)
         // Raising the count of a guest in a process of room takes it to the
         // bound of the count, which may be none.
         let mixed = MemoryPolicy(maximumsMiB: [2048, 0])
@@ -442,7 +428,7 @@ struct MemoryPolicyTests {
         // Raising vCPUs takes memory down to the bound but not necessarily
         // below the default, so the warning stays while the guest is above it.
         let device = host(mini, processors: 6)
-        var guest = Guest(cores: 1, memoryMiB: 2304, capacityGiB: 8)
+        var guest = Guest(cores: 1, memoryMiB: 2304)
         #expect(mini.isAboveDefault(guest.memoryMiB, vCPUs: guest.cores))
         guest.setCores(6, on: device)
         #expect(guest.memoryMiB == 2176)
@@ -897,35 +883,35 @@ struct MemoryPolicyTests {
     @Test func aStoredSizeIsTakenWithinTheBoundOnLoad() {
         let device = host(limited, processors: 4)
         // Above the bound of its vCPU count: down to the bound.
-        #expect(Guest(cores: 4, memoryMiB: 3072, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 1536)
+        #expect(Guest(cores: 4, memoryMiB: 3072).memoryWithinBound(on: device).memoryMiB == 1536)
         // The same size is allowed with fewer vCPUs.
-        #expect(Guest(cores: 1, memoryMiB: 2048, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 2048)
+        #expect(Guest(cores: 1, memoryMiB: 2048).memoryWithinBound(on: device).memoryMiB == 2048)
         // Off the steps: the nearest step, then the bound.
-        #expect(Guest(cores: 2, memoryMiB: 1700, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 1728)
+        #expect(Guest(cores: 2, memoryMiB: 1700).memoryWithinBound(on: device).memoryMiB == 1728)
         // Below the minimum: raised to it.
-        #expect(Guest(cores: 2, memoryMiB: 100, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 1536)
-        #expect(Guest(cores: 2, memoryMiB: 1024, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 1536)
-        #expect(Guest(cores: 1, memoryMiB: 1472, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 1536)
-        #expect(Guest(cores: 1, memoryMiB: 1536, capacityGiB: 8).memoryWithinBound(on: device).memoryMiB == 1536)
+        #expect(Guest(cores: 2, memoryMiB: 100).memoryWithinBound(on: device).memoryMiB == 1536)
+        #expect(Guest(cores: 2, memoryMiB: 1024).memoryWithinBound(on: device).memoryMiB == 1536)
+        #expect(Guest(cores: 1, memoryMiB: 1472).memoryWithinBound(on: device).memoryMiB == 1536)
+        #expect(Guest(cores: 1, memoryMiB: 1536).memoryWithinBound(on: device).memoryMiB == 1536)
         // A size is raised only to what the host can honour: a bound below the
         // minimum wins.
         let small = host(MemoryPolicy(maximumsMiB: [960]), processors: 1)
-        #expect(Guest(cores: 1, memoryMiB: 512, capacityGiB: 8).memoryWithinBound(on: small).memoryMiB == 960)
+        #expect(Guest(cores: 1, memoryMiB: 512).memoryWithinBound(on: small).memoryMiB == 960)
     }
 
     /// A guest stored by an earlier version below the minimum is raised when
     /// the application loads it, on the path the application takes.
     @Test func aStoredGuestBelowTheMinimumIsRaisedWhenLoaded() {
         let device = host(roomy, processors: 4)
-        let stored = Guest(cores: 4, memoryMiB: 1024, capacityGiB: 8)
+        let stored = Guest(cores: 4, memoryMiB: 1024)
         let loaded = LaunchOverrides().applied(to: stored, on: device)
         #expect(loaded.memoryMiB == 1536)
-        #expect(loaded.cores == 4 && loaded.capacityGiB == 8)
+        #expect(loaded.cores == 4)
     }
 
     @Test func raisingVCPUsBringsMemoryDownInStepsAndLoweringLeavesIt() {
         let device = host(limited, processors: 4)
-        var guest = Guest(cores: 1, memoryMiB: 2048, capacityGiB: 8)
+        var guest = Guest(cores: 1, memoryMiB: 2048)
         guest.setCores(2, on: device)
         #expect(guest.cores == 2 && guest.memoryMiB == 1920)
         guest.setCores(3, on: device)
@@ -937,7 +923,7 @@ struct MemoryPolicyTests {
         guest.setCores(1, on: device)
         #expect(guest.cores == 1 && guest.memoryMiB == 1536)
         // Raising with memory already below the new bound leaves it too.
-        var small = Guest(cores: 1, memoryMiB: 1536, capacityGiB: 8)
+        var small = Guest(cores: 1, memoryMiB: 1536)
         small.setCores(2, on: host(roomy, processors: 4))
         #expect(small.memoryMiB == 1536)
     }
@@ -953,10 +939,10 @@ struct MemoryPolicyTests {
         // bound of the count it states.
         var onlyCPUs = LaunchOverrides()
         onlyCPUs.vCPUCount = 4
-        let stored = Guest(cores: 1, memoryMiB: 2048, capacityGiB: 8)
+        let stored = Guest(cores: 1, memoryMiB: 2048)
         #expect(onlyCPUs.applied(to: stored, on: device).memoryMiB == 1536)
         // And a launch that states nothing clamps what is stored.
-        let big = Guest(cores: 4, memoryMiB: 3072, capacityGiB: 8)
+        let big = Guest(cores: 4, memoryMiB: 3072)
         #expect(LaunchOverrides().applied(to: big, on: device).memoryMiB == 1536)
     }
 

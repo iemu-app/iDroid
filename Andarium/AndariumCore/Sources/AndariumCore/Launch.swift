@@ -9,7 +9,7 @@ import Foundation
 public struct LaunchOverrides: Equatable, Sendable {
     /// The settings a launch can state.
     public enum Setting: CaseIterable, Sendable {
-        case vCPUCount, memoryMiB, diskGiB
+        case vCPUCount, memoryMiB
         /// "native", or the number of guest pixels to a point.
         case displayScale
         /// Retina mode on ("1", native) or off ("0", 1.0): what harnesses
@@ -33,7 +33,6 @@ public struct LaunchOverrides: Equatable, Sendable {
 
     public var vCPUCount: Int?
     public var memoryMiB: Int?
-    public var capacityGiB: Int?
     /// The display's resolution this launch states; it is that run's and not
     /// the person's choice, so it is not kept.
     public var displayScale: GuestDisplayScale?
@@ -68,7 +67,6 @@ public struct LaunchOverrides: Equatable, Sendable {
         vCPUCount = integer(.vCPUCount, in: 1...max(processorCount, 1))
         memoryMiB = integer(.memoryMiB, in: Limits.runtimeMemoryRangeMiB)
             .flatMap { MemoryPolicy.runtimeAccepts($0) ? $0 : nil }
-        capacityGiB = integer(.diskGiB, in: Limits.capacityRangeGiB)
         displayScale = value(.displayScale).flatMap { GuestDisplayScale(text: $0) }
             ?? flag(.retinaMode).map { $0 ? .native : .points }
         if value(.start) == "normal" { start = .normal }
@@ -90,16 +88,11 @@ public struct LaunchOverrides: Equatable, Sendable {
 
     public var isEmpty: Bool { self == LaunchOverrides() }
 
-    /// The guest as this launch asks for it. A guest not yet created takes
-    /// the capacity at once; an existing one can only grow. A stored vCPU
-    /// count above what the host offers comes down to it. A memory size the
-    /// environment states is kept as stated, for automation; any other is
-    /// taken within the bound of the vCPU count the guest then has, as a
-    /// stored size is on load. A capacity the launch states is held to
-    /// `capacityMaximumGiB`, the largest data disk the carried system accepts.
-    public func applied(
-        to guest: Guest, on host: HostDevice, capacityMaximumGiB: Int = Limits.capacityRangeGiB.upperBound
-    ) -> Guest {
+    /// The guest as this launch asks for it. A stored vCPU count above what
+    /// the host offers comes down to it. A memory size the environment states
+    /// is kept as stated, for automation; any other is taken within the bound
+    /// of the vCPU count the guest then has, as a stored size is on load.
+    public func applied(to guest: Guest, on host: HostDevice) -> Guest {
         var guest = guest
         guest.cores = min(max(guest.cores, 1), host.processorCount)
         if let vCPUCount { guest.cores = min(vCPUCount, host.processorCount) }
@@ -108,7 +101,6 @@ public struct LaunchOverrides: Equatable, Sendable {
         } else {
             guest = guest.memoryWithinBound(on: host)
         }
-        if let capacityGiB { guest.setCapacity(capacityGiB, maximum: capacityMaximumGiB) }
         return guest
     }
 }

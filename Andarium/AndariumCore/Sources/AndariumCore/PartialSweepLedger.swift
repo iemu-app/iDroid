@@ -16,9 +16,9 @@ import Foundation
 ///    own partial file is known to be gone, so that an application that iOS
 ///    ends in the middle of an import, or a guest that stops under it, leaves
 ///    the record behind;
-///  - after anything that puts an older data disk in place (`markOwed`).
+///  - after anything that puts older data in place (`markOwed`).
 ///
-/// It does not owe it after a sweep that finished, and a new data disk
+/// It does not owe it after a sweep that finished, and new data
 /// (`markSettled`) holds nothing.
 ///
 /// A record is written with the atomic replacement of its file and then
@@ -80,15 +80,15 @@ public final class PartialSweepLedger: @unchecked Sendable {
         return record.owed || record.imports
     }
 
-    // MARK: What puts the disk in a known state
+    // MARK: What puts the data in a known state
 
-    /// An older data disk is about to be put in place: it may hold partial
-    /// files of any run. Call it before the step that cannot be taken back.
+    /// Older data is about to be put in place: it may hold partial files of
+    /// any run. Call it before the step that cannot be taken back.
     public static func markOwed(in directory: URL) throws {
         try update(url(in: directory)) { $0.owed = true }
     }
 
-    /// A new data disk: it holds nothing, whatever an earlier one owed.
+    /// New data: it holds nothing, whatever the earlier data owed.
     public static func markSettled(in directory: URL) throws {
         try update(url(in: directory)) { $0 = Record(owed: false, imports: false) }
     }
@@ -104,8 +104,8 @@ public final class PartialSweepLedger: @unchecked Sendable {
         }
     }
 
-    /// The data disk was erased: no import of this process has a partial file
-    /// on the new one, and what it kept of them is of no use.
+    /// The data was erased: no import of this process has a partial file in
+    /// what follows, and what it kept of them is of no use.
     public func diskErased() {
         lock.withLock {
             live.removeAll()

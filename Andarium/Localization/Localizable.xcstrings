@@ -359,7 +359,7 @@
       }
     },
     "%@ used" : {
-      "comment" : "The storage row of Home: the space Android's data takes on the device, which has no capacity of its own, as in 5.4 GiB used.",
+      "comment" : "The storage row of Home and of the boot screen: the space Android's data takes on the device, which has no capacity of its own, as in 5.4 GiB used.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -377,29 +377,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已使用%@"
-          }
-        }
-      }
-    },
-    "%@ used of %@" : {
-      "comment" : "The storage line of the resize sheet, in the form iOS uses for storage in use.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@使用済み / %2$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已使用%1$@/%2$@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已使用%1$@（共%2$@）"
           }
         }
       }
@@ -3969,28 +3946,6 @@
         }
       }
     },
-    "Current size" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "現在のサイズ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前大小"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前大小"
-          }
-        }
-      }
-    },
     "Damaged" : {
       "localizations" : {
         "ja" : {
@@ -5032,28 +4987,6 @@
         }
       }
     },
-    "From %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "元のサイズ%@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "原为%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "原為%@"
-          }
-        }
-      }
-    },
     "From Files" : {
       "comment" : "Install an APK picked in the Files app.",
       "localizations" : {
@@ -5187,50 +5120,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "繪圖記憶體%@"
-          }
-        }
-      }
-    },
-    "Grows from %@ to %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@から%2$@に拡張"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从%1$@扩展到%2$@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "從%1$@擴充到%2$@"
-          }
-        }
-      }
-    },
-    "Grows to %@ at the next start" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "次回の起動時に%@に拡張されます"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次启动时扩展到%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次啟動時擴充到%@"
           }
         }
       }
@@ -6319,6 +6208,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此裝置上的定位服務已關閉。請在「設定」的「隱私權與安全性」中將其開啟，然後回來使用位置功能。"
+          }
+        }
+      }
+    },
+    "Made for first use" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "初回使用のために作成"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为首次使用而创建"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為首次使用而建立"
           }
         }
       }
@@ -7858,28 +7769,6 @@
         }
       }
     },
-    "Prepares %@ for first use" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "初回用の%@を準備"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "准备%@供首次使用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "準備%@供首次使用"
-          }
-        }
-      }
-    },
     "Preparing" : {
       "localizations" : {
         "ja" : {
@@ -8254,51 +8143,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已拷貝報告"
-          }
-        }
-      }
-    },
-    "Resize" : {
-      "comment" : "Button that opens the sheet where the virtual machine's storage is made larger.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "サイズを変更"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "调整大小"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "調整大小"
-          }
-        }
-      }
-    },
-    "Resize storage" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ストレージのサイズを変更"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "调整存储空间大小"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "調整儲存空間"
           }
         }
       }
@@ -8837,24 +8681,24 @@
         }
       }
     },
-    "Setting up %@ with %@." : {
+    "Setting up %@." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%2$@で%1$@をセットアップしています。"
+            "value" : "%@をセットアップしています。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在为%@设置%@存储空间。"
+            "value" : "正在设置%@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在為%@設定%@儲存空間。"
+            "value" : "正在設定%@。"
           }
         }
       }
@@ -9718,28 +9562,6 @@
         }
       }
     },
-    "Stays at %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@のままです"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保持为%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "維持為%@"
-          }
-        }
-      }
-    },
     "Stop" : {
       "comment" : "Button of the slow-start notice on the boot screen, and of its confirmation: stops the virtual machine that is starting.",
       "localizations" : {
@@ -9894,57 +9716,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存空間"
-          }
-        }
-      }
-    },
-    "Storage can only grow. A larger size applies at the next start." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ストレージは大きくすることしかできません。大きいサイズは次回の起動時に適用されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "存储空间只能增大。更大的容量将在下次启动时生效。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "儲存空間只能增加。較大的容量會在下次啟動時生效。"
-          }
-        }
-      }
-    },
-    "storage.of" : {
-      "comment" : "The storage row of Home and of the first start: the space the virtual machine's data takes of its capacity, as in 5.4 GiB of 16 GiB. Follows iOS's own form for storage in use.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ of %2$@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@使用済み / %2$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已使用%1$@/%2$@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已使用%1$@（共%2$@）"
           }
         }
       }
@@ -10431,28 +10202,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "該檔案夾已不在虛擬機器中。"
-          }
-        }
-      }
-    },
-    "The growth to %@ is cancelled." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@への拡張は取り消されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将取消扩展到%@。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將取消擴充至%@。"
           }
         }
       }
@@ -11099,24 +10848,24 @@
         }
       }
     },
-    "The virtual machine doesn’t have enough free space. Free some up in the virtual machine, or give it more storage with Resize." : {
+    "The virtual machine doesn’t have enough free space. Free some up in the virtual machine or on this device." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仮想マシンの空き容量が足りません。仮想マシン内で容量を空けるか、“サイズを変更”でストレージを増やしてください。"
+            "value" : "仮想マシンの空き容量が足りません。仮想マシン内かこのデバイスで容量を空けてください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟机的可用空间不足。请在虚拟机中释放一些空间，或使用“调整大小”为其增加存储空间。"
+            "value" : "虚拟机的可用空间不足。请在虚拟机或此设备上释放一些空间。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虛擬機器的可用空間不足。請在虛擬機器中釋出一些空間，或使用「調整大小」為其增加儲存空間。"
+            "value" : "虛擬機器的可用空間不足。請在虛擬機器或此裝置上釋出一些空間。"
           }
         }
       }

@@ -889,24 +889,24 @@
         }
       }
     },
-    "The virtual machine doesn’t have enough free space to install this app (%@ needed, %@ available). Free some up in the virtual machine, or give it more storage with Resize." : {
+    "The virtual machine doesn’t have enough free space to install this app (%@ needed, %@ available). Free some up in the virtual machine, or in Settings › General › %@ Storage, and try again." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仮想マシンの空き容量が足りないため、このアプリをインストールできません（必要：%@、空き：%@）。仮想マシン内で容量を空けるか、“サイズを変更”でストレージを増やしてください。"
+            "value" : "仮想マシンの空き容量が足りないため、このアプリをインストールできません（必要：%1$@、空き：%2$@）。仮想マシン内で容量を空けるか、“設定”＞“一般”＞“%3$@ストレージ”で容量を空けてから、もう一度お試しください。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟机的可用空间不足，无法安装此应用（需要%@，可用%@）。请在虚拟机中释放一些空间，或使用“调整大小”为其增加存储空间。"
+            "value" : "虚拟机的可用空间不足，无法安装此应用（需要%1$@，可用%2$@）。请在虚拟机中或在“设置”>“通用”>“%3$@储存空间”中释放空间，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虛擬機器的可用空間不足，無法安裝此應用程式（需要%@，可用%@）。請在虛擬機器中釋出一些空間，或使用「調整大小」為其增加儲存空間。"
+            "value" : "虛擬機器的可用空間不足，無法安裝此應用程式（需要%1$@，可用%2$@）。請在虛擬機器中或在「設定」>「一般」>「%3$@儲存空間」中釋出空間，然後再試一次。"
           }
         }
       }

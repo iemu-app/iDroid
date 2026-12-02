@@ -519,7 +519,6 @@ final class UpdateFlowTests {
     @Test func eraseDeletesTheGuestAndReturnsToTheFirstLaunchScreen() async {
         let (model, driver) = model(plan: .normal)
         model.notice = .closedInBackground
-        model.resizePreset = 24
         model.erase()
         #expect(model.busy?.title == "Erasing virtual machine")
         #expect(await eventually { model.busy == nil })
@@ -528,7 +527,6 @@ final class UpdateFlowTests {
         // the guest was erased.
         #expect(model.guest == nil)
         #expect(model.notice == nil)
-        #expect(model.resizePreset == nil)
         #expect(model.phase == .home)
         #expect(model.alert == nil)
         #expect(model.plan == .normal)
@@ -573,12 +571,11 @@ final class UpdateFlowTests {
         model.guest?.usedBytes = 2 * Limits.bytesPerGiB
         model.start(.normal)
         model.finishBoot(.normal)
-        // Android wrote to its data disk while the guest ran.
+        // Android wrote to its data while the guest ran.
         driver.diskUsedBytes = 5 * Limits.bytesPerGiB + Limits.bytesPerGiB / 2
         model.runEnded(RunEnd(result: 0), uptimeSeconds: 60)
         #expect(model.phase == .home)
         #expect(model.guest?.usedBytes == driver.diskUsedBytes)
-        #expect(model.guest?.freeBytes == 8 * Limits.bytesPerGiB - driver.diskUsedBytes)
 
         let (failed, other) = self.model(plan: .normal)
         failed.start(.normal)

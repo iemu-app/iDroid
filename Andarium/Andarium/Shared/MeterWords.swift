@@ -14,12 +14,13 @@ enum MeterWords {
             comment: "A meter or progress readout, the part first: the memory or graphics memory in use of its limit, the bytes moved of a file's size. Written 1.4 GiB / 2.5 GiB. The storage rows use another key.")
     }
 
-    /// The storage rows of Home, the first start and the resize sheet, in the
-    /// form iOS uses for storage in each language.
-    static func storage(_ used: String, of capacity: String) -> String {
+    /// The storage rows of Home and the boot screen: the space Android's data
+    /// takes, which has no capacity of its own, in the form iOS uses for
+    /// storage in use.
+    static func used(_ size: String) -> String {
         String(
-            localized: "storage.of", defaultValue: "\(used) of \(capacity)",
-            comment: "The storage row of Home and of the first start: the space the virtual machine's data takes of its capacity, as in 5.4 GiB of 16 GiB. Follows iOS's own form for storage in use.")
+            localized: "\(size) used",
+            comment: "The storage row of Home and of the boot screen: the space Android's data takes on the device, which has no capacity of its own, as in 5.4 GiB used.")
     }
 
     /// What VoiceOver says for a part of a whole.

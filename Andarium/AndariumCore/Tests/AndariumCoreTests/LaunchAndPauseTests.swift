@@ -27,27 +27,13 @@ struct LaunchOverridesTests {
             [
                 .vCPUCount: "2",
                 .memoryMiB: "1536",
-                .diskGiB: "32",
                 .displayScale: "native",
             ],
             processorCount: 6
         )
         #expect(overrides.vCPUCount == 2)
         #expect(overrides.memoryMiB == 1536)
-        #expect(overrides.capacityGiB == 32)
         #expect(overrides.displayScale == .native)
-    }
-
-    @Test func aCapacityTheLaunchStatesIsHeldToTheCarriedSystemsDisk() {
-        var overrides = LaunchOverrides()
-        overrides.capacityGiB = 100
-        let host = HostDevice(
-            name: "iPad", processorCount: 4,
-            memory: MemoryPolicy(maximumsMiB: [4096, 4096, 3840, 3776]), freeStorageBytes: 200_000_000_000
-        )
-        #expect(overrides.applied(to: Guest.fresh(on: host), on: host).effectiveCapacityGiB == 100)
-        let held = overrides.applied(to: Guest.fresh(on: host), on: host, capacityMaximumGiB: 64)
-        #expect(held.effectiveCapacityGiB == 64)
     }
 
     @Test func aStoredFollowWindowValueIsIgnored() throws {
@@ -64,7 +50,6 @@ struct LaunchOverridesTests {
             [
                 .vCPUCount: "9",
                 .memoryMiB: "1000",
-                .diskGiB: "x",
                 .displayScale: "sharpest",
                 .retinaMode: "2",
             ],
@@ -137,7 +122,6 @@ struct LaunchOverridesTests {
         var overrides = LaunchOverrides()
         overrides.vCPUCount = 8
         overrides.memoryMiB = 2048
-        overrides.capacityGiB = 24
         let host = HostDevice(
             name: "iPad", processorCount: 4,
             memory: MemoryPolicy(maximumsMiB: [4096, 4096, 3840, 3776]), freeStorageBytes: 200_000_000_000
@@ -145,7 +129,6 @@ struct LaunchOverridesTests {
         let guest = overrides.applied(to: Guest.fresh(on: host), on: host)
         #expect(guest.cores == 4)
         #expect(guest.memoryMiB == 2048)
-        #expect(guest.effectiveCapacityGiB >= 24)
     }
 }
 

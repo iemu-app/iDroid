@@ -80,7 +80,7 @@ struct ApkInstallRoomTests {
         let message = await failure { try await install(url, on: adbd) }
         #expect(message == InstallRoom.Shortage
             .virtualMachine(needed: (1 << 20) + GuestFiles.guestReserveBytes, free: 400 << 20).message(device: "iPad"))
-        #expect(message?.contains("Resize") == true)
+        #expect(message?.contains("Storage") == true)
         #expect(adbd.shellCommands == ["df -Pk '/data'"])
         #expect(adbd.servicesOpened.allSatisfy { !$0.hasPrefix("abb_exec") } && adbd.installBytes == 0)
     }

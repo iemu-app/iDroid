@@ -11,7 +11,6 @@ extension LaunchOverrides {
         switch setting {
         case .vCPUCount: "KERNARIUM_VCPU_COUNT"
         case .memoryMiB: "KERNARIUM_GUEST_MEMORY_MIB"
-        case .diskGiB: "KERNARIUM_ANDROID_DISK_SIZE_GIB"
         case .displayScale: "KERNARIUM_DISPLAY_SCALE"
         case .retinaMode: "KERNARIUM_RETINA_MODE"
         case .start: "ANDARIUM_START"

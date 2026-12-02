@@ -164,9 +164,9 @@ struct RowDivider: View {
 /// The guest's system in one section, as four rows of one shape: CPU and
 /// memory states the vCPUs and RAM, with Edit opening the sheet that changes
 /// them; Resolution states the guest's display, with Change opening its
-/// choices (`ResolutionRow`); Storage states what the guest holds of its
-/// capacity under a bar, with Resize; Snapshots states how many there are and
-/// the space they use, with Manage opening them.
+/// choices (`ResolutionRow`); Storage states what the guest's data takes;
+/// Snapshots states how many there are and the space they use, with Manage
+/// opening them.
 struct SystemSection: View {
     @Environment(AppModel.self) private var model
 
@@ -184,7 +184,7 @@ struct SystemSection: View {
                 RowDivider()
                 ResolutionRow()
                 RowDivider()
-                StorageRow(guest: guest, stops: model.capacityStopsGiB, resize: { model.sheet = .resize })
+                StorageRow(guest: guest)
                 RowDivider()
                 SnapshotsRow()
             }
@@ -207,13 +207,12 @@ struct SystemRowButton {
     let action: () -> Void
 
     static let edit = String(localized: "Edit")
-    static let resize = String(localized: "Resize")
     static let manage = SnapshotWords.manage
 
     /// Every title a button of the section has: each button is as wide as the
     /// widest of them, at any text size, so the buttons of the rows share one
     /// width and one edge in every language.
-    static let allTitles = [edit, resize, manage]
+    static let allTitles = [edit, manage]
 }
 
 extension VerticalAlignment {
@@ -228,14 +227,14 @@ extension VerticalAlignment {
 }
 
 /// One row of the Virtual machine section: the icon tile, the title with one
-/// line under it, anything further under that line in the same column (a bar,
-/// a note), and the row's button at the end. The text column reads as one
-/// accessibility element; the button is the other.
+/// line under it, anything further under that line in the same column (a
+/// note), and the row's button at the end, where it has one. The text column
+/// reads as one accessibility element; the button is the other.
 struct SystemRow<Below: View>: View {
     let symbol: String
     let title: String
     let subtitle: String
-    let button: SystemRowButton
+    let button: SystemRowButton?
     /// What VoiceOver reads for the title and the line under it, where
     /// the written line does not read well.
     var spoken: String?
@@ -251,7 +250,7 @@ struct SystemRow<Below: View>: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            capsule
+            if let button { capsule(button) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -271,7 +270,7 @@ struct SystemRow<Below: View>: View {
         .modifier(SpokenLine(text: spoken))
     }
 
-    private var capsule: some View {
+    private func capsule(_ button: SystemRowButton) -> some View {
         Button(action: button.action) {
             ZStack {
                 ForEach(SystemRowButton.allTitles, id: \.self) { Text($0).hidden() }
@@ -296,7 +295,7 @@ struct SystemRow<Below: View>: View {
 }
 
 extension SystemRow where Below == EmptyView {
-    init(symbol: String, title: String, subtitle: String, spoken: String? = nil, button: SystemRowButton) {
+    init(symbol: String, title: String, subtitle: String, spoken: String? = nil, button: SystemRowButton?) {
         self.init(
             symbol: symbol, title: title, subtitle: subtitle, button: button, spoken: spoken,
             below: { EmptyView() })

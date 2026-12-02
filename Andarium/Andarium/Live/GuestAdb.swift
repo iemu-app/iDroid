@@ -222,8 +222,8 @@ nonisolated struct AdbGuestOperations: Sendable {
     var device: String
     var connector: any AdbConnector = VsockConnector()
     /// The device's free space now, which an install or an import reads after
-    /// the file is in hand to see that the device has room for what it grows
-    /// the guest's data disk by (`TransferRoom`).
+    /// the file is in hand to see that the device has room for what it adds to
+    /// the guest's data (`TransferRoom`).
     var hostFree: @Sendable () -> UInt64 = { HostStorage.freeBytes() }
     /// The guest run these operations belong to. Its mark is in the name of
     /// every partial file an import of this run writes, which is how the sweep

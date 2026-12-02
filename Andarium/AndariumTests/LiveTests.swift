@@ -236,7 +236,7 @@ struct RuntimeMemoryRuleTests {
         let host = AppEntry.hostDevice()
         let ceiling = Int(kernarium_runtime_loader_guest_memory_ceiling_mib())
         for stored in [ceiling + Limits.runtimeMemoryStepMiB, ceiling + 4096, 1 << 20, 100, 1537] {
-            let guest = Guest(cores: host.processorCount, memoryMiB: stored, capacityGiB: 8)
+            let guest = Guest(cores: host.processorCount, memoryMiB: stored)
             #expect(admitted(guest.memoryWithinBound(on: host).memoryMiB), "stored \(stored) MiB")
         }
     }

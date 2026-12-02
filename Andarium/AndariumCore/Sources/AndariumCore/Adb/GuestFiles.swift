@@ -414,9 +414,9 @@ public enum GuestFiles {
         return parseFreeSpace(result.text)
     }
 
-    /// The room an import of `bytes` keeps free in the guest after it: the
-    /// guest's data disk fails hard when it fills, and Android is unusable
-    /// well before that.
+    /// The room an import of `bytes` keeps free in the guest after it: a write
+    /// to the guest's data fails when the device is full, and Android is
+    /// unusable well before that.
     public static let guestReserveBytes: UInt64 = 512 * 1024 * 1024
 
     /// Whether the guest can take `bytes` and keep its reserve.

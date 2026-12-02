@@ -343,55 +343,17 @@ struct GraphicsMemoryRow: View {
     }
 }
 
-/// A new guest's storage in one glass panel: its capacity on a ruler, with
-/// the host's free space beneath it.
-struct StoragePanel: View {
-    @Binding var guest: Guest
-    let host: HostDevice
-    /// The sizes the ruler offers (`AppModel.capacityStopsGiB`).
-    let stops: [Int]
-
-    var body: some View {
-        ControlRow(title: String(localized: "Storage"), symbol: "internaldrive", value: Formats.size(gib: guest.capacityGiB)) {
-            Ruler(
-                index: Binding(
-                    get: { stops.firstIndex { $0 >= guest.capacityGiB } ?? stops.count - 1 },
-                    set: { guest.capacityGiB = stops[min(max($0, 0), stops.count - 1)] }
-                ),
-                count: stops.count,
-                majorEvery: 4,
-                majorOffset: 3,
-                label: { "\(stops[$0])" },
-                valueText: { Formats.size(gib: stops[$0]) },
-                accessibilityName: String(localized: "Storage")
-            )
-        } note: {
-            Text("\(Formats.size(bytes: host.freeStorageBytes)) free on this \(host.name)")
-                .foregroundStyle(.secondary)
-        }
-        .glassEffect(.regular, in: .rect(cornerRadius: 30))
-    }
-}
-
-/// An existing guest's storage, the second row of Home's Virtual machine
+/// An existing guest's storage, the third row of Home's Virtual machine
 /// section: the space Android's data takes. Its folders have no capacity of
-/// their own: they use the device's free storage, so Resize has nothing to
-/// offer.
+/// their own: they use the device's free storage, so the row has no button.
 struct StorageRow: View {
     let guest: Guest
-    /// The sizes Resize offers (`AppModel.capacityStopsGiB`).
-    let stops: [Int]
-    var resize: () -> Void = {}
 
     var body: some View {
         SystemRow(
             symbol: "internaldrive", title: String(localized: "Storage"),
-            subtitle: String(
-                localized: "\(Formats.size(bytes: guest.usedBytes)) used",
-                comment: "The storage row of Home: the space Android's data takes on the device, which has no capacity of its own, as in 5.4 GiB used."),
-            button: SystemRowButton(
-                title: SystemRowButton.resize, identifier: "home-storage-resize", isEnabled: false, action: resize
-            )
+            subtitle: MeterWords.used(Formats.size(bytes: guest.usedBytes)),
+            button: nil
         ) {
             Text("Android’s data uses this device’s free storage.")
                 .font(.footnote)
@@ -443,144 +405,6 @@ struct ControlRow<Dial: View, Note: View>: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 12)
-    }
-}
-
-/// What Android has written out of its capacity; a pending growth is drawn
-/// as a dashed outline to the new size.
-struct UsageBar: View {
-    let used: Double
-    let capacity: Double
-    var pending: Double?
-    var height: CGFloat = 10
-
-    var body: some View {
-        GeometryReader { geo in
-            let total = max(capacity, pending ?? 0)
-            let usedWidth = max(8, geo.size.width * used / total)
-            let capWidth = geo.size.width * capacity / total
-            ZStack(alignment: .leading) {
-                if pending != nil {
-                    Capsule()
-                        .strokeBorder(Color.accentColor.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                } else {
-                    Capsule().fill(Color(.tertiarySystemFill))
-                }
-                Capsule().fill(Color(.systemFill)).frame(width: capWidth)
-                if used > 0 {
-                    Capsule().fill(Color.accentColor).frame(width: usedWidth)
-                }
-            }
-        }
-        .frame(height: height)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Resize opens on the same ruler, from 4 GiB in steps of 4. Storage only
-/// grows: the sizes below the current one are hatched and out of reach, and
-/// growth applies at the next start.
-struct ResizeSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var capacity = 16
-
-    var body: some View {
-        let guest = model.guest ?? Guest.fresh(on: model.host)
-        let stops = model.capacityStopsGiB
-        NavigationStack {
-            VStack(spacing: 16) {
-                VStack(spacing: 2) {
-                    Text(Formats.size(gib: capacity))
-                        .font(.system(size: 50, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText(value: Double(capacity)))
-                    Text(capacity == guest.capacityGiB ? "Current size" : "From \(Formats.size(gib: guest.capacityGiB))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 4)
-                Ruler(
-                    index: Binding(
-                        get: { stops.firstIndex { $0 >= capacity } ?? stops.count - 1 },
-                        set: { value in
-                            withAnimation(.snappy) { capacity = stops[min(max(value, 0), stops.count - 1)] }
-                        }
-                    ),
-                    count: stops.count,
-                    // A size an earlier version allowed, off the 4 GiB steps, has
-                    // the next step up as its first choice.
-                    floor: stops.firstIndex { $0 >= guest.capacityGiB } ?? stops.count - 1,
-                    majorEvery: 4,
-                    majorOffset: 3,
-                    label: { "\(stops[$0])" },
-                    valueText: { Formats.size(gib: stops[$0]) },
-                    accessibilityName: String(localized: "Storage")
-                )
-                .padding(.horizontal, 6)
-                UsageBar(used: guest.usedGiB, capacity: Double(capacity))
-                    .padding(.horizontal, 18)
-                status(guest)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 18)
-            .navigationTitle("Resize storage")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Resize", systemImage: "checkmark") {
-                        model.guest?.setCapacity(capacity, maximum: model.releaseMaximumGiB)
-                        dismiss()
-                    }
-                    .disabled(capacity == guest.effectiveCapacityGiB)
-                }
-            }
-        }
-        .presentationDetents([.height(470)])
-        .presentationSizing(FixedSheetSizing(width: 540, height: 480))
-        .onAppear {
-            capacity = model.resizePreset ?? guest.effectiveCapacityGiB
-        }
-    }
-
-    @ViewBuilder
-    private func status(_ guest: Guest) -> some View {
-        if capacity > guest.capacityGiB {
-            line("arrow.up.circle.fill", .accentColor,
-                 String(localized: "Grows to \(Formats.size(gib: capacity)) at the next start"), nil)
-        } else if let pending = guest.pendingCapacityGiB {
-            line("arrow.uturn.backward.circle.fill", .secondary,
-                 String(localized: "Stays at \(Formats.size(gib: guest.capacityGiB))"),
-                 String(localized: "The growth to \(Formats.size(gib: pending)) is cancelled."))
-        } else {
-            line("internaldrive", .secondary,
-                 String(localized: "\(Formats.size(bytes: guest.usedBytes)) used of \(Formats.size(gib: guest.capacityGiB))"),
-                 String(localized: "Storage can only grow. A larger size applies at the next start."))
-        }
-    }
-
-    private func line(_ symbol: String, _ tint: Color, _ title: String, _ detail: String?) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(tint)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                if let detail {
-                    Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
     }
 }
 

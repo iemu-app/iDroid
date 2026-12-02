@@ -4,9 +4,9 @@ import Foundation
 
 /// The room an install needs, checked once the file is in hand and before a
 /// byte of it goes to the virtual machine. The package manager stages the app
-/// in the machine's data partition, which grows the data disk on the device by
-/// as much, so both can refuse: the device (the rule of the other transfers,
-/// `TransferRoom`) and the machine's data partition (`GuestFiles.guestHasRoom`).
+/// in the machine's /data, which takes as much of the device's free space,
+/// so both can refuse: the device (the rule of the other transfers,
+/// `TransferRoom`) and the machine's /data (`GuestFiles.guestHasRoom`).
 public enum InstallRoom {
     /// The partition the package manager stages an install in.
     public static let guestPath = "/data"
@@ -25,7 +25,7 @@ public enum InstallRoom {
                     bundle: .module)
             case let .virtualMachine(needed, free):
                 String(
-                    localized: "The virtual machine doesn\u{2019}t have enough free space to install this app (\(Formats.size(bytes: needed)) needed, \(Formats.size(bytes: free)) available). Free some up in the virtual machine, or give it more storage with Resize.",
+                    localized: "The virtual machine doesn\u{2019}t have enough free space to install this app (\(Formats.size(bytes: needed)) needed, \(Formats.size(bytes: free)) available). Free some up in the virtual machine, or in Settings \u{203A} General \u{203A} \(device) Storage, and try again.",
                     bundle: .module)
             }
         }
@@ -37,7 +37,7 @@ public enum InstallRoom {
             ? nil : .device(needed: adding(bytes, TransferRoom.deviceReserveBytes), free: free)
     }
 
-    /// Whether the machine's data partition, with `free` bytes, can take it.
+    /// Whether the machine's /data, with `free` bytes, can take it.
     public static func guestShortage(bytes: UInt64, free: UInt64) -> Shortage? {
         GuestFiles.guestHasRoom(for: bytes, free: free)
             ? nil : .virtualMachine(needed: adding(bytes, GuestFiles.guestReserveBytes), free: free)

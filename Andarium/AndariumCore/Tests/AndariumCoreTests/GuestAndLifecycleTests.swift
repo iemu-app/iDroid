@@ -18,83 +18,18 @@ struct GuestTests {
         #expect(guest.cores == 6)
         // The safe limit is 4096 MiB here: nothing to round down or clamp.
         #expect(guest.memoryMiB == 4096)
-        #expect(guest.capacityGiB == 8)
         #expect(!guest.includeInBackups)
         #expect(!guest.microphone)
     }
 
-    @Test func storageOnlyGrowsAndTheGrowthWaitsForTheNextStart() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(24)
-        #expect(guest.capacityGiB == 8)
-        #expect(guest.pendingCapacityGiB == 24)
-        #expect(guest.effectiveCapacityGiB == 24)
-
-        guest.setCapacity(4)
-        #expect(guest.pendingCapacityGiB == nil)
-        #expect(guest.effectiveCapacityGiB == 8)
-
-        guest.setCapacity(500)
-        #expect(guest.pendingCapacityGiB == 128)
-        #expect(!guest.canGrow)
-    }
-
-    @Test func theCarriedSystemsLargestDiskLimitsGrowth() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(500, maximum: 64)
-        #expect(guest.pendingCapacityGiB == 64)
-    }
-
-    @Test func theRulersOfferEveryFourGiBFromFourToOneHundredTwentyEight() {
-        let stops = Limits.capacityStopsGiB()
-        #expect(stops.first == 4 && stops.last == 128 && stops.count == 32)
-        #expect(zip(stops, stops.dropFirst()).allSatisfy { $1 - $0 == Limits.capacityStepGiB })
-        #expect(stops.contains(Limits.defaultCapacityGiB))
-    }
-
-    @Test func aSystemWhoseDiskStopsLowerCutsTheRulerThere() {
-        #expect(Limits.capacityStopsGiB(releaseMaximumGiB: 64).last == 64)
-        // Between steps, the last step below it.
-        #expect(Limits.capacityStopsGiB(releaseMaximumGiB: 70).last == 68)
-        #expect(Limits.capacityStopsGiB(releaseMaximumGiB: 500).last == 128)
-        #expect(Limits.capacityStopsGiB(releaseMaximumGiB: 2) == [4])
-    }
-
-    @Test func choosingTheCurrentCapacityCancelsAPendingGrowth() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(16)
-        guest.setCapacity(8)
-        #expect(guest.pendingCapacityGiB == nil)
-    }
-
-    @Test func aStartAppliesAPendingGrowthAndSaysWhatItGrewFrom() {
-        var guest = Guest.fresh(on: ipad)
-        #expect(guest.applyPendingGrowth() == nil)
-        #expect(guest.capacityGiB == 8)
-        guest.setCapacity(24)
-        #expect(guest.applyPendingGrowth() == 8)
-        #expect(guest.capacityGiB == 24)
-        #expect(guest.pendingCapacityGiB == nil)
-        #expect(guest.effectiveCapacityGiB == 24)
-        // Nothing is left to apply, or to cancel.
-        #expect(guest.applyPendingGrowth() == nil)
-        guest.setCapacity(8)
-        #expect(guest.capacityGiB == 24 && guest.pendingCapacityGiB == nil)
-    }
-
-    @Test func erasedKeepsTheChoicesAndTheCapacityTheNextStartRunsWith() {
+    @Test func erasedKeepsTheChoices() {
         var guest = Guest.fresh(on: ipad)
         guest.microphone = true
         guest.includeInBackups = true
         guest.memoryMiB = 2048
-        guest.setCapacity(24)
-        guest.applyPendingGrowth()
         guest.usedBytes = 5_000_000_000
-        guest.setCapacity(32)
 
         let erased = guest.erased
-        #expect(erased.capacityGiB == 32)
-        #expect(erased.pendingCapacityGiB == nil)
         #expect(erased.usedBytes == 0)
         #expect(erased.microphone)
         #expect(erased.includeInBackups)
@@ -106,7 +41,7 @@ struct GuestTests {
         // A record from before the switch has no such key: the guest behaves as it did.
         let before = Data(#"{"cores":2,"memoryMiB":1024,"capacityGiB":8,"microphone":true,"includeInBackups":false}"#.utf8)
         #expect(try JSONDecoder().decode(Guest.self, from: before).haptics)
-        #expect(Guest(cores: 2, memoryMiB: 1024, capacityGiB: 8).haptics)
+        #expect(Guest(cores: 2, memoryMiB: 1024).haptics)
     }
 
     @Test func theHapticsChoiceIsKeptAsChosenThroughSaveAndErase() throws {
@@ -134,6 +69,16 @@ struct GuestTests {
         let decoded = try JSONDecoder().decode(Guest.self, from: data)
         #expect(decoded.usedBytes == 0)
         #expect(decoded.cores == guest.cores)
+    }
+
+    /// The data has no capacity: one an earlier version stored, with a growth
+    /// it waited for, is read past and dropped at the next save.
+    @Test func aStoredCapacityIsNoChoiceAnyMore() throws {
+        let stored = Data(#"{"cores":2,"memoryMiB":2048,"capacityGiB":16,"pendingCapacityGiB":24,"microphone":false,"includeInBackups":true}"#.utf8)
+        let guest = try JSONDecoder().decode(Guest.self, from: stored)
+        #expect(guest.cores == 2 && guest.memoryMiB == 2048 && guest.includeInBackups)
+        let text = String(decoding: try JSONEncoder().encode(guest), as: UTF8.self)
+        #expect(!text.contains("capacity") && !text.contains("Capacity"))
     }
 }
 
@@ -172,92 +117,6 @@ struct LifecycleTests {
         #expect(life.phase == .booting(.firstStart))
         life.finishBoot(.firstStart)
         #expect(life.phase == .running(.normal))
-    }
-
-    /// The runtime grows the data disk at every start, Recovery's included, so
-    /// the growth is the guest's from the moment the start is handed over.
-    @Test func aRecoveryStartAppliesAPendingGrowth() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(24)
-        var life = Lifecycle(guest: guest)
-        #expect(life.start(.recovery, host: ipad) == .allowed(.recovery))
-        #expect(life.guest?.capacityGiB == 24)
-        #expect(life.guest?.pendingCapacityGiB == nil)
-        life.finishBoot(.recovery)
-        #expect(life.phase == .running(.recovery))
-        #expect(life.guest?.capacityGiB == 24)
-        #expect(life.guest?.pendingCapacityGiB == nil)
-    }
-
-    /// A start that is stopped, crashes or is killed before it finishes
-    /// booting has still had its disk grown; choosing the old size afterwards
-    /// must not leave a pending growth to cancel.
-    @Test func aStartThatNeverFinishesBootingStillAppliesAPendingGrowth() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(24)
-        var life = Lifecycle(guest: guest)
-        #expect(life.start(.normal, host: ipad) == .allowed(.normal))
-        life.fail()
-        #expect(life.guest?.capacityGiB == 24)
-        #expect(life.guest?.pendingCapacityGiB == nil)
-
-        var ended = Lifecycle(guest: guest)
-        _ = ended.start(.normal, host: ipad)
-        ended.powerOff()
-        #expect(ended.guest?.capacityGiB == 24)
-        #expect(ended.guest?.pendingCapacityGiB == nil)
-        // The Resize sheet's old size is below the disk now: nothing to cancel,
-        // and the next start asks for the disk's own size.
-        ended.guest?.setCapacity(8)
-        #expect(ended.guest?.pendingCapacityGiB == nil)
-        #expect(ended.guest?.capacityGiB == 24)
-        #expect(ended.guest?.effectiveCapacityGiB == 24)
-    }
-
-    @Test func aNormalBootAppliesAPendingGrowthAsBefore() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(24)
-        var life = Lifecycle(guest: guest)
-        #expect(life.start(.normal, host: ipad) == .allowed(.normal))
-        life.finishBoot(.normal)
-        #expect(life.phase == .running(.normal))
-        #expect(life.guest?.capacityGiB == 24)
-        #expect(life.guest?.pendingCapacityGiB == nil)
-    }
-
-    /// The boot screen says what the start grew the storage from while it
-    /// boots, in whatever kind of boot the growth came with.
-    @Test func theBootSaysWhatTheStartGrewTheStorageFromUntilItEnds() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(24)
-        var life = Lifecycle(guest: guest)
-        #expect(life.start(.recovery, host: ipad) == .allowed(.recovery))
-        #expect(life.grewFromGiB == 8)
-        life.finishBoot(.recovery)
-        #expect(life.grewFromGiB == nil)
-
-        for end in [{ (life: inout Lifecycle) in life.powerOff() }, { $0.fail() }, { $0.restart() }] {
-            var grown = Lifecycle(guest: guest)
-            _ = grown.start(.normal, host: ipad)
-            #expect(grown.grewFromGiB == 8)
-            end(&grown)
-            #expect(grown.grewFromGiB == nil)
-        }
-
-        // A start that grows nothing says nothing, and the next one is its own.
-        var plain = Lifecycle(guest: Guest.fresh(on: ipad))
-        _ = plain.start(.normal, host: ipad)
-        #expect(plain.grewFromGiB == nil)
-    }
-
-    /// A start the host refuses never reaches the runtime: the growth waits.
-    @Test func aRefusedStartLeavesAPendingGrowthPending() {
-        var guest = Guest.fresh(on: ipad)
-        guest.setCapacity(24)
-        var life = Lifecycle(guest: guest)
-        #expect(life.start(.normal, host: fullIpad) != .allowed(.normal))
-        #expect(life.guest?.capacityGiB == 8)
-        #expect(life.guest?.pendingCapacityGiB == 24)
     }
 
     @Test func eraseLeavesNoGuestAndNoNotice() {
@@ -309,7 +168,7 @@ struct LifecycleTests {
             version: "17", release: "20261031-los24-r4",
             kernel: "Linux 6.18.54", architecture: "arm64, 4 KiB pages", appVersion: "1.0 (1)"
         )
-        let guest = Guest(cores: 2, memoryMiB: 1536, capacityGiB: 8)
+        let guest = Guest(cores: 2, memoryMiB: 1536)
         let report = RunEnd(result: -5, stoppedByUser: true)
             .report(appVersion: "1.0 (1)", system: system, guest: guest, uptimeSeconds: 197)
         #expect(report.hasSuffix("Virtual machine ended: it was stopped from the boot screen after 3:17"))
@@ -320,7 +179,7 @@ struct LifecycleTests {
             version: "17", release: "20261031-los24-r4",
             kernel: "Linux 6.18.54", architecture: "arm64, 4 KiB pages", appVersion: "1.0 (1)"
         )
-        let guest = Guest(cores: 2, memoryMiB: 2048, capacityGiB: 8)
+        let guest = Guest(cores: 2, memoryMiB: 2048)
         let refused = RunEnd(result: -101, memoryRefusedMiB: 2048)
         // The run never began, so it did not run for any time.
         #expect(refused.report(appVersion: "1.0 (1)", system: system, guest: guest, uptimeSeconds: nil) == """
@@ -370,7 +229,7 @@ struct LifecycleTests {
             version: "17", release: "20261031-los24-r4",
             kernel: "Linux 6.18.54", architecture: "arm64, 4 KiB pages", appVersion: "1.0 (1)"
         )
-        let guest = Guest(cores: 2, memoryMiB: 0, capacityGiB: 8)
+        let guest = Guest(cores: 2, memoryMiB: 0)
         let end = RunEnd(
             result: -1, startFailure: MemoryRefusal.reason(memoryMiB: 0, ceilingMiB: 0), memoryRefusedMiB: 0)
         #expect(end.phase == .failed)
@@ -397,7 +256,7 @@ struct LifecycleTests {
             version: "17", release: "20261031-los24-r4",
             kernel: "Linux 6.18.54", architecture: "arm64, 4 KiB pages", appVersion: "1.0 (1)"
         )
-        let guest = Guest(cores: 1, memoryMiB: 1536, capacityGiB: 8)
+        let guest = Guest(cores: 1, memoryMiB: 1536)
         let report = RunEnd(result: -5).report(appVersion: "1.0 (1)", system: system, guest: guest, uptimeSeconds: 74)
         #expect(report.contains("Linux 6.18.54 · 1 vCPU · 1.5 GiB\n"))
     }
@@ -407,7 +266,7 @@ struct LifecycleTests {
             version: "17", release: "20261031-los24-r4",
             kernel: "Linux 6.18.54", architecture: "arm64, 4 KiB pages", appVersion: "1.0 (1)"
         )
-        let guest = Guest(cores: 2, memoryMiB: 1536, capacityGiB: 8)
+        let guest = Guest(cores: 2, memoryMiB: 1536)
         let report = RunEnd(result: -5).report(appVersion: "1.0 (1)", system: system, guest: guest, uptimeSeconds: 74)
         #expect(report == """
             \(AppName.display) 1.0 (1) · 20261031-los24-r4

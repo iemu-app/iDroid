@@ -8,21 +8,6 @@ import Foundation
 
 /// The ranges, defaults and reserves the application offers.
 public enum Limits {
-    /// A guest's storage capacity, in whole gibibytes, which the rulers offer
-    /// in steps of `capacityStepGiB`. Storage only grows.
-    public static let capacityRangeGiB = 4...128
-    public static let capacityStepGiB = 4
-    public static let defaultCapacityGiB = 8
-
-    /// The sizes the storage rulers offer: 4, 8, 12 GiB and on in steps of
-    /// `capacityStepGiB`, through the largest the system the application
-    /// carries accepts (its data disk's maximum), and never above the range.
-    public static func capacityStopsGiB(releaseMaximumGiB: Int = capacityRangeGiB.upperBound) -> [Int] {
-        let top = min(releaseMaximumGiB, capacityRangeGiB.upperBound)
-        guard top >= capacityRangeGiB.lowerBound else { return [capacityRangeGiB.lowerBound] }
-        return Array(stride(from: capacityRangeGiB.lowerBound, through: top, by: capacityStepGiB))
-    }
-
     /// The shape of what the runtime admits for a guest's memory, in steps of
     /// 64 MiB: the top is the largest range any host offers, 1 TiB
     /// (`guest_memory_range_maximum_mib`). A host admits the sizes of it up to
@@ -51,8 +36,7 @@ public enum Limits {
     /// default is warned about only where its estimate is under this.
     public static let minimumDefaultGraphicsMemoryMiB = 992
 
-    /// Free space a new guest needs for Android's first start, on top of the
-    /// space its storage takes.
+    /// Free space a new guest needs for Android's first start.
     public static let firstStartReserveBytes: UInt64 = RunSpace.firstStartReserveBytes
     /// Free space any start needs for Android's own writes; it is what a
     /// guest paused for space needs to resume (`RunSpace`).

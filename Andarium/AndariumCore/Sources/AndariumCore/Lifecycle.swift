@@ -43,9 +43,6 @@ public struct Lifecycle: Equatable, Sendable {
     /// and the tests set it to reach a screen directly.
     public var phase: Phase = .home
     public var notice: HomeNotice?
-    /// The capacity the start now booting grew the guest's storage from, for
-    /// its boot screen; nil when it grew nothing. Never stored.
-    public var grewFromGiB: Int?
 
     public init(guest: Guest?) {
         self.guest = guest
@@ -93,41 +90,32 @@ public struct Lifecycle: Equatable, Sendable {
     }
 
     /// Starts the guest if the host allows it; the verdict says why not. An
-    /// allowed start is handed to the runtime next, which grows the data disk
-    /// to the capacity the start carries, Recovery included: a pending growth
-    /// applies here (`Guest.applyPendingGrowth`), and the caller saves the
+    /// allowed start is handed to the runtime next, and the caller saves the
     /// guest before it hands the start over.
     @discardableResult
     public mutating func start(
         _ mode: StartMode, host: HostDevice, plan: StartPlan = .normal
     ) -> StartVerdict {
         let verdict = startVerdict(mode, host: host, plan: plan)
-        if case let .allowed(kind) = verdict {
-            phase = .booting(kind)
-            grewFromGiB = guest?.applyPendingGrowth()
-        }
+        if case let .allowed(kind) = verdict { phase = .booting(kind) }
         return verdict
     }
 
     /// The boot reached Android (or Recovery).
     public mutating func finishBoot(_ kind: BootKind) {
-        grewFromGiB = nil
         phase = .running(kind == .recovery ? .recovery : .normal)
     }
 
     public mutating func powerOff() {
-        grewFromGiB = nil
         phase = .home
     }
 
     public mutating func fail() {
-        grewFromGiB = nil
         phase = .failed
     }
 
     /// Android's own Restart boots the guest again in place.
     public mutating func restart() {
-        grewFromGiB = nil
         phase = .booting(.restart)
     }
 }

@@ -3,9 +3,10 @@
 import AndariumCore
 import SwiftUI
 
-/// Setting up the one guest: its storage and backups. A new guest takes every
-/// vCPU the device offers and the default memory (`Guest.fresh`), which the
-/// System section of Home can change afterwards.
+/// Setting up the one guest: its backups. A new guest takes every vCPU the
+/// device offers and the default memory (`Guest.fresh`), which the System
+/// section of Home can change afterwards; its data takes the device's free
+/// space.
 struct NewGuestSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -29,7 +30,6 @@ struct NewGuestSheet: View {
                             text: String(localized: "Setting up the virtual machine needs \(Formats.size(bytes: model.createRequirementBytes)) of free space. This \(model.host.name) has \(Formats.size(bytes: model.host.freeStorageBytes)). Free up space in Settings › General › \(model.host.name) Storage.")
                         )
                     }
-                    StoragePanel(guest: draftBinding, host: model.host, stops: model.capacityStopsGiB)
                     HomeSection(title: "Backup") {
                         BackupOption(isOn: Binding(
                             get: { draftBinding.wrappedValue.includeInBackups },

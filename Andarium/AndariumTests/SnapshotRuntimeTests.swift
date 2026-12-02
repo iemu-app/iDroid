@@ -113,13 +113,13 @@ struct SnapshotRuntimeTests {
         let (_, model) = make(fixture, asDriver: true)
         let made = try #require(await model.takeSnapshot(named: "good").value)
         try SnapshotTestDisk.write(fixture.disk, at: 0, count: 1 << 20, value: 2)
-        // A growth the person asked for stays; the capacity is at least the disk's.
-        model.guest?.pendingCapacityGiB = 16
+        // A choice the person made a moment ago stays.
+        model.guest?.includeInBackups = true
         let result = await model.restoreSnapshot(made.id)
         #expect(result.value != nil)
         #expect(try SnapshotTestDisk.read(fixture.disk, at: 0) == 1)
-        #expect(model.guest?.capacityGiB == 8 && model.guest?.pendingCapacityGiB == 16)
-        #expect(try fixture.storage.load()?.pendingCapacityGiB == 16)
+        #expect(model.guest?.includeInBackups == true)
+        #expect(try fixture.storage.load()?.includeInBackups == true)
         #expect(model.plan == .normal)
         #expect(model.guest?.usedBytes ?? 0 > 0)
     }
