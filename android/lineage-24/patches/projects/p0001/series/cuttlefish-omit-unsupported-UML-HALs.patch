@@ -69,10 +69,10 @@ index 8cb4085e2eb1d07c9641358a7af013f1d209bec1..8d71b13c406fc16d07fbf9709003e483
  # Large screen config. e.g. Enables dual-pane Settings UI.
  $(call inherit-product, $(SRC_TARGET_DIR)/product/large_screen_common.mk)
 diff --git a/shared/device.mk b/shared/device.mk
-index ca818fa3a68a1d0ff8c8df8d437171afd284b234..b173afba75dc3b61e0192970202e083a0c362ca6 100644
+index 13fb668cbcd5f006d626a255d1a62697bdb81919..6f6ce4d8c627703b0f4b22673773dd97e5c14926 100644
 --- a/shared/device.mk
 +++ b/shared/device.mk
-@@ -512,6 +512,8 @@ PRODUCT_PACKAGES += $(LOCAL_THERMAL_HAL_PRODUCT_PACKAGE)
+@@ -511,6 +511,8 @@ PRODUCT_PACKAGES += $(LOCAL_THERMAL_HAL_PRODUCT_PACKAGE)
  #
  # NeuralNetworks HAL
  #
@@ -81,7 +81,7 @@ index ca818fa3a68a1d0ff8c8df8d437171afd284b234..b173afba75dc3b61e0192970202e083a
  PRODUCT_PACKAGES += \
      com.android.hardware.neuralnetworks
  
-@@ -526,6 +528,7 @@ ifeq ($(RELEASE_AIDL_USE_UNFROZEN),true)
+@@ -525,6 +527,7 @@ ifeq ($(RELEASE_AIDL_USE_UNFROZEN),true)
      PRODUCT_COPY_FILES += \
          frameworks/native/data/etc/android.hardware.npu.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.npu.xml
  endif

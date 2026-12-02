@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 17:28:07 +0800
+Subject: [PATCH] init: label the host's metadata folder first
+
+The guest's /metadata is a directory the host shares (darwinfs), which
+the host makes, with the bootloader message /metadata/misc in it,
+without SELinux labels, so both are unlabeled when second-stage init
+starts. Label them before anything else at early-init: the boot
+readahead's replay, which another script starts at early-init, reads
+/metadata/prefetch, and init parses this file before every script it
+imports or finds. /data is labelled at post-fs-data as it always was.
+---
+ rootdir/init.rc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index d607ef5d61cd83516fe7e4ddfd2c45c40487ba5d..edd884399973e6717158292af886c1b6e14a2578 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -13,6 +13,11 @@ import /system/etc/init/hw/init.${ro.zygote}.rc
+ 
+ # Cgroups are mounted right before early-init using list from /etc/cgroups.json
+ on early-init
++    # The host makes /metadata and the bootloader message without labels;
++    # label them before any other early-init action reads them.
++    restorecon /metadata
++    restorecon /metadata/misc
++
+     # Allow bootchart to capture from the beginning of second-stage init.
+     mkdir /dev/bootchart 0755 root root
+     bootchart start

@@ -27,10 +27,10 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
  1 file changed, 13 insertions(+)
 
 diff --git a/shared/device.mk b/shared/device.mk
-index b173afba75dc3b61e0192970202e083a0c362ca6..65f8dfa2ddea9a7b4e1ea280be80382328799176 100644
+index 6f6ce4d8c627703b0f4b22673773dd97e5c14926..0e3c0f1239b461e7ca89f501fbbd67bd44a144f7 100644
 --- a/shared/device.mk
 +++ b/shared/device.mk
-@@ -686,3 +686,16 @@ endif
+@@ -685,3 +685,16 @@ endif
  
  PRODUCT_PACKAGES += \
      device_google_cuttlefish_shared_config_dma_heap_config
