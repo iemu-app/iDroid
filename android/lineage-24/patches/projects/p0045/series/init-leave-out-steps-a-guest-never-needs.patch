@@ -3,21 +3,21 @@ From: HuJK <15907444+HuJK@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 20:30:23 +0800
 Subject: [PATCH] init: leave out steps a guest never needs
 
-The product's fstab asks for no userdata checkpoint, so vold's checkpoint
-calls at post-fs and post-fs-data only cost init a vdc process each. No
-virtualization service runs, so there are no stale files of its old uid
-to delete. The BoringSSL self tests guard a FIPS claim the product does
-not make; the product leaves their binaries out. ART's boot step only
-copies an ART Service flag that a DeviceConfig server would set, and
-none runs.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+The product's fstab asks for no userdata checkpoint, so vold's boot attempt
+mark at post-fs only costs init a vdc process. Its prepareCheckpoint at
+post-fs-data stays: ActivityManager commits the checkpoint when the boot
+completes, and vold refuses that commit unless it was asked about a
+checkpoint first, so the system server reboots the device. No
+virtualization service runs, so there are no stale files of its old uid to
+delete. The BoringSSL self tests guard a FIPS claim the product does not
+make; the product leaves their binaries out. ART's boot step only copies an
+ART Service flag that a DeviceConfig server would set, and none runs.
 ---
- rootdir/init.rc | 16 ----------------
- 1 file changed, 16 deletions(-)
+ rootdir/init.rc | 13 -------------
+ 1 file changed, 13 deletions(-)
 
 diff --git a/rootdir/init.rc b/rootdir/init.rc
-index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..d607ef5d61cd83516fe7e4ddfd2c45c40487ba5d 100644
+index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..627a4ab133f4e7ec2d1392f98b7cbfe16c651bb4 100644
 --- a/rootdir/init.rc
 +++ b/rootdir/init.rc
 @@ -522,9 +522,6 @@ on init
@@ -39,17 +39,7 @@ index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..d607ef5d61cd83516fe7e4ddfd2c45c4
      # Once everything is setup, no need to modify /.
      # The bind+remount combination allows this to work in containers.
      mount rootfs rootfs / remount bind ro nodev
-@@ -707,9 +702,6 @@ on property:ro.product.cpu.abilist64=* && property:bootreceiver.enable=1
- 
- on post-fs-data
- 
--    # Start checkpoint before we touch data
--    exec - system system -- /system/bin/vdc checkpoint prepareCheckpoint
--
-     # We chown/chmod /data again so because mount is run as root + defaults
-     chown system system /data
-     chmod 0771 /data
-@@ -884,9 +876,6 @@ on post-fs-data
+@@ -884,9 +879,6 @@ on post-fs-data
      setprop service.sf.cache_dir_available 1
  
      # Directory for VirtualizationService temporary image files.
@@ -59,7 +49,7 @@ index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..d607ef5d61cd83516fe7e4ddfd2c45c4
      mkdir /data/misc/virtualizationservice 0771 system system
  
      # /data/preloads uses encryption=None because it only contains preloaded
-@@ -1094,11 +1083,6 @@ on post-fs-data
+@@ -1094,11 +1086,6 @@ on post-fs-data
      exec_start derive_classpath
      load_exports /data/system/environ/classpath
  
