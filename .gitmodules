@@ -1,0 +1,8 @@
+[submodule "kernel/mainline-6.18/linux"]
+	path = kernel/mainline-6.18/linux
+	url = https://github.com/iemu-app/iemu-linux.git
+	branch = iemu/linux-6.18
+[submodule "kernel/mainline-6.18/slices/x86_64/linux"]
+	path = kernel/mainline-6.18/slices/x86_64/linux
+	url = https://github.com/iemu-app/iemu-linux.git
+	branch = iemu/linux-6.18-x86_64

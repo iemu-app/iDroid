@@ -302,7 +302,7 @@ def main() -> None:
         "--common-root",
         str(outer_root / "kernel/common"),
         "--kernel-metadata",
-        str(kernel_root / "patches/metadata.env"),
+        str(kernel_root / "source.env"),
         "--abi-metadata",
         str(outer_root / "kernel/common/abi/identity.env"),
     ])

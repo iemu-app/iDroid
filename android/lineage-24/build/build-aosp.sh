@@ -214,7 +214,7 @@ source "$METADATA"
 	--aosp-source "$AOSP_SOURCE" --expect final
 python3 -B "$KERNEL_ARTIFACT_VERIFIER" --artifact "$KERNEL_ARTIFACT" \
 	--common-root "$KERNEL_COMMON_ROOT" \
-	--kernel-metadata "$OUTER_ROOT/kernel/mainline-6.18/patches/metadata.env" \
+	--kernel-metadata "$OUTER_ROOT/kernel/mainline-6.18/source.env" \
 	--abi-metadata "$KERNEL_COMMON_ROOT/abi/identity.env"
 SOONG_BUILD_GRAPH="$OUT_DIR/soong/build.${LINEAGE24_PRODUCT}.ninja"
 mkdir -p -- "$OUT_DIR"

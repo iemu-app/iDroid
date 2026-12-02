@@ -29,10 +29,10 @@ renderer has a memory budget. With the feature there is one query,
   that set it and the connection.
 
 Edit the canonical header, then use `sync-protocol.py --kernel-source PATH` to
-copy it to `drivers/gpu/drm/virtio/virtgpu_uml.h` in each patch-producing
-kernel checkout, amend the owning topic and regenerate each line's series;
+copy it to `drivers/gpu/drm/virtio/virtgpu_uml.h` in each line's kernel
+checkout and amend the owning commit on each branch;
 `--verify` is the ordinary check. The tool also refuses a kernel whose
 `virtio_gpu.h` already uses one of the header's feature, event, command or
-response codes. Never edit generated patch output. A change to the driver runs
+response codes. A change to the driver runs
 `guest-virtgpu-memory-report` before a kernel release. The
 [kernel README](../README.md#devices) describes the guest file.

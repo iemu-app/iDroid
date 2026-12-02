@@ -8,13 +8,13 @@ public API and the host/kernel bridge ABI. The wire format is the same for every
 maintained kernel slice.
 
 Edit this canonical header, then use `sync-protocol.py --kernel-source PATH` to
-update the copy under `include/uapi/linux/` in each patch-producing kernel
-checkout. Amend the owning video topic and regenerate each line's series;
-ordinary checks use `sync-protocol.py --kernel-source PATH --verify`. Never edit
-generated patch output. A change to the driver runs `guest-v4l2-decode`,
-`guest-v4l2-encode`, `guest-video-teardown`, `guest-v4l2-capture`,
-`guest-v4l2-capture-blocked`, `guest-v4l2-capture-suspend` and the camera's
-reset cases (`guest-video-camera-reset`, `guest-video-camera-slow-clear`,
+update the copy under `include/uapi/linux/` in each line's kernel checkout,
+and amend the owning video commit on each branch; ordinary checks use
+`sync-protocol.py --kernel-source PATH --verify`. A change to the driver runs
+`guest-v4l2-decode`, `guest-v4l2-encode`, `guest-video-teardown`,
+`guest-v4l2-capture`, `guest-v4l2-capture-blocked`,
+`guest-v4l2-capture-suspend` and the camera's reset cases
+(`guest-video-camera-reset`, `guest-video-camera-slow-clear`,
 `guest-video-camera-slow-stop`) before a kernel release.
 
 `virtio_video_v4l2_ids.h` lists the V4L2 numbers the host uses, one
@@ -91,8 +91,8 @@ with no frame-type flag, because V4L2 has none.
 The V4L2 core resets a transfer function it does not know to
 `V4L2_XFER_FUNC_DEFAULT` on every `VIDIOC_S_FMT`, and upstream has none for
 hybrid log-gamma. The kernel line therefore carries one local UAPI extension,
-`V4L2_XFER_FUNC_HLG = 8` (the topic "media: v4l2: add the HLG transfer
-function"). If upstream adds an HLG value, adopt upstream's in that topic and in
+`V4L2_XFER_FUNC_HLG = 8` (the commit "media: v4l2: add the HLG transfer
+function"). If upstream adds an HLG value, adopt upstream's in that commit and in
 `virtio_video_v4l2_ids.h`.
 
 ## Camera (device ID 65533)
@@ -202,7 +202,7 @@ streams, and a metadata node, for its meta streams.
 
 ### Guest nodes
 
-The shared kernel topic "media: virtio-video: add the Kernarium host camera"
+The kernel commit "media: virtio-video: add the Kernarium host camera"
 (`drivers/media/virtio`) registers two V4L2 nodes for each camera, from
 `/dev/video10` up, because the codecs' nodes stay in the 0 to 9 window that
 Android's codec2 scans. The capture node is `virtio-camera<i>-capture` and the

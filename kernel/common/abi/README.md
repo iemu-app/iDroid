@@ -25,14 +25,14 @@ Linux.
 For an intentional declaration change, set the new version and the computed
 public fingerprint in `darwin/api/abi/identity.env`, run
 `kernel/common/abi/sync.sh`, and rebuild the external C, C++, and Objective-C
-consumers. Public-only changes do not alter the kernel bridge or patch series.
+consumers. Public-only changes do not alter the kernel bridge or kernel source.
 
 ## Host/Linux bridge
 
 Canonical bridge declarations, `identity.env`, and the import policy live in
 this directory. `sync.sh` generates `uml_darwin_abi_identity.h` and copies the
-other headers to `darwin/include/` and, with `--kernel-source`, to a prepared
-kernel replay. The host-only contracts `darwin/include/uml_darwin_guest.h`,
+other headers to `darwin/include/` and, with `--kernel-source`, to a kernel
+checkout. The host-only contracts `darwin/include/uml_darwin_guest.h`,
 `uml_darwin_static_mmu.h`, and `uml_elf64.h` are authored in place and are not
 sync outputs.
 
@@ -48,8 +48,8 @@ vector length, and the shutdown report) are the comments in the headers.
 For an intentional bridge declaration change:
 
 1. set the new version and the computed kernel fingerprint in `identity.env`;
-2. run `kernel/common/abi/sync.sh --kernel-source <replay>` and regenerate the
-   kernel topic that carries the change; and
+2. run `kernel/common/abi/sync.sh --kernel-source <checkout>` and commit the
+   copies to the kernel branch that carries the change; and
 3. rebuild and re-accept the three kernel artifacts (mainline arm64,
    mainline x86_64, and Android arm64).
 

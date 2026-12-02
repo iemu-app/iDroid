@@ -105,8 +105,8 @@ sync_generated()
 # shellcheck disable=SC1090
 . "$PUBLIC_IDENTITY_PATH"
 
-# Every replayed kernel carries this header byte for byte, so its text,
-# including the comment, changes only together with an ABI-changing topic.
+# Every kernel source carries this header byte for byte, so its text,
+# including the comment, changes only together with an ABI-changing commit.
 bridge_identity_header()
 {
 	cat <<EOF

@@ -30,8 +30,12 @@ Android release (--android-release):
     unverifiable.
 
 Kernel bundle (--kernel android|arm64|x86_64):
-  - the tracked final tree of the line (UML_KERNEL_FINAL_TREE) equals the one
-    the accepted descriptor records, which is every patch of the series;
+  - the final tree the line's (or slice's) source.env records
+    (UML_KERNEL_FINAL_TREE), the tree of the kernel commit its submodule pins,
+    equals the one the accepted descriptor records. A changed tree is pending,
+    naming the commits since the accepted tree was recorded. The record is
+    taken as it is: kernel_source.py check (kernel-source-identity) proves it
+    against a checked-out submodule;
   - with --app, the kernel in the packaged runtime framework is the kernel the
     descriptor names (the release in its Linux banner), its banner names the
     neutral build user and host kernarium@kernarium, and its embedded
@@ -130,11 +134,13 @@ SHOWN_COMMITS = 10
 
 MAINLINE = "kernel/mainline-6.18"
 SHARED_CONFIG = "kernel/common/config/darwin-uml.fragment"
+# Each kernel's source identity file and the paths whose history says what
+# changed its source: identity files and the submodule pins beside them.
 KERNELS = {
     "android": {
         "descriptor": f"{MAINLINE}/artifacts/accepted-android-4k.env",
-        "metadata": f"{MAINLINE}/patches/metadata.env",
-        "series": ("kernel/common/patches", f"{MAINLINE}/patches/series"),
+        "metadata": f"{MAINLINE}/source.env",
+        "sources": (f"{MAINLINE}/source.env", f"{MAINLINE}/linux"),
         "fragments": (SHARED_CONFIG, f"{MAINLINE}/config/android.fragment"),
         "required": f"{MAINLINE}/config/android-required-builtins.txt",
         "forbidden": f"{MAINLINE}/config/android-forbidden-options.txt",
@@ -142,18 +148,19 @@ KERNELS = {
     },
     "arm64": {
         "descriptor": f"{MAINLINE}/artifacts/accepted-4k.env",
-        "metadata": f"{MAINLINE}/patches/metadata.env",
-        "series": ("kernel/common/patches", f"{MAINLINE}/patches/series"),
+        "metadata": f"{MAINLINE}/source.env",
+        "sources": (f"{MAINLINE}/source.env", f"{MAINLINE}/linux"),
         "fragments": (SHARED_CONFIG, f"{MAINLINE}/config/mainline.fragment"),
         "framework": "KRuntime_6_18_4K",
     },
     "x86_64": {
         "descriptor": f"{MAINLINE}/slices/x86_64/artifacts/accepted-4k.env",
-        "metadata": f"{MAINLINE}/slices/x86_64/patches/metadata.env",
-        "series": (
-            "kernel/common/patches",
-            f"{MAINLINE}/patches/series",
-            f"{MAINLINE}/slices/x86_64/patches/series",
+        "metadata": f"{MAINLINE}/slices/x86_64/source.env",
+        "sources": (
+            f"{MAINLINE}/source.env",
+            f"{MAINLINE}/linux",
+            f"{MAINLINE}/slices/x86_64/source.env",
+            f"{MAINLINE}/slices/x86_64/linux",
         ),
         "fragments": (
             SHARED_CONFIG,
@@ -1051,14 +1058,14 @@ def check_kernel(repo, report, name, app):
             details.append("the accepted tree is not in the last "
                            f"{HISTORY_LIMIT} changes of the metadata's history")
         else:
-            paths = list(kernel["series"]) + [kernel["metadata"]]
+            paths = list(kernel["sources"])
             changed = git_text(repo, "diff", "--name-only", f"{since}..HEAD", "--", *paths).split()
-            details.append("changed series paths: " + ", ".join(changed[:12])
+            details.append("changed source paths: " + ", ".join(changed[:12])
                            + (f" and {len(changed) - 12} more" if len(changed) > 12 else ""))
             log = git_text(repo, "log", "--format=%H\t%h\t%s", f"{since}..HEAD", "--", *paths)
             commits = [tuple(line.split("\t", 2)) for line in log.splitlines()]
             details.extend(commit_lines(commits))
-        report.pend(release_id, f"{label} is behind its patch series", *details)
+        report.pend(release_id, f"{label} is behind its kernel source", *details)
     else:
         report.note(f"{label}: its final tree is the tracked one")
 
@@ -1166,7 +1173,10 @@ def main(argv=None):
                     *release_artifact.GENERATOR_INPUTS]
     for name in options.kernel:
         kernel = KERNELS[name]
-        covered += [kernel["descriptor"], kernel["metadata"], *kernel["series"], *kernel["fragments"]]
+        # The check reads no kernel checkout, so a submodule counts by its
+        # identity file alone.
+        covered += [kernel["descriptor"], *kernel["fragments"],
+                    *(path for path in kernel["sources"] if path.endswith(".env"))]
         covered += [kernel[key] for key in ("required", "forbidden") if key in kernel]
     try:
         dirty = dirty_paths(repo, sorted(set(covered)))

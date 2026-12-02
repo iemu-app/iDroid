@@ -26,7 +26,11 @@ def absolute_directory(path: Path, label: str) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument(
+        "--source",
+        type=Path,
+        help="the checkout the build read (default: the slice's kernel submodule)",
+    )
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--slice", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument(
@@ -58,7 +62,11 @@ def main() -> None:
         verify_config_policy,
     )
 
-    source = absolute_directory(args.source, "kernel source")
+    slice_root = line_root if args.slice == "arm64" else line_root / "slices" / args.slice
+    source = absolute_directory(
+        args.source if args.source is not None else slice_root / "linux",
+        "kernel source",
+    )
     build = absolute_directory(args.build, "kernel build")
     if not args.output_root.is_absolute():
         fail("output root must be an absolute local path")
@@ -73,13 +81,11 @@ def main() -> None:
     if args.product == "android" and args.slice != "arm64":
         fail("the android product supports only the arm64 slice")
 
-    metadata_path = line_root / "patches/metadata.env"
-    if args.slice == "x86_64":
-        # The overlay's upstream identity is the arm64 line's; the shared
-        # publisher reads it through the kernel series loader.
-        metadata_path = line_root / "slices/x86_64/patches/metadata.env"
-        if parse_env(metadata_path).get("UML_KERNEL_SLICE") != "x86_64":
-            fail("x86_64 patch metadata has the wrong slice identity")
+    # The slice's upstream identity is the arm64 line's; the shared publisher
+    # reads it through the kernel source loader.
+    metadata_path = slice_root / "source.env"
+    if args.slice != "arm64" and parse_env(metadata_path).get("UML_KERNEL_SLICE") != args.slice:
+        fail(f"{args.slice} source identity names another slice")
 
     def check_release(release: str, metadata: dict[str, str]) -> None:
         if not release.startswith(metadata["UML_KERNEL_RELEASE_VERSION"]):

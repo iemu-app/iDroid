@@ -394,18 +394,23 @@ def publish_runtime_image(objcopy: Path, source: Path, destination: Path) -> Non
     shutil.copymode(source, destination)
 
 
-def tracked_line(kernel_metadata_path: Path) -> dict[str, str]:
-    """Return a kernel line's metadata, with an overlay's inherited identity."""
+def _kernel_source():
     # Imported here so that compatible verification, which reads no line
-    # metadata, does not load the series tooling.
+    # identity, does not load the source tooling.
     tooling = str(Path(__file__).resolve().parents[1] / "tooling")
     if tooling not in sys.path:
         sys.path.insert(0, tooling)
-    import kernel_series  # noqa: PLC0415
+    import kernel_source  # noqa: PLC0415
 
+    return kernel_source
+
+
+def tracked_line(kernel_metadata_path: Path) -> dict[str, str]:
+    """Return a line's source identity, with a slice's inherited upstream identity."""
+    kernel_source = _kernel_source()
     try:
-        return kernel_series.load_line(kernel_metadata_path.absolute()).values
-    except kernel_series.SeriesError as error:
+        return kernel_source.load(kernel_metadata_path.absolute()).values
+    except kernel_source.SourceError as error:
         fail(str(error))
 
 
@@ -592,9 +597,10 @@ def publish_artifact(
     """Publish one built kernel as a new artifact directory in output_root.
 
     The source must be a clean checkout of the line's tracked final tree, and
-    the checked-in series must still produce that tree. Each line's publisher
-    validates its own arguments and supplies its release check and any extra
-    check of the staged payloads, which runs before the manifest is written.
+    it must hold the commit the outer repository pins, with that tree. Each
+    line's publisher validates its own arguments and supplies its release
+    check and any extra check of the staged payloads, which runs before the
+    manifest is written.
     """
 
     def git(*arguments: str) -> str:
@@ -616,24 +622,17 @@ def publish_artifact(
         fail_publish(f"{source_label} worktree is dirty")
     if git("rev-parse", "HEAD^{tree}") != metadata["UML_KERNEL_FINAL_TREE"]:
         fail_publish(f"{source_label} tree differs from the tracked final tree")
-    # The recorded final tree must still be what the checked-in series
-    # produce, so a line left stale by a change below it cannot publish.
-    series_check = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            str(common_root / "tooling/kernel_series.py"),
-            "tree",
-            "--metadata",
-            str(metadata_path),
-            "--source",
-            str(source),
-        ],
-        check=False,
-        stdout=subprocess.DEVNULL,
-    )
-    if series_check.returncode != 0:
-        fail_publish("the checked-in series do not produce the tracked final tree")
+    # The recorded final tree must be the pinned commit's, and a slice's pin
+    # must descend from its line's, so a stale record or slice cannot publish.
+    kernel_source = _kernel_source()
+    try:
+        disagreements = kernel_source.problems(
+            kernel_source.load(metadata_path.absolute()), source, provenance=False
+        )
+    except kernel_source.SourceError as error:
+        fail_publish(str(error))
+    if disagreements:
+        fail_publish("; ".join(disagreements))
 
     source_paths = {
         "kernel/System.map": build / "System.map",

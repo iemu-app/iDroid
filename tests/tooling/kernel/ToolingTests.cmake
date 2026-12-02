@@ -13,12 +13,14 @@ uml_add_tooling_test(
     LABELS kernel;audit
     TIMEOUT 60)
 
+# The source identity tool against fixture repositories, then the tracked
+# records against every kernel submodule that is checked out.
 uml_add_tooling_test(
-    NAME kernel-series-contract
+    NAME kernel-source-identity
     COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_kernel_series.py
+        ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_kernel_source.py
     LABELS kernel;android;audit
-    TIMEOUT 450)
+    TIMEOUT 180)
 
 uml_add_tooling_test(
     NAME kernel-artifact-contract
@@ -28,22 +30,6 @@ uml_add_tooling_test(
             ${PROJECT_SOURCE_DIR}/kernel/common/artifacts/kernel_artifact.py
         --schema
             ${PROJECT_SOURCE_DIR}/kernel/common/artifacts/kernel-artifact-manifest.schema.json
-    LABELS kernel;audit
-    TIMEOUT 30)
-
-uml_add_tooling_test(
-    NAME kernel-git-source-preparer
-    COMMAND ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_materialize_git.sh
-    LABELS kernel;dependency
-    # It runs a few dozen git processes and takes seconds on a quiet host, but
-    # a gate at a load average of 80 starves each of them. The bound only
-    # catches a wedged materializer.
-    TIMEOUT 300)
-
-uml_add_tooling_test(
-    NAME kernel-source-location-config
-    COMMAND
-        ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_source_location_config.sh
     LABELS kernel;audit
     TIMEOUT 30)
 
@@ -91,6 +77,8 @@ uml_add_tooling_test(
     LABELS kernel;audit
     TIMEOUT 30)
 
+# The Darwin port tests compile its files from every checked-out kernel
+# submodule, and skip (77) when none is checked out.
 uml_add_tooling_test(
     NAME kernel-darwin-irq-edge
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_irq_edge.py
@@ -130,6 +118,14 @@ uml_add_tooling_test(
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_mconsole_suspend.py
     LABELS kernel
     TIMEOUT 120)
+set_tests_properties(
+    kernel-darwin-irq-edge
+    kernel-darwin-ipi-drain
+    kernel-darwin-ubd-hold
+    kernel-darwin-host-calls
+    kernel-darwin-darwinfs-calls
+    kernel-darwin-mconsole-suspend
+    PROPERTIES SKIP_RETURN_CODE 77)
 
 uml_add_tooling_test(
     NAME aarch32-elf32-wrapper

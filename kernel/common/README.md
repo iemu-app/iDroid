@@ -14,9 +14,9 @@ contracts every product shares:
   exact bridge imports), and the shared `KEY='value'` metadata parser. A
   release build of an application compares the accepted descriptors with the
   tracked final tree (see the [mainline README](../mainline-6.18/README.md));
-- `patches/`: the generated topic series every maintained line applies first;
-- `tooling/kernel_series.py`: replay, verification, and regeneration of a
-  line's ordered series;
+- `tooling/kernel_source.py`: the reader of a line's and a slice's
+  `source.env`, the identity of the kernel commit its submodule pins, and the
+  check and recording of that identity against a checked-out submodule;
 - `tooling/config-fragments.sh`: the configuration composition both kernel
   builds source; after `olddefconfig` it requires every requested symbol to hold
   the value its last fragment asked for;
@@ -32,22 +32,25 @@ contracts every product shares:
 Pinned commits, overlays, toolchains, source locations, and build commands stay
 in the owning versioned line ([`mainline-6.18`](../mainline-6.18/README.md)).
 
-## Series model
+## Source model
 
-Every product is built with `ARCH=um SUBARCH=arm64 UML_HOST_OS=Darwin`, the
-x86_64 slice included (an arm64 kernel for x86-64 userspace). The series
-supports only the Darwin host: a topic carries no `arch/um/os-Linux` change.
+Every kernel source is a branch of the
+[iemu-linux](https://github.com/iemu-app/iemu-linux) repository, pinned as a
+submodule of its versioned line. Every product is built with
+`ARCH=um SUBARCH=arm64 UML_HOST_OS=Darwin`, the x86_64 slice included (an arm64
+kernel for x86-64 userspace). The kernel supports only the Darwin host: a commit
+carries no `arch/um/os-Linux` change.
 
-A topic belongs in the shared `patches/` series, regenerated from the mainline
-replay and applied unchanged to each line's own upstream base, unless its
-behavior genuinely depends on the guest OS or the target product does not
-exist. An overlay-only topic records that reason in its versioned README. The
-mainline README has the regeneration commands; never edit a patch file.
+A commit belongs on a line's branch, where every product and slice of that line
+builds it, unless its behavior genuinely depends on the guest OS or the target
+product does not exist; a commit shared by several lines goes on each line's
+branch. A commit kept on one slice's branch records its reason in the versioned
+README, which also has the commands that move and record a pin.
 
 ## Contracts
 
-Contracts are described once, whichever product builds the topic. A patch
-header says how a topic works; the `guest-*` test named with a contract checks
+Contracts are described once, whichever product builds the commit. A commit
+message says how a change works; the `guest-*` test named with a contract checks
 it. The bridge fields used below are defined by the comments in
 [`abi/`](abi/).
 
@@ -274,7 +277,7 @@ it. The bridge fields used below are defined by the comments in
   The Android image names it as `ro.soc.manufacturer` and `ro.soc.model`, and a
   tooling test requires them to agree.
 - The arm64 kernels run AArch32 tasks (armhf and Android's armeabi-v7a) beside
-  AArch64 ones, as arm64 Linux's `COMPAT` does, through two shared topics: the
+  AArch64 ones, as arm64 Linux's `COMPAT` does, through two commits: the
   generic `arch/um` per-task ABI hooks and the arm64 port's `arch/arm64/um`
   support. The kuser helpers and signal-return pages are ordinary code pages the
   kernel installs, and `cacheflush()` reaches the engines through

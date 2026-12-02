@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check the host's side of darwinfs's host calls without booting a guest.
 
-os-Darwin/darwinfs.c is built as the series leave it, with the host-call and
-darwinfs-call declarations the series add to os.h, against the canonical
+os-Darwin/darwinfs.c is built from each checked-out kernel submodule, with the
+host-call and darwinfs-call declarations of its os.h, against the canonical
 host-directory bridge header; driver.cpp plays the bridge and checks that
 every call reaches its darwin_uml_hfs_* entry with its arguments, that a
 lookup reads the extended attribute it names only of a file that is there,
@@ -15,14 +15,14 @@ __import__("sys").dont_write_bytecode = True
 from pathlib import Path
 import platform
 import subprocess
-import sys
 import tempfile
 
+import kernel_checkouts
+
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "kernel/common/tooling"))
-import kernel_series  # noqa: E402
 
 SOURCE = "arch/um/os-Darwin/darwinfs.c"
+HEADER = "arch/um/include/shared/os.h"
 BLOCKS = (
     ("/* HOST CALL DECLARATIONS */",
      " * host_call.c: a host call that a host worker makes",
@@ -31,36 +31,18 @@ BLOCKS = (
      " * A call of darwinfs (drivers/darwin_fs_kern.c) to the bridge's host",
      "long os_darwinfs_call_run(struct os_host_call *call);"),
 )
-LINES = (
-    ROOT / "kernel/mainline-6.18/patches/metadata.env",
-    ROOT / "kernel/mainline-6.18/slices/x86_64/patches/metadata.env",
-)
 
 
 def run(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True, timeout=60)
 
 
-def materialize(work, line):
-    """Write darwinfs.c as the line's series leave it, and return the os.h
-    declarations its topics add, by marker."""
-    declarations = {}
-    for series in kernel_series.check(kernel_series.load_line(line)):
-        for patch in series.patches:
-            text = patch.read_text(encoding="utf-8")
-            if SOURCE in text:
-                run("git", "apply", f"--include={SOURCE}", str(patch), cwd=work)
-            added = [row[1:] for row in text.splitlines()
-                     if row.startswith("+") and not row.startswith("+++")]
-            for marker, first_line, last_line in BLOCKS:
-                first = next((i for i, row in enumerate(added)
-                              if row.startswith(first_line)), None)
-                if marker not in declarations and first is not None:
-                    end = added.index(last_line)
-                    declarations[marker] = "\n".join(added[first - 1:end + 1]) + "\n"
-    if len(declarations) != len(BLOCKS) or not (work / SOURCE).is_file():
-        raise SystemExit(f"no topic of {line} adds darwinfs's host calls")
-    return declarations
+def materialize(work, checkout):
+    """Copy darwinfs.c and return the os.h declarations it needs, by marker."""
+    kernel_checkouts.copy(checkout, work, (SOURCE,))
+    header = kernel_checkouts.lines(checkout, HEADER)
+    return {marker: kernel_checkouts.declarations(header, first_line, last_line)
+            for marker, first_line, last_line in BLOCKS}
 
 
 def main():
@@ -68,10 +50,10 @@ def main():
         print("darwinfs's host calls are Darwin code; nothing to check here")
         return
     fixtures = Path(__file__).with_name("darwinfs-calls")
-    for line in LINES:
+    for checkout in kernel_checkouts.checkouts():
         with tempfile.TemporaryDirectory(prefix="uml-darwinfs-calls-") as temporary:
             work = Path(temporary)
-            declarations = materialize(work, line)
+            declarations = materialize(work, checkout)
             include = work / "include"
             include.mkdir()
             header = (fixtures / "os.h.in").read_text(encoding="utf-8")
@@ -88,7 +70,7 @@ def main():
                 f"-I{abi}", str(fixtures / "driver.cpp"), str(work / "darwinfs.o"),
                 "-o", str(work / "check"))
             run(str(work / "check"))
-    print("darwinfs host calls: every line checked")
+    print("darwinfs host calls: every checked-out kernel checked")
 
 
 if __name__ == "__main__":

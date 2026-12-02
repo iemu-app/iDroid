@@ -337,7 +337,7 @@ mv "$CACHE/git/clean.absent" "$CACHE/git/clean"
 # refuses before any checkout, but only for such a tree: the fixtures above
 # prepare on the same root. A case-sensitive root holds the tree, so a host
 # that offers one runs the complete case; the other kind of host can only
-# exercise the refusal, as the kernel source-location test does.
+# exercise the refusal, as the kernel slice contract test does.
 CASE_UPSTREAM="$TEST_ROOT/case-upstream"
 CASE_METADATA="$TEST_ROOT/case-metadata"
 CASE_MANIFEST="$CASE_METADATA/manifest.tsv"

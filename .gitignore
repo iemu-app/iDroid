@@ -9,10 +9,6 @@
 *.img
 .rootfs-provision-*/
 
-# Official Linux checkout is maintained as its own repository; the outer tree
-# tracks its reproducible patch series under kernel/patches/ instead.
-/linux/
-
 # Compiler and debugger output outside the build directory
 *.dSYM/
 compile_commands.json
@@ -56,9 +52,10 @@ CMakeUserPresets.json
 /Andarium/Config/*.local.xcconfig
 /Andarium/Config/Local/
 
-# Per-line kernel source locations. The tracked examples document the required
-# format; real paths are host-specific and must name case-sensitive
-# filesystems. Keep the former singleton path ignored because it is
-# developer-owned migration input and must not be deleted or committed.
+# Per-line kernel source locations, which name a checkout other than the
+# line's submodule. The tracked examples document the required format; real
+# paths are host-specific and must name case-sensitive filesystems. Keep the
+# former singleton path ignored because it is developer-owned migration input
+# and must not be deleted or committed.
 /kernel/source-location.conf
 /kernel/mainline-6.18/source-location.conf

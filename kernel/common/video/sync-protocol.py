@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Synchronize the private Virtio video wire header into a kernel topic tree.
+"""Synchronize the private Virtio video wire header into a kernel source tree.
 
 The encoder wire carries V4L2 control IDs, menu indices and colorimetry enums
 as numbers. Every run, with or without --verify, also checks that each value in

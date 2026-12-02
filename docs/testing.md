@@ -61,6 +61,12 @@ and an entry that matches nothing fails. `check_environment_portability.py
 by location; exceptions go in `tests/tooling/cmake/license-header-exceptions.tsv`
 and `check_license_headers.py --list-rules` describes the rule.
 
+Only kernel work checks out the kernel submodules
+([mainline README](../kernel/mainline-6.18/README.md#source-checkout-and-changes)).
+`kernel-source-identity` checks the tracked source identity against each one
+that is checked out, and the `kernel-darwin-*` tests, which compile the Darwin
+port's files from them, skip without one.
+
 For one test, use an anchored expression:
 
 ```sh

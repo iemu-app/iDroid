@@ -40,8 +40,7 @@ no events, which Android drops, and never answers a plug; the host drops what it
 held after a bound.
 
 Edit the canonical header, then use `sync-protocol.py --kernel-source PATH` to
-copy it to `drivers/virtio/virtio_input_uml.h` in each patch-producing kernel
-checkout, amend the owning topic and regenerate each line's series; `--verify`
-is the ordinary check. The tool also refuses a kernel whose
-`input-event-codes.h` already defines the header's event type. Never edit
-generated patch output.
+copy it to `drivers/virtio/virtio_input_uml.h` in each line's kernel checkout
+and amend the owning commit on each branch; `--verify` is the ordinary check.
+The tool also refuses a kernel whose `input-event-codes.h` already defines
+the header's event type.

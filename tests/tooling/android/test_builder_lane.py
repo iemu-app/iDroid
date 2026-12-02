@@ -10454,7 +10454,7 @@ def main() -> None:
             kernel_root / "README.md",
             root / "kernel/common/config/darwin-uml.fragment",
             kernel_root / "config/android.fragment",
-            kernel_root / "patches/metadata.env",
+            kernel_root / "source.env",
         )
     )
     for token in ("BUILDER_ALIAS", "/home/build/", "BUILDER_HOST", "PRIVATE_KEY"):

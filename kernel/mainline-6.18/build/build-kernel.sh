@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build one replayed Darwin UML kernel without relying on a developer-specific
-# LLVM, LLD, or cross-tool location.
+# Build one Darwin UML kernel from its pinned source without relying on a
+# developer-specific LLVM, LLD, or cross-tool location.
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
@@ -10,8 +10,7 @@ COMMON_ROOT="$ROOT_DIR/kernel/common"
 # shellcheck disable=SC1091
 . "$LINE_ROOT/build/toolchain/darwin.env"
 CONFIG_DIR="$LINE_ROOT/config"
-SOURCE_LOCATION="$LINE_ROOT/scripts/source-location.sh"
-SLICE_SELECTOR="$LINE_ROOT/scripts/select-slice.sh"
+SOURCE_CONFIG="$LINE_ROOT/source-location.conf"
 CONFIG_FRAGMENTS="$COMMON_ROOT/tooling/config-fragments.sh"
 
 fail()
@@ -47,10 +46,13 @@ The output directory must be outside the Linux source tree. Darwin host-tool
 compatibility is injected from kernel/mainline-6.18/build/toolchain/darwin-host.
 macOS, iOS Simulator, and physical iOS all use the same constrained native
 address-space profile. An omitted jobs value uses all online host processors.
-The source is always read from the required, Git-ignored
-kernel/mainline-6.18/source-location.conf. --lockdep also applies
-config/lockdep.fragment last, for a lock-checking probe kernel, which is never
-an accepted artifact.
+The source is the slice's kernel submodule, linux/ beside its source.env
+(kernel/mainline-6.18, or slices/x86_64 for the x86_64 slice), unless the
+Git-ignored kernel/mainline-6.18/source-location.conf names another checkout
+in its one UML_KERNEL_SOURCE_DIR=/absolute/path line. Either must be a clean
+checkout on a case-sensitive filesystem whose tree is the slice's recorded
+UML_KERNEL_FINAL_TREE. --lockdep also applies config/lockdep.fragment last,
+for a lock-checking probe kernel, which is never an accepted artifact.
 EOF
 }
 
@@ -94,22 +96,29 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 
-[ -r "$SLICE_SELECTOR" ] || fail "missing slice selector: $SLICE_SELECTOR"
-# shellcheck disable=SC1090
-. "$SLICE_SELECTOR"
+case "$SLICE" in
+arm64)
+	SLICE_ROOT=$LINE_ROOT
+	UML_KERNEL_SLICE_CONFIG_FRAGMENT=''
+	;;
+x86_64)
+	SLICE_ROOT=$LINE_ROOT/slices/x86_64
+	UML_KERNEL_SLICE_CONFIG_FRAGMENT=$SLICE_ROOT/config/userspace.fragment
+	;;
+*) fail "kernel slice must be arm64 or x86_64" ;;
+esac
 [ -r "$CONFIG_FRAGMENTS" ] || fail "missing config fragment helper: $CONFIG_FRAGMENTS"
 # shellcheck disable=SC1090
 . "$CONFIG_FRAGMENTS"
-uml_kernel_select_slice "$LINE_ROOT" "$SLICE" ||
-	fail "cannot select kernel slice: $SLICE"
+[ -r "$SLICE_ROOT/source.env" ] || fail "missing source identity: $SLICE_ROOT/source.env"
+# shellcheck disable=SC1091
+. "$SLICE_ROOT/source.env"
+UML_KERNEL_SLICE=$SLICE
 
 [ -n "$BUILD_DIR" ] || {
 	usage >&2
 	exit 2
 }
-[ -x "$SOURCE_LOCATION" ] || fail "missing source-location verifier: $SOURCE_LOCATION"
-SOURCE_DIR=$("$SOURCE_LOCATION" --require-source) ||
-	fail "kernel build requires a valid kernel/mainline-6.18/source-location.conf"
 case "$PRODUCT" in
 linux)
 	PRODUCT_FRAGMENT="$CONFIG_DIR/mainline.fragment"
@@ -129,20 +138,45 @@ case "$UML_KERNEL_JOBS" in
 esac
 [ "$UML_KERNEL_JOBS" -gt 0 ] || fail "UML_KERNEL_JOBS must be a positive integer"
 
+if [ -f "$SOURCE_CONFIG" ]; then
+	[ "$(awk '!/^[[:space:]]*(#|$)/ { count++ } END { print count + 0 }' \
+		"$SOURCE_CONFIG")" -eq 1 ] ||
+		fail "$SOURCE_CONFIG must hold exactly one UML_KERNEL_SOURCE_DIR assignment"
+	SOURCE_DIR=$(awk '!/^[[:space:]]*(#|$)/' "$SOURCE_CONFIG")
+	case "$SOURCE_DIR" in
+	UML_KERNEL_SOURCE_DIR=/*) SOURCE_DIR=${SOURCE_DIR#UML_KERNEL_SOURCE_DIR=} ;;
+	*) fail "$SOURCE_CONFIG must set UML_KERNEL_SOURCE_DIR to an unquoted absolute path" ;;
+	esac
+	[ -d "$SOURCE_DIR" ] || fail "configured Linux source is missing: $SOURCE_DIR"
+else
+	SOURCE_DIR=$SLICE_ROOT/linux
+	# An uninitialized submodule is an empty directory.
+	[ -e "$SOURCE_DIR/.git" ] ||
+		fail "the kernel source is not checked out: run git submodule update --init ${SOURCE_DIR#"$ROOT_DIR"/} on a case-sensitive filesystem"
+fi
 [ -f "$SOURCE_DIR/Makefile" ] || fail "not a Linux source tree: $SOURCE_DIR"
+# Linux ignores dot files, so the probe never shows in the source's status.
+probe=$(mktemp -d "$SOURCE_DIR/.uml-case-sensitive.XXXXXX") ||
+	fail "cannot create a case-sensitivity probe in $SOURCE_DIR"
+: > "$probe/probe" || fail "cannot write a case-sensitivity probe in $SOURCE_DIR"
+if [ -e "$probe/PROBE" ]; then
+	rm -rf -- "$probe"
+	fail "$SOURCE_DIR is on a case-insensitive filesystem; check it out on a case-sensitive volume"
+fi
+rm -rf -- "$probe"
 [ -z "$(git -C "$SOURCE_DIR" status --porcelain --untracked-files=all)" ] ||
 	fail "kernel source working tree is dirty"
 source_tree=$(git -C "$SOURCE_DIR" rev-parse HEAD^{tree} 2>/dev/null || true)
 [ "$source_tree" = "$UML_KERNEL_FINAL_TREE" ] ||
-	fail "$UML_KERNEL_SLICE source tree is $source_tree; expected $UML_KERNEL_FINAL_TREE"
+	fail "$UML_KERNEL_SLICE source tree is $source_tree; ${SLICE_ROOT#"$ROOT_DIR"/}/source.env records $UML_KERNEL_FINAL_TREE"
 "$COMMON_ROOT/abi/sync.sh" --kernel-source "$SOURCE_DIR" --verify ||
-	fail "kernel ABI copies are stale; replay the tracked series or run kernel/common/abi/sync.sh"
+	fail "kernel ABI copies are stale; update the kernel source or run kernel/common/abi/sync.sh"
 python3 -B "$COMMON_ROOT/video/sync-protocol.py" --kernel-source "$SOURCE_DIR" --verify ||
-	fail "kernel Virtio video protocol copy is stale; replay the tracked series or run kernel/common/video/sync-protocol.py"
+	fail "kernel Virtio video protocol copy is stale; update the kernel source or run kernel/common/video/sync-protocol.py"
 python3 -B "$COMMON_ROOT/gpu/sync-protocol.py" --kernel-source "$SOURCE_DIR" --verify ||
-	fail "kernel Virtio-GPU memory-report header is stale or collides; replay the tracked series or run kernel/common/gpu/sync-protocol.py"
+	fail "kernel Virtio-GPU memory-report header is stale or collides; update the kernel source or run kernel/common/gpu/sync-protocol.py"
 python3 -B "$COMMON_ROOT/input/sync-protocol.py" --kernel-source "$SOURCE_DIR" --verify ||
-	fail "kernel Virtio-input registration header is stale or collides; replay the tracked series or run kernel/common/input/sync-protocol.py"
+	fail "kernel Virtio-input registration header is stale or collides; update the kernel source or run kernel/common/input/sync-protocol.py"
 mkdir -p -- "$BUILD_DIR"
 SOURCE_DIR=$(CDPATH= cd -- "$SOURCE_DIR" && pwd -P)
 BUILD_DIR=$(CDPATH= cd -- "$BUILD_DIR" && pwd -P)

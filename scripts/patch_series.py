@@ -238,21 +238,41 @@ def read_series(directory: Path) -> Series:
     return Series(directory, tree, tuple(names))
 
 
+def _provenance(patches: list[Path]) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    for patch in patches:
+        content = hashlib.sha256(patch.read_bytes()).hexdigest()
+        digest.update(f"{patch.name}\t{content}\n".encode())
+    return len(patches), digest.hexdigest()
+
+
 def series_provenance(directories: list[Path]) -> tuple[int, str]:
     """Return the patch count and a SHA-256 over the ordered patch contents.
 
     Release manifests record this so a published artifact names the exact
     patch stack that produced it.
     """
-    digest = hashlib.sha256()
-    count = 0
-    for directory in directories:
-        series = read_series(directory)
-        for name in series.names:
-            content = hashlib.sha256((directory / name).read_bytes()).hexdigest()
-            digest.update(f"{name}\t{content}\n".encode())
-            count += 1
-    return count, digest.hexdigest()
+    return _provenance([patch for directory in directories
+                        for patch in read_series(directory).patches])
+
+
+def range_provenance(source: Path, base: str, head: str) -> tuple[int, str]:
+    """Return series_provenance of the series that base..head exports to.
+
+    The commits are formatted into a scratch directory, so the source's
+    checkout, index and branches are neither read nor changed.
+    """
+    import shutil
+    import tempfile
+
+    base_commit = resolve_commit(source, base)
+    head_commit = resolve_commit(source, head)
+    staging = Path(tempfile.mkdtemp(prefix="uml-range-provenance."))
+    try:
+        names = _format(source, base_commit, head_commit, staging)
+        return _provenance([staging / name for name in names])
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def series_tree(repository: Path, base: str, directories: list[Path]) -> str:

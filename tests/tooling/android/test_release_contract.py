@@ -129,7 +129,7 @@ def main() -> None:
         LEGACY_ACCEPTANCE_KEYS,
         INPUT_TREES_KEY,
         acceptance_values,
-        kernel_series_provenance,
+        kernel_source_provenance,
         parse_env,
         render_acceptance,
         series_provenance,
@@ -149,8 +149,8 @@ def main() -> None:
 
     aosp = parse_env(android_root / "metadata/lineage.env")
     kernel_root = root / "kernel/mainline-6.18"
-    kernel = parse_env(kernel_root / "patches/metadata.env")
-    kernel_patch_count, kernel_patch_digest = kernel_series_provenance(root)
+    kernel = parse_env(kernel_root / "source.env")
+    kernel_patch_count, kernel_patch_digest = kernel_source_provenance(root)
     abi = parse_env(root / "kernel/common/abi/identity.env")
     tracked_acceptance = parse_env(android_root / "metadata/accepted-release.env")
     # The accepted release may predate the recorded input trees (schema 6); the

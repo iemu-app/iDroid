@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Copy this file to kernel/mainline-6.18/source-location.conf and set the
-# absolute path of this line's maintained Linux replay checkout. Do not quote
-# or shell-expand the path.
+# Copy this file to kernel/mainline-6.18/source-location.conf to build from a
+# Linux checkout other than the line's submodule, and set its absolute path.
+# The checkout must be clean, case-sensitive and at the tree the built slice's
+# source.env records. Do not quote or shell-expand the path.
 UML_KERNEL_SOURCE_DIR=/Volumes/<case-sensitive-volume>/linux

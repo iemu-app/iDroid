@@ -3,8 +3,8 @@
 """scripts/check-embedded-artifacts.py refuses an artifact behind its commit.
 
 Each case builds a synthetic Git repository that holds the files the check
-reads (the input list, the descriptors, the kernel metadata and fragments), a
-staged system and a built application with a runtime framework whose Mach-O
+reads (the input list, the descriptors, the kernel source identity, its pin
+and fragments), a staged system and a built application with a runtime framework whose Mach-O
 carries a kernel banner and configuration, then changes one thing and runs the
 script on it. The staged and the packaged system disk are tied to the accepted
 release as installed below .build/android/releases, not to a digest their own
@@ -54,7 +54,8 @@ FRAMEWORK = "KRuntime_Android_6_18_4K"
 LIST = release_inputs.LIST_RELATIVE
 DESCRIPTOR = "android/lineage-24/metadata/accepted-release.env"
 KERNEL_DESCRIPTOR = "kernel/mainline-6.18/artifacts/accepted-android-4k.env"
-METADATA = "kernel/mainline-6.18/patches/metadata.env"
+METADATA = "kernel/mainline-6.18/source.env"
+PIN = "kernel/mainline-6.18/linux"
 CONFIG = "CONFIG_UML=y\nCONFIG_MODULES=n\nCONFIG_BINDER=y\n# CONFIG_NFS_FS is not set\nCONFIG_HZ=100\n"
 
 INPUTS = (
@@ -103,6 +104,27 @@ def commit(repo: Path, message: str) -> str:
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", message)
     return git(repo, "rev-parse", "HEAD")
+
+
+def source_identity(final_tree: str, upstream: str = "c" * 40, upstream_tree: str = "d" * 40) -> str:
+    """A line's source.env (kernel/common/tooling/kernel_source.py)."""
+    return (
+        "UML_KERNEL_RELEASE_VERSION='6.18.99'\n"
+        "UML_KERNEL_UPSTREAM_REPOSITORY='https://example.invalid/linux.git'\n"
+        "UML_KERNEL_UPSTREAM_BRANCH='linux-6.18.y'\n"
+        f"UML_KERNEL_UPSTREAM_COMMIT='{upstream}'\n"
+        f"UML_KERNEL_UPSTREAM_TREE='{upstream_tree}'\n"
+        f"UML_KERNEL_FINAL_TREE='{final_tree}'\n"
+        "UML_KERNEL_COMMIT_COUNT=1\n"
+        f"UML_KERNEL_COMMITS_SHA256='{'e' * 64}'\n"
+    )
+
+
+def pin(repo: Path, commit_id: str) -> None:
+    """Point the line's submodule gitlink at a commit, as an unpopulated
+    submodule (an empty directory) of a plain clone leaves it."""
+    (repo / PIN).mkdir(parents=True, exist_ok=True)
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit_id},{PIN}")
 
 
 LC_LOAD_DYLIB = 0x0C
@@ -170,9 +192,8 @@ class Fixture:
         write(self.repo, "android/lineage-24/overlay/product.mk", "PRODUCT=1\n")
         write(self.repo, "android/lineage-24/tools/publish-release.py", "# publish\n")
         write(self.repo, "android/lineage-24/README.md", "docs\n")
-        write(self.repo, "kernel/common/patches/0001-one.patch", "one\n")
-        write(self.repo, "kernel/mainline-6.18/patches/series/0001-two.patch", "two\n")
-        write(self.repo, METADATA, f"UML_KERNEL_FINAL_TREE='{TREE}'\n")
+        write(self.repo, METADATA, source_identity(TREE))
+        pin(self.repo, "1" * 40)
         write(self.repo, "kernel/common/config/darwin-uml.fragment", "CONFIG_UML=y\nCONFIG_MODULES=n\n")
         write(self.repo, "kernel/mainline-6.18/config/android.fragment", "# android\nCONFIG_BINDER=y\n# CONFIG_NFS_FS is not set\n")
         write(self.repo, "kernel/mainline-6.18/config/android-required-builtins.txt", "CONFIG_BINDER\n")
@@ -802,21 +823,21 @@ class CheckTests(unittest.TestCase):
             capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=60)
         self.fails(result, "not a Git work tree")
 
-    def test_a_kernel_behind_its_series_names_the_changed_paths(self) -> None:
-        write(self.repo, "kernel/common/patches/0002-three.patch", "three\n")
-        write(self.repo, METADATA, f"UML_KERNEL_FINAL_TREE='{OTHER_TREE}'\n")
-        commit(self.repo, "kernel: add a shared topic")
+    def test_a_kernel_behind_its_source_names_the_changed_paths(self) -> None:
+        pin(self.repo, "2" * 40)
+        write(self.repo, METADATA, source_identity(OTHER_TREE))
+        commit(self.repo, "kernel: pin a new kernel commit")
         result = self.fixture.run()
         self.fails(
-            result, KERNEL_ID, "behind its patch series", METADATA, "0002-three.patch",
-            "kernel: add a shared topic")
+            result, KERNEL_ID, "behind its kernel source", METADATA, PIN,
+            "kernel: pin a new kernel commit")
         self.assertEqual(self.fixture.run(decision=RELEASE_ID).returncode, 1)
         self.passes(self.fixture.run(decision=KERNEL_ID))
-        self.assertIn("kernel: add a shared topic", self.fixture.run(decision=KERNEL_ID).stderr)
+        self.assertIn("kernel: pin a new kernel commit", self.fixture.run(decision=KERNEL_ID).stderr)
 
     def test_a_kernel_tree_missing_from_the_history_is_said_so(self) -> None:
         self.fixture.set_descriptors(kernel_tree="f" * 40)
-        self.fails(self.fixture.run(app=False), "behind its patch series", "is not in the last")
+        self.fails(self.fixture.run(app=False), "behind its kernel source", "is not in the last")
 
     def test_a_packaged_kernel_that_is_not_the_accepted_one_fails_whatever_the_decision(self) -> None:
         self.fixture.app = self.fixture.package(release="6.18.98-gdeadbeef0000")

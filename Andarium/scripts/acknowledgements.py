@@ -569,6 +569,9 @@ def kernel_source_from(root: Path) -> Path | None:
         for line in configuration.read_text(encoding="utf-8").splitlines():
             if line.startswith("UML_KERNEL_SOURCE_DIR="):
                 return Path(line.split("=", 1)[1].strip())
+    submodule = root / "kernel/mainline-6.18/linux"
+    if (submodule / ".git").exists():
+        return submodule
     return None
 
 
@@ -583,7 +586,8 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(os.environ.get("UML_DEPENDENCY_SOURCE_ROOT", ROOT / "external/sources")),
         help="prepared dependency sources (default: external/sources)",
     )
-    parser.add_argument("--kernel-source", type=Path, help="Linux source (default: the configured replay)")
+    parser.add_argument("--kernel-source", type=Path,
+                        help="Linux source (default: the configured checkout, else the kernel submodule)")
     parser.add_argument(
         "--aot-artifact",
         type=Path,

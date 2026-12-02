@@ -441,23 +441,23 @@ def validate_routes(routes: object, label: str) -> None:
         )
 
 
-def kernel_series_provenance(outer_root: Path) -> tuple[int, str]:
-    """Return the mainline line's patch count and ordered patch-content digest.
+def kernel_source_provenance(outer_root: Path) -> tuple[int, str]:
+    """Return the mainline line's commit count and ordered patch-content digest.
 
-    The count and digest cover the shared series and the line's overlay, which
-    together turn the pinned upstream commit into the line's tree.
+    The count and digest cover the commits that turn the pinned upstream commit
+    into the line's pinned kernel commit; the line's source identity records
+    them (kernel/common/tooling/kernel_source.py).
     """
     tooling = str(outer_root / "kernel/common/tooling")
     if tooling not in sys.path:
         sys.path.insert(0, tooling)
-    import kernel_series  # noqa: PLC0415
+    import kernel_source  # noqa: PLC0415
 
     try:
-        return kernel_series.provenance(
-            kernel_series.load_line(outer_root / KERNEL_METADATA)
-        )
-    except kernel_series.SeriesError as error:
-        fail(f"kernel series are invalid: {error}")
+        values = kernel_source.load(outer_root / KERNEL_METADATA, outer_root).values
+    except kernel_source.SourceError as error:
+        fail(f"kernel source identity is invalid: {error}")
+    return int(values[kernel_source.COUNT]), values[kernel_source.DIGEST]
 
 
 def series_provenance(outer_root: Path, *directories: Path) -> tuple[int, str]:
@@ -502,7 +502,7 @@ def read_routes(projects: Path, android_root: Path, label: str) -> list[dict]:
 
 # The tracked kernel source of the Android product: the mainline line, built
 # with its Android overlay.
-KERNEL_METADATA = "kernel/mainline-6.18/patches/metadata.env"
+KERNEL_METADATA = "kernel/mainline-6.18/source.env"
 KERNEL_CONFIG_DIRECTORY = "kernel/mainline-6.18/config"
 
 TRACKED_SECTIONS = {
@@ -526,7 +526,7 @@ def tracked_identity(android_root: Path) -> dict[str, dict]:
     lineage = parse_env(android_root / "metadata/lineage.env")
     kernel = parse_env(outer_root / KERNEL_METADATA)
     abi = parse_env(outer_root / "kernel/common/abi/identity.env")
-    kernel_count, kernel_digest = kernel_series_provenance(outer_root)
+    kernel_count, kernel_digest = kernel_source_provenance(outer_root)
     try:
         input_trees = release_inputs.object_ids(
             outer_root,

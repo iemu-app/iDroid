@@ -885,13 +885,13 @@ Build and tests: `tools/aot/README.md`.
 
 ## Kernel and Android ownership
 
-`kernel/mainline-6.18` owns the pinned source identity, configuration,
-generated patch series, and standalone build policy of both the Linux and the
-Android kernel products. `kernel/common` owns only contracts shared across
-families. The Apple CMake graph imports compact artifacts and checks their
-bridge ABI, product family, and `6.18` release series; the manifest admits only
-the 4 KiB guest page size. Patch releases, commit identities, and producer
-provenance do not become runtime compatibility keys.
+`kernel/mainline-6.18` owns the pinned kernel source (iemu-linux submodules)
+and its identity, configuration, and standalone build policy of both the Linux
+and the Android kernel products. `kernel/common` owns only contracts shared
+across families. The Apple CMake graph imports compact artifacts and checks
+their bridge ABI, product family, and `6.18` release series; the manifest
+admits only the 4 KiB guest page size. Patch releases, commit identities, and
+producer provenance do not become runtime compatibility keys.
 
 `android/lineage-24` owns the Android product, static GPT layout, ramdisks,
 rootfs release, and producer tools. Kernel and rootfs releases are selected

@@ -3,7 +3,7 @@
 """Exercise the Darwin port's idle wait and IPI code each kernel ships.
 
 The idle wait (arch/um/os-Darwin/time.c) and the IPI code (smp.c) are built
-from the series' own patches, in order, so a later topic that changes them is
+from each checked-out kernel submodule, so every commit that changes them is
 tested too. The driver runs them on one thread as CPU0 and counts the host
 calls an idle cycle and a return to user mode make: neither may touch the IPI
 wake pipe unless a byte written to it is owed, and then only to read it, so a
@@ -18,12 +18,9 @@ __import__("sys").dont_write_bytecode = True
 from pathlib import Path
 import platform
 import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "kernel/common/tooling"))
-import kernel_series  # noqa: E402
+import kernel_checkouts
 
 # The sources, and the private headers they include. Several topics change them.
 FILES = (
@@ -37,23 +34,10 @@ KERNEL_HEADERS = (
     "as-layout.h", "irq_user.h", "kern_util.h", "longjmp.h", "skas.h", "smp.h",
     "bridge.h", "sysdep/archsetjmp.h",
 )
-LINES = (
-    ROOT / "kernel/mainline-6.18/patches/metadata.env",
-    ROOT / "kernel/mainline-6.18/slices/x86_64/patches/metadata.env",
-)
 
 
 def run(*args, cwd=None, timeout=60):
     subprocess.run(args, cwd=cwd, check=True, timeout=timeout)
-
-
-def materialize(work, line):
-    """Write the files as the line's series leave them, as the IRQ test does."""
-    include = [f"--include={name}" for name in FILES]
-    for series in kernel_series.check(kernel_series.load_line(line)):
-        for patch in series.patches:
-            if any(name.encode() in patch.read_bytes() for name in FILES):
-                run("git", "apply", *include, str(patch), cwd=work)
 
 
 def main():
@@ -61,10 +45,10 @@ def main():
         print("Darwin idle wait regression is only applicable on macOS")
         return
     fixtures = Path(__file__).with_name("ipi-drain")
-    for line in LINES:
+    for checkout in kernel_checkouts.checkouts():
         with tempfile.TemporaryDirectory(prefix="uml-ipi-drain-") as temporary:
             work = Path(temporary)
-            materialize(work, line)
+            kernel_checkouts.copy(checkout, work, FILES)
             include = work / "include"
             for name in KERNEL_HEADERS:
                 (include / name).parent.mkdir(parents=True, exist_ok=True)

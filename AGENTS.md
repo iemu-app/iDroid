@@ -7,8 +7,8 @@ override rules for its subtree. Direct user instructions take precedence.
 
 This project implements an arm64 Apple host for User-Mode Linux. The host is
 C++20, assembly, CMake, and Python tooling with plain-C public and host/kernel
-ABIs. Maintained kernels are pinned upstream Git revisions plus generated patch
-series.
+ABIs. Maintained kernels are pinned commits of the iemu-linux fork of Linux,
+held as submodules.
 
 Before changing a subsystem, read:
 
@@ -82,8 +82,8 @@ device -> memory / platform
   the arm64 JIT arena and the macOS-only x86-64 JIT (through FEXCore's
   executable-memory hooks) reach executable memory only through it. The one
   exception is Mesa llvmpipe's own LLVM JIT, in the iOS Simulator product only.
-- Keep generated ABI copies, kernel patches, and dependency patches under
-  their documented generators. Never edit generated output directly.
+- Keep generated ABI copies and dependency patches under their documented
+  generators. Never edit generated output directly.
 
 The detailed runtime, executable-memory, scheduling, device, and cache
 contracts live in [`docs/architecture.md`](docs/architecture.md) and subsystem
@@ -104,24 +104,29 @@ Never fall back to Homebrew, ambient `CMAKE_PREFIX_PATH`, or unrestricted
   series uses the `scripts/patch_series.py` format and is identified by the
   tree it produces from its pinned base, so a pure reorder or message edit that
   keeps that tree invalidates no build.
-- Kernel source must be materialized on a case-sensitive filesystem. The
-  ignored `kernel/mainline-6.18/source-location.conf` selects the managed
-  checkout for standalone kernel work.
-- `linux/` is an ignored replay checkout, not outer-repository source. Commit
-  kernel changes through the generated series under the owning versioned
-  kernel directory.
-- Treat every kernel source, patch, and configuration change as shared across
-  all maintained kernel lines and every supported configuration. Put a topic in
-  the shared `kernel/common/patches` series and refresh every line that applies
-  it in the same change. Keep a topic in one line's overlay only when the
-  behavior genuinely depends on the guest OS or the target product does not
-  exist, and record that reason in the owning versioned README. A topic whose
-  context differs between bases gets an adapted variant in each overlay, not an
-  exemption.
-- Use `prepare-source.sh --recreate` only for a clean stale managed replay.
-  Never replace an arbitrary source tree.
-- Maintained kernel changes are local to this project; tooling must not suggest
-  submitting, uploading, or pushing them.
+- The kernel source of each maintained line and slice is a submodule of the
+  iemu-linux repository beside its `source.env` (`kernel/mainline-6.18/linux`,
+  and `kernel/mainline-6.18/slices/x86_64/linux` for the x86_64 slice). Only
+  kernel work checks it out, on a case-sensitive filesystem; Apple builds and
+  every other test work without it. The ignored
+  `kernel/mainline-6.18/source-location.conf` may name another checkout for
+  standalone kernel work.
+- A kernel change is a commit on the line's branch in iemu-linux, pushed there
+  before the outer commit that moves the gitlink. That outer commit records the
+  new pin's tree and commit digest in `source.env` with
+  `kernel/common/tooling/kernel_source.py record`, never by hand. A rewrite of
+  a branch (an amend, a rebase) keeps its previous tip under another ref of
+  iemu-linux, so every commit an outer commit has pinned stays fetchable.
+- Treat every kernel source and configuration change as shared by every product
+  and slice of its line and by every maintained line: commit it on the line's
+  branch, rebase every branch built on it (the x86_64 slice's) in the same
+  change, and carry it to the branch of each other line. Keep a commit on one
+  branch only when the behavior genuinely depends on the guest OS or the target
+  product does not exist elsewhere, and record that reason in the owning
+  versioned README. A commit whose context differs between lines gets an
+  adapted commit on each branch, not an exemption.
+- Kernel changes are iemu-specific and never submitted upstream; tooling must
+  not suggest submitting them, or pushing them anywhere but iemu-linux.
 
 Let Git, compilers, linkers, Kbuild, and Xcode retain authentic timestamps,
 IDs, tool identities, and output hashes. Do not add reproducibility flags whose
@@ -149,8 +154,8 @@ and accepted artifact. The Android release is selected by
 `android/lineage-24/metadata/accepted-release.env`, and a kernel bundle by
 `kernel/*/artifacts/accepted-*.env`, and the AOT artifact of the Android
 release by `android/lineage-24/metadata/accepted-aot.env`. Its inputs are the
-overlay, product configuration, support files and patch series, a kernel patch
-series and configuration, or the AOT tools and library list. Until an accepted
+overlay, product configuration, support files and patch series, a kernel source
+pin and configuration, or the AOT tools and library list. Until an accepted
 artifact carries such a change, it is pending, and its hand-back names the
 artifact it waits for.
 
@@ -282,8 +287,9 @@ below apply to each of them.
 
 ## Workspace and commit hygiene
 
-- Do not commit build trees, kernel replay checkouts, rootfs images, caches,
-  IDE state, temporary reports, or generated runtime output.
+- Do not commit build trees, rootfs images, caches, IDE state, temporary
+  reports, or generated runtime output. A kernel source enters a commit only
+  as its submodule's gitlink.
 - Keep host-, user-, device-, and site-specific values out of tracked files
   and commit messages, as [Privacy](#privacy) describes.
 - After validating a replacement Android release, remove the superseded
