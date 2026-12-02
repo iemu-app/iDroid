@@ -76,15 +76,6 @@ sh_binary {
     init_rc: ["kernarium_reclaim_boot_apps.rc"],
 }
 
-// Mounts the host's shared storage over /data/media when the host shares one
-// (kernarium_host_media.rc). Init runs it from system_ext, as init.
-prebuilt_etc {
-    name: "init.kernarium_host_media.rc",
-    src: "kernarium_host_media.rc",
-    sub_dir: "init",
-    system_ext_specific: true,
-}
-
 // Boot readahead with the platform's prefetch tool (kernarium_prefetch.rc).
 prebuilt_etc {
     name: "init.kernarium_prefetch.rc",

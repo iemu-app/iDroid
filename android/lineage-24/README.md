@@ -1190,7 +1190,7 @@ Android GPT disk would stall boot, because first-stage init mounts a partition
 by name from any one it finds. One GPT holds `init_boot` and the five EROFS
 partitions (`system`, `system_ext`, `product`, `vendor`, `odm`), each exactly
 its image rounded up to 4 KiB and packed back to back. `/metadata` and `/data`
-are directories the host shares, not disks.
+are directories the host shares, not disks ([Guest storage](#guest-storage)).
 
 `support/image/disk-policy.json` is the tracked policy: partition names, GUIDs
 and packing rules. `tools/ubd-disk.py assemble` turns it and the built images
@@ -1226,6 +1226,38 @@ after a finished boot that lasted 15 s or more are not limited.
 
 `build/assemble-image.sh` owns ramdisk composition, system disk assembly and
 verification.
+
+## Guest storage
+
+[`overlay/config/fstab.uml`](overlay/config/fstab.uml) is the guest's one
+fstab, installed in vendor and in the first-stage ramdisk. Beside the system
+disk's five EROFS partitions and the zram swap, it mounts two directories the
+host shares through darwinfs, both in data mode (`escape_names`, no
+revalidation: only the guest changes them while it runs):
+
+- `/metadata` is the share tagged `hostmeta`, mounted by first-stage init, which
+  waits for no source outside `/dev`;
+- `/data` is the share tagged `hostdata`, mounted at `mount_all --late`.
+
+A tag must not name anything at the root of either stage's root filesystem:
+fs_mgr resolves a source with `realpath`. `/misc` is the file `/metadata/misc`,
+the 1 MiB bootloader message that Android reads and writes through
+libbootloader_message as it would a partition. Its type, `kernarium_misc_file`
+([`kernarium_misc.te`](overlay/sepolicy/system_ext/private/kernarium_misc.te)),
+is writable by init, uncrypt and vold alone. The host makes both folders and the
+message without labels, and init.rc (route `p0045`) labels `/metadata` and
+`/metadata/misc` before any other early-init action, as AOSP's init.rc labels
+`/data` at post-fs-data. The host acts on the message before each start, a
+factory reset and RescueParty's request among it; how it makes, empties and
+snapshots the folders is in
+[`darwin/device/block`](../../darwin/device/block/README.md).
+
+The folders have no casefolding, quota, fscrypt or fs-verity. The product
+turns `external_storage.casefold.enabled` off and asks for no casefolding or
+project quota (route `p0001`), so MediaProvider's FUSE daemon folds case
+itself. `/data` is unencrypted: the emulator exposes no hardware-backed KeyMint
+and the host application sandbox protects the instance. The image carries no
+ext4 checker or resizer, and the build makes no metadata or userdata image.
 
 ## Release installation
 
@@ -1369,54 +1401,42 @@ the GNSS HAL ([Location](#location)) serves `GPS_PROVIDER` from the HAL.
 
 ## Storage accounting
 
-The framework reports exact filesystem bytes for the static virtual disks:
-`StorageManager` sums `/data` and the five mounted OS filesystems, and Settings
-derives its used space and System category from those counts. Retail capacity
-rounding does not apply to these virtual disks. The `frameworks/base` storage
-topic in route `p0007` owns this policy.
+The framework reports exact filesystem bytes: `StorageManager` sums `/data`,
+which reports the size and free space of the host volume that holds the data
+folder, and the five mounted OS filesystems, and Settings derives its used space
+and System category from those counts. Retail capacity rounding does not apply.
+The `frameworks/base` storage topic in route `p0007` owns this policy.
 
 ## Shared storage on the host
 
 A launch may keep the primary user's shared storage (`/data/media/0`, which
-`/sdcard` shows) in a host directory instead of the data disk: the host shares
-it as `media` ([host directories](../../darwin/README.md#host-directories)) and
-the kernel command line carries `androidboot.kernarium.host_media=1`
+`/sdcard` shows) in a host directory of its own instead of the data folder: the
+host shares it as `media`
+([host directories](../../darwin/README.md#host-directories)) and the kernel
+command line carries `androidboot.kernarium.host_media=1`
 (`tools/boot_android.py --host-media`, a boot request's
-`android_host_media_path`). vold mounts the share over `/data/media/0` as soon
-as it prepares the user's storage (route `p0036`; only vold may create the
-directory), owned by `media_rw` and labelled `media_rw_data_file`, before
-emulated storage comes up. darwinfs keeps the inode flags and project IDs vold
-sets, holds no casefolding, so `init.kernarium_host_media.rc` turns
-`external_storage.casefold.enabled` off, and its files are the host's: the
-mount revalidates after a second and keeps the host's names as they are, and
-MediaProvider's FUSE daemon caches nothing beneath the user's root when the
-host shares it (route `p0019`), so what the host's own applications change
-shows in Android.
-
-A launch may also keep `/data` in a host directory instead of the data disk's
-userdata partition: the host shares it as `hostdata`, and the launcher selects
-`fstab.uml_hostdata` with `androidboot.fstab_suffix=uml_hostdata` in place of
-the release's (`tools/boot_android.py --host-data`). That fstab mounts the share with
-`escape_names` and without revalidation, since only the guest changes it, and
-keeps `/metadata` and `misc` on the data disk. The first stage reads
-`fstab.uml` under both names, whose first-stage entries are the same.
-Recovery cannot wipe a host directory: its wipe of user data formats the
-userdata partition, which nothing else writes in this mode, so before every
-boot a launcher that finds an ext4 superblock there clears it and empties the
-directory (`Storage::takeDataWipe`, `emptyHostData`). Shared storage the host
-shares as `media` stays: its files are the host's.
+`android_host_media_path`). vold mounts the
+share over `/data/media/0` as soon as it prepares the user's storage (route
+`p0036`; only vold may create the directory), owned by `media_rw` and labelled
+`media_rw_data_file`, before emulated storage comes up. darwinfs keeps the inode
+flags and project IDs vold sets and, like the data folder, folds no case, and
+the share's files are the host's: the mount revalidates after a second and keeps
+the host's names as they are, and MediaProvider's FUSE daemon caches nothing
+beneath the user's root when the host shares it (route `p0019`), so what the
+host's own applications change shows in Android.
 
 ## Guest instance storage
 
 A guest instance is the writable half of a guest: a directory holding the data
-disk, `data.img` (the creation and growth rules are in
-[`darwin/device/block`](../../darwin/device/block/README.md)), `identity.json`,
-the installation's own serial number and eth0 address (made by the host and kept
-with the disk,
-[`darwin/device/block`](../../darwin/device/block/README.md#installation-identity)),
-and `instance.json`, which records the release the disk was last started with. An
-instance that keeps `/data` in a host directory has it beside them as `data`,
-and the disk keeps `/metadata`. The system disk is not part of an instance. Every launcher that keeps instances,
+folder `data/` and the metadata folder `metadata/`, with the bootloader message
+`misc` in it ([Guest storage](#guest-storage)); `identity.json`, the
+installation's own serial number and eth0 address, which the host makes when it
+makes the data folder; and `instance.json`, which records the release the
+instance was last started with. How the host makes and keeps them is in
+[`darwin/device/block`](../../darwin/device/block/README.md). The system disk
+is not part of an instance. An instance of an older release that has only a
+`data.img` is made anew; one that also has a `data` folder keeps it, gets a new
+metadata folder and loses the disk image. Every launcher that keeps instances,
 the macOS script and the Andarium app, applies the same rules before each
 start; [`tools/android_instance.py`](../../tools/android_instance.py) is the
 reference implementation and
@@ -1434,12 +1454,12 @@ implementation, `BuildNumber.legacyRange` in AndariumCore, and
 
 | Case | Action |
 | --- | --- |
-| no instance | create it; the host creates the data disk, which the guest formats on first boot |
+| no instance | create it; the host makes the folders and the message, which the guest labels and fills on first boot |
 | same release | start |
 | newer build, same `data_layout` | snapshot, record the pending update, start; Android upgrades its own data |
 | newer build, newer `data_layout` | snapshot, run the registered migration (none exists yet), start |
 | older build | refuse: Android's key store, package manager and apexd do not go back |
-| same build, another release or system disk, or a `data.img` without `instance.json` | refuse |
+| same build, another release or system disk, or data without `instance.json` | refuse |
 | an unfinished update, same build | retry with its snapshot kept, restore, or reset |
 | an unfinished update, newer build | restore the pre-update snapshot, then update directly to the newer build |
 
@@ -1457,28 +1477,27 @@ An update is finished when the host first sees the guest reach
 newer release after that updates from the data as it is, with a snapshot of its
 own. Any older build can update directly to any newer build.
 
-The snapshot, `data.img.pre-<release_id>` with `data.pre-<release_id>` for a
-`data` directory, is an APFS clone (a volume without clones refuses the update) that lives only while the update is unfinished; a
-restore puts back the data the new release started from and does not boot the
-previous release. An update whose first start fails offers three ways out: start
-it again keeping the snapshot, restore the snapshot and update afresh, or reset
-the instance (delete it and create it anew), which is also the way out of a
-refused downgrade. A future data layout changes the partition table only inside
-the reserved gap, never moving `userdata`. The app decides whether to exclude the
-instance directory from backup.
+The snapshot, `data.pre-<release_id>` and `metadata.pre-<release_id>`, is an
+APFS clone of each folder (a volume without clones refuses the update) that
+lives only while the update is unfinished; a restore puts back the data the new
+release started from and does not boot the previous release. An update whose
+first start fails offers three ways out: start it again keeping the snapshot,
+restore the snapshot and update afresh, or reset the instance (delete it and
+create it anew), which is also the way out of a refused downgrade. The app
+decides whether to exclude the instance directory from backup.
 
 ## Apple consumers and guest bundles
 
 The macOS Android product is configured with the `macos-android17` preset. Its
 build requires a compatible Android kernel artifact; launch takes any rootfs
-directory with the expected payload layout and one directly writable GPT image.
+directory with the expected payload layout and an instance's two folders.
 It does not alter the normal Linux executable or search for `rootfs.erofs`.
 
 [`../../tools/boot_android.py`](../../tools/boot_android.py) is the ordinary
 macOS launcher. It selects the accepted installed release and a guest instance
 (see [Guest instance storage](#guest-instance-storage)), applies the update
 rules, and starts the emulator on the release's system disk and the instance's
-data disk. A disk never shrinks. The launcher exposes guest ADB only on host
+folders. The launcher exposes guest ADB only on host
 loopback; `tools/boot_android.py --help` lists the session options, and the
 guest records silence unless `--audio-input host` records from the Mac's
 microphone (see the [audio device README](../../darwin/device/audio/README.md#microphone)).
@@ -1489,17 +1508,17 @@ Kernarium represents one Android guest as a `.kern` directory containing:
 - `boot/kernel-command-line.txt`;
 - `guest/system.img`, the release's read-only system disk, and
   `guest/partition-layout.json`, which describes it; and
-- `guest/data.img`, the guest's writable data disk, which the runtime creates at
-  the first launch and only grows afterwards, and `guest/identity.json`, the
-  installation's identity, which the runtime makes beside it.
+- `guest/data/` and `guest/metadata/`, the guest's data and metadata folders,
+  which the runtime makes at the first launch, and `guest/identity.json`, the
+  installation's identity, which it makes with them.
 
 The kernel is supplied by the runtime framework and is not bundle payload. The
 manifest is provenance rather than a runtime compatibility token. Android
 appends the host-owned display density, hardware timeout multiplier, ADB
 authorization policy, ADB host key, ADB TCP policy, and tagged-pointer option at
-launch, and launches write
-persistent guest changes only to `guest/data.img` and `guest/identity.json`. How Kernarium keeps,
-relaunches, and copies a bundle is in
+launch, and launches write persistent guest changes only to `guest/data/`,
+`guest/metadata/` and `guest/identity.json`. How Kernarium keeps, relaunches,
+and copies a bundle is in
 [`../../Kernarium/README.md`](../../Kernarium/README.md#guest-storage).
 
 Andarium carries the accepted release instead:

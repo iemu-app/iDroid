@@ -43,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PAYLOADS = {
     "support/fstab.uml": "".join(
         f"/dev/block/by-name/{name} /{name} ext4 ro 0 0\n"
-        for name in ("system", "system_ext", "product", "vendor", "odm", "metadata", "userdata", "misc")
+        for name in ("system", "system_ext", "product", "vendor", "odm")
     ).encode(),
     "support/vintf-manifest.xml": b"<manifest/>",
     "support/compatibility-matrix.xml": b"<compatibility-matrix/>",
@@ -668,8 +668,7 @@ class RootVerificationTests(unittest.TestCase):
         stock.write_bytes(self.fixture.synthetic.stock_image)
         refused = subprocess.run(
             [sys.executable, "-B", str(TOOLS / "verify-magisk-boot.py"), "--image", str(stock),
-             "--apk", str(big), "--layout", str(self.fixture.synthetic.layout),
-             "--stock-image", str(stock)],
+             "--apk", str(big), "--stock-image", str(stock)],
             capture_output=True, text=True, check=False, timeout=60)
         self.assertNotEqual(refused.returncode, 0)
         self.assertRegex(refused.stderr, "Magisk APK is larger than")
@@ -699,8 +698,7 @@ class RootVerificationTests(unittest.TestCase):
             return data
 
         arguments = ["verify-magisk-boot.py", "--image", str(patched), "--apk", str(apk),
-                     "--layout", str(synthetic.layout), "--stock-image", str(stock),
-                     "--pin", str(self.fixture.pin)]
+                     "--stock-image", str(stock), "--pin", str(self.fixture.pin)]
         with mock.patch.object(magisk_image, "read_file", swapping), \
                 mock.patch.object(sys, "argv", arguments), contextlib.redirect_stdout(io.StringIO()) as output:
             tool.main()

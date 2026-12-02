@@ -269,7 +269,6 @@ REQUIRED_ENTRIES = {
     "IMAGES/recovery.img",
     "IMAGES/system.img",
     "IMAGES/system_ext.img",
-    "IMAGES/userdata.img",
     "IMAGES/vendor.img",
     "META/init_boot_filesystem_config.txt",
     "META/kernel_configs.txt",
@@ -288,8 +287,6 @@ REQUIRED_ENTRIES = {
     "SYSTEM/build.prop",
     "RECOVERY/RAMDISK/system/bin/hw/android.hardware.health-service.example_recovery",
     "RECOVERY/RAMDISK/system/bin/recovery",
-    "SYSTEM/bin/e2fsck",
-    "SYSTEM/bin/resize2fs",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk",
     "SYSTEM_EXT/priv-app/Provision/Provision.apk",
@@ -322,7 +319,6 @@ REQUIRED_ENTRIES = {
     "VENDOR/etc/audio_policy_volumes.xml",
     "VENDOR/etc/default_volume_tables.xml",
     "VENDOR/etc/fstab.uml",
-    "VENDOR/etc/fstab.uml_hostdata",
     "VENDOR/etc/init/init.kernarium.rc",
     f"VENDOR/bin/hw/{VIDEO_ENCODER_SERVICE}",
     f"VENDOR/etc/init/{VIDEO_ENCODER_SERVICE}.rc",
@@ -366,6 +362,8 @@ REQUIRED_ENTRIES = {
     "SYSTEM/bin/sgdisk",
     # The one zygote's init script.
     "SYSTEM/etc/init/hw/init.zygote64.rc",
+    # The platform's init script, which labels the host's folders (PLATFORM_INIT_RC).
+    "SYSTEM/etc/init/hw/init.rc",
 }
 REQUIRED_PREOPT_APKS = {
     "SYSTEM/app/CaptivePortalLogin/CaptivePortalLogin.apk",
@@ -434,6 +432,14 @@ TARGET_PARTITIONS = {"SYSTEM", "SYSTEM_EXT", "PRODUCT", "VENDOR", "ODM"}
 FORBIDDEN_STATIC_ENTRIES = {
     "IMAGES/super.img",
     "IMAGES/super_empty.img",
+    # /data and /metadata are the host's folders: no image seeds them and no tool
+    # checks or grows an ext4 filesystem.
+    "IMAGES/metadata.img",
+    "IMAGES/userdata.img",
+    "SYSTEM/bin/e2fsck",
+    "SYSTEM/bin/resize2fs",
+    # One fstab serves every launch.
+    "VENDOR/etc/fstab.uml_hostdata",
     "IMAGES/system_other.img",
     "IMAGES/vbmeta.img",
     "IMAGES/vbmeta_system.img",
@@ -705,8 +711,17 @@ UML_FSTAB_ENTRIES = (
     "VENDOR/etc/fstab.uml",
     "VENDOR_BOOT/RAMDISK/first_stage_ramdisk/fstab.uml",
 )
-# The same with /data in a directory the host shares, which the launcher selects.
-HOSTDATA_FSTAB_ENTRY = "VENDOR/etc/fstab.uml_hostdata"
+# The partitions of the read-only system disk the fstab mounts, and nothing else from a disk.
+UML_FSTAB_PARTITIONS = ("system", "system_ext", "product", "vendor", "odm")
+# /metadata and /data are directories the host shares (darwinfs), mounted in data mode: every
+# guest name maps to one host name and nothing is revalidated. /metadata is mounted by the first
+# stage, which waits for no source outside /dev; /data at mount_all --late. The bootloader message
+# is the file /metadata/misc.
+UML_FSTAB_FOLDERS = {
+    "/metadata": ("hostmeta", "darwinfs", "nodev,noatime,nosuid,escape_names", "first_stage_mount"),
+    "/data": ("hostdata", "darwinfs", "nodev,noatime,nosuid,escape_names", "latemount"),
+    "/misc": ("/metadata/misc", "emmc", "defaults", "defaults"),
+}
 READ_ONLY_FILESYSTEMS = {
     "system_fs_type": "erofs",
     "system_ext_fs_type": "erofs",
@@ -732,9 +747,11 @@ VENDOR_SPL_APP_READ = re.compile(
     rb"\(file \([^)]*\bread\b[^)]*\)\)\)$",
     re.MULTILINE,
 )
-# The image's inode count, which the first-boot resize keeps per block group
-# (BOARD_USERDATAIMAGE_EXTFS_INODE_COUNT in overlay/BoardConfig.mk).
-USERDATA_EXTFS_INODE_COUNT = "8192"
+# Neither /data nor /metadata is a filesystem the build makes: the folders have no casefolding and
+# no project quota, so emulated storage folds case itself, and no image properties ask for either.
+DATA_CASEFOLD_PROPERTY = ("external_storage.casefold.enabled", "0")
+DATA_PROJID_PROPERTY = "external_storage.projid.enabled"
+DATA_IMAGE_PROPERTIES = ("needs_casefold", "needs_projid", "userdata_size", "userdata_extfs_inode_count")
 # 3840x2160 in the 16x16 blocks that the VP9 decoder's limits count (240 x 135 = 32,400).
 MEDIA_C2_VP9_BLOCK_COUNT = 32_400
 MEDIA_C2_SIZE = (3840, 2160)
@@ -1072,24 +1089,25 @@ APPS_WRAPPER_REQUIRED = (
     "base=/system_ext",
     f"exec app_process $base/bin {APPS_CLASS}",
 )
-# The partition the host grew is filled on every boot, once /data is mounted
-# (init.vendor.rc says why): the kernel's online resize needs neither a fsck nor
-# a recorded check. resize2fs runs as root with the group of /data's owner, so
-# it opens /data (mode 0771) without a DAC capability, which the platform
-# neverallows its domain.
-# The fsck domain runs resize2fs. The kernel's online resize asks for CAP_SYS_RESOURCE and for
-# EXT4_IOC_RESIZE_FS on the mount point (overlay/sepolicy/vendor/fsck.te).
-USERDATA_GROW_RULES = (
-    ("self", "capability", frozenset({"sys_resource"})),
-    ("system_data_root_file", "dir", frozenset({"open", "read", "ioctl"})),
+# The host makes /metadata and /metadata/misc without labels, and the platform's init.rc labels
+# both first thing at early-init, before any other script's early-init action (the boot readahead
+# reads /metadata/prefetch from there): init parses init.rc before every script it imports or finds.
+PLATFORM_INIT_RC = "SYSTEM/etc/init/hw/init.rc"
+METADATA_RESTORECON = ("restorecon /metadata", "restorecon /metadata/misc")
+# The bootloader message's type, and the domains that write it: those AOSP lets write the misc
+# block device that the image runs (overlay/sepolicy/system_ext/private/kernarium_misc.te).
+MISC_PATH = "/metadata/misc"
+MISC_TYPE = "kernarium_misc_file"
+MISC_WRITERS = ("init", "uncrypt", "vold")
+MISC_ACCESS = frozenset({"getattr", "open", "read", "write"})
+# The product init script names no data disk partition and runs no ext4 tool.
+UML_INIT_DISK_TOKENS = (
+    "/dev/block/by-name/metadata",
+    "/dev/block/by-name/misc",
+    "/dev/block/by-name/userdata",
+    "e2fsck",
+    "resize2fs",
 )
-USERDATA_GROW_IOCTL = "0x6610"
-CIL_ALLOWX_RULE = re.compile(
-    rb"^\(allowx (\S+) (\S+) \(ioctl (\w+) \(([^()]*)\)\)\)$", re.MULTILINE
-)
-USERDATA_GROW_COMMAND = "exec - root system -- /system/bin/resize2fs /dev/block/by-name/userdata"
-USERDATA_GROW_TRIGGER = "post-fs-data"
-USERDATA_DEVICE = "/dev/block/by-name/userdata"
 # adbd keeps running for the host whatever the debugging setting: init starts it again after
 # any stop.
 ADBD_KEEP_ALIVE_TRIGGER = "property:init.svc.adbd=stopped"
@@ -1321,52 +1339,109 @@ def check_zram_fstab(fstab: bytes, label: str) -> None:
         fail(f"UML fstab swap entry has no zramsize percentage: {label}")
 
 
-def check_userdata_grow(actions: dict[str, list[str]]) -> None:
-    """Growing userdata works on every boot, not only the first, and happens while it is mounted."""
-    if actions.get(USERDATA_GROW_TRIGGER, []).count(USERDATA_GROW_COMMAND) != 1:
-        fail(f"UML init policy does not run '{USERDATA_GROW_COMMAND}' once at {USERDATA_GROW_TRIGGER}")
-    for trigger, commands in actions.items():
-        for command in commands:
-            if USERDATA_DEVICE in command and (
-                trigger != USERDATA_GROW_TRIGGER or command != USERDATA_GROW_COMMAND
-            ):
-                fail(f"UML init policy handles userdata differently under '{trigger}': {command}")
+def fstab_entries(fstab: bytes) -> list[list[str]]:
+    """The fields of each entry of an fstab, without its comments."""
+    return [
+        fields
+        for fields in (line.split() for line in fstab.decode("utf-8", errors="strict").splitlines())
+        if fields and not fields[0].startswith("#")
+    ]
 
 
-def check_userdata_grow_policy(vendor_policy: bytes) -> None:
-    """The fsck domain may do what the online resize needs on /data, and no more than that."""
-    def domain(name: str) -> str:
-        return CIL_PLATFORM_VERSION_SUFFIX.sub("", name)
-
-    granted: dict[tuple[str, str], set[str]] = {}
-    for match in CIL_ALLOW_RULE.finditer(vendor_policy):
-        if domain(match.group(1).decode()) == "fsck":
-            key = (domain(match.group(2).decode()), match.group(3).decode())
-            granted.setdefault(key, set()).update(match.group(4).decode().split())
-    for target, object_class, permissions in USERDATA_GROW_RULES:
-        if not permissions <= granted.get((target, object_class), set()):
+def check_folder_fstab(fstab: bytes, label: str) -> None:
+    """/metadata and /data are the host's folders and /misc a file in /metadata; the only disk is
+    the read-only system disk, and nothing is ext4."""
+    entries = fstab_entries(fstab)
+    for mount_point, (source, fs_type, options, flags) in UML_FSTAB_FOLDERS.items():
+        found = [fields for fields in entries if fields[1:2] == [mount_point]]
+        if found != [[source, mount_point, fs_type, options, flags]]:
             fail(
-                f"vendor policy does not let the fsck domain have {sorted(permissions)} on "
-                f"{target}:{object_class}: the online grow of userdata needs it"
+                f"UML fstab must mount {mount_point} once as '{source} {mount_point} {fs_type} "
+                f"{options} {flags}': {label} has {[' '.join(fields) for fields in found]}"
             )
-    ioctls = {
-        command
-        for match in CIL_ALLOWX_RULE.finditer(vendor_policy)
-        if domain(match.group(1).decode()) == "fsck"
-        and domain(match.group(2).decode()) == "system_data_root_file"
-        and match.group(3) == b"dir"
-        for command in match.group(4).decode().split()
-    }
-    if USERDATA_GROW_IOCTL not in ioctls:
+    for fields in entries:
+        if fields[0].startswith("/dev/block/by-name/") and (
+            fields[0].removeprefix("/dev/block/by-name/") not in UML_FSTAB_PARTITIONS
+        ):
+            fail(f"UML fstab names a partition of no disk the guest has: {fields[0]} in {label}")
+        if fields[2:3] in (["ext4"], ["f2fs"]):
+            fail(f"UML fstab mounts a writable disk filesystem: {' '.join(fields)} in {label}")
+
+
+def check_metadata_restorecon(init_rc: str) -> None:
+    """init.rc labels /metadata and the bootloader message before any other early-init action."""
+    commands: list[str] | None = None
+    for raw in init_rc.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        keyword, _, rest = line.partition(" ")
+        if commands is None:
+            if keyword == "on" and " ".join(rest.split()) == "early-init":
+                commands = []
+            continue
+        if not raw[:1].isspace():
+            break
+        commands.append(" ".join(line.split()))
+    if commands is None:
+        fail(f"{PLATFORM_INIT_RC} has no early-init action")
+    if tuple(commands[: len(METADATA_RESTORECON)]) != METADATA_RESTORECON:
         fail(
-            "vendor policy does not let the fsck domain issue EXT4_IOC_RESIZE_FS "
-            f"({USERDATA_GROW_IOCTL}) on system_data_root_file:dir"
+            f"{PLATFORM_INIT_RC} does not start its first early-init action with "
+            f"{' and '.join(repr(command) for command in METADATA_RESTORECON)}: the host's "
+            "/metadata and bootloader message would stay unlabeled"
         )
-    if ioctls != {USERDATA_GROW_IOCTL}:
-        fail(
-            "vendor policy lets the fsck domain issue more ioctls on /data than "
-            f"EXT4_IOC_RESIZE_FS: {sorted(ioctls)}"
-        )
+
+
+def check_misc_policy(policies: tuple[bytes, ...], system_ext_file_contexts: bytes) -> None:
+    """The bootloader message has a type of its own, which init, uncrypt and vold alone may write."""
+    label = file_context_label(system_ext_file_contexts, MISC_PATH)
+    if label != f"u:object_r:{MISC_TYPE}:s0":
+        fail(f"system_ext file contexts label {MISC_PATH} {label}, not {MISC_TYPE}")
+    granted: dict[tuple[str, str, str], set[str]] = {}
+    for policy in policies:
+        for match in CIL_ALLOW_RULE.finditer(policy):
+            key = tuple(
+                CIL_PLATFORM_VERSION_SUFFIX.sub("", value.decode()) for value in match.group(1, 2, 3)
+            )
+            granted.setdefault(key, set()).update(match.group(4).decode().split())
+    writers = sorted({
+        source for (source, target, object_class), permissions in granted.items()
+        if target == MISC_TYPE and object_class == "file" and permissions & {"write", "append"}
+    })
+    if writers != sorted(MISC_WRITERS):
+        fail(f"{MISC_TYPE} is writable by {writers}, not by {sorted(MISC_WRITERS)} alone")
+    for writer in MISC_WRITERS:
+        missing = MISC_ACCESS - granted.get((writer, MISC_TYPE, "file"), set())
+        if missing:
+            fail(f"policy does not give {writer} {sorted(missing)} on {MISC_TYPE}:file")
+    if "relabelto" not in granted.get(("init", MISC_TYPE, "file"), set()):
+        fail(f"policy does not let init label {MISC_PATH} {MISC_TYPE}")
+    if "search" not in granted.get(("uncrypt", "metadata_file", "dir"), set()):
+        fail("policy does not let uncrypt search /metadata for the bootloader message")
+
+
+def check_data_storage_properties(
+    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo], misc_info: dict[str, str]
+) -> None:
+    """Emulated storage folds case itself and uses no project quota, and no userdata image is made."""
+    def values(name: str, key: str) -> list[str]:
+        if name not in infos:
+            return []
+        lines = read_small(archive, infos[name]).decode("utf-8", errors="strict").splitlines()
+        return [line.partition("=")[2].strip() for line in lines if line.partition("=")[0] == key]
+    key, expected = DATA_CASEFOLD_PROPERTY
+    if values("VENDOR/build.prop", key) != [expected]:
+        fail(f"unexpected vendor {key}: {values('VENDOR/build.prop', key)}, expected {expected!r}")
+    for name in DALVIK_JIT_LATER_PROPERTIES:
+        if values(name, key):
+            fail(f"{name} sets {key} after the vendor's: {values(name, key)}")
+    for name in SOUND_PROPERTY_FILES:
+        if "1" in values(name, DATA_PROJID_PROPERTY):
+            fail(f"{name} turns on {DATA_PROJID_PROPERTY}: /data has no project quota")
+    present = sorted(key for key in DATA_IMAGE_PROPERTIES if key in misc_info)
+    if present:
+        fail(f"META/misc_info.txt describes a userdata image the guest does not have: {present}")
 
 
 def check_network_setup(init_payload: str, actions: dict[str, list[str]]) -> None:
@@ -1593,15 +1668,13 @@ def check_boot_policy(
 
     fstab = android_image.tracked_fstab(error)
     for entry in UML_FSTAB_ENTRIES:
-        check_userdata_quota(read_small(archive, infos[entry]), entry)
+        check_folder_fstab(read_small(archive, infos[entry]), entry)
         check_zram_fstab(read_small(archive, infos[entry]), entry)
         if read_small(archive, infos[entry]) != fstab:
             fail(f"UML fstab differs from the fixed UBD contract: {entry}")
-    check_zram_fstab(read_small(archive, infos[HOSTDATA_FSTAB_ENTRY]), HOSTDATA_FSTAB_ENTRY)
-    if read_small(archive, infos[HOSTDATA_FSTAB_ENTRY]) != android_image.tracked_fstab(
-        error, "fstab.uml_hostdata"
-    ):
-        fail(f"UML fstab differs from the fixed UBD contract: {HOSTDATA_FSTAB_ENTRY}")
+    check_metadata_restorecon(
+        read_small(archive, infos[PLATFORM_INIT_RC]).decode("utf-8", errors="strict")
+    )
 
     misc_info: dict[str, str] = {}
     for line in read_small(archive, infos["META/misc_info.txt"]).decode(
@@ -1614,11 +1687,7 @@ def check_boot_policy(
         if misc_info.get(key) != expected:
             fail(f"{key} must select read-only erofs images")
     check_erofs_policy(archive, infos, misc_info)
-    if misc_info.get("userdata_extfs_inode_count") != USERDATA_EXTFS_INODE_COUNT:
-        fail(
-            "userdata_extfs_inode_count must be "
-            f"{USERDATA_EXTFS_INODE_COUNT}: {misc_info.get('userdata_extfs_inode_count')!r}"
-        )
+    check_data_storage_properties(archive, infos, misc_info)
 
     init_payload = read_small(
         archive, infos["VENDOR/etc/init/init.kernarium.rc"]
@@ -1629,6 +1698,9 @@ def check_boot_policy(
     for token in UML_INIT_FORBIDDEN:
         if token in init_payload:
             fail(f"UML init policy retains unsupported Cuttlefish action: {token}")
+    for token in UML_INIT_DISK_TOKENS:
+        if token in init_payload:
+            fail(f"UML init policy names a data disk partition or an ext4 tool: {token}")
     actions = init_actions(init_payload)
     early_init = actions.get("early-init", [])
     for name in sorted(BOOT_HAL_SELECTIONS):
@@ -1683,7 +1755,6 @@ def check_boot_policy(
             f"{ADBD_KEEP_ALIVE_TRIGGER}: adbd would stay down after a stop"
         )
     check_zram_swap(actions)
-    check_userdata_grow(actions)
     check_init_keychords(init_payload)
     check_suspend_blocker(init_payload, actions)
     check_network_setup(init_payload, actions)
@@ -4486,7 +4557,6 @@ def check_kernel_policy(
     if not CAMERA_HAL_COMPOSER_FENCE.search(vendor_policy):
         fail("vendor policy does not let the camera HAL use the display composer's file descriptors")
     check_clearkey_memfd_policy(vendor_policy)
-    check_userdata_grow_policy(vendor_policy)
     check_network_setup_policy(
         vendor_policy, read_small(archive, infos["VENDOR/etc/selinux/vendor_file_contexts"])
     )
@@ -4495,6 +4565,10 @@ def check_kernel_policy(
         archive, infos["SYSTEM/etc/selinux/plat_sepolicy.cil"], PLATFORM_POLICY_LIMIT
     )
     system_ext_policy = read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil"])
+    check_misc_policy(
+        (platform_policy, system_ext_policy, vendor_policy),
+        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
+    )
     check_wifi_network_policy(
         system_ext_policy,
         read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
@@ -6450,25 +6524,6 @@ def check_erofs_superblock(name: str, prefix: bytes) -> None:
         fail(f"{name} uses an extended option (ztailpacking, fragments or dedupe)")
 
 
-def check_userdata_quota(fstab: bytes, label: str) -> None:
-    """Every userdata line carries the fs_mgr `quota` flag.
-
-    installd answers StorageStatsManager only from a /data device whose user quota
-    is on, and fs_mgr's tune2fs step enables it only for an entry with the flag.
-    """
-    lines = [
-        fields
-        for fields in (line.split() for line in fstab.decode("utf-8", errors="strict").splitlines())
-        if fields and not fields[0].startswith("#") and fields[0] == "/dev/block/by-name/userdata"
-    ]
-    if not lines:
-        fail(f"UML fstab has no userdata entry: {label}")
-    for fields in lines:
-        flags = fields[4].split(",") if len(fields) > 4 else []
-        if "quota" not in flags:
-            fail(f"UML fstab userdata entry lacks the fs_mgr quota flag: {label}")
-
-
 def check_video_encoders(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 ) -> None:
@@ -6824,9 +6879,8 @@ def check_audio_policy(
         # The default LockSettingsService stores when it creates its database; the
         # framework overlay keeps the lock screen off whatever is stored (check_lock_screen).
         "ro.lockscreen.disable.default": "true",
-        # Userdata is a plain ext4 mount of its partition, which the mount holds exclusively:
-        # apexd's pinned APEX images (a dm-linear table over that partition) fail with EBUSY,
-        # so every staged APEX install is rejected unless apexd stages through /data/app-staging.
+        # /data is a directory the host shares, with no block device beneath it for apexd's
+        # pinned APEX images (a dm-linear table), so apexd stages through /data/app-staging.
         "apexd.config.use_fiemap": "false",
         # The host verifies the partitions it serves, so apexd mounts preinstalled EROFS
         # APEXes from their files without dm-verity or a loop device (route p0046).

@@ -360,13 +360,21 @@ for variable in \
 	BOARD_PRODUCTIMAGE_PARTITION_SIZE \
 	BOARD_VENDORIMAGE_PARTITION_SIZE \
 	BOARD_ODMIMAGE_PARTITION_SIZE \
-	BOARD_METADATAIMAGE_PARTITION_SIZE \
-	BOARD_USERDATAIMAGE_PARTITION_SIZE \
 	BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE \
 	BOARD_RECOVERYIMAGE_PARTITION_SIZE; do
 	[[ "$(get_build_var "$variable")" =~ ^[1-9][0-9]*$ ]] ||
 		fail "$variable must state the image builder's size limit"
 done
+# /metadata and /data are folders the host shares: no image of either is built.
+for variable in \
+	BOARD_METADATAIMAGE_PARTITION_SIZE \
+	BOARD_USERDATAIMAGE_PARTITION_SIZE \
+	BOARD_USERDATAIMAGE_EXTFS_INODE_COUNT; do
+	[[ -z "$(get_build_var "$variable")" ]] ||
+		fail "$variable must be empty: /metadata and /data are the host's folders"
+done
+[[ "$(get_build_var PRODUCT_BUILD_USERDATA_IMAGE)" == false ]] ||
+	fail "PRODUCT_BUILD_USERDATA_IMAGE must be false: /data is the host's folder"
 [[ "$(get_build_var TARGET_NO_RECOVERY)" == false ]] ||
 	fail "TARGET_NO_RECOVERY must be false for the recovery partition"
 [[ "$(get_build_var PRODUCT_BUILD_RECOVERY_IMAGE)" == true ]] ||
@@ -385,10 +393,15 @@ for property in $(get_build_var PRODUCT_VENDOR_PROPERTIES); do
 	external_storage.projid.enabled=*)
 		fail "project-quota property remains enabled: $property"
 		;;
+	external_storage.casefold.enabled=1)
+		fail "casefolding property remains enabled: /data has no casefolding"
+		;;
 	esac
 done
 [[ -z "$(get_build_var PRODUCT_QUOTA_PROJID)" ]] ||
-	fail "PRODUCT_QUOTA_PROJID must be empty for the UML userdata filesystem"
+	fail "PRODUCT_QUOTA_PROJID must be empty: /data has no project quota"
+[[ -z "$(get_build_var PRODUCT_FS_CASEFOLD)" ]] ||
+	fail "PRODUCT_FS_CASEFOLD must be empty: /data has no casefolding"
 for variable in \
 	PRODUCT_BUILD_SYSTEM_DLKM_IMAGE \
 	PRODUCT_BUILD_VENDOR_DLKM_IMAGE \
@@ -448,13 +461,15 @@ for package in \
 	com.android.uwb \
 	com.android.virt \
 	com.android.wifi \
-	e2fsck \
 	LineageParts \
 	LineageSettingsProvider \
-	Provision \
-	resize2fs; do
+	Provision; do
 	[[ "$PRODUCT_PACKAGES" == *" $package "* ]] ||
 		fail "required UML product package is absent: $package"
+done
+for package in e2fsck resize2fs; do
+	[[ "$PRODUCT_PACKAGES" != *" $package "* ]] ||
+		fail "an ext4 tool is a product package, but no filesystem the guest mounts is ext4: $package"
 done
 [[ "$PRODUCT_PACKAGES" == *" Launcher3QuickStep "* || "$PRODUCT_PACKAGES" == *" IDroidLauncher "* ]] ||
 	fail "no home screen: neither Launcher3QuickStep nor IDroidLauncher is a product package"

@@ -166,20 +166,15 @@ AB_OTA_PARTITIONS := $(filter-out vendor_dlkm system_dlkm odm_dlkm \
 
 # The image builder's size limits. The release packs each image at its own
 # size into the system disk (tools/ubd-disk.py), so a limit only has to stay
-# above its image. The metadata and userdata images are built into the
-# target files but not shipped: the app creates those partitions.
+# above its image. /metadata and /data are folders the host shares
+# (config/fstab.uml), so the build makes no image of either.
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 1677721600
 BOARD_SYSTEM_EXTIMAGE_PARTITION_SIZE := 536870912
 BOARD_PRODUCTIMAGE_PARTITION_SIZE := 603979776
 BOARD_VENDORIMAGE_PARTITION_SIZE := 268435456
 BOARD_ODMIMAGE_PARTITION_SIZE := 4194304
-BOARD_METADATAIMAGE_PARTITION_SIZE := 16777216
-BOARD_USERDATAIMAGE_PARTITION_SIZE := 134217728
-# mke2fs gives a filesystem under 512 MiB one inode per 4 KiB, and the first
-# boot's resize2fs keeps the inodes per group, so the grown /data would hold
-# more inodes than blocks. 8192 inodes in the image's one 32768-block group is
-# one per 16 KiB, ext4's default ratio, and survives the resize.
-BOARD_USERDATAIMAGE_EXTFS_INODE_COUNT := 8192
+BOARD_METADATAIMAGE_PARTITION_SIZE :=
+BOARD_USERDATAIMAGE_PARTITION_SIZE :=
 BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE := 8388608
 BOARD_RECOVERYIMAGE_PARTITION_SIZE := 20971520
 

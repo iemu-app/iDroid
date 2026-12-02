@@ -293,14 +293,6 @@ def sign_target_files(
         log = run_logged(arguments, cwd=work, env=env)
         signed, unsigned = check_signing_log(log, (KEYS_DIRECTORY, str(copy)))
         check_ota_certificates(signed_output, copy, aosp_source, build_variant)
-        # Signing rebuilds the partition images but not the data seed.
-        with zipfile.ZipFile(target_files) as original, zipfile.ZipFile(
-            signed_output, "a", zipfile.ZIP_DEFLATED
-        ) as signed_archive:
-            if "IMAGES/userdata.img" not in signed_archive.namelist():
-                signed_archive.writestr(
-                    "IMAGES/userdata.img", original.read("IMAGES/userdata.img")
-                )
         return signed, unsigned, certificate_digests(copy)
     finally:
         delete_private(work)

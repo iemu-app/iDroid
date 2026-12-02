@@ -279,6 +279,7 @@ PRODUCT_VIRTUAL_AB_COMPRESSION_FACTOR :=
 PRODUCT_OTA_FORCE_NON_AB_PACKAGE := false
 AB_OTA_POSTINSTALL_CONFIG :=
 PRODUCT_BUILD_RECOVERY_IMAGE := true
+PRODUCT_BUILD_USERDATA_IMAGE := false
 
 # Replace generic Cuttlefish boot policy modules with files owned by this
 # exact-synced product overlay. The inherited product init script declares only
@@ -300,7 +301,6 @@ PRODUCT_COPY_FILES += \
     device/kernarium/andarium/config/ueventd.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
     device/kernarium/andarium/config/fstab.uml:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.uml \
     device/kernarium/andarium/config/fstab.uml:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.uml \
-    device/kernarium/andarium/config/fstab.uml_hostdata:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.uml_hostdata \
     device/kernarium/andarium/config/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
     device/kernarium/andarium/config/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
@@ -337,7 +337,8 @@ PRODUCT_COPY_FILES += \
 # well: incident reports, Perfetto's trace service and probes, the USB HAL's
 # setup, the identity credential store (its HAL is not here) and misctrl.
 # LineageOS's SimpleSettingsConfig, which applies an empty settings list at
-# every boot, goes too.
+# every boot, goes too. No filesystem the guest mounts is ext4, so the ext4
+# checker and resizer go as well.
 #
 # So do applications and overlays that serve nothing this machine needs, each
 # scanned at every boot and some started by it: the backup stack (with
@@ -446,6 +447,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     com.google.cf.wifi \
     credstore \
     cuttlefish_telephony_satellite_configs \
+    e2fsck \
     gsi_tool \
     gsid \
     incident \
@@ -454,6 +456,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     misctrl \
     android.hardware.health-service.cuttlefish_recovery \
     pmg_daemon \
+    resize2fs \
     sample_camera_extensions.xml \
     snapshotctl \
     snapuserd \
@@ -520,17 +523,9 @@ PRODUCT_PACKAGES_EXCLUDE += \
 # prepare-sources.sh materializes at external/talkback (third_party/accessibility).
 PRODUCT_PACKAGES += TalkBack
 
-# resize2fs grows the compact userdata filesystem online after the host expands
-# its partition, once /data is mounted (init.vendor.rc, post-fs-data).
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example \
-    android.hardware.health-service.example_recovery \
-    e2fsck \
-    resize2fs
-
-# The host's shared storage over /data/media, when the host shares one
-# (tools/kernarium_host_media.rc).
-PRODUCT_PACKAGES += init.kernarium_host_media.rc
+    android.hardware.health-service.example_recovery
 
 # No on-device signing: ART runs the system image's boot image and nothing
 # compiles it again on the device, so odsign is left out and init gets the
@@ -1067,11 +1062,10 @@ PRODUCT_PRODUCT_PROPERTIES += \
 
 # apexd pins an updated APEX as a device-mapper linear table over the block device that
 # holds /data (Early Activation; it bypasses dm-default-key on devices with metadata
-# encryption). Userdata here is an unencrypted ext4 filesystem mounted straight from its
-# partition, and that mount holds the partition exclusively, so the table load fails with
-# EBUSY and every staged APEX install is rejected. GSI and DSU turn pinning off with this
-# same property: apexd then stages through /data/app-staging and init keeps two mount
-# namespaces (ro.init.mnt_ns.count 2). The target-files verifier requires the property.
+# encryption). /data here is a directory the host shares, with no block device beneath
+# it, so no such table can be made. GSI and DSU turn pinning off with this same property:
+# apexd then stages through /data/app-staging and init keeps two mount namespaces
+# (ro.init.mnt_ns.count 2). The target-files verifier requires the property.
 PRODUCT_PRODUCT_PROPERTIES += \
     apexd.config.use_fiemap=false
 

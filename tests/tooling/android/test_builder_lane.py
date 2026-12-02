@@ -614,9 +614,9 @@ def icons_fixture(verifier: Path, variant: str | None) -> dict:
     return {"entries": entries, "apkcerts": table, "seapp_plat": seapp_plat, "seapp_ext": seapp_ext}
 
 
-def tracked_fstab(android_root: Path, name: str = "fstab.uml") -> str:
-    """A UML fstab the product installs, which the verifiers compare against."""
-    return (android_root / "overlay/config" / name).read_text()
+def tracked_fstab(android_root: Path) -> str:
+    """The UML fstab the product installs, which the verifiers compare against."""
+    return (android_root / "overlay/config/fstab.uml").read_text()
 
 
 def ext4_system_fstab(fstab: str) -> str:
@@ -1429,11 +1429,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           dynamic_image: bool = False, ota_tool: bool = False,
                           virtual_ab: bool = False,
                           wrong_fstab: bool = False, stock_fstab: bool = False,
-                          wrong_hostdata_fstab: bool = False,
+                          fstab_edit: tuple[str, str] | None = None,
                           wrong_filesystem: bool = False,
                           misc_info_edits: dict[str, str | None] | None = None,
-                          wrong_userdata_inodes: bool = False,
-                          missing_userdata_quota: bool = False,
+                          restorecon_variant: str | None = None,
+                          misc_policy_variant: str | None = None,
+                          casefold: str | None = "0",
                           wrong_apex_filesystem: bool = False,
                           seriallogging: bool = False,
                           boot_control: bool = False,
@@ -1513,8 +1514,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           apex_rounds_variant: str | None = None,
                           file_backed_variant: str | None = None,
                           lmkd_variant: str | None = None,
-                          userdata_grow_variant: str | None = None,
-                          userdata_grow_policy_variant: str | None = None,
                           discrete_ops_variant: str | None = None,
                           home_pin_variant: str | None = None,
                           wifi_overlay_variant: str | None = None,
@@ -1598,9 +1597,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "erofs_pcluster_size": erofs_pcluster_size,
                     "erofs_default_compress_hints": "device/kernarium/andarium/config/erofs_compress_hints.txt",
                     "erofs_sparse_flag": "-s",
-                    "userdata_extfs_inode_count": (
-                        "32768" if wrong_userdata_inodes else "8192"
-                    ),
                     "vintf_odm_manifest_skus": "haptics",
                 }
                 for key, value in (misc_info_edits or {}).items():
@@ -1616,7 +1612,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "META/erofs_default_compress_hints.txt", erofs_compress_hints
                 )
                 archive.writestr("META/ramdisk_node_list", "")
-                for image in ("init_boot.img", "recovery.img", "userdata.img"):
+                for image in ("init_boot.img", "recovery.img"):
                     archive.writestr(f"IMAGES/{image}", b"image")
                 # AOSP writes the EROFS images sparse; one of them is here, to read both forms.
                 for image in ("odm", "product", "system", "system_ext", "vendor"):
@@ -1722,6 +1718,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                        if boot_tuning_variant == "madvising-in-product" else "")
                     + ("pm.dexopt.bg-dexopt=speed-profile\n"
                        if boot_tuning_variant == "dexopt-in-product" else "")
+                    + ("external_storage.casefold.enabled=1\n" if casefold == "1-in-product" else "")
                     + "aaudio.mmap_policy=1\n"
                     "aaudio.mmap_exclusive_policy=1\n"
                     "ro.config.vc_call_vol_steps=15\n"
@@ -1789,7 +1786,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "SYSTEM/bin/android-fixture",
                     synthetic_aarch64_elf(alignment, edit=elf_edit),
                 )
-                for tool in ("e2fsck", "resize2fs", "sgdisk", "prefetch"):
+                for tool in ("sgdisk", "prefetch"):
                     archive.writestr(
                         f"SYSTEM/bin/{tool}",
                         synthetic_aarch64_elf(alignment),
@@ -1843,17 +1840,35 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"SYSTEM/apex/{apex}.apex", synthetic_apex()
                     )
                 fstab = ext4_system_fstab(uml_fstab) if wrong_fstab else uml_fstab
-                if missing_userdata_quota:
-                    fstab = fstab.replace(",quota", "")
+                if fstab_edit is not None:
+                    if fstab_edit[0] not in fstab:
+                        fail(f"the tracked fstab has no {fstab_edit[0]!r} to edit")
+                    fstab = fstab.replace(*fstab_edit)
                 archive.writestr("VENDOR/etc/fstab.uml", fstab)
                 archive.writestr(
                     "VENDOR_BOOT/RAMDISK/first_stage_ramdisk/fstab.uml",
                     fstab,
                 )
-                hostdata_fstab = tracked_fstab(verifier.parents[1], "fstab.uml_hostdata")
-                if wrong_hostdata_fstab:
-                    hostdata_fstab = hostdata_fstab.replace(",escape_names", "")
-                archive.writestr("VENDOR/etc/fstab.uml_hostdata", hostdata_fstab)
+                # The platform's init script labels the host's folders first thing.
+                restorecon = {
+                    None: "    restorecon /metadata\n    restorecon /metadata/misc\n",
+                    "missing": "",
+                    "only-metadata": "    restorecon /metadata\n",
+                    "after-another": "    write /proc/sys/kernel/sysrq 0\n"
+                                     "    restorecon /metadata\n    restorecon /metadata/misc\n",
+                    "second-action": "",
+                }[restorecon_variant]
+                archive.writestr(
+                    "SYSTEM/etc/init/hw/init.rc",
+                    "import /init.environ.rc\n"
+                    "on early-init\n" + restorecon
+                    + "    write /proc/sys/kernel/sysrq 0\n"
+                    "    start ueventd\n"
+                    + ("on init\n    mkdir /metadata/prefetch\n"
+                       "on early-init\n    restorecon /metadata\n    restorecon /metadata/misc\n"
+                       if restorecon_variant == "second-action" else "")
+                    + "on post-fs-data\n    restorecon /data\n",
+                )
                 # The hardware timeout multiplier the launcher passes, which the
                 # copy defaults to 5 for a launch that passes none.
                 timeout_copy = {
@@ -1962,26 +1977,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     net_rules += "on boot\n" + start_tool
                 else:
                     net_rules += "on post-fs-data\n" + start_tool
-                online = "    exec - root system -- /system/bin/resize2fs /dev/block/by-name/userdata\n"
-                offline = "    exec -- /system/bin/resize2fs /dev/block/by-name/userdata\n"
-                forced = "    exec - root system -- /system/bin/resize2fs -f /dev/block/by-name/userdata\n"
-                userdata_grow_late = {
-                    "offline-also": offline,
-                    "offline-only": offline,
-                }.get(userdata_grow_variant, "")
-                userdata_grow_data = {
-                    None: online,
-                    "missing": "",
-                    "offline-only": "",
-                    "offline-also": online,
-                    "twice": online + online,
-                    "forced": online + forced,
-                    "no-group": offline,
-                    "at-boot": online,
-                }[userdata_grow_variant]
-                userdata_grow_block = (
-                    "on post-fs-data\n" + userdata_grow_data if userdata_grow_data else ""
-                ) + ("on boot\n" + online if userdata_grow_variant == "at-boot" else "")
+                disk_rules = {
+                    None: "",
+                    "resize": "on post-fs-data\n"
+                              "    exec - root system -- /system/bin/resize2fs /dev/block/by-name/userdata\n",
+                    "metadata-partition": "on fs\n    chown system system /dev/block/by-name/metadata\n",
+                }[init_variant if init_variant in ("resize", "metadata-partition") else None]
                 if init_variant == "venus-sync-at-boot":
                     wifi_dirs += venus_sync
                 elif init_variant == "venus-sync-cleared-at-boot":
@@ -1999,9 +2000,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + ("on post-fs-data\n" if init_variant == "late-keymint" else "on post-fs\n")
                     + "    start vendor.keymint-default\n"
                     "on late-fs\n"
-                    + userdata_grow_late +
                     "    mount_all --late\n"
-                    + userdata_grow_block +
+                    + disk_rules +
                     "on boot\n"
                     "    setprop ro.hardware.audio.primary goldfish\n"
                     + wifi_dirs
@@ -2371,6 +2371,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr(
                     "SYSTEM_EXT/etc/selinux/system_ext_file_contexts",
                     "/(system_ext|system/system_ext)/bin/other\\.sh  u:object_r:system_file:s0\n"
+                    # The bootloader message, a file in the host's metadata folder.
+                    + {
+                        "missing-label": "",
+                        "metadata-label": "/metadata/misc  u:object_r:metadata_file:s0\n",
+                    }.get(misc_policy_variant, "/metadata/misc  u:object_r:kernarium_misc_file:s0\n")
                     + (
                         ""
                         if wifi_network_variant == "missing-label"
@@ -2526,6 +2531,24 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil",
                     vsock_policy["ext"]
                     + "(typeattributeset vendor_property_type (vendor_aware_available_prop ))\n"
+                    # The bootloader message's type and its writers (kernarium_misc.te).
+                    + "(type kernarium_misc_file)\n"
+                    + ("" if misc_policy_variant == "no-init-label"
+                       else "(allow init kernarium_misc_file (file (ioctl read write getattr lock append map "
+                            "open watch watch_reads relabelto)))\n")
+                    + ("" if misc_policy_variant == "no-uncrypt-search"
+                       else "(allow uncrypt metadata_file (dir (search)))\n")
+                    + {
+                        "no-uncrypt": "",
+                        "uncrypt-read-only": "(allow uncrypt kernarium_misc_file (file (getattr open read)))\n",
+                    }.get(misc_policy_variant,
+                          "(allow uncrypt kernarium_misc_file (file (ioctl read write getattr lock append map "
+                          "open watch watch_reads)))\n")
+                    + ("" if misc_policy_variant == "no-vold"
+                       else "(allow vold kernarium_misc_file (file (ioctl read write getattr lock append map "
+                            "open watch watch_reads)))\n")
+                    + ("(allow system_server kernarium_misc_file (file (append)))\n"
+                       if misc_policy_variant == "another-writer" else "")
                     # The report file's type (sysfs_gpu_memory.te) and what lmkd may do with it and
                     # with the directories of the virtio-gpu device that lead to it.
                     + ("" if lmkd_variant == "type-not-sysfs"
@@ -2819,23 +2842,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                            else "getattr map read write")
                         + ")))\n"
                     )
-                    # The online grow of userdata by resize2fs, in the fsck domain.
                     + (
-                        ""
-                        if userdata_grow_policy_variant == "no-capability"
-                        else "(allow fsck_202604 self (capability (sys_resource)))\n"
-                    )
-                    + (
-                        ""
-                        if userdata_grow_policy_variant == "no-dir-open"
-                        else "(allow fsck_202604 system_data_root_file_202604 (dir (ioctl read open)))\n"
-                    )
-                    + (
-                        ""
-                        if userdata_grow_policy_variant == "no-ioctl"
-                        else "(allowx fsck_202604 system_data_root_file_202604 (ioctl dir ("
-                        + ("0x6610 0x5401" if userdata_grow_policy_variant == "more-ioctls" else "0x6610")
-                        + ")))\n"
+                        "(allow hal_health_default_202604 kernarium_misc_file (file (write)))\n"
+                        if misc_policy_variant == "vendor-writer" else ""
                     )
                     # The virtio-gpu device's sysfs tree, and the report file in it that has a type of its own.
                     + '(genfscon sysfs "/devices/virtio-uml-cmdline/virtio-uml.0" '
@@ -3506,6 +3515,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     + abi_properties("vendor", vendor_abilist32)
                     + "ro.config.notification_sound=OnTheHunt.ogg\n"
+                    # Emulated storage folds case itself: the host's folders do not.
+                    + ("" if casefold is None
+                       else "external_storage.casefold.enabled="
+                       f"{'0' if casefold == '1-in-product' else casefold}\n")
+                    + "external_storage.sdcardfs.enabled=0\n"
                     + f"ro.zygote={zygote}\n"
                     + ("dalvik.vm.dex2oat64.enabled=true\n" if dex2oat64 else "")
                     # A 64-bit-only build writes the bionic variants empty.
@@ -4033,7 +4047,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("alignment", {"alignment": 4096}),
             ("untracked-variant", {"build_variant": other_variant}),
             ("wrong-fstab", {"wrong_fstab": True}),
-            ("wrong-hostdata-fstab", {"wrong_hostdata_fstab": True}),
             ("wrong-filesystem", {"wrong_filesystem": True}),
             ("wrong-erofs-compressor",
              {"misc_info_edits": {"erofs_default_compressor": "lz4hc,9"}}),
@@ -4077,8 +4090,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"entries": {"IMAGES/vendor.img": synthetic_erofs_image(features=0x3 | 0x20)}}),
             ("16k-block-system-image",
              {"entries": {"IMAGES/system.img": synthetic_erofs_image(block_bits=14)}}),
-            ("wrong-userdata-inodes", {"wrong_userdata_inodes": True}),
-            ("missing-userdata-quota", {"missing_userdata_quota": True}),
             ("wrong-apex-filesystem", {"wrong_apex_filesystem": True}),
             ("apex-lz4-payload",
              {"entries": {"SYSTEM/apex/com.android.fixture.apex": synthetic_apex(
@@ -4284,17 +4295,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("lmkd-cannot-use-the-gpu-report", {"lmkd_variant": "no-report-rule"}),
             ("lmkd-cannot-write-the-gpu-report", {"lmkd_variant": "no-report-write"}),
             ("lmkd-cannot-search-the-gpu-device", {"lmkd_variant": "no-dir-search"}),
-            ("userdata-grow-missing", {"userdata_grow_variant": "missing"}),
-            ("userdata-grow-offline-only", {"userdata_grow_variant": "offline-only"}),
-            ("userdata-grow-offline-also", {"userdata_grow_variant": "offline-also"}),
-            ("userdata-grow-twice", {"userdata_grow_variant": "twice"}),
-            ("userdata-grow-forced", {"userdata_grow_variant": "forced"}),
-            ("userdata-grow-no-group", {"userdata_grow_variant": "no-group"}),
-            ("userdata-grow-at-boot", {"userdata_grow_variant": "at-boot"}),
-            ("userdata-grow-policy-no-capability", {"userdata_grow_policy_variant": "no-capability"}),
-            ("userdata-grow-policy-no-dir-open", {"userdata_grow_policy_variant": "no-dir-open"}),
-            ("userdata-grow-policy-no-ioctl", {"userdata_grow_policy_variant": "no-ioctl"}),
-            ("userdata-grow-policy-more-ioctls", {"userdata_grow_policy_variant": "more-ioctls"}),
             ("missing-discrete-ops-overlay", {"discrete_ops_variant": "missing-overlay"}),
             ("missing-framework-resources", {"wallpaper_variant": "missing-framework-resources"}),
             ("missing-default-wallpaper-variant", {"wallpaper_variant": "missing-variant"}),
@@ -5213,36 +5213,79 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "does not run 'swapon_all /vendor/etc/fstab.uml' once at property:sys.boot_completed=1"),
             ("swapon-also-at-boot-cause", {"init_variant": "swapon-also-at-boot"},
              "turns swap on under 'boot': swapon_all /vendor/etc/fstab.uml"),
-            ("userdata-grow-missing-cause", {"userdata_grow_variant": "missing"},
-             "does not run 'exec - root system -- /system/bin/resize2fs [^']*' once at "
-             "post-fs-data"),
-            ("userdata-grow-offline-only-cause", {"userdata_grow_variant": "offline-only"},
-             "does not run 'exec - root system -- /system/bin/resize2fs [^']*' once at "
-             "post-fs-data"),
-            ("userdata-grow-offline-also-cause", {"userdata_grow_variant": "offline-also"},
-             "handles userdata differently under 'late-fs': exec -- /system/bin/resize2fs "
-             "/dev/block/by-name/userdata"),
-            ("userdata-grow-twice-cause", {"userdata_grow_variant": "twice"},
-             "does not run 'exec - root system -- /system/bin/resize2fs [^']*' once at "
-             "post-fs-data"),
-            ("userdata-grow-forced-cause", {"userdata_grow_variant": "forced"},
-             "handles userdata differently under 'post-fs-data': exec - root system -- "
-             "/system/bin/resize2fs -f /dev/block/by-name/userdata"),
-            ("userdata-grow-no-group-cause", {"userdata_grow_variant": "no-group"},
-             "does not run 'exec - root system -- /system/bin/resize2fs [^']*' once at "
-             "post-fs-data"),
-            ("userdata-grow-at-boot-cause", {"userdata_grow_variant": "at-boot"},
-             "handles userdata differently under 'boot': exec - root system -- "
-             "/system/bin/resize2fs /dev/block/by-name/userdata"),
-            ("userdata-grow-policy-no-capability-cause", {"userdata_grow_policy_variant": "no-capability"},
-             "does not let the fsck domain have \\['sys_resource'\\] on self:capability"),
-            ("userdata-grow-policy-no-dir-open-cause", {"userdata_grow_policy_variant": "no-dir-open"},
-             "does not let the fsck domain have \\['ioctl', 'open', 'read'\\] on "
-             "system_data_root_file:dir"),
-            ("userdata-grow-policy-no-ioctl-cause", {"userdata_grow_policy_variant": "no-ioctl"},
-             "does not let the fsck domain issue EXT4_IOC_RESIZE_FS"),
-            ("userdata-grow-policy-more-ioctls-cause", {"userdata_grow_policy_variant": "more-ioctls"},
-             "lets the fsck domain issue more ioctls on /data than EXT4_IOC_RESIZE_FS"),
+            # /metadata and /data are the host's folders, /misc a file in /metadata, and init.rc
+            # labels both first thing.
+            ("ext4-data-cause", {"fstab_edit": (
+                "hostdata /data darwinfs nodev,noatime,nosuid,escape_names latemount",
+                "/dev/block/by-name/userdata /data ext4 nodev,noatime,nosuid latemount,wait,check")},
+             "UML fstab must mount /data once as 'hostdata /data darwinfs"),
+            ("revalidated-metadata-cause", {"fstab_edit": (
+                "nosuid,escape_names first_stage_mount", "nosuid,escape_names,revalidate=1000 first_stage_mount")},
+             "UML fstab must mount /metadata once as"),
+            ("late-metadata-cause", {"fstab_edit": (
+                "escape_names first_stage_mount", "escape_names latemount")},
+             "UML fstab must mount /metadata once as"),
+            ("misc-partition-cause", {"fstab_edit": ("/metadata/misc /misc", "/dev/block/by-name/misc /misc")},
+             "UML fstab must mount /misc once as '/metadata/misc /misc emmc defaults defaults'"),
+            ("second-disk-cause", {"fstab_edit": (
+                "/dev/block/zram0", "/dev/block/by-name/cache /cache erofs ro wait\n/dev/block/zram0")},
+             "UML fstab names a partition of no disk the guest has: /dev/block/by-name/cache"),
+            ("ext4-scratch-cause", {"fstab_edit": (
+                "/dev/block/zram0", "/dev/block/zram1 /scratch ext4 rw defaults\n/dev/block/zram0")},
+             "UML fstab mounts a writable disk filesystem: /dev/block/zram1 /scratch ext4"),
+            ("no-metadata-restorecon-cause", {"restorecon_variant": "missing"},
+             "does not start its first early-init action with 'restorecon /metadata' and "
+             "'restorecon /metadata/misc'"),
+            ("no-misc-restorecon-cause", {"restorecon_variant": "only-metadata"},
+             "does not start its first early-init action with"),
+            ("late-metadata-restorecon-cause", {"restorecon_variant": "after-another"},
+             "does not start its first early-init action with"),
+            ("metadata-restorecon-in-a-later-action-cause", {"restorecon_variant": "second-action"},
+             "does not start its first early-init action with"),
+            ("missing-platform-init-script-cause", {"entries": {"SYSTEM/etc/init/hw/init.rc": None}},
+             "required entries are missing: SYSTEM/etc/init/hw/init.rc"),
+            ("unlabelled-misc-cause", {"misc_policy_variant": "missing-label"},
+             "system_ext file contexts label /metadata/misc None, not kernarium_misc_file"),
+            ("misc-labelled-as-metadata-cause", {"misc_policy_variant": "metadata-label"},
+             "label /metadata/misc u:object_r:metadata_file:s0, not kernarium_misc_file"),
+            ("misc-without-init-cause", {"misc_policy_variant": "no-init-label"},
+             re.escape("kernarium_misc_file is writable by ['uncrypt', 'vold'], not by "
+                       "['init', 'uncrypt', 'vold'] alone")),
+            ("misc-without-uncrypt-cause", {"misc_policy_variant": "no-uncrypt"},
+             re.escape("kernarium_misc_file is writable by ['init', 'vold']")),
+            ("misc-read-only-for-uncrypt-cause", {"misc_policy_variant": "uncrypt-read-only"},
+             re.escape("kernarium_misc_file is writable by ['init', 'vold']")),
+            ("misc-without-vold-cause", {"misc_policy_variant": "no-vold"},
+             re.escape("kernarium_misc_file is writable by ['init', 'uncrypt']")),
+            ("misc-another-writer-cause", {"misc_policy_variant": "another-writer"},
+             re.escape("kernarium_misc_file is writable by ['init', 'system_server', 'uncrypt', 'vold']")),
+            ("misc-vendor-writer-cause", {"misc_policy_variant": "vendor-writer"},
+             re.escape("kernarium_misc_file is writable by ['hal_health_default', 'init', 'uncrypt', 'vold']")),
+            ("misc-unreachable-for-uncrypt-cause", {"misc_policy_variant": "no-uncrypt-search"},
+             "policy does not let uncrypt search /metadata for the bootloader message"),
+            ("vendor-init-resizes-cause", {"init_variant": "resize"},
+             "UML init policy names a data disk partition or an ext4 tool: /dev/block/by-name/userdata"),
+            ("vendor-init-metadata-partition-cause", {"init_variant": "metadata-partition"},
+             "UML init policy names a data disk partition or an ext4 tool: /dev/block/by-name/metadata"),
+            ("e2fsck-cause", {"entries": {"SYSTEM/bin/e2fsck": synthetic_aarch64_elf()}},
+             "nonstatic image or metadata is forbidden: SYSTEM/bin/e2fsck"),
+            ("resize2fs-cause", {"entries": {"SYSTEM/bin/resize2fs": synthetic_aarch64_elf()}},
+             "nonstatic image or metadata is forbidden: SYSTEM/bin/resize2fs"),
+            ("userdata-image-cause", {"entries": {"IMAGES/userdata.img": b"image"}},
+             "nonstatic image or metadata is forbidden: IMAGES/userdata.img"),
+            ("metadata-image-cause", {"entries": {"IMAGES/metadata.img": b"image"}},
+             "nonstatic image or metadata is forbidden: IMAGES/metadata.img"),
+            ("hostdata-fstab-cause", {"entries": {"VENDOR/etc/fstab.uml_hostdata": b"fstab"}},
+             "nonstatic image or metadata is forbidden: VENDOR/etc/fstab.uml_hostdata"),
+            ("casefolded-storage-cause", {"casefold": "1"},
+             re.escape("unexpected vendor external_storage.casefold.enabled: ['1'], expected '0'")),
+            ("unstated-casefold-cause", {"casefold": None},
+             re.escape("unexpected vendor external_storage.casefold.enabled: [], expected '0'")),
+            ("casefold-later-cause", {"casefold": "1-in-product"},
+             "PRODUCT/etc/build.prop sets external_storage.casefold.enabled after the vendor's"),
+            ("userdata-image-properties-cause",
+             {"misc_info_edits": {"needs_casefold": "1", "userdata_size": "134217728"}},
+             re.escape("describes a userdata image the guest does not have: ['needs_casefold', 'userdata_size']")),
             ("adb-secure-off-in-product-cause", {"adb_secure_variant": "product"},
              "PRODUCT/etc/build.prop sets ro.adb.secure=0: adb authorization is the stock one"),
             ("adb-secure-false-in-product-cause", {"adb_secure_variant": "product-false"},
@@ -5789,8 +5832,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "does not define the system-owned kernarium_time_zone_prop"),
             ("time-zone-missing-marker-context-cause", {"time_zone_variant": "missing-marker-context"},
              "do not label persist.sys.kernarium.timezone_applied"),
-            ("missing-userdata-quota-cause", {"missing_userdata_quota": True},
-             "userdata entry lacks the fs_mgr quota flag"),
             ("wrong-apex-filesystem-cause", {"wrong_apex_filesystem": True},
              "APEX payload must use compressed erofs, not ext4: SYSTEM/apex/com.android.fixture.apex"),
             ("apex-lz4-payload-cause",
@@ -7014,46 +7055,59 @@ def verify_erofs_board(android_root: Path) -> None:
         )
 
 
-def verify_userdata_grow(android_root: Path) -> None:
-    """The product grows userdata online, on every boot, once /data is mounted.
+def verify_folder_storage(android_root: Path) -> None:
+    """/metadata and /data are the host's folders and the bootloader message a file in /metadata.
 
-    An offline resize2fs refuses an unmounted filesystem mounted after its last full check, and
-    mount_all's e2fsck skips a clean one, so it works on the first boot and fails on every later
-    one. The kernel's online resize needs neither; the product's own init script runs it at
-    post-fs-data, and the fsck domain, which runs resize2fs, holds exactly the rules it needs."""
+    The tracked fstab passes the verifier's folder check, and its mutants do not; the product's
+    policy gives the message its own type with the writers the verifier requires; nothing in the
+    product init script or package set handles a data disk or an ext4 filesystem."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
-    script = (android_root / "overlay/config/init.vendor.rc").read_text()
-    verifier.check_userdata_grow(verifier.init_actions(script))
-    offline = script.replace(
-        "    exec - root system -- /system/bin/resize2fs /dev/block/by-name/userdata\n",
-        "    exec -- /system/bin/resize2fs /dev/block/by-name/userdata\n",
-    )
-    if offline == script:
-        fail("init.vendor.rc does not contain the online resize2fs this guard looks for")
-    try:
-        verifier.check_userdata_grow(verifier.init_actions(offline))
-    except SystemExit:
-        pass
-    else:
-        fail("a resize2fs without root's group passes the userdata grow check")
-    # The overlay's fsck rules, in the CIL form the vendor policy has them in.
-    rules = (android_root / "overlay/sepolicy/vendor/fsck.te").read_text()
+    fstab = (android_root / "overlay/config/fstab.uml").read_bytes()
+    verifier.check_folder_fstab(fstab, "tracked")
+    for label, old, new in (
+        ("an ext4 /data", b"hostdata /data darwinfs", b"/dev/block/by-name/userdata /data ext4"),
+        ("a revalidated /data", b"escape_names latemount", b"escape_names,revalidate=1000 latemount"),
+        ("a late /metadata", b"escape_names first_stage_mount", b"escape_names latemount"),
+        ("a misc partition", b"/metadata/misc /misc", b"/dev/block/by-name/misc /misc"),
+        ("no misc", b"/metadata/misc /misc emmc defaults defaults\n", b""),
+        ("a second /data", b"hostdata /data", b"hostdata /data darwinfs nodev latemount\nhostdata /data"),
+    ):
+        edited = fstab.replace(old, new, 1)
+        if edited == fstab:
+            fail(f"overlay/config/fstab.uml does not contain what the {label} mutant changes")
+        try:
+            verifier.check_folder_fstab(edited, label)
+        except SystemExit:
+            continue
+        fail(f"a fstab with {label} passes the folder storage check")
+    policy_root = android_root / "overlay/sepolicy/system_ext/private"
+    contexts = (policy_root / "file_contexts").read_bytes()
+    if verifier.file_context_label(contexts, verifier.MISC_PATH) != f"u:object_r:{verifier.MISC_TYPE}:s0":
+        fail(f"the overlay's system_ext file contexts do not label {verifier.MISC_PATH} {verifier.MISC_TYPE}")
+    rules = (policy_root / "kernarium_misc.te").read_text()
     for needle in (
-        "allow fsck self:capability sys_resource;",
-        "allow fsck system_data_root_file:dir { open read ioctl };",
-        "allowxperm fsck system_data_root_file:dir ioctl 0x6610;",
+        f"type {verifier.MISC_TYPE}, file_type;",
+        f"allow init {verifier.MISC_TYPE}:file {{ rw_file_perms relabelto }};",
+        "allow uncrypt metadata_file:dir search;",
+        f"allow uncrypt {verifier.MISC_TYPE}:file rw_file_perms;",
+        f"allow vold {verifier.MISC_TYPE}:file rw_file_perms;",
     ):
         if needle not in rules:
-            fail(f"overlay/sepolicy/vendor/fsck.te does not contain '{needle}'")
-    for line in rules.splitlines():
-        if line.startswith("allow") and "fsck_untrusted" in line:
-            fail("overlay/sepolicy/vendor/fsck.te grants the untrusted fsck domain something")
-    policy = (
-        b"(allow fsck_202604 self (capability (sys_resource)))\n"
-        b"(allow fsck_202604 system_data_root_file_202604 (dir (ioctl read open)))\n"
-        b"(allowx fsck_202604 system_data_root_file_202604 (ioctl dir (0x6610)))\n"
-    )
-    verifier.check_userdata_grow_policy(policy)
+            fail(f"overlay/sepolicy/system_ext/private/kernarium_misc.te does not contain '{needle}'")
+    if (android_root / "overlay/sepolicy/vendor/fsck.te").exists():
+        fail("the overlay still gives the fsck domain rules, but nothing checks or grows an ext4 /data")
+    script = (android_root / "overlay/config/init.vendor.rc").read_text()
+    for token in verifier.UML_INIT_DISK_TOKENS:
+        if token in script:
+            fail(f"init.vendor.rc names '{token}', but the guest has no data disk")
+    product = (android_root / "overlay/lineage_andarium.mk").read_text()
+    removed = product[product.index("KERNARIUM_REMOVED_PACKAGES := \\"):]
+    removed = removed[: removed.index("\n\n")].split()
+    for tool in ("e2fsck", "resize2fs"):
+        if tool not in removed:
+            fail(f"the product does not leave out {tool}, but no filesystem the guest mounts is ext4")
+    if "fstab.uml_hostdata" in product:
+        fail("the product still installs fstab.uml_hostdata, but one fstab serves every launch")
 
 
 def verify_zram_fstab(android_root: Path) -> None:
@@ -9774,7 +9828,7 @@ def synthetic_initramfs(fstab: str, *, wrong_fstab: bool = False,
                         module_loader: bool = False,
                         duplicate_file: bool = False,
                         module_file: str | None = None,
-                        hostdata_name: bool = True) -> bytes:
+                        retired_fstab: bool = False) -> bytes:
     if wrong_fstab:
         fstab = ext4_system_fstab(fstab)
     entries = [
@@ -9788,7 +9842,7 @@ def synthetic_initramfs(fstab: str, *, wrong_fstab: bool = False,
             4,
         ),
     ]
-    if hostdata_name:
+    if retired_fstab:
         entries.append(newc_entry(
             "first_stage_ramdisk/system/etc/fstab.uml_hostdata", 0o100644, fstab.encode(), 8))
     if module_loader:
@@ -9810,7 +9864,7 @@ def verify_initramfs_fixtures(verifier: Path) -> None:
         run_tool(verifier, good, check=True)
         for label, options in (
             ("wrong-fstab", {"wrong_fstab": True}),
-            ("no-hostdata-name", {"hostdata_name": False}),
+            ("retired-hostdata-fstab", {"retired_fstab": True}),
             ("module-loader", {"module_loader": True}),
             ("duplicate-file", {"duplicate_file": True}),
         ):
@@ -9819,6 +9873,11 @@ def verify_initramfs_fixtures(verifier: Path) -> None:
             result = run_tool(verifier, fixture)
             if result.returncode == 0:
                 fail(f"initramfs verifier accepted the {label} fixture")
+        # A released ramdisk, which carries the fstab of its own day, is read structurally:
+        # the retired second name is history there, not a fault.
+        fixture = root / "released.img"
+        fixture.write_bytes(synthetic_initramfs(fstab + "# earlier\n", retired_fstab=True))
+        run_tool(verifier, "--structural", fixture, check=True)
         # Kernel module files and metadata, in any case, name their cause.
         for module_file in (
             "fixture.ko", "fixture.ko.xz", "modules.dep", "MODULES.Dep",
@@ -10697,7 +10756,7 @@ def main() -> None:
     verify_hal_selections(android_root)
     verify_net_setup_tool(android_root)
     verify_erofs_board(android_root)
-    verify_userdata_grow(android_root)
+    verify_folder_storage(android_root)
     verify_zram_fstab(android_root)
     verify_product_identity(android_root)
     verify_hardware_identity(android_root)

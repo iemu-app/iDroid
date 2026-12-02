@@ -85,11 +85,9 @@ PATCH_FLAGS = (
     ("RECOVERYMODE", "false"),
     ("VENDORBOOT", "false"),
 )
-# Magisk keeps its modules and settings on a partition it names at boot: the
-# data disk's userdata, which first-stage init finds as the second block device
-# of the guest. The position is read from the release's own layout.
-PREINIT_DISK = "ubdb"
-PREINIT_PARTITION = "userdata"
+# Magisk keeps the data it needs before /data is mounted on a pre-init partition.
+# The guest has none: its only disk is the read-only system disk, and /metadata
+# and /data are the host's folders. The configuration names no PREINITDEVICE.
 
 # What the patch adds to the stock ramdisk, with the mode of each entry.
 ADDED_DIRECTORIES = {
@@ -406,8 +404,8 @@ def read_file(path: Path, limit: int, label: str, error: Error) -> bytes:
 
 def read_layout(path: Path, error: Error) -> bytes:
     """The bytes of a partition layout, read once with a bound. A caller reads the
-    layout through this and passes the bytes on, so that the partition it reads and
-    the pre-init device it names come from one layout."""
+    layout through this and passes the bytes on, so that the partition it reads
+    comes from the layout it checked."""
     return read_file(path, MAX_LAYOUT, "the partition layout", error)
 
 
@@ -430,24 +428,10 @@ def read_partition(disk: Path, layout: bytes, name: str, error: Error) -> bytes:
         return android_image.read_exact(handle, size, f"partition {name}", error)
 
 
-def preinit_device(layout: bytes, error: Error) -> str:
-    """The guest's name of the data disk's userdata partition, from the layout."""
-    try:
-        document = json.loads(layout.decode("utf-8"))
-        partitions = document["data_disk"]["partitions"]
-        names = [entry["name"] for entry in partitions]
-    except (UnicodeError, ValueError, KeyError, TypeError) as failure:
-        raise error(f"cannot read the data disk partitions of the layout: {failure}") from failure
-    if names.count(PREINIT_PARTITION) != 1:
-        raise error(f"the data disk layout has no single {PREINIT_PARTITION} partition")
-    return f"{PREINIT_DISK}{names.index(PREINIT_PARTITION) + 1}"
-
-
-def backup_config(preinit: str, stock_sha1: str, *, with_preinit: bool = True) -> bytes:
-    """The text of .backup/.magisk that the patch writes for these inputs."""
+def backup_config(stock_sha1: str) -> bytes:
+    """The text of .backup/.magisk that the patch writes for these inputs: the fixed
+    flags and the stock image's SHA-1, and no pre-init partition."""
     lines = [f"{key}={value}" for key, value in PATCH_FLAGS]
-    if with_preinit:
-        lines.append(f"PREINITDEVICE={preinit}")
     lines.append(f"SHA1={stock_sha1}")
     return ("\n".join(lines) + "\n").encode("ascii")
 
@@ -718,7 +702,6 @@ def verify_patched(
     patched: bytes,
     stock: bytes,
     apk: zipfile.ZipFile,
-    preinit: str,
     error: Error,
 ) -> None:
     """The patched init_boot is its stock image plus what Magisk adds, and nothing else.
@@ -739,7 +722,7 @@ def verify_patched(
       - overlay.d/sbin/{magisk,init-ld}.xz the APK's arm64 binaries;
       - the added entries with their fixed modes and root ownership, the removal
         list naming the entries the patch added, and .backup/.magisk the fixed
-        patch flags, the pre-init partition and the SHA-1 of the stock image.
+        patch flags and the SHA-1 of the stock image, with no pre-init partition.
     """
     _, stock_ramdisk = boot_ramdisk(stock, "stock init_boot", error)
     _, patched_ramdisk = boot_ramdisk(patched, "patched init_boot", error)
@@ -804,11 +787,11 @@ def verify_patched(
     removal = after[REMOVAL_LIST_ENTRY].payload
     if removal != b"".join(entry.encode("ascii") + b"\0" for entry in REMOVAL_LIST):
         raise error("the patched ramdisk's removal list is not the list of the entries it added")
-    expected_config = backup_config(preinit, hashlib.sha1(stock).hexdigest())
+    expected_config = backup_config(hashlib.sha1(stock).hexdigest())
     if after[CONFIG_ENTRY].payload != expected_config:
         raise error(
-            "the patched ramdisk's .backup/.magisk is not the fixed patch inputs, the data "
-            "disk's pre-init partition and the SHA-1 of the stock image"
+            "the patched ramdisk's .backup/.magisk is not the fixed patch inputs and the "
+            "SHA-1 of the stock image, without a pre-init partition"
         )
 
 
@@ -849,11 +832,5 @@ def verify_release_root(
     ):
         raise error("the root record's stock digests are not those of the release's init_boot")
     with open_apk(contents[record["apk"]["path"]], error) as apk:
-        verify_patched(
-            contents[patched["path"]],
-            stock,
-            apk,
-            preinit_device(layout, error),
-            error,
-        )
+        verify_patched(contents[patched["path"]], stock, apk, error)
     return record

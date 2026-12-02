@@ -235,7 +235,8 @@ def fake_magiskboot(argv: list[str]) -> int:
 
 # The script follows Magisk's boot_patch.sh in its commands and their order. The
 # real one asks the guest's magisk for the pre-init partition, which cannot run on
-# the builder: this one leaves PREINITDEVICE out unless told to write it.
+# the builder, and the guest has none: this one leaves PREINITDEVICE out unless
+# told to write it.
 PATCH_SCRIPT = r"""#!/system/bin/sh
 cd "$(dirname "$0")"
 BOOTIMAGE="$1"
@@ -320,7 +321,7 @@ def stock_entries() -> dict:
     }
 
 
-def reference_patched(stock: dict, preinit: str, stock_sha1: str) -> dict:
+def reference_patched(stock: dict, stock_sha1: str) -> dict:
     """What Magisk's patch makes of the stock entries, by the test's own account."""
     Entry = magisk_image.Entry
     entries = dict(stock)
@@ -339,26 +340,24 @@ def reference_patched(stock: dict, preinit: str, stock_sha1: str) -> dict:
         name.encode() + b"\0" for name in (
             "overlay.d", "overlay.d/sbin", "overlay.d/sbin/init-ld.xz", "overlay.d/sbin/magisk.xz")))
     entries[".backup/.magisk"] = Entry(
-        stat.S_IFREG, 0, 0, (0, 0), magisk_image.backup_config(preinit, stock_sha1))
+        stat.S_IFREG, 0, 0, (0, 0), magisk_image.backup_config(stock_sha1))
     return entries
 
 
 class Fixture:
     """A synthetic stock init_boot in a disk and layout, and a synthetic APK and pin."""
 
-    def __init__(self, directory: Path, *, userdata: bool = True) -> None:
+    def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.stock = stock_entries()
         raw = newc_dump(self.stock, order=list(self.stock), tail=196)
         self.stock_image = boot_image(raw, size=65536)
-        self.preinit = "ubdb3"
         self.disk = directory / "system.img"
         self.layout = directory / "partition-layout.json"
         start = 8192
         tail = 4096
         disk = bytes(start) + self.stock_image + bytes(tail)
         self.disk.write_bytes(disk)
-        names = ["misc", "metadata"] + (["userdata"] if userdata else [])
         self.layout.write_text(json.dumps({
             "schema_version": 3,
             "sector_size": 512,
@@ -369,7 +368,6 @@ class Fixture:
                     {"name": "system", "start_bytes": start + len(self.stock_image), "size_bytes": tail},
                 ],
             },
-            "data_disk": {"partitions": [{"name": name} for name in names]},
         }))
         self.stock_sha1 = hashlib.sha1(self.stock_image).hexdigest()
 
@@ -391,7 +389,7 @@ class Fixture:
         return path
 
     def patched_reference(self) -> bytes:
-        entries = reference_patched(self.stock, self.preinit, self.stock_sha1)
+        entries = reference_patched(self.stock, self.stock_sha1)
         header = bytearray(self.stock_image[:4096])
         ramdisk = lz4_legacy(newc_dump(entries))
         struct.pack_into("<I", header, 12, len(ramdisk))

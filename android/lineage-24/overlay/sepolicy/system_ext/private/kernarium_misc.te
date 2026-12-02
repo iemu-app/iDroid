@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bootloader message is the file /metadata/misc (fstab.uml's /misc line),
+# which the host reads before each start. The host makes it without a label, and
+# init.rc's restorecon at early-init gives it this one. The domains AOSP lets
+# write the misc block device that this image runs write it here: init, for
+# `reboot recovery` and `reboot bootloader`; uncrypt, which RecoverySystem starts
+# to set a command (a factory reset, RescueParty's prompt); and vold.
+type kernarium_misc_file, file_type;
+
+allow init kernarium_misc_file:file { rw_file_perms relabelto };
+allow uncrypt metadata_file:dir search;
+allow uncrypt kernarium_misc_file:file rw_file_perms;
+allow vold kernarium_misc_file:file rw_file_perms;

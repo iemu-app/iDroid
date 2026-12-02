@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# darwinfs, a directory the host shares: each file keeps its label in an
-# extended attribute, as ext4's do (tools/kernarium_host_media.rc).
+# darwinfs, the directories the host shares (/metadata and /data, and the shared
+# storage): each file keeps its label in an extended attribute. A file the host
+# made has none and is unlabeled until init labels it (restorecon).
 fs_use_xattr darwinfs u:object_r:labeledfs:s0;

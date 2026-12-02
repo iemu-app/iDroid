@@ -1172,9 +1172,10 @@ anywhere is a blocker. The candidate must show:
   same host build), `MemAvailable`, the zygote's `dumpsys meminfo`, and image
   sizes.
 - **Storage.** The read-only partition hashes match the layout, the guest boots
-  on a blank data disk it formats itself, recovery's "wipe data" resets
-  `userdata`, a newer release keeps an older instance's apps and data and an
-  older release on a newer instance is refused.
+  on empty data and metadata folders and labels them, a factory reset from
+  Settings empties both through the bootloader message, a newer release keeps
+  an older instance's apps and data and an older release on a newer instance
+  is refused.
 - **Hardware video** (a guest started with `--video`). `MediaCodecList` lists
   the five `c2.v4l2.*` codecs with no SELinux or seccomp denial; the encoder
   and decoder classes of the media CTS modules pass on both ABIs through the

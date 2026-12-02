@@ -873,21 +873,18 @@ def verify_semantics(
             fail("release kernel command line differs from tracked policy")
 
     fstab = (release_root / "support/fstab.uml").read_text(encoding="utf-8")
-    for name in (
-        "system",
-        "system_ext",
-        "product",
-        "vendor",
-        "odm",
-        "metadata",
-        "userdata",
-        "misc",
-    ):
+    for name in ("system", "system_ext", "product", "vendor", "odm"):
         if f"/dev/block/by-name/{name}" not in fstab:
             fail(f"release fstab is missing fixed partition {name}")
     for forbidden in ("logical", "slotselect", "avb", "_dlkm"):
         if forbidden in fstab:
             fail(f"release fstab contains unsupported token: {forbidden}")
+    # The target-files verifier checks the tracked fstab's contract (/metadata and /data in
+    # the host's folders, /misc a file); a release the tracked tree builds carries it as is.
+    if enforce_tracked_policy and fstab.encode("utf-8") != (
+        android_root / "overlay/config/fstab.uml"
+    ).read_bytes():
+        fail("release fstab differs from the tracked overlay's")
 
     for relative in (
         "support/vintf-manifest.xml",

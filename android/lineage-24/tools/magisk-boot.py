@@ -20,10 +20,9 @@ It refuses to run as the machine's root and accepts the root of a user namespace
 With MAGISK_BOOT_LOG_DIR set to an absolute directory, every step's whole output and
 every image the script made are kept there, whether the run passes or fails.
 
-The script cannot name the data disk's userdata partition, which it asks the
-guest's own magisk for; the tool therefore writes the missing PREINITDEVICE line
-into .backup/.magisk itself when the script did not, with magiskboot, and
-repacks.
+The guest has no pre-init partition (magisk_image.py), so .backup/.magisk names
+none: the script asks the guest's own magisk for one, which cannot run on the
+builder, and a configuration that names one is refused.
 
     magisk-boot.py record --root-dir DIR --disk system.img \\
         --layout partition-layout.json
@@ -163,17 +162,16 @@ def run_step(
     return output
 
 
-def patch_once(archive, stock: bytes, preinit: str, work: Path, keep: Keeper | None = None) -> bytes:
+def patch_once(archive, stock: bytes, work: Path, keep: Keeper | None = None) -> bytes:
     """One run of Magisk's patcher in the private directory `work`."""
     try:
-        return patch_in(archive, stock, preinit, work, keep)
+        return patch_in(archive, stock, work, keep)
     finally:
         if keep is not None:
             keep.image(NEW_IMAGE, work / NEW_IMAGE)
-            keep.image("final-boot.img", work / "final-boot.img")
 
 
-def patch_in(archive, stock: bytes, preinit: str, work: Path, keep: Keeper | None) -> bytes:
+def patch_in(archive, stock: bytes, work: Path, keep: Keeper | None) -> bytes:
     for name, member, mode in STAGED:
         path = work / name
         path.write_bytes(magisk_image.apk_member(archive, member, error))
@@ -188,7 +186,6 @@ def patch_in(archive, stock: bytes, preinit: str, work: Path, keep: Keeper | Non
         # descriptor that is not there, and unmount system directories when it aborts.
         "BOOTMODE": "true",
         **dict(magisk_image.PATCH_FLAGS),
-        "PREINITDEVICE": preinit,
     }
     run_step(
         [SHELL, "boot_patch.sh", STOCK_IMAGE], work, env, "Magisk's boot_patch.sh",
@@ -199,8 +196,6 @@ def patch_in(archive, stock: bytes, preinit: str, work: Path, keep: Keeper | Non
         raise error(f"boot_patch.sh produced no {NEW_IMAGE}")
     image = magisk_image.read_file(produced, len(stock), f"the {NEW_IMAGE} of boot_patch.sh", error)
 
-    # The script reads the data disk's partition from the guest's own magisk,
-    # which cannot run here: complete .backup/.magisk when it left the line out.
     _, ramdisk = magisk_image.boot_ramdisk(image, "patched init_boot", error)
     entries = magisk_image.parse_newc(
         magisk_image.decode_ramdisk(ramdisk, "patched", error), error
@@ -208,29 +203,12 @@ def patch_in(archive, stock: bytes, preinit: str, work: Path, keep: Keeper | Non
     config = entries.get(magisk_image.CONFIG_ENTRY)
     if config is None:
         raise error(f"the patched ramdisk has no {magisk_image.CONFIG_ENTRY}")
-    stock_sha1 = hashlib.sha1(stock).hexdigest()
-    wanted = magisk_image.backup_config(preinit, stock_sha1)
-    if config.payload == wanted:
-        return image
-    if config.payload != magisk_image.backup_config(preinit, stock_sha1, with_preinit=False):
+    if config.payload != magisk_image.backup_config(hashlib.sha1(stock).hexdigest()):
         raise error(
-            f"the patcher wrote an unexpected {magisk_image.CONFIG_ENTRY}: it has neither "
-            "the fixed patch inputs with the pre-init partition nor without it"
+            f"the patcher wrote an unexpected {magisk_image.CONFIG_ENTRY}: it is not the fixed "
+            "patch inputs without a pre-init partition"
         )
-    (work / "config.new").write_bytes(wanted)
-    run_step(
-        [str(work / "magiskboot"), "cpio", "ramdisk.cpio",
-         f"add 000 {magisk_image.CONFIG_ENTRY} config.new"],
-        work, env, "magiskboot cpio", keep, "magiskboot-cpio",
-    )
-    run_step(
-        [str(work / "magiskboot"), "repack", STOCK_IMAGE, "final-boot.img"],
-        work, env, "magiskboot repack", keep, "magiskboot-repack",
-    )
-    final = work / "final-boot.img"
-    if final.is_symlink() or not final.is_file():
-        raise error("magiskboot repack produced no image")
-    return magisk_image.read_file(final, len(stock), "the image magiskboot repacked", error)
+    return image
 
 
 def first_difference(left: bytes, right: bytes) -> int:
@@ -289,13 +267,12 @@ def patch(arguments: argparse.Namespace) -> None:
     layout = magisk_image.read_layout(arguments.layout, error)
     stock = magisk_image.read_partition(arguments.disk, layout, "init_boot", error)
     magisk_image.boot_ramdisk(stock, "the release's init_boot", error)
-    preinit = magisk_image.preinit_device(layout, error)
     results: list[bytes] = []
     with magisk_image.open_apk(snapshot, error) as archive:
         for run in range(1, RUNS + 1):
             work = Path(tempfile.mkdtemp(prefix=".magisk-boot."))
             try:
-                results.append(patch_once(archive, stock, preinit, work, Keeper(logs, run)))
+                results.append(patch_once(archive, stock, work, Keeper(logs, run)))
             finally:
                 shutil.rmtree(work, ignore_errors=True)
         for number, result in enumerate(results[1:], 2):
@@ -307,7 +284,7 @@ def patch(arguments: argparse.Namespace) -> None:
                     f"{first_difference(results[0], result)}): the result must be a function "
                     "of the stock image, the APK and the flags"
                 )
-        magisk_image.verify_patched(results[0], stock, archive, preinit, error)
+        magisk_image.verify_patched(results[0], stock, archive, error)
 
     # Both files are written in a private directory beside the output and published
     # together by renaming it: a failure on the way leaves nothing behind, so the

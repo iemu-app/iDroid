@@ -126,7 +126,6 @@ def build_target_files(path: Path, ota: str) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("META/apexkeys.txt", APEXKEYS)
         archive.writestr("META/apkcerts.txt", APKCERTS)
-        archive.writestr("IMAGES/userdata.img", b"seed")
         archive.writestr("SYSTEM/etc/security/otacerts.zip", otacerts(*system))
         archive.writestr(
             "RECOVERY/RAMDISK/system/etc/security/otacerts.zip", otacerts(*recovery)
@@ -262,9 +261,6 @@ def main() -> None:
         for forbidden in ("cts.certs", "CtsHelper", "Presigned", "cts.shim", "Settings.apk"):
             if forbidden in joined:
                 fail(f"{forbidden} must not be routed to a release key")
-        with zipfile.ZipFile(ok["signed_zip"]) as archive:
-            if archive.read("IMAGES/userdata.img") != b"seed":
-                fail("the data seed image was not carried into the signed archive")
         # The OTA certificate is named by the relative path the signer was given, not by a directory of the build host.
         first = ota_members(ok["signed_zip"])
         if first != {name: ["keys/releasekey.x509.pem"] for name in OTA_ZIPS}:

@@ -14,6 +14,8 @@ import android_image
 
 MAX_INITRAMFS_SIZE = 256 * 1024 * 1024
 UML_FSTAB_PATHS = tuple(f"first_stage_ramdisk/system/etc/{name}" for name in android_image.FIRST_STAGE_FSTAB_NAMES)
+# The fstab a launch with /data in a host folder once selected; one fstab now serves every launch.
+RETIRED_FSTAB_PATH = "first_stage_ramdisk/system/etc/fstab.uml_hostdata"
 FORBIDDEN_PATHS = {
     "system/bin/modprobe",
     "system/bin/snapuserd",
@@ -71,6 +73,8 @@ def main() -> None:
             fail(f"archive does not contain a regular UML first-stage fstab: {path}")
         if not args.structural and fstab.payload != android_image.tracked_fstab(error):
             fail(f"archive does not contain the exact current UML first-stage fstab: {path}")
+    if not args.structural and RETIRED_FSTAB_PATH in entries:
+        fail(f"archive contains a first-stage fstab no launch selects: {RETIRED_FSTAB_PATH}")
 
     for name, entry in entries.items():
         path = PurePosixPath(name)

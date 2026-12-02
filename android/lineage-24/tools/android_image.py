@@ -73,17 +73,16 @@ DT_STRTAB = 5
 DT_STRSZ = 10
 
 
-def tracked_fstab(error: Error, name: str = "fstab.uml") -> bytes:
-    """Return a UML fstab the product installs: fstab.uml in vendor and first
-    stage, or fstab.uml_hostdata in vendor."""
-    path = ANDROID_ROOT / "overlay/config" / name
+def tracked_fstab(error: Error) -> bytes:
+    """Return the UML fstab the product installs in vendor and the first stage."""
+    path = ANDROID_ROOT / "overlay/config/fstab.uml"
     if path.is_symlink() or not path.is_file():
         raise error(f"tracked UML fstab is missing: {path}")
     return path.read_bytes()
 
 
-# The first stage finds its fstab under either name the launcher selects.
-FIRST_STAGE_FSTAB_NAMES = ("fstab.uml", "fstab.uml_hostdata")
+# The name the first stage finds its fstab under (androidboot.fstab_suffix=uml).
+FIRST_STAGE_FSTAB_NAMES = ("fstab.uml",)
 
 
 # The two parameters of the compressed EROFS the read-only partitions share,

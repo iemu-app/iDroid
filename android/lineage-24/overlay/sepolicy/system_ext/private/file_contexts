@@ -11,3 +11,5 @@
 # Moves a guest that started with an older release to the on-screen keyboard default, once.
 /(system_ext|system/system_ext)/bin/kernarium_keyboard_default\.sh  u:object_r:kernarium_keyboard_default_exec:s0
 
+# The bootloader message, which the host reads before each start (kernarium_misc.te).
+/metadata/misc  u:object_r:kernarium_misc_file:s0
