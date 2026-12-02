@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 49U
+#define KERNARIUM_RUNTIME_API_VERSION 50U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -901,18 +901,20 @@ typedef void (*kernarium_runtime_set_location_receiver_callback_function)(
 typedef int (*kernarium_runtime_report_location_function)(
     const kernarium_runtime_location_fix* fix);
 
-/* The hardware keyboard, mouse and pointer of an Android guest
- * (darwin/device/input/README.md). The guest has the three devices from boot,
- * unplugged: it sees no keyboard, mouse or cursor until the application plugs
- * them, and unplugging takes them away again with every key and button
- * released. What the application last asked of each device holds for the run:
- * a guest that restarts itself has the devices plugged as the application left
- * them, and a plug asked for between two boots is kept for the next. A plug
- * that is asked for before the guest's driver has probed takes effect when it
- * has. The guest registers each device once its driver has set it up, and the
- * runtime says so with KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED and
+/* The hardware keyboard, mouse and pointer of an Android guest, and its
+ * stylus (runtime API 50; darwin/device/input/README.md). The guest has the
+ * devices from boot, unplugged: it sees no keyboard, mouse, cursor or pen until
+ * the application plugs them, and unplugging takes them away again with every
+ * key and button released and the pen out of range. What the application last
+ * asked of each device holds for the run: a guest that restarts itself has the
+ * devices plugged as the application left them, and a plug asked for between
+ * two boots is kept for the next. A plug that is asked for before the guest's
+ * driver has probed takes effect when it has. The guest registers each device
+ * once its driver has set it up, and the runtime says so with
+ * KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED,
  * KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED (the pointer is registered
- * while the mouse and the absolute pointer both are), and says they are not
+ * while the mouse and the absolute pointer both are) and
+ * KERNARIUM_RUNTIME_INPUT_STATUS_STYLUS_REGISTERED, and says they are not
  * when the guest restarts and when the run ends. An Android guest whose kernel
  * lacks the hot-plug topic never registers them: a plug changes nothing of
  * what it sees, and input sent to them is dropped. An application that takes
@@ -930,6 +932,9 @@ enum {
     /* The mouse, which is the relative mouse and the absolute pointer together:
      * Android sees one mouse, with its own cursor. */
     KERNARIUM_RUNTIME_INPUT_MOUSE = 2,
+    /* The stylus: a pen on the display, which Android sees as a stylus with
+     * pressure, tilt and hover. */
+    KERNARIUM_RUNTIME_INPUT_STYLUS = 3,
 };
 
 /* The bits of the buttons of send_pointer and send_mouse, in the order of
@@ -993,9 +998,56 @@ typedef int (*kernarium_runtime_send_mouse_function)(
     int32_t wheel,
     int32_t horizontal_wheel);
 
-/* What the guest tells the host of the keyboard and the mouse: the lock lights
- * of its keyboard, an application capturing or releasing the pointer, and
- * whether it has registered the devices. */
+/* The stylus's state and its barrel buttons (runtime API 50). */
+enum {
+    /* The host no longer sees the pen: it leaves Android's display. */
+    KERNARIUM_RUNTIME_STYLUS_OUT_OF_RANGE = 0,
+    /* Over the display, not touching it. */
+    KERNARIUM_RUNTIME_STYLUS_HOVERING = 1,
+    KERNARIUM_RUNTIME_STYLUS_TOUCHING = 2,
+};
+enum {
+    /* Android's primary and secondary stylus buttons. */
+    KERNARIUM_RUNTIME_STYLUS_BUTTON_PRIMARY = 1U << 0,
+    KERNARIUM_RUNTIME_STYLUS_BUTTON_SECONDARY = 1U << 1,
+};
+
+/* One state of the pen. `x` and `y` are in the touchscreen's range (see
+ * send_touch) over the guest's display. `pressure` is a fraction of the most
+ * the pen reports, 0 through 1, and `distance` the height of a hovering pen
+ * as a fraction of the most at which the host still sees it, 0 through 1.
+ * `altitude` is the angle between the pen and the display in radians (pi/2
+ * stands it upright), and `azimuth` the direction its far end leans toward, in
+ * radians from the display's +x axis toward its +y axis, which points down.
+ * `buttons` holds the KERNARIUM_RUNTIME_STYLUS_BUTTON_ bits (any other is
+ * ignored). The state's fields that do not apply to it are ignored, and so are
+ * the buttons of a pen out of range. */
+typedef struct kernarium_runtime_stylus_state {
+    /* sizeof(kernarium_runtime_stylus_state). */
+    uint32_t struct_size;
+    uint32_t state;
+    uint32_t x;
+    uint32_t y;
+    float pressure;
+    float distance;
+    float altitude;
+    float azimuth;
+    uint32_t buttons;
+} kernarium_runtime_stylus_state;
+
+/* The pen as it now is (runtime API 50). The guest's stylus reports what
+ * changed: a pen that comes into range, hovers, touches, lifts, leaves, and
+ * its buttons. Nothing the pen does wakes a guest that suspended itself, as a
+ * touch does not. Returns 0, -EINVAL for a null state, a `struct_size` that
+ * does not cover the struct, a state that is no KERNARIUM_RUNTIME_STYLUS_
+ * value, or a pen in range at a position out of range or with a float that is
+ * not a number, or -ENODEV. */
+typedef int (*kernarium_runtime_send_stylus_function)(
+    const kernarium_runtime_stylus_state* state);
+
+/* What the guest tells the host of the keyboard, the mouse and the stylus: the
+ * lock lights of its keyboard, an application capturing or releasing the
+ * pointer, and whether it has registered the devices. */
 enum {
     KERNARIUM_RUNTIME_INPUT_STATUS_NUM_LOCK = 1,
     KERNARIUM_RUNTIME_INPUT_STATUS_CAPS_LOCK = 2,
@@ -1008,6 +1060,9 @@ enum {
      * lost either (off). Off also when the guest restarts and when the run
      * ends. */
     KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED = 6,
+    /* The guest registered the stylus (on) or no longer has it (off; runtime
+     * API 50). Off also when the guest restarts and when the run ends. */
+    KERNARIUM_RUNTIME_INPUT_STATUS_STYLUS_REGISTERED = 7,
 };
 
 /* `on` is nonzero when the light is lit, the pointer is captured or the device
@@ -1382,6 +1437,7 @@ typedef struct kernarium_runtime_api {
         set_video_layers_callback;
     kernarium_runtime_set_held_video_layers_function set_held_video_layers;
     kernarium_runtime_answer_rescue_prompt_function answer_rescue_prompt;
+    kernarium_runtime_send_stylus_function send_stylus;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -62,6 +63,8 @@ constexpr KindInfo kindInfo(DeviceKind kind) noexcept
     case DeviceKind::pointer:
         return {"Virtio pointer", "Kernarium Pointer", "kernarium-pointer-0",
                 5};
+    case DeviceKind::stylus:
+        return {"Virtio stylus", "Kernarium Stylus", "kernarium-stylus-0", 6};
     }
     return {"Virtio input", "Kernarium Input", "kernarium-input-0", 0};
 }
@@ -726,6 +729,59 @@ void pointerEventBits(protocol::InputConfig& config, std::uint8_t subselect)
     }
 }
 
+/* A tablet's pen, direct on the display: the tool, the contact and the two
+ * barrel buttons, the position on the touchscreen's range, the pressure, the
+ * hover distance and the tilt. */
+void stylusEventBits(protocol::InputConfig& config, std::uint8_t subselect)
+{
+    if (subselect == protocol::eventKey) {
+        setBit(config.value.bitmap, protocol::buttonToolPen);
+        setBit(config.value.bitmap, protocol::buttonTouch);
+        setBit(config.value.bitmap, protocol::buttonStylus);
+        setBit(config.value.bitmap, protocol::buttonStylus2);
+    } else if (subselect == protocol::eventAbsolute) {
+        setBit(config.value.bitmap, protocol::absoluteX);
+        setBit(config.value.bitmap, protocol::absoluteY);
+        setBit(config.value.bitmap, protocol::absolutePressure);
+        setBit(config.value.bitmap, protocol::absoluteDistance);
+        setBit(config.value.bitmap, protocol::absoluteTiltX);
+        setBit(config.value.bitmap, protocol::absoluteTiltY);
+    }
+}
+
+/* The stylus's axis `axis`, if it has one. The tilt's minimum is negative,
+ * which the configuration carries as its 32-bit two's complement. */
+std::optional<protocol::InputAbsoluteInfo> stylusAxis(std::uint8_t axis)
+{
+    const auto range = [](std::int32_t minimum, std::uint32_t maximum,
+                           std::uint32_t resolution = 0) {
+        return protocol::InputAbsoluteInfo {
+            .minimum = static_cast<std::uint32_t>(minimum),
+            .maximum = maximum,
+            .fuzz = 0,
+            .flat = 0,
+            .resolution = resolution,
+        };
+    };
+    switch (axis) {
+    case protocol::absoluteX:
+    case protocol::absoluteY:
+        return range(0, protocol::touchscreenAbsoluteMaximum);
+    case protocol::absolutePressure:
+        return range(0, protocol::stylusPressureMaximum);
+    case protocol::absoluteDistance:
+        return range(0, protocol::stylusDistanceMaximum);
+    case protocol::absoluteTiltX:
+    case protocol::absoluteTiltY:
+        return range(
+            -protocol::stylusTiltMaximum,
+            static_cast<std::uint32_t>(protocol::stylusTiltMaximum),
+            protocol::stylusTiltResolution);
+    default:
+        return std::nullopt;
+    }
+}
+
 } // namespace
 
 protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
@@ -758,7 +814,9 @@ protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
         break;
     }
     case protocol::configPropertyBits:
-        if (plugged && kind_ == DeviceKind::touchscreen && subselect_ == 0) {
+        if (plugged && subselect_ == 0 &&
+            (kind_ == DeviceKind::touchscreen ||
+             kind_ == DeviceKind::stylus)) {
             setBit(config.value.bitmap, protocol::propertyDirect);
             config.size = bitmapSize(config.value.bitmap);
         }
@@ -781,6 +839,9 @@ protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
             break;
         case DeviceKind::pointer:
             pointerEventBits(config, subselect_);
+            break;
+        case DeviceKind::stylus:
+            stylusEventBits(config, subselect_);
             break;
         }
         config.size = bitmapSize(config.value.bitmap);
@@ -819,6 +880,9 @@ protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
                     static_cast<std::uint32_t>(
                         protocol::touchscreenTrackingIdMaximum) :
                     protocol::pointerAbsoluteMaximum);
+        } else if (kind_ == DeviceKind::stylus) {
+            if (const auto info = stylusAxis(subselect_))
+                copyValue(config, *info);
         }
         break;
     default:

@@ -285,15 +285,16 @@ Kernarium attaches:
   host's), and prints the ROTATE_AND_CROP settings that reach the cameras and
   the process's footprint when a capture session opens, closes and after each
   still. The Linux runtime keeps both entries and never calls back;
-- an Android-only hardware keyboard, mouse and pointer
+- an Android-only hardware keyboard, mouse, pointer and stylus
   ([the devices](../darwin/device/input/README.md)), the last Virtio devices,
   unplugged until the application plugs them (`set_input_connected`) and then
-  fed with `send_keyboard_usage`, `send_pointer` and `send_mouse`; the guest's
-  lock lights and pointer capture come back through
-  `set_input_status_callback` (runtime API 33), and so does whether the guest
-  has registered the keyboard and the pointer (runtime API 35), off again at a
-  guest restart and at the run's end. The Linux runtime keeps the entries and
-  answers `-ENODEV`. Kernarium itself uses none of them;
+  fed with `send_keyboard_usage`, `send_pointer`, `send_mouse` and
+  `send_stylus` (runtime API 50); the guest's lock lights and pointer capture
+  come back through `set_input_status_callback` (runtime API 33), and so does
+  whether the guest has registered the keyboard, the pointer (runtime API 35)
+  and the stylus (runtime API 50), off again at a guest restart and at the
+  run's end. The Linux runtime keeps the entries and answers `-ENODEV`.
+  Kernarium itself uses none of them;
 - a Virtio-GPU Metal framebuffer; and
 - the guest's `ttyS0` stream mirrored to a terminal view.
 

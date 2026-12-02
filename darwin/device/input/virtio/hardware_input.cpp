@@ -12,10 +12,12 @@ namespace uml::input::virtio {
 HardwareInput::HardwareInput(
     std::shared_ptr<EventQueue> keyboard,
     std::shared_ptr<EventQueue> mouse,
-    std::shared_ptr<EventQueue> pointer)
+    std::shared_ptr<EventQueue> pointer,
+    std::shared_ptr<EventQueue> stylus)
     : keyboardQueue_(std::move(keyboard))
     , mouseQueue_(std::move(mouse))
     , pointerQueue_(std::move(pointer))
+    , stylusQueue_(std::move(stylus))
 {
     if (!keyboardQueue_ || !mouseQueue_ || !pointerQueue_)
         throw std::invalid_argument("invalid hardware input options");
@@ -48,6 +50,12 @@ HardwareInput::HardwareInput(
         if (event.kind == StatusEvent::Kind::registration)
             registered(DeviceKind::pointer, event);
     });
+    if (stylusQueue_) {
+        stylusQueue_->setStatusSink([this](const StatusEvent& event) {
+            if (event.kind == StatusEvent::Kind::registration)
+                registered(DeviceKind::stylus, event);
+        });
+    }
 }
 
 HardwareInput::~HardwareInput()
@@ -55,6 +63,8 @@ HardwareInput::~HardwareInput()
     keyboardQueue_->setStatusSink({});
     mouseQueue_->setStatusSink({});
     pointerQueue_->setStatusSink({});
+    if (stylusQueue_)
+        stylusQueue_->setStatusSink({});
 }
 
 void HardwareInput::setStatusCallback(StatusCallback callback)
@@ -82,6 +92,9 @@ void HardwareInput::registered(DeviceKind kind, const StatusEvent& event)
         break;
     case DeviceKind::pointer:
         status = HardwareStatus::pointerRegistered;
+        break;
+    case DeviceKind::stylus:
+        status = HardwareStatus::stylusRegistered;
         break;
     default:
         return;
@@ -117,6 +130,20 @@ void HardwareInput::setMouseConnected(bool connected)
     pointer_.reset();
 }
 
+void HardwareInput::setStylusConnected(bool connected)
+{
+    if (!stylusQueue_)
+        return;
+    std::lock_guard lock(mutex_);
+    if (connected) {
+        if (stylusQueue_->setConnected(true))
+            stylus_.reset();
+        return;
+    }
+    stylusQueue_->disconnect(stylus_.leave().span());
+    stylus_.reset();
+}
+
 bool HardwareInput::keyboardConnected() const noexcept
 {
     return keyboardQueue_->connected();
@@ -125,6 +152,11 @@ bool HardwareInput::keyboardConnected() const noexcept
 bool HardwareInput::mouseConnected() const noexcept
 {
     return mouseQueue_->connected();
+}
+
+bool HardwareInput::stylusConnected() const noexcept
+{
+    return stylusQueue_ && stylusQueue_->connected();
 }
 
 bool HardwareInput::key(std::uint16_t code, bool pressed)
@@ -182,6 +214,19 @@ bool HardwareInput::mouse(
     const auto report = mouse_.update(dx, dy, buttons, wheel, horizontalWheel);
     if (mouseQueue_->enqueue(report.span()))
         mouse_.reset();
+    return report.wakes;
+}
+
+bool HardwareInput::stylus(const StylusSample& sample)
+{
+    if (!stylusQueue_)
+        return false;
+    std::lock_guard lock(mutex_);
+    if (!stylusQueue_->connected())
+        return false;
+    const auto report = stylus_.update(sample);
+    if (stylusQueue_->enqueue(report.span()))
+        stylus_.reset();
     return report.wakes;
 }
 

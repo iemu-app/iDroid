@@ -20,18 +20,21 @@ enum class DeviceKind {
     touchscreen,
     /* The side keys: Power, the volume keys, Back and Home. */
     keyboard,
-    /* The hardware keyboard, mouse and pointer exist from boot and are
-     * plugged and unplugged by the host (EventQueue::Attachment::pluggable). */
+    /* The hardware keyboard, mouse, pointer and stylus exist from boot and
+     * are plugged and unplugged by the host
+     * (EventQueue::Attachment::pluggable). */
     hardwareKeyboard,
     mouse,
     pointer,
+    stylus,
 };
 
 /* Whether the host plugs and unplugs a device of this kind. */
 [[nodiscard]] constexpr bool pluggable(DeviceKind kind) noexcept
 {
     return kind == DeviceKind::hardwareKeyboard ||
-        kind == DeviceKind::mouse || kind == DeviceKind::pointer;
+        kind == DeviceKind::mouse || kind == DeviceKind::pointer ||
+        kind == DeviceKind::stylus;
 }
 
 /* What the guest tells the host on the status queue, as the host sees it. */

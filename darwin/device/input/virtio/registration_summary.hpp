@@ -10,17 +10,17 @@
 namespace uml::input::virtio {
 
 /* What the guest has registered of the hardware input, as the application is
- * told: the keyboard, and the pointer, which is the mouse and the absolute
- * pointer together (they are one mouse to Android, plugged together, and the
- * application needs both). The pointer counts as registered while both of its
- * devices are.
+ * told: the keyboard, the pointer, which is the mouse and the absolute pointer
+ * together (they are one mouse to Android, plugged together, and the
+ * application needs both), and the stylus. The pointer counts as registered
+ * while both of its devices are.
  *
- * The statuses of the three devices arrive on three transport threads, so the
+ * The statuses of the devices arrive on their transport threads, so the
  * caller serialises the calls and the notice that follows each, which keeps
  * the order the application sees the order of the changes. */
 class RegistrationSummary final {
 public:
-    enum class Group : std::uint8_t { keyboard, pointer };
+    enum class Group : std::uint8_t { keyboard, pointer, stylus };
 
     struct Edge {
         Group group;
@@ -52,27 +52,39 @@ public:
                 ? std::optional<Edge> {Edge {Group::pointer, after}}
                 : std::nullopt;
         }
+        case HardwareStatus::stylusRegistered: {
+            const bool changed = stylus_ != on;
+            stylus_ = on;
+            return changed ? std::optional<Edge> {Edge {Group::stylus, on}}
+                           : std::nullopt;
+        }
         default:
             return std::nullopt;
         }
     }
 
     /* A boot ended, whether the guest restarts or the run is over: nothing is
-     * registered. Returns both groups as off, which the application is told
+     * registered. Returns every group as off, which the application is told
      * whether or not it was on, so it never keeps a registration the guest
      * lost. */
-    [[nodiscard]] std::array<Edge, 2> reset() noexcept
+    [[nodiscard]] std::array<Edge, 3> reset() noexcept
     {
         keyboard_ = false;
         mouse_ = false;
         pointer_ = false;
-        return {Edge {Group::keyboard, false}, Edge {Group::pointer, false}};
+        stylus_ = false;
+        return {
+            Edge {Group::keyboard, false},
+            Edge {Group::pointer, false},
+            Edge {Group::stylus, false},
+        };
     }
 
 private:
     bool keyboard_ {};
     bool mouse_ {};
     bool pointer_ {};
+    bool stylus_ {};
 };
 
 } // namespace uml::input::virtio

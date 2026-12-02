@@ -887,6 +887,8 @@ void everyKindKeepsItsPermanentIdentity()
         DeviceKind::mouse, "Kernarium Mouse", "kernarium-mouse-0", 4);
     expectIdentity(
         DeviceKind::pointer, "Kernarium Pointer", "kernarium-pointer-0", 5);
+    expectIdentity(
+        DeviceKind::stylus, "Kernarium Stylus", "kernarium-stylus-0", 6);
     // The two devices that were there first keep theirs.
     expectIdentity(
         DeviceKind::touchscreen, "Kernarium Touchscreen",
@@ -995,10 +997,66 @@ void pointerAdvertisesAnAbsoluteMouseAndNoInputProperty()
     require(configuration(device).size == 0);
 }
 
+/* A direct pen: the tool, the contact and two barrel buttons, the
+ * touchscreen's range, pressure, distance and a tilt that Android scales by
+ * its resolution. */
+void stylusAdvertisesADirectPenWithPressureDistanceAndTilt()
+{
+    auto events = pluggableQueue();
+    VirtioInputDevice device(DeviceKind::stylus, events);
+    (void)events->setConnected(true);
+    select(device, protocol::configEventBits, protocol::eventKey);
+    // BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS, BTN_STYLUS2.
+    require(holdsExactly(configuration(device), {0x140, 0x14a, 0x14b, 0x14c}));
+    select(device, protocol::configEventBits, protocol::eventAbsolute);
+    // X, Y, PRESSURE, DISTANCE, TILT_X, TILT_Y: no slots, since Android reads
+    // a tilt only from a single-touch device.
+    require(holdsExactly(
+        configuration(device), {0x00, 0x01, 0x18, 0x19, 0x1a, 0x1b}));
+    for (const std::uint8_t type :
+         std::initializer_list<std::uint8_t> {0x02, 0x11, 0x14, 0x04, 0x05}) {
+        select(device, protocol::configEventBits, type);
+        require(configuration(device).size == 0);
+    }
+    select(device, protocol::configPropertyBits, 0);
+    require(holdsExactly(configuration(device), {protocol::propertyDirect}));
+
+    const auto range = [&](std::uint16_t axis) {
+        select(device, protocol::configAbsoluteInfo,
+               static_cast<std::uint8_t>(axis));
+        const auto info = configuration(device);
+        require(info.size == sizeof(protocol::InputAbsoluteInfo));
+        return info.value.absolute;
+    };
+    for (const auto axis : {protocol::absoluteX, protocol::absoluteY}) {
+        const auto info = range(axis);
+        require(info.minimum == 0 && info.maximum == 32767);
+        require(info.resolution == 0);
+    }
+    require(range(protocol::absolutePressure).maximum == 4095);
+    require(range(protocol::absoluteDistance).maximum == 1023);
+    for (const auto axis :
+         {protocol::absoluteTiltX, protocol::absoluteTiltY}) {
+        const auto info = range(axis);
+        // -pi/2 through pi/2, in ten-thousandths of a radian.
+        require(static_cast<std::int32_t>(info.minimum) == -15708);
+        require(info.maximum == 15708);
+        require(info.resolution == 10000);
+        require(info.fuzz == 0 && info.flat == 0);
+    }
+    for (const auto axis : {protocol::absoluteMtSlot,
+                            protocol::absoluteMtPositionX,
+                            protocol::absoluteMtTrackingId}) {
+        select(device, protocol::configAbsoluteInfo,
+               static_cast<std::uint8_t>(axis));
+        require(configuration(device).size == 0);
+    }
+}
+
 void anUnpluggedDeviceReportsNoEventAtAll()
 {
     for (const auto kind : {DeviceKind::hardwareKeyboard, DeviceKind::mouse,
-                            DeviceKind::pointer}) {
+                            DeviceKind::pointer, DeviceKind::stylus}) {
         auto events = pluggableQueue();
         VirtioInputDevice device(kind, events);
         require(!events->connected());
@@ -1011,6 +1069,8 @@ void anUnpluggedDeviceReportsNoEventAtAll()
         require(configuration(device).size == 0);
         for (const std::uint16_t axis :
              {protocol::absoluteX, protocol::absoluteY,
+              protocol::absolutePressure, protocol::absoluteDistance,
+              protocol::absoluteTiltX, protocol::absoluteTiltY,
               protocol::absoluteMtSlot, protocol::absoluteMtPositionX,
               protocol::absoluteMtPositionY, protocol::absoluteMtTrackingId}) {
             select(device, protocol::configAbsoluteInfo,
@@ -1665,6 +1725,7 @@ int main()
     hardwareKeyboardAdvertisesExactlyTheTablesKeys();
     mouseAdvertisesRelativeAxesWheelsButtonsAndTheCaptureLed();
     pointerAdvertisesAnAbsoluteMouseAndNoInputProperty();
+    stylusAdvertisesADirectPenWithPressureDistanceAndTilt();
     anUnpluggedDeviceReportsNoEventAtAll();
     theSideKeysAndTheTouchscreenAreAlwaysPluggedIn();
     aPlugAndAnUnplugEachRaiseOneConfigurationChange();

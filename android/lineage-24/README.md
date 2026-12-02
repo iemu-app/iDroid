@@ -610,7 +610,9 @@ exist from boot and are plugged into Android only while the host reports the
 hardware: "Kernarium Hardware Keyboard" (1af4:0003), "Kernarium Mouse" (1af4:0004:
 the wheels, and relative motion while an app captures the pointer) and
 "Kernarium Pointer" (1af4:0005: the absolute position, which places Android's
-cursor). The ids and names are permanent, because Android keys a keyboard layout
+cursor). A fourth, "Kernarium Stylus" (1af4:0006), is the host's pen, plugged
+once the person uses one; Android reads it as a touchscreen with a stylus and
+needs no file for it. The ids and names are permanent, because Android keys a keyboard layout
 and its settings to a device's identity. The host sends key positions and never
 characters, so Android's own layout, key repeat and Caps Lock apply, and every
 key goes to Android.

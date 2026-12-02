@@ -8,7 +8,8 @@
 
 namespace uml::input::virtio {
 
-/* The hardware keyboard and mouse of one run of a guest, across its boots.
+/* The hardware keyboard, mouse and stylus of one run of a guest, across its
+ * boots.
  *
  * A boot builds its devices unplugged, and a guest that restarts itself is a
  * new boot, so what the application asked for would be lost with the boot
@@ -25,6 +26,7 @@ public:
         keyboard,
         /* The mouse and the pointer, which are one mouse to Android. */
         mouse,
+        stylus,
     };
 
     /* A run begins, and requests are accepted until it ends; its requests are
@@ -51,6 +53,7 @@ private:
     bool running_ {};
     bool keyboard_ {};
     bool mouse_ {};
+    bool stylus_ {};
     std::shared_ptr<HardwareInput> input_;
 };
 

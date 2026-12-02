@@ -315,10 +315,11 @@ void kernarium_runtime_loader_set_location_receiver_handler(
  * runs, -EINVAL for a fix the runtime refuses. */
 int kernarium_runtime_loader_report_location(
     const kernarium_runtime_location_fix* _Nullable fix);
-/* The Android guest's hardware keyboard, mouse and pointer
- * (kernarium_runtime_set_input_connected_function and the entries after it).
- * Each returns 0, or a negated errno: -ENODEV when no runtime is loaded or no
- * guest with the devices runs, -EINVAL for an argument the runtime refuses. */
+/* The Android guest's hardware keyboard, mouse, pointer and stylus
+ * (kernarium_runtime_set_input_connected_function, the entries after it, and
+ * kernarium_runtime_send_stylus_function). Each returns 0, or a negated errno:
+ * -ENODEV when no runtime is loaded or no guest with the devices runs, -EINVAL
+ * for an argument the runtime refuses. */
 int kernarium_runtime_loader_set_input_connected(int device, BOOL connected);
 int kernarium_runtime_loader_send_keyboard_usage(uint32_t usage, BOOL pressed);
 int kernarium_runtime_loader_send_pointer(
@@ -332,6 +333,8 @@ int kernarium_runtime_loader_send_mouse(
     uint32_t buttons,
     int32_t wheel,
     int32_t horizontalWheel);
+int kernarium_runtime_loader_send_stylus(
+    const kernarium_runtime_stylus_state* state);
 /* Receives the keyboard lights and the pointer capture (see
  * kernarium_runtime_set_input_status_callback_function), or none for a nil
  * handler. It may be set before a runtime is selected. */

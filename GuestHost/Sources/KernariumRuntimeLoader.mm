@@ -434,7 +434,8 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
         api->set_video_frames_callback == nullptr ||
         api->set_video_layers_callback == nullptr ||
         api->set_held_video_layers == nullptr ||
-        api->answer_rescue_prompt == nullptr) {
+        api->answer_rescue_prompt == nullptr ||
+        api->send_stylus == nullptr) {
         std::fputs("Kernarium: runtime API validation failed\n", stderr);
         return false;
     }
@@ -1077,6 +1078,13 @@ extern "C" int kernarium_runtime_loader_send_mouse(
     return runtime == nullptr ?
         -ENODEV :
         runtime->send_mouse(dx, dy, buttons, wheel, horizontalWheel);
+}
+
+extern "C" int kernarium_runtime_loader_send_stylus(
+    const kernarium_runtime_stylus_state* state)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -ENODEV : runtime->send_stylus(state);
 }
 
 extern "C" int kernarium_runtime_loader_report_location(

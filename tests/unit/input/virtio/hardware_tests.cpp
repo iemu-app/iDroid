@@ -699,8 +699,9 @@ void aBootsEndTakesTheRegistrationsAway()
     (void)summary.update(HardwareStatus::keyboardRegistered, true);
     (void)summary.update(HardwareStatus::mouseRegistered, true);
     (void)summary.update(HardwareStatus::pointerRegistered, true);
-    const std::array<Edge, 2> lost {
-        Edge {Group::keyboard, false}, Edge {Group::pointer, false}};
+    const std::array<Edge, 3> lost {
+        Edge {Group::keyboard, false}, Edge {Group::pointer, false},
+        Edge {Group::stylus, false}};
     require(summary.reset() == lost);
     // Nothing is remembered: the next boot registers afresh, and a loss
     // reported after the reset is not a change.
@@ -736,7 +737,7 @@ void theSummaryFollowsTheDevicesRegistrations()
     require((heard == std::vector<Edge> {Edge {Group::pointer, false}}));
     for (const auto& edge : summary.reset())
         heard.push_back(edge);
-    require(heard.size() == 3 && heard[1] == (Edge {Group::keyboard, false}));
+    require(heard.size() == 4 && heard[1] == (Edge {Group::keyboard, false}));
 }
 
 // One boot's three devices and the input over them, as the runtime builds them:

@@ -87,6 +87,7 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <condition_variable>
 #include <cctype>
 #include <cerrno>
@@ -313,14 +314,21 @@ void callInputStatus(int status, bool on)
 [[nodiscard]] int registrationStatus(
     uml::input::virtio::RegistrationSummary::Group group) noexcept
 {
-    return group == uml::input::virtio::RegistrationSummary::Group::keyboard ?
-        KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED :
-        KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED;
+    using Group = uml::input::virtio::RegistrationSummary::Group;
+    switch (group) {
+    case Group::keyboard:
+        return KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED;
+    case Group::pointer:
+        return KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED;
+    case Group::stylus:
+        return KERNARIUM_RUNTIME_INPUT_STATUS_STYLUS_REGISTERED;
+    }
+    return KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED;
 }
 
 /* Android's lock lights and the pointer capture, and whether the guest has
- * registered its keyboard and its pointer, from the guest's side of the
- * hardware keyboard and mouse. */
+ * registered its keyboard, its pointer and its stylus, from the guest's side of
+ * the hardware input. */
 void publishInputStatus(uml::input::virtio::HardwareStatus status, bool on)
 {
     using uml::input::virtio::HardwareStatus;
@@ -340,7 +348,8 @@ void publishInputStatus(uml::input::virtio::HardwareStatus status, bool on)
         break;
     case HardwareStatus::keyboardRegistered:
     case HardwareStatus::mouseRegistered:
-    case HardwareStatus::pointerRegistered: {
+    case HardwareStatus::pointerRegistered:
+    case HardwareStatus::stylusRegistered: {
         std::lock_guard lock(inputStatusCallbackMutex);
         if (const auto edge = inputRegistrations.update(status, on))
             callInputStatus(registrationStatus(edge->group), edge->on);
@@ -1919,14 +1928,16 @@ private:
         std::optional<uml::gnss::InProcessService> gnss;
         /* The cameras, when the host has any. */
         std::unique_ptr<uml::gpu::InProcessVhostUserService> camera;
-        /* The hardware keyboard, mouse and pointer, the last Virtio devices
-         * of the boot. */
+        /* The hardware keyboard, mouse, pointer and stylus, the last Virtio
+         * devices of the boot. */
         std::unique_ptr<uml::input::virtio::InProcessInputService>
             hardwareKeyboard;
         std::unique_ptr<uml::input::virtio::InProcessInputService>
             hardwareMouse;
         std::unique_ptr<uml::input::virtio::InProcessInputService>
             hardwarePointer;
+        std::unique_ptr<uml::input::virtio::InProcessInputService>
+            hardwareStylus;
 #endif
         std::optional<ConsoleBridge> console;
         std::vector<std::string> arguments;
@@ -2139,9 +2150,9 @@ private:
                 request_.camera.mode, cameras_.layout))
             boot->keyboard->setSwitch(
                 {uml::input::virtio::protocol::switchCameraLensCover, true});
-        /* The hardware keyboard, mouse and pointer come last and stay
-         * unplugged until the application plugs them; they are found by name,
-         * never by the device's index. */
+        /* The hardware keyboard, mouse, pointer and stylus come last, in
+         * that order, and stay unplugged until the application plugs them;
+         * they are found by name, never by the device's index. */
         {
             using uml::input::virtio::DeviceKind;
             using uml::input::virtio::InProcessInputService;
@@ -2151,14 +2162,17 @@ private:
                 std::make_unique<InProcessInputService>(DeviceKind::mouse);
             boot->hardwarePointer =
                 std::make_unique<InProcessInputService>(DeviceKind::pointer);
+            boot->hardwareStylus =
+                std::make_unique<InProcessInputService>(DeviceKind::stylus);
             boot->hardwareInput =
                 std::make_shared<uml::input::virtio::HardwareInput>(
                     boot->hardwareKeyboard->events(),
                     boot->hardwareMouse->events(),
-                    boot->hardwarePointer->events());
+                    boot->hardwarePointer->events(),
+                    boot->hardwareStylus->events());
             for (auto* device :
                  {boot->hardwareKeyboard.get(), boot->hardwareMouse.get(),
-                  boot->hardwarePointer.get()}) {
+                  boot->hardwarePointer.get(), boot->hardwareStylus.get()}) {
                 arguments.emplace_back(uml::gpu::virtioDeviceArgument(
                     device->takeConnectionName(),
                     uml::input::virtio::protocol::deviceId));
@@ -3148,6 +3162,12 @@ static_assert(
     KERNARIUM_RUNTIME_WHEEL_DETENT ==
     uml::input::virtio::protocol::wheelDetent);
 
+static_assert(
+    KERNARIUM_RUNTIME_STYLUS_BUTTON_PRIMARY ==
+        uml::input::virtio::stylusButtonPrimary &&
+    KERNARIUM_RUNTIME_STYLUS_BUTTON_SECONDARY ==
+        uml::input::virtio::stylusButtonSecondary);
+
 void runtimeSendTouch(
     uint32_t slot,
     uint32_t x,
@@ -3887,6 +3907,9 @@ int runtimeSetInputConnected(int device, int connected)
     case KERNARIUM_RUNTIME_INPUT_MOUSE:
         return hardwareInputRun.request(Device::mouse, connected != 0) ?
             0 : -ENODEV;
+    case KERNARIUM_RUNTIME_INPUT_STYLUS:
+        return hardwareInputRun.request(Device::stylus, connected != 0) ?
+            0 : -ENODEV;
     default:
         return -EINVAL;
     }
@@ -3947,6 +3970,53 @@ int runtimeSendMouse(
     if (input->mouse(
             dx, dy, buttons & uml::input::virtio::buttonMask, wheel,
             horizontalWheel))
+        wakeGuestForHardwareInput();
+    return 0;
+}
+
+int runtimeSendStylus(const kernarium_runtime_stylus_state* state)
+{
+    using State = uml::input::virtio::StylusSample::State;
+    if (state == nullptr ||
+        state->struct_size < sizeof(kernarium_runtime_stylus_state))
+        return -EINVAL;
+    State kind;
+    switch (state->state) {
+    case KERNARIUM_RUNTIME_STYLUS_OUT_OF_RANGE:
+        kind = State::outOfRange;
+        break;
+    case KERNARIUM_RUNTIME_STYLUS_HOVERING:
+        kind = State::hovering;
+        break;
+    case KERNARIUM_RUNTIME_STYLUS_TOUCHING:
+        kind = State::touching;
+        break;
+    default:
+        return -EINVAL;
+    }
+    if (kind != State::outOfRange &&
+        (state->x > KERNARIUM_RUNTIME_TOUCH_MAXIMUM ||
+         state->y > KERNARIUM_RUNTIME_TOUCH_MAXIMUM ||
+         !std::isfinite(state->pressure) || !std::isfinite(state->distance) ||
+         !std::isfinite(state->altitude) || !std::isfinite(state->azimuth)))
+        return -EINVAL;
+    const auto input = currentHardwareInput();
+    if (input == nullptr)
+        return -ENODEV;
+    uml::input::virtio::StylusSample sample {.state = kind};
+    if (kind != State::outOfRange) {
+        const auto tilt =
+            uml::input::virtio::stylusTilt(state->altitude, state->azimuth);
+        sample.x = state->x;
+        sample.y = state->y;
+        sample.pressure = uml::input::virtio::stylusPressure(state->pressure);
+        sample.distance = uml::input::virtio::stylusDistance(state->distance);
+        sample.tiltX = tilt.x;
+        sample.tiltY = tilt.y;
+        sample.buttons =
+            state->buttons & uml::input::virtio::stylusButtonMask;
+    }
+    if (input->stylus(sample))
         wakeGuestForHardwareInput();
     return 0;
 }
@@ -4079,6 +4149,7 @@ const kernarium_runtime_api runtimeApi {
     .set_video_layers_callback = runtimeSetVideoLayersCallback,
     .set_held_video_layers = runtimeSetHeldVideoLayers,
     .answer_rescue_prompt = runtimeAnswerRescuePrompt,
+    .send_stylus = runtimeSendStylus,
 };
 
 } // namespace
