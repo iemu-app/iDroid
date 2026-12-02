@@ -65,6 +65,9 @@ final class LauncherOverlayView: UIView {
         }
         var reserved: [CGRect] = []
         if gestures { reserved.append(band) }
+        if let status = launcher.statusBand {
+            reserved.append(CGRect(x: guest.minX, y: guest.minY, width: guest.width, height: status))
+        }
         if let overview { reserved.append(overview.frame) }
         if let bar = placeBar(in: guest, screen: screen), bar.takesTouches { reserved.append(bar.frame) }
         if appMenu != nil, barView?.appMenuAnchor == nil { hideAppMenu() }

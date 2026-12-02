@@ -478,7 +478,16 @@ final class NativeLauncher {
         let window = homeContainer.window ?? screen?.window
         let top = max(window?.safeAreaInsets.top ?? 0, 28) + 8
         let insets = UIEdgeInsets(top: top, left: 0, bottom: homeBottomInset + 8, right: 0)
-        if homeModel.insets != insets { homeModel.insets = insets }
+        guard homeModel.insets != insets else { return }
+        homeModel.insets = insets
+        overlay.stateChanged()
+    }
+
+    /// The strip at the top of a Home that shows where Android's status bar
+    /// is, in the view's points: SystemUI's pull-down starts there, though
+    /// the frame is transparent over Home.
+    var statusBand: CGFloat? {
+        home.visible && connectedNow ? homeModel.insets.top : nil
     }
 
     /// What Home's foot keeps clear of: the gesture inset, or on a large
