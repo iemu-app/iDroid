@@ -123,6 +123,42 @@ struct GuestKeyboardTests {
         #expect(kept && mirror.marked == nil && mirror.selection == 6..<6)
     }
 
+    @Test func theKeyboardsSelectionMovesAreArrowPressesPerCharacter() {
+        // "ab👋" then " c": the wave is one character of two units.
+        var mirror = editing("ab👋", " c")
+        let left = GuestKeyboardEdit.key(code: 21, meta: 0), right = GuestKeyboardEdit.key(code: 22, meta: 0)
+        let shiftLeft = GuestKeyboardEdit.key(code: 21, meta: 0x41)
+        let shiftRight = GuestKeyboardEdit.key(code: 22, meta: 0x41)
+
+        var edits = mirror.select(1..<1)
+        #expect(edits.map(\.0) == [left, left])
+        #expect(edits.map(\.1) == [1, 2])
+        #expect(mirror.selection == 1..<1)
+
+        edits = mirror.select(4..<4)
+        #expect(edits.map(\.0) == [right, right])
+        #expect(mirror.selection == 4..<4)
+
+        // From the caret back over the wave, and on to the end of the text.
+        #expect(mirror.select(2..<4).map(\.0) == [shiftLeft])
+        #expect(mirror.selection == 2..<4)
+        // The same start: Shift moves the end.
+        #expect(mirror.select(2..<6).map(\.0) == [shiftRight, shiftRight])
+        // An arrow collapses the selection to the end it points at.
+        #expect(mirror.select(6..<6).map(\.0) == [right])
+        #expect(mirror.select(0..<1).map(\.0) == [left, left, left, left, left, shiftRight])
+        #expect(mirror.selection == 0..<1)
+        #expect(mirror.select(0..<1).isEmpty)
+    }
+
+    @Test func theSelectionStaysWhileTextIsComposedOrNoEditorIsOpen() {
+        var mirror = editing("ab")
+        _ = mirror.setMarked("ㄋ", selected: 1..<1)
+        #expect(mirror.select(0..<0).isEmpty)
+        var closed = GuestTextMirror()
+        #expect(closed.select(0..<0).isEmpty)
+    }
+
     @Test func traitsFollowTheEditorsTypeAndAction() {
         let plain = GuestKeyboardTraits(GuestKeyboardEditor(inputType: 0x4001, action: 3))
         #expect(plain.layout == .text && plain.capitalization == .sentences && plain.returnKey == .search)

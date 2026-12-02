@@ -204,6 +204,54 @@ public struct GuestTextMirror: Equatable, Sendable {
     public mutating func key(code: Int, meta: Int) -> (GuestKeyboardEdit, Int) {
         next(.key(code: code, meta: meta))
     }
+
+    private static let left = 21, right = 22, shift = 0x41
+
+    /// The characters (grapheme clusters) between two offsets.
+    private func characters(_ from: Int, _ to: Int) -> Int {
+        let range = min(from, to)..<max(from, to)
+        return String(decoding: units[range.clamped(to: 0..<units.count)], as: UTF16.self).count
+    }
+
+    private mutating func arrows(from: Int, to: Int, meta: Int) -> [(GuestKeyboardEdit, Int)] {
+        let code = to < from ? Self.left : Self.right
+        return (0..<characters(from, to)).map { _ in next(.key(code: code, meta: meta)) }
+    }
+
+    /// The device's keyboard moved the selection to `target` (its arrow keys,
+    /// or the trackpad of its space bar). Android owns the selection, so the
+    /// move goes to its editor as arrow presses, one per character, with Shift
+    /// for a range, and the mirror shows the target until the guest reports.
+    /// A selection made in a range starts at its lower end. Nothing moves
+    /// while text is composed.
+    public mutating func select(_ target: Range<Int>) -> [(GuestKeyboardEdit, Int)] {
+        let target = target.clamped(to: 0..<units.count)
+        guard editor != nil, marked == nil, target != selection else { return [] }
+        var edits: [(GuestKeyboardEdit, Int)] = []
+        var caret = selection.lowerBound
+        if !selection.isEmpty {
+            if !target.isEmpty, target.lowerBound == selection.lowerBound {
+                // The same start: Shift moves the selection's end.
+                edits = arrows(from: selection.upperBound, to: target.upperBound, meta: Self.shift)
+                selection = target
+                return edits
+            }
+            // An arrow first collapses a selection to the end it points at.
+            let toward = target.lowerBound <= selection.lowerBound ? Self.left : Self.right
+            edits.append(next(.key(code: toward, meta: 0)))
+            caret = toward == Self.left ? selection.lowerBound : selection.upperBound
+        }
+        if target.isEmpty {
+            edits += arrows(from: caret, to: target.lowerBound, meta: 0)
+        } else if caret == target.upperBound {
+            edits += arrows(from: caret, to: target.lowerBound, meta: Self.shift)
+        } else {
+            edits += arrows(from: caret, to: target.lowerBound, meta: 0)
+            edits += arrows(from: target.lowerBound, to: target.upperBound, meta: Self.shift)
+        }
+        selection = target
+        return edits
+    }
 }
 
 /// How the device's keyboard should look for an Android editor: its

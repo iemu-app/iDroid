@@ -23,9 +23,15 @@ private final class GuestTextRange: UITextRange {
 /// Mac's input sources) edit `GuestTextMirror`, whose edits `send` passes to
 /// the guest's keyboard service. Arrow, Tab, Escape, forward-delete, Home,
 /// End and Page keys and Command shortcuts go to Android as key presses, so
-/// Android's own editor moves, selects, copies and pastes.
+/// Android's own editor moves, selects, copies and pastes; so do the device
+/// keyboard's own moves of the selection (its arrow keys, its space bar's
+/// trackpad).
 final class GuestTextInputView: UIView, UITextInput {
     var send: ((GuestKeyboardEdit, Int) -> Void)?
+    /// The view stopped being the first responder while an editor was open,
+    /// as the keyboard's dismiss key or another view that takes the keyboard
+    /// makes it: the person put the keyboard away.
+    var dismissed: (() -> Void)?
     /// The insertion point, in this view's points.
     var caret: CGRect = .zero
     private(set) var mirror = GuestTextMirror()
@@ -46,6 +52,13 @@ final class GuestTextInputView: UIView, UITextInput {
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
 
     override var canBecomeFirstResponder: Bool { true }
+
+    override func resignFirstResponder() -> Bool {
+        let editing = mirror.editor != nil
+        let resigned = super.resignFirstResponder()
+        if resigned, editing { dismissed?() }
+        return resigned
+    }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 
     // MARK: The guest's editor
@@ -152,11 +165,15 @@ final class GuestTextInputView: UIView, UITextInput {
         }
     }
 
-    /// Android owns the selection: the device's keyboard reads it and
-    /// cannot move it, and Android's report of a move it makes comes back.
+    /// Android owns the selection: a move the device's keyboard makes goes
+    /// to Android's editor as arrow presses, and Android's report of the
+    /// selection comes back.
     var selectedTextRange: UITextRange? {
         get { GuestTextRange(mirror.selection) }
-        set {}
+        set {
+            guard let newValue else { return }
+            for (message, sequence) in mirror.select(bounds(newValue)) { send?(message, sequence) }
+        }
     }
 
     var markedTextRange: UITextRange? {

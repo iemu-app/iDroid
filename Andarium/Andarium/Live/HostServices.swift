@@ -100,6 +100,10 @@ final class HostServices {
         input.send = { [weak self] edit, sequence in
             self?.stream?.send(.keyboardEdit(edit, sequence: sequence))
         }
+        input.dismissed = { [weak self] in
+            guard let self, self.connected, self.capabilities.contains("ime") else { return }
+            self.stream?.send(.keyboardDismissed)
+        }
         let center = NotificationCenter.default
         for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
