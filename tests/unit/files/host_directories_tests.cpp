@@ -2,28 +2,37 @@
 //
 // The host side of guest host directories, driven over a scratch directory
 // the way the guest kernel drives it: guest metadata in extended attributes,
-// special files as plain host files, and paths that cannot leave the share.
+// special files as plain host files, guest names kept apart on either kind
+// of volume, and paths that cannot leave the share.
 
 #include "host_directories.hpp"
 #include "require.hpp"
+#include "scratch_directory.hpp"
 
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
+using uml::files::guest_form;
+using uml::files::host_form;
 using uml::files::HostDirectories;
+using uml::files::NameForm;
 using uml::testing::require;
 
 constexpr int enoent = 2;
@@ -34,20 +43,90 @@ constexpr int enodata = 61;
 constexpr int eilseq = 84;
 
 struct Scratch final {
-	std::filesystem::path path;
-	Scratch()
+	uml::testing::ScratchSubdirectory directory;
+	const std::filesystem::path &path;
+	explicit Scratch(const std::filesystem::path &parent =
+				 uml::testing::scratch_directory())
+		: directory{"host-directories-XXXXXX", parent},
+		  path{directory.path()}
 	{
-		std::string pattern = (std::filesystem::temp_directory_path() /
-				       "uml-host-directories-XXXXXX").string();
-		require(::mkdtemp(pattern.data()) != nullptr, "mkdtemp");
-		path = pattern;
-	}
-	~Scratch()
-	{
-		std::error_code ignored;
-		std::filesystem::remove_all(path, ignored);
 	}
 };
+
+/* Whether `directory`'s volume tells names apart by case: 1, 0, or -1 when
+ * it does not say. */
+[[nodiscard]] long caseSensitivity(const std::filesystem::path &directory)
+{
+	return ::pathconf(directory.c_str(), _PC_CASE_SENSITIVE);
+}
+
+/* A parent for scratch shares on a volume that does (or does not) tell
+ * names apart by case: the build tree's scratch directory or the host's
+ * temporary directory, whichever is that kind. A macOS startup volume is
+ * case-insensitive, and a build tree may be on either kind. */
+[[nodiscard]] std::optional<std::filesystem::path> scratchParent(
+	bool case_sensitive)
+{
+	std::error_code error;
+	for (const auto &candidate : {uml::testing::scratch_directory(),
+				      std::filesystem::temp_directory_path(error)}) {
+		if (candidate.empty())
+			continue;
+		if (caseSensitivity(candidate) == (case_sensitive ? 1 : 0))
+			return candidate;
+	}
+	std::fprintf(stderr, "skipped: no %s volume for scratch shares\n",
+		     case_sensitive ? "case-sensitive" : "case-insensitive");
+	return std::nullopt;
+}
+
+/* Every name a directory lists, read the way the guest kernel reads it, a
+ * buffer at a time, in order. */
+[[nodiscard]] std::vector<std::string> listing(HostDirectories &directories,
+					       int share, std::string_view path)
+{
+	const int handle = directories.opendir(share, path);
+	require(handle > 0, "opendir");
+	std::vector<std::string> names;
+	std::vector<std::uint8_t> records(1024);
+	std::uint64_t position = 0;
+	for (;;) {
+		const long packed = directories.readdir(handle, position,
+							records.data(),
+							records.size());
+		require(packed >= 0, "readdir");
+		if (packed == 0)
+			break;
+		for (long at = 0; at < packed;) {
+			darwin_uml_hfs_dirent entry{};
+			std::memcpy(&entry, records.data() + at, sizeof(entry));
+			names.emplace_back(reinterpret_cast<const char *>(
+				records.data() + at + sizeof(entry)),
+				entry.name_length);
+			position = entry.next;
+			at += entry.length;
+		}
+	}
+	require(directories.closedir(handle) == 0, "closedir");
+	std::sort(names.begin(), names.end());
+	return names;
+}
+
+[[nodiscard]] int mountShare(HostDirectories &directories,
+			     std::string_view tag, bool escape)
+{
+	std::uint32_t flags = escape ? DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES : 0;
+	const int share = directories.mount(tag, flags);
+	require(share > 0, "mount");
+	return share;
+}
+
+[[nodiscard]] bool create(HostDirectories &directories, int share,
+			  std::string_view path, darwin_uml_hfs_attributes &out,
+			  std::uint32_t mode = S_IFREG | 0600)
+{
+	return directories.create(share, path, mode, 0, 0, 0, nullptr, 0, out) == 0;
+}
 
 void pathsStayInsideTheShare()
 {
@@ -79,7 +158,7 @@ void filesKeepGuestMetadata()
 	Scratch scratch;
 	HostDirectories directories;
 	std::string reason;
-	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
 		"share");
 	std::uint32_t flags = 1;
 	const int share = directories.mount("data", flags);
@@ -226,7 +305,7 @@ void pathsLongerThanTheHostTakesStillResolve()
 	Scratch scratch;
 	HostDirectories directories;
 	std::string reason;
-	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
 		"share");
 	std::uint32_t flags = 0;
 	const int share = directories.mount("data", flags);
@@ -256,31 +335,72 @@ void pathsLongerThanTheHostTakesStillResolve()
 	require(directories.getattr(share, file, attributes) == -enoent, "gone");
 }
 
+/* A guest name at Linux's limit of 255 bytes, every byte escaped: its host
+ * name is 765 bytes, and 255 UTF-16 code units, which APFS takes. */
+const std::string longest(255, '\xff');
+const std::string longest_other(255, '\xfe');
+
+/* Creating, finding, listing, renaming, linking and removing a name at the
+ * limit, on an escaping mount. */
+void longestNamesWork(HostDirectories &directories, int share,
+		      const std::filesystem::path &root, NameForm form)
+{
+	darwin_uml_hfs_attributes attributes{};
+	require(host_form(longest, form).size() == 765, "every byte escaped");
+	require(create(directories, share, longest, attributes), "create");
+	require(std::filesystem::exists(root / host_form(longest, form)),
+		"under its host form");
+	require(directories.getattr(share, longest, attributes) == 0, "getattr");
+	const auto names = listing(directories, share, "");
+	require(std::count(names.begin(), names.end(), longest) == 1,
+		"readdir gives the guest's bytes back");
+	require(directories.rename(share, longest, longest_other, 0) == 0 &&
+			directories.getattr(share, longest, attributes) == -enoent &&
+			directories.getattr(share, longest_other, attributes) == 0,
+		"rename");
+	require(directories.link(share, longest_other, longest) == 0 &&
+			directories.getattr(share, longest, attributes) == 0 &&
+			attributes.nlink == 2, "link");
+	require(directories.unlink(share, longest, false) == 0 &&
+			directories.unlink(share, longest_other, false) == 0,
+		"unlink");
+}
+
 void namesThatAreNotUtf8KeepTheirBytes()
 {
-	using uml::files::guest_form;
-	using uml::files::host_form;
 	/* UTF-8 and ASCII names are the host's names. */
-	for (const std::string_view same : {"plain", "相片/DCIM", "é-e\xcc\x81"})
-		require(host_form(same) == same, "a UTF-8 name is kept");
+	for (const std::string_view same : {"plain", "Makefile", "相片/DCIM",
+					    "é-e\xcc\x81", "\xef\x9d\x8d"})
+		require(host_form(same, NameForm::utf8) == same &&
+				guest_form(same, NameForm::utf8) == same,
+			"a UTF-8 name is kept");
 	/* Big5 for "中文": not UTF-8, escaped byte by byte. */
 	const std::string big5{"\xa4\xa4\xa4\xe5.txt"};
-	const std::string escaped = host_form(big5);
+	const std::string escaped = host_form(big5, NameForm::utf8);
 	require(escaped == "\xef\x9e\xa4\xef\x9e\xa4\xef\x9e\xa4\xef\x9f\xa5.txt",
 		"each stray byte is U+F700 plus the byte");
-	require(guest_form(escaped) == big5, "and comes back");
+	require(guest_form(escaped, NameForm::utf8) == big5, "and comes back");
 	/* A character already in the escape range is escaped too, so the two
 	 * never meet on the host. */
 	const std::string inside{"a\xef\x9e\xa0z"};
-	require(host_form(inside) != inside && guest_form(host_form(inside)) == inside,
+	require(host_form(inside, NameForm::utf8) != inside &&
+			guest_form(host_form(inside, NameForm::utf8),
+				   NameForm::utf8) == inside,
 		"the escape range round-trips");
-	require(host_form("\xe4\xb8") == "\xef\x9f\xa4\xef\x9e\xb8",
+	require(host_form("\xe4\xb8", NameForm::utf8) == "\xef\x9f\xa4\xef\x9e\xb8",
 		"a cut sequence is stray bytes");
+	require(host_form(big5, NameForm::as_is) == big5 &&
+			guest_form(escaped, NameForm::as_is) == escaped,
+		"a plain mount changes nothing");
 
-	Scratch scratch;
+	/* On a case-sensitive volume an escaping mount uses this form. */
+	const auto parent = scratchParent(true);
+	if (!parent)
+		return;
+	Scratch scratch{*parent};
 	HostDirectories directories;
 	std::string reason;
-	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
 		"share");
 	/* A mount that does not ask for escaping shows the host's names as
 	 * they are, and APFS refuses one that is not UTF-8. */
@@ -298,21 +418,192 @@ void namesThatAreNotUtf8KeepTheirBytes()
 	require(std::filesystem::exists(scratch.path / escaped),
 		"under its UTF-8 host form");
 	require(directories.getattr(share, big5, attributes) == 0, "and found");
-	const int listing = directories.opendir(share, "");
-	require(listing > 0, "opendir");
-	std::array<std::uint8_t, 512> buffer{};
-	const long used = directories.readdir(listing, 0, buffer.data(), buffer.size());
-	require(used > 0, "readdir");
-	darwin_uml_hfs_dirent entry{};
-	std::memcpy(&entry, buffer.data(), sizeof(entry));
-	const std::string listed{reinterpret_cast<const char *>(buffer.data()) +
-				 sizeof(entry), entry.name_length};
-	require(listed == big5, "the guest reads its own bytes back");
-	require(directories.closedir(listing) == 0, "closedir");
+	require(create(directories, share, "Makefile", attributes) &&
+			create(directories, share, "makefile", attributes),
+		"names that differ only in case");
+	require(std::filesystem::exists(scratch.path / "Makefile") &&
+			!std::filesystem::exists(scratch.path /
+				host_form("Makefile", NameForm::caseless)),
+		"a capital letter stays itself");
+	require(listing(directories, share, "") ==
+			std::vector<std::string>{"Makefile", "makefile", big5},
+		"the guest reads its own bytes back");
 	require(directories.getattr(plain, escaped, attributes) == 0,
 		"the plain mount sees the escaped name as it is");
+	longestNamesWork(directories, share, scratch.path, NameForm::utf8);
 	require(directories.unmount(share) == 0 && directories.unmount(share) == -22,
 		"unmount once");
+}
+
+void caselessNamesMapOneToOne()
+{
+	constexpr auto form = NameForm::caseless;
+	for (const std::string_view same : {"plain", "lower-case_0.9+~", "a/b"})
+		require(host_form(same, form) == same, "ASCII without capitals is kept");
+	/* U+F74D for 'M', U+F744 and U+F746 for 'D' and 'F'. */
+	require(host_form("Makefile", form) == "\xef\x9d\x8d" "akefile",
+		"a capital letter is U+F700 plus the letter");
+	require(host_form("Dir/File", form) ==
+			"\xef\x9d\x84" "ir/" "\xef\x9d\x86" "ile",
+		"slashes pass through");
+	/* é, then its own escape of 'M' (U+F74D): each byte escaped. */
+	require(host_form("\xc3\xa9", form) == "\xef\x9f\x83\xef\x9e\xa9",
+		"each byte of a character past ASCII is escaped");
+	require(host_form("\xef\x9d\x8d", form) ==
+			"\xef\x9f\xaf\xef\x9e\x9d\xef\x9e\x8d",
+		"so is a character of the escape range itself");
+	require(guest_form("README", form) == "README",
+		"a host name that is not an escape stays itself");
+	std::set<std::string> hosts;
+	for (int byte = 1; byte < 256; ++byte) {
+		const std::string guest(1, static_cast<char>(byte));
+		const std::string host = host_form(guest, form);
+		require(guest_form(host, form) == guest, "every byte round-trips");
+		require(hosts.insert(host).second, "every byte has its own host name");
+		const bool kept = host.size() == 1 && (byte < 'A' || byte > 'Z');
+		require(kept || (host.size() == 3 && host[0] == '\xef'),
+			"the host name is the byte or one escape");
+	}
+	for (const std::string_view guest : {"Big5 \xa4\xa4\xa4\xe5", "e\xcc\x81",
+					     "\xef\x9e\xa0\xa0", "\xf0\x9f\x98\x80X"})
+		require(guest_form(host_form(guest, form), form) == guest,
+			"a name round-trips");
+}
+
+/* The names an escaping mount on a case-insensitive volume must keep apart:
+ * the same name in other cases, in other normalizations, under case-folding
+ * look-alikes, and against the escapes themselves. */
+const std::vector<std::string> &caselessNames()
+{
+	static const std::vector<std::string> names = [] {
+		std::vector<std::string> list{
+			"makefile", "Makefile", "MAKEFILE", "m", "M",
+			"\xc3\xa9", "e\xcc\x81", "\xc3\x89", "E\xcc\x81",
+			"\xef\x9d\x8d", "\xef\x9e\xa0", "\xa0",
+			"\xa4\xa4\xa4\xe5", "\xef\xac\x81", "fi", "FI",
+			"\xe2\x84\xaa", "k", "K", "\xc3\x9f", "ss", "SS",
+			std::string(255, 'A'), std::string(255, 'a')};
+		std::sort(list.begin(), list.end());
+		return list;
+	}();
+	return names;
+}
+
+void caseInsensitiveVolumesKeepLinuxNames()
+{
+	const auto parent = scratchParent(false);
+	if (!parent)
+		return;
+	Scratch scratch{*parent};
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
+		"a case-insensitive volume is shared");
+	const int share = mountShare(directories, "data", true);
+	constexpr auto form = NameForm::caseless;
+
+	std::set<std::uint64_t> inodes;
+	darwin_uml_hfs_attributes attributes{};
+	for (const auto &name : caselessNames()) {
+		require(create(directories, share, name, attributes),
+			"each name is its own file");
+		inodes.insert(attributes.inode);
+		require(std::filesystem::exists(scratch.path / host_form(name, form)),
+			"under its caseless host form");
+		const int handle = directories.open(share, name);
+		require(handle > 0 && directories.write(handle, name.data(),
+				name.size(), 0) == static_cast<long>(name.size()) &&
+				directories.close(handle) == 0, "write its name in it");
+	}
+	require(inodes.size() == caselessNames().size(), "no two are one file");
+	for (const auto &name : caselessNames()) {
+		std::string content(name.size() + 1, '\0');
+		const int handle = directories.open(share, name);
+		require(handle > 0 && directories.read(handle, content.data(),
+				content.size(), 0) == static_cast<long>(name.size()) &&
+				directories.close(handle) == 0, "read it back");
+		content.resize(name.size());
+		require(content == name, "each file holds its own name");
+	}
+	require(listing(directories, share, "") == caselessNames(),
+		"readdir gives the guest's bytes back");
+
+	/* Every one-byte name the guest can make, in one directory. */
+	require(create(directories, share, "bytes", attributes, S_IFDIR | 0755),
+		"mkdir");
+	std::vector<std::string> bytes;
+	for (int byte = 1; byte < 256; ++byte) {
+		if (byte == '/' || byte == '.')
+			continue;
+		bytes.emplace_back(1, static_cast<char>(byte));
+		require(create(directories, share, "bytes/" + bytes.back(), attributes),
+			"a one-byte name");
+	}
+	std::sort(bytes.begin(), bytes.end());
+	require(listing(directories, share, "bytes") == bytes,
+		"every one-byte name is its own entry");
+
+	/* Renaming to another case is renaming to another name. */
+	darwin_uml_hfs_attributes lower{};
+	darwin_uml_hfs_attributes upper{};
+	require(directories.rename(share, "MAKEFILE", "MakeFile", 0) == 0 &&
+			directories.getattr(share, "MAKEFILE", attributes) == -enoent &&
+			directories.getattr(share, "MakeFile", upper) == 0 &&
+			directories.getattr(share, "makefile", lower) == 0 &&
+			lower.inode != upper.inode, "rename to another case");
+	require(directories.rename(share, "MakeFile", "makefile",
+				   DARWIN_UML_HFS_RENAME_NOREPLACE) == -eexist,
+		"the lower-case name is another file");
+	darwin_uml_hfs_attributes capital{};
+	require(directories.getattr(share, "Makefile", capital) == 0 &&
+			directories.rename(share, "Makefile", "makefile",
+					   DARWIN_UML_HFS_RENAME_EXCHANGE) == 0 &&
+			directories.getattr(share, "makefile", attributes) == 0 &&
+			attributes.inode == capital.inode &&
+			directories.getattr(share, "Makefile", attributes) == 0 &&
+			attributes.inode == lower.inode,
+		"exchange two names that differ in case");
+	require(directories.link(share, "makefile", "MAKEFILE") == 0 &&
+			directories.getattr(share, "MAKEFILE", attributes) == 0 &&
+			directories.getattr(share, "makefile", lower) == 0 &&
+			attributes.inode == lower.inode && attributes.nlink == 2 &&
+			directories.getattr(share, "Makefile", upper) == 0 &&
+			upper.inode != lower.inode, "link to another case");
+	require(directories.unlink(share, "MAKEFILE", false) == 0 &&
+			directories.getattr(share, "makefile", lower) == 0 &&
+			lower.nlink == 1, "unlink one case leaves the other");
+	require(directories.rename(share, "\xc3\xa9", "e\xcc\x81", 0) == 0 &&
+			directories.getattr(share, "\xc3\xa9", attributes) == -enoent &&
+			directories.getattr(share, "e\xcc\x81", attributes) == 0 &&
+			attributes.size == 2, "rename over the other normalization");
+	require(create(directories, share, "\xc3\xa9", attributes),
+		"which is free again");
+	longestNamesWork(directories, share, scratch.path, form);
+	std::string deep;
+	for (int level = 0; level < 6; ++level) {
+		deep += (deep.empty() ? "" : "/") + std::string(255, 'D');
+		require(create(directories, share, deep, attributes, S_IFDIR | 0755),
+			"a deep path of names at the limit");
+	}
+	require(create(directories, share, deep + "/F", attributes) &&
+			directories.getattr(share, deep + "/F", attributes) == 0,
+		"resolves a run at a time");
+
+	/* A plain mount on the same share shows the host's names as they
+	 * are, which the volume compares without case. */
+	const int plain = mountShare(directories, "data", false);
+	darwin_uml_hfs_attributes host{};
+	require(directories.getattr(plain, host_form("Makefile", form), host) == 0 &&
+			directories.getattr(share, "Makefile", upper) == 0 &&
+			host.inode == upper.inode,
+		"the plain mount sees the caseless host name as it is");
+	require(create(directories, plain, "Readme", attributes) &&
+			directories.getattr(plain, "README", host) == 0 &&
+			host.inode == attributes.inode,
+		"and looks names up as the volume does");
+	require(directories.create(plain, "\xa4\xa4", S_IFREG | 0600, 0, 0, 0,
+				   nullptr, 0, attributes) == -eilseq,
+		"and refuses a name that is not UTF-8");
 }
 
 void readOnlySharesRefuseChanges()
@@ -320,7 +611,7 @@ void readOnlySharesRefuseChanges()
 	Scratch scratch;
 	HostDirectories directories;
 	std::string reason;
-	require(directories.add_share("media", scratch.path, true, reason, true) == 0,
+	require(directories.add_share("media", scratch.path, true, reason) == 0,
 		"share");
 	std::uint32_t flags = 0;
 	const int share = directories.mount("media", flags);
@@ -345,7 +636,7 @@ void mountingRaisesTheDescriptorCeiling()
 	Scratch scratch;
 	HostDirectories directories;
 	std::string reason;
-	require(directories.add_share("data", scratch.path, false, reason, true) == 0,
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
 		"share");
 	std::uint32_t flags = 0;
 	require(directories.mount("data", flags) > 0, "mount");
@@ -364,6 +655,8 @@ int main()
 	filesKeepGuestMetadata();
 	pathsLongerThanTheHostTakesStillResolve();
 	namesThatAreNotUtf8KeepTheirBytes();
+	caselessNamesMapOneToOne();
+	caseInsensitiveVolumesKeepLinuxNames();
 	readOnlySharesRefuseChanges();
 	mountingRaisesTheDescriptorCeiling();
 	return 0;

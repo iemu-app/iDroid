@@ -9,8 +9,7 @@ APFS clone of the release's system disk, boots that copy with
 --host-directory=fstest=SHARE, and checks the share from the host once the
 guest has powered off. While the guest runs a third mount with revalidate=,
 the runner changes the share under it once the guest says it is ready, and
-the guest checks it sees the change. The share must be on a case-sensitive
-volume.
+the guest checks it sees the change.
 
     tests/integration/darwinfs/run_darwinfs.py --emulator BIN \\
         --release RELEASE --work DIR --share DIR --cxx CLANG++
@@ -155,7 +154,7 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True,
                         help="scratch directory for the test release and disk")
     parser.add_argument("--share", type=Path, required=True,
-                        help="the shared directory, on a case-sensitive volume")
+                        help="the shared directory")
     parser.add_argument("--cxx", default="clang++",
                         help="a clang++ that targets aarch64 Linux with lld")
     options = parser.parse_args()

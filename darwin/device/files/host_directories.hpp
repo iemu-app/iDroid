@@ -42,14 +42,34 @@ inline constexpr std::size_t guest_metadata_size = 20;
  * empty, "." or ".." component; the empty path is the root. */
 [[nodiscard]] bool valid_guest_path(std::string_view path) noexcept;
 
-/* APFS takes only UTF-8 names and Linux takes any bytes. A guest name's host
- * form is the name itself when it is UTF-8 with no character in U+F780 to
- * U+F7FF; otherwise each byte outside a well-formed UTF-8 sequence, and each
- * byte of a character in that range, becomes U+F700 plus the byte. The guest
- * form reverses it, so every guest name has exactly one host name. Slashes
- * pass through, so both apply to whole paths. */
-[[nodiscard]] std::string host_form(std::string_view guest);
-[[nodiscard]] std::string guest_form(std::string_view host);
+/*
+ * How a mount's guest names become host names. APFS takes only UTF-8 names,
+ * counts a name in UTF-16 code units, and treats two names that differ only
+ * in Unicode normalization, or on a case-insensitive volume only in case, as
+ * one file; Linux takes any bytes. Escaping makes a byte U+F700 plus the
+ * byte, one UTF-16 code unit, so a guest name of at most 255 bytes has a host
+ * name of at most 255 code units.
+ */
+enum class NameForm : std::uint8_t {
+	/* The host's names as they are: a name that is not UTF-8 is refused. */
+	as_is,
+	/* A case-sensitive volume: a name that is UTF-8 with no character in
+	 * U+F780 to U+F7FF is its own host name; otherwise each byte outside a
+	 * well-formed UTF-8 sequence, and each byte of a character in that
+	 * range, is escaped. */
+	utf8,
+	/* Any other volume: each ASCII capital letter and each byte from 0x80
+	 * up is escaped, so a host name holds only ASCII that is not a capital
+	 * letter and characters in U+F741 to U+F75A and U+F780 to U+F7FF, none
+	 * of which a case or normalization mapping changes. */
+	caseless,
+};
+
+/* A guest name's host name in `form`, and back. Each escaping form gives
+ * every guest name exactly one host name and reverses it. Slashes pass
+ * through, so both apply to whole paths. */
+[[nodiscard]] std::string host_form(std::string_view guest, NameForm form);
+[[nodiscard]] std::string guest_form(std::string_view host, NameForm form);
 
 /*
  * The host side of the guest's host directories (uml_darwin_files.h). Each
@@ -67,13 +87,13 @@ public:
 	HostDirectories(const HostDirectories &) = delete;
 	HostDirectories &operator=(const HostDirectories &) = delete;
 
-	/* Shares `directory` under `tag` before a run starts. The volume must
-	 * be case-sensitive, as Linux names are, unless the caller accepts that
-	 * names differing only in case collide. Returns 0 or a negated Linux
-	 * errno; `reason` says why a share was refused. */
+	/* Shares `directory` under `tag` before a run starts. Its volume, as
+	 * it is now, chooses the escaping form of every mount that asks for
+	 * one: NameForm::utf8 on a case-sensitive volume, otherwise
+	 * NameForm::caseless. Returns 0 or a negated Linux errno; `reason` says
+	 * why a share was refused. */
 	int add_share(std::string tag, const std::filesystem::path &directory,
-		      bool read_only, std::string &reason,
-		      bool case_insensitive_accepted = false);
+		      bool read_only, std::string &reason);
 
 	int mount(std::string_view tag, std::uint32_t &flags) noexcept;
 	int unmount(int share) noexcept;
@@ -127,7 +147,10 @@ private:
 		std::string tag;
 		uml::platform::UniqueDescriptor root;
 		bool read_only{};
-		bool escape_names{};
+		/* The escaping form the volume needs, and the one this mount
+		 * uses: that or NameForm::as_is. */
+		NameForm escaped{NameForm::utf8};
+		NameForm names{NameForm::as_is};
 	};
 	struct File final {
 		uml::platform::UniqueDescriptor descriptor;

@@ -353,16 +353,25 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
   so the guest reaches nothing outside it. A path longer than Darwin's
   1024-byte path argument resolves a run of components at a time, so the
   guest's 4096-byte paths reach the host.
-- The share's volume must be case-sensitive, as Linux names are. APFS keeps
-  only UTF-8 names, and two names that differ only in Unicode normalization
-  are one file. A mount shows the host's names as they are and refuses a
-  name that is not UTF-8 (`EILSEQ`), so a share the host's own applications
-  also use looks the same from both sides. A share only the guest changes
-  is mounted with `escape_names`: a guest name that is not UTF-8 then has a
-  host name in which each stray byte is U+F700 plus the byte (`host_form`;
-  a character of its own in U+F780 to U+F7FF is escaped the same way), so
-  every guest name maps to exactly one host name and reads back as the
-  guest's bytes. Each mount has its own identifier and options.
+- APFS keeps only UTF-8 names, two names that differ only in Unicode
+  normalization are one file, and on a case-insensitive volume, such as a
+  Mac's startup volume, so are two that differ only in case. A mount shows
+  the host's names as they are and refuses a name that is not UTF-8
+  (`EILSEQ`), so a share the host's own applications also use looks the
+  same from both sides, on either kind of volume. A share only the guest
+  changes is mounted with `escape_names`, and every guest name then maps to
+  exactly one host name and reads back as the guest's bytes (`host_form`).
+  The share's volume, when the share is added, chooses how: on a
+  case-sensitive volume, a guest name that is not UTF-8 has a host name in
+  which each stray byte is U+F700 plus the byte (a character of its own in
+  U+F780 to U+F7FF is escaped the same way), and any other name is its own
+  host name; on any other volume, each ASCII capital letter and each byte
+  from 0x80 up is U+F700 plus the byte, so no case or normalization
+  mapping joins two host names. A folder is read back with the form that
+  wrote it, so it stays on its kind of volume. Each escape is one UTF-16
+  code unit, so the host name of a guest name, at most 255 bytes, stays
+  within APFS's limit of 255 code units. Each mount has its own identifier
+  and options.
 - The guest kernel's host workers make every call that reaches the host's
   file system ([kernel README](../kernel/common/README.md)), so no vCPU waits
   on it; only reading and closing a directory's snapshot, which copy and free

@@ -101,9 +101,19 @@ void put32(std::uint8_t *bytes, std::uint32_t value) noexcept
 
 constexpr std::uint32_t escape_base = 0xf700;
 
-[[nodiscard]] bool escaped(std::uint32_t code) noexcept
+/* Whether `code` is an escaped byte in `form`: one from 0x80 up in either
+ * escaping form, and an ASCII capital letter in NameForm::caseless. */
+[[nodiscard]] bool escaped(std::uint32_t code, NameForm form) noexcept
 {
-	return code >= escape_base + 0x80 && code <= escape_base + 0xff;
+	if (code >= escape_base + 0x80 && code <= escape_base + 0xff)
+		return true;
+	return form == NameForm::caseless && code >= escape_base + 'A' &&
+		code <= escape_base + 'Z';
+}
+
+[[nodiscard]] bool caseless_escapes(std::uint8_t byte) noexcept
+{
+	return (byte >= 'A' && byte <= 'Z') || byte >= 0x80;
 }
 
 void append_escape(std::string &out, std::uint8_t byte)
@@ -122,17 +132,17 @@ constexpr std::size_t host_path_run = 1000;
 /* Opens the guest's `path` beneath `root`, refusing a host symbolic link
  * anywhere in it. */
 [[nodiscard]] int open_beneath(int root, std::string_view guest_path, int flags,
-				bool escape) noexcept
+				NameForm names) noexcept
 {
 	try {
-		const std::string host_path = escape ? host_form(guest_path) :
-						       std::string{guest_path};
+		const std::string host_path = host_form(guest_path, names);
 		std::string_view path{host_path};
 		uml::platform::UniqueDescriptor directory;
 		int base = root;
 		while (path.size() >= host_path_run) {
-			/* A component is at most NAME_MAX bytes, so a run ends at a
-			 * slash well inside the limit. */
+			/* A component is at most 255 UTF-16 code units, each at
+			 * most three bytes, so a run ends at a slash inside the
+			 * limit. */
 			const auto cut = path.rfind('/', host_path_run - 1);
 			if (cut == std::string_view::npos || cut == 0)
 				return -l::enametoolong;
@@ -162,7 +172,8 @@ struct Split final {
 	std::string name;
 };
 
-[[nodiscard]] bool split(std::string_view path, Split &split, bool escape) noexcept
+[[nodiscard]] bool split(std::string_view path, Split &split,
+			 NameForm names) noexcept
 {
 	if (path.empty() || !valid_guest_path(path))
 		return false;
@@ -170,11 +181,10 @@ struct Split final {
 		const auto slash = path.rfind('/');
 		if (slash == std::string_view::npos) {
 			split.parent.clear();
-			split.name = escape ? host_form(path) : std::string{path};
+			split.name = host_form(path, names);
 		} else {
 			split.parent = std::string{path.substr(0, slash)};
-			const auto name = path.substr(slash + 1);
-			split.name = escape ? host_form(name) : std::string{name};
+			split.name = host_form(path.substr(slash + 1), names);
 		}
 	} catch (...) {
 		return false;
@@ -273,8 +283,28 @@ bool decode_metadata(const std::uint8_t *bytes, std::size_t size,
 	}
 }
 
-std::string host_form(std::string_view guest)
+std::string host_form(std::string_view guest, NameForm form)
 {
+	if (form == NameForm::as_is)
+		return std::string{guest};
+	if (form == NameForm::caseless) {
+		const auto first = std::find_if(guest.begin(), guest.end(),
+			[](char byte) {
+				return caseless_escapes(static_cast<std::uint8_t>(byte));
+			});
+		std::string out{guest.begin(), first};
+		if (first == guest.end())
+			return out;
+		out.reserve(guest.size() * 3);
+		for (auto at = first; at != guest.end(); ++at) {
+			const auto byte = static_cast<std::uint8_t>(*at);
+			if (caseless_escapes(byte))
+				append_escape(out, byte);
+			else
+				out += *at;
+		}
+		return out;
+	}
 	std::size_t at = 0;
 	while (at < guest.size()) {
 		if (static_cast<std::uint8_t>(guest[at]) < 0x80) {
@@ -283,7 +313,7 @@ std::string host_form(std::string_view guest)
 		}
 		std::uint32_t code = 0;
 		const std::size_t length = utf8_length(guest, at, code);
-		if (length == 0 || escaped(code))
+		if (length == 0 || escaped(code, form))
 			break;
 		at += length;
 	}
@@ -299,7 +329,7 @@ std::string host_form(std::string_view guest)
 		}
 		std::uint32_t code = 0;
 		const std::size_t length = utf8_length(guest, at, code);
-		if (length != 0 && !escaped(code)) {
+		if (length != 0 && !escaped(code, form)) {
 			out.append(guest.substr(at, length));
 			at += length;
 			continue;
@@ -312,9 +342,10 @@ std::string host_form(std::string_view guest)
 	return out;
 }
 
-std::string guest_form(std::string_view host)
+std::string guest_form(std::string_view host, NameForm form)
 {
-	if (host.find('\xef') == std::string_view::npos)
+	if (form == NameForm::as_is ||
+	    host.find('\xef') == std::string_view::npos)
 		return std::string{host};
 	std::string out;
 	out.reserve(host.size());
@@ -322,7 +353,7 @@ std::string guest_form(std::string_view host)
 	while (at < host.size()) {
 		std::uint32_t code = 0;
 		if (static_cast<std::uint8_t>(host[at]) == 0xef &&
-		    utf8_length(host, at, code) == 3 && escaped(code)) {
+		    utf8_length(host, at, code) == 3 && escaped(code, form)) {
 			out += static_cast<char>(code - escape_base);
 			at += 3;
 			continue;
@@ -353,8 +384,7 @@ bool valid_guest_path(std::string_view path) noexcept
 
 int HostDirectories::add_share(std::string tag,
 			       const std::filesystem::path &directory,
-			       bool read_only, std::string &reason,
-			       bool case_insensitive_accepted)
+			       bool read_only, std::string &reason)
 {
 	if (tag.empty() || tag.size() > 64 ||
 	    tag.find_first_of("/,= \t") != std::string::npos) {
@@ -368,12 +398,11 @@ int HostDirectories::add_share(std::string tag,
 			std::string{std::strerror(errno)};
 		return failure();
 	}
-	if (!case_insensitive_accepted &&
-	    ::fpathconf(root.get(), _PC_CASE_SENSITIVE) == 0) {
-		reason = "the shared directory is on a case-insensitive volume, "
-			 "which cannot hold Linux names";
-		return -l::einval;
-	}
+	/* A volume that does not say whether it tells case apart gets the
+	 * caseless form, which keeps names apart on either kind. */
+	const NameForm form =
+		::fpathconf(root.get(), _PC_CASE_SENSITIVE) == 1 ?
+			NameForm::utf8 : NameForm::caseless;
 	const std::lock_guard lock{mutex_};
 	for (const auto &existing : shares_)
 		if (existing->tag == tag) {
@@ -384,6 +413,7 @@ int HostDirectories::add_share(std::string tag,
 	share->tag = std::move(tag);
 	share->root = std::move(root);
 	share->read_only = read_only;
+	share->escaped = form;
 	shares_.push_back(std::move(share));
 	return 0;
 }
@@ -447,8 +477,10 @@ int HostDirectories::mount(std::string_view tag, std::uint32_t &flags) noexcept
 			if (mounted->root.get() < 0)
 				return failure();
 			mounted->read_only = shared->read_only;
-			mounted->escape_names =
-				(flags & DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES) != 0;
+			mounted->escaped = shared->escaped;
+			mounted->names =
+				(flags & DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES) != 0 ?
+					shared->escaped : NameForm::as_is;
 			const int identifier = next_identifier();
 			mounts_.emplace(identifier, std::move(mounted));
 			flags = shared->read_only ? DARWIN_UML_HFS_SHARE_READ_ONLY : 0;
@@ -497,7 +529,7 @@ int HostDirectories::getattr(int identifier, std::string_view path,
 		return -l::enoent;
 	uml::platform::UniqueDescriptor descriptor{
 		open_beneath(found->root.get(), path, O_RDONLY,
-				found->escape_names)};
+				found->names)};
 	if (descriptor.get() < 0)
 		return descriptor.release();
 	return fill(descriptor.get(), attributes);
@@ -516,7 +548,7 @@ int HostDirectories::create(int identifier, std::string_view path,
 	if (found->read_only)
 		return -l::erofs;
 	Split parts;
-	if (!split(path, parts, found->escape_names))
+	if (!split(path, parts, found->names))
 		return -l::einval;
 	GuestMetadata metadata{.mode = mode, .uid = uid, .gid = gid, .rdev = rdev};
 	{
@@ -526,7 +558,7 @@ int HostDirectories::create(int identifier, std::string_view path,
 	}
 	uml::platform::UniqueDescriptor parent{
 		open_beneath(found->root.get(), parts.parent, O_RDONLY | O_DIRECTORY,
-				found->escape_names)};
+				found->names)};
 	if (parent.get() < 0)
 		return parent.release();
 	const bool directory = S_ISDIR(mode);
@@ -579,7 +611,7 @@ int HostDirectories::change(int identifier, std::string_view path,
 		return -l::enoent;
 	const bool resize = (change.valid & DARWIN_UML_HFS_CHANGE_SIZE) != 0;
 	uml::platform::UniqueDescriptor descriptor{open_beneath(found->root.get(), path, resize ? O_RDWR : O_RDONLY,
-			found->escape_names)};
+			found->names)};
 	if (descriptor.get() < 0)
 		return descriptor.release();
 	if (resize && ::ftruncate(descriptor.get(),
@@ -627,11 +659,11 @@ int HostDirectories::unlink(int identifier, std::string_view path,
 	if (found->read_only)
 		return -l::erofs;
 	Split parts;
-	if (!split(path, parts, found->escape_names))
+	if (!split(path, parts, found->names))
 		return -l::einval;
 	uml::platform::UniqueDescriptor parent{
 		open_beneath(found->root.get(), parts.parent, O_RDONLY | O_DIRECTORY,
-				found->escape_names)};
+				found->names)};
 	if (parent.get() < 0)
 		return parent.release();
 	return ::unlinkat(parent.get(), parts.name.c_str(),
@@ -649,17 +681,17 @@ int HostDirectories::link(int identifier, std::string_view existing,
 		return -l::erofs;
 	Split from;
 	Split to;
-	if (!split(existing, from, found->escape_names) ||
-	    !split(path, to, found->escape_names))
+	if (!split(existing, from, found->names) ||
+	    !split(path, to, found->names))
 		return -l::einval;
 	uml::platform::UniqueDescriptor from_parent{
 		open_beneath(found->root.get(), from.parent, O_RDONLY | O_DIRECTORY,
-				found->escape_names)};
+				found->names)};
 	if (from_parent.get() < 0)
 		return from_parent.release();
 	uml::platform::UniqueDescriptor to_parent{
 		open_beneath(found->root.get(), to.parent, O_RDONLY | O_DIRECTORY,
-				found->escape_names)};
+				found->names)};
 	if (to_parent.get() < 0)
 		return to_parent.release();
 	return ::linkat(from_parent.get(), from.name.c_str(), to_parent.get(),
@@ -682,17 +714,17 @@ int HostDirectories::rename(int identifier, std::string_view from_path,
 		return -l::einval;
 	Split from;
 	Split to;
-	if (!split(from_path, from, found->escape_names) ||
-	    !split(to_path, to, found->escape_names))
+	if (!split(from_path, from, found->names) ||
+	    !split(to_path, to, found->names))
 		return -l::einval;
 	uml::platform::UniqueDescriptor from_parent{
 		open_beneath(found->root.get(), from.parent, O_RDONLY | O_DIRECTORY,
-				found->escape_names)};
+				found->names)};
 	if (from_parent.get() < 0)
 		return from_parent.release();
 	uml::platform::UniqueDescriptor to_parent{
 		open_beneath(found->root.get(), to.parent, O_RDONLY | O_DIRECTORY,
-				found->escape_names)};
+				found->names)};
 	if (to_parent.get() < 0)
 		return to_parent.release();
 	unsigned int darwin = 0;
@@ -717,13 +749,13 @@ int HostDirectories::open(int identifier, std::string_view path) noexcept
 	bool writable = false;
 	if (!found->read_only) {
 		descriptor = open_beneath(found->root.get(), path, O_RDWR,
-				found->escape_names);
+				found->names);
 		writable = descriptor >= 0;
 	}
 	if (descriptor == -l::erofs || descriptor == -l::eacces ||
 	    descriptor == -l::eisdir)
 		descriptor = open_beneath(found->root.get(), path, O_RDONLY,
-				found->escape_names);
+				found->names);
 	if (descriptor < 0)
 		return descriptor;
 	std::shared_ptr<File> opened;
@@ -880,7 +912,7 @@ int HostDirectories::opendir(int identifier, std::string_view path) noexcept
 		return -l::enoent;
 	const int descriptor =
 		open_beneath(found->root.get(), path, O_RDONLY | O_DIRECTORY,
-				found->escape_names);
+				found->names);
 	if (descriptor < 0)
 		return descriptor;
 	DIR *stream = ::fdopendir(descriptor);
@@ -898,8 +930,7 @@ int HostDirectories::opendir(int identifier, std::string_view path) noexcept
 			/* A guest file of any type is a host file, so only a
 			 * directory's type is known without its metadata. */
 			snapshot->entries.push_back({
-				.name = found->escape_names ? guest_form(name) :
-							      std::string{name},
+				.name = guest_form(name, found->names),
 				.inode = entry->d_ino,
 				.type = static_cast<std::uint8_t>(
 					entry->d_type == DT_DIR ? DT_DIR : DT_UNKNOWN)});
@@ -970,7 +1001,7 @@ long HostDirectories::getxattr(int identifier, std::string_view path,
 		return -l::enoent;
 	uml::platform::UniqueDescriptor descriptor{
 		open_beneath(found->root.get(), path, O_RDONLY,
-				found->escape_names)};
+				found->names)};
 	if (descriptor.get() < 0)
 		return descriptor.release();
 	try {
@@ -997,7 +1028,7 @@ int HostDirectories::setxattr(int identifier, std::string_view path,
 		return -l::enoent;
 	uml::platform::UniqueDescriptor descriptor{
 		open_beneath(found->root.get(), path, O_RDONLY,
-				found->escape_names)};
+				found->names)};
 	if (descriptor.get() < 0)
 		return descriptor.release();
 	int options = 0;
@@ -1027,7 +1058,7 @@ long HostDirectories::listxattr(int identifier, std::string_view path,
 		return -l::enoent;
 	uml::platform::UniqueDescriptor descriptor{
 		open_beneath(found->root.get(), path, O_RDONLY,
-				found->escape_names)};
+				found->names)};
 	if (descriptor.get() < 0)
 		return descriptor.release();
 	const ssize_t needed = ::flistxattr(descriptor.get(), nullptr, 0, 0);
@@ -1074,7 +1105,7 @@ int HostDirectories::removexattr(int identifier, std::string_view path,
 		return -l::enoent;
 	uml::platform::UniqueDescriptor descriptor{
 		open_beneath(found->root.get(), path, O_RDONLY,
-				found->escape_names)};
+				found->names)};
 	if (descriptor.get() < 0)
 		return descriptor.release();
 	try {
