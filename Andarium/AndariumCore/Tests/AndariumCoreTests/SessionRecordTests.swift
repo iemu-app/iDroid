@@ -90,7 +90,7 @@ struct SessionRecordTests {
 
     @Test func readsWhichRamdiskTheBootUsedAndHowFarItGot() throws {
         for (word, expected) in [
-            ("stock", SessionRecord.BootRamdisk.stock), ("root", .root), ("recovery", .recovery),
+            ("stock", SessionRecord.BootRamdisk.stock), ("root", .root),
         ] {
             let read = try #require(SessionRecord(text: record(
                 "state ended\nend guest-panic\nstatus 0\npid 7\nstarted 1\nended 2\nboot unobserved\nrestarts 0\nramdisk \(word)\n")))
@@ -102,10 +102,13 @@ struct SessionRecordTests {
         let done = try #require(SessionRecord(text: record(
             "state ended\nend powered-off\nstatus 0\npid 7\nstarted 1\nended 2\nboot completed\nrestarts 0\nramdisk root\n")))
         #expect(done.bootProgress == .completed && done.ramdisk == .root)
-        // A word this reader does not know, or no word, names no ramdisk.
-        let odd = try #require(SessionRecord(text: record(
-            "state ended\nend powered-off\nstatus 0\npid 7\nboot sideways\nramdisk floppy\n")))
-        #expect(odd.bootProgress == nil && odd.ramdisk == nil)
+        // A word this reader does not know, or no word, names no ramdisk:
+        // an earlier runtime's "recovery" among them.
+        for word in ["floppy", "recovery"] {
+            let odd = try #require(SessionRecord(text: record(
+                "state ended\nend powered-off\nstatus 0\npid 7\nboot sideways\nramdisk \(word)\n")))
+            #expect(odd.bootProgress == nil && odd.ramdisk == nil, "\(word)")
+        }
     }
 
     @Test func theRecordStaysWhereItWasWrittenUntilTheLaunchKeepsIt() throws {

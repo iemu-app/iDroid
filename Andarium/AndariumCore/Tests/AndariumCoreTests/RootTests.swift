@@ -440,10 +440,9 @@ struct RootFallbackRecordTests {
     }
 
     @Test func onlyABootThatTheRecordSaysUsedTheMagiskRamdiskCounts() throws {
-        // A restart in place into recovery, or a stock start: whatever the application asked for.
-        #expect(!RootFallbackRule.endedBeforeBoot(try record(end: "guest-panic", ramdisk: "recovery")))
-        #expect(!RootFallbackRule.endedBeforeBoot(try record(end: "guest-panic", boot: "unobserved", ramdisk: "recovery")))
+        // A stock start: whatever the application asked for.
         #expect(!RootFallbackRule.endedBeforeBoot(try record(end: "guest-panic", ramdisk: "stock")))
+        #expect(!RootFallbackRule.endedBeforeBoot(try record(end: "guest-panic", boot: "unobserved", ramdisk: "stock")))
         // A record that names no ramdisk (an earlier runtime, a boot never begun) is no rooted boot.
         #expect(!RootFallbackRule.endedBeforeBoot(try record(end: "guest-panic", ramdisk: nil)))
         #expect(!RootFallbackRule.endedBeforeBoot(try record(end: "guest-panic", boot: "unobserved", ramdisk: nil)))
@@ -513,7 +512,6 @@ actor RootCounter {
         state.attention = .failedStart
         #expect(RootReport.text(state: state, release: release, lastBoot: .root).contains("booted the Magisk ramdisk: yes"))
         #expect(RootReport.text(state: state, release: release, lastBoot: .stock).contains("booted the Magisk ramdisk: no"))
-        #expect(RootReport.text(state: state, release: release, lastBoot: .recovery).contains("booted the Magisk ramdisk: no"))
         #expect(RootReport.text(state: state, release: release, lastBoot: nil).contains("booted the Magisk ramdisk: unknown"))
     }
 

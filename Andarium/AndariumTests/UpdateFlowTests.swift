@@ -46,8 +46,8 @@ final class StubDriver: RuntimeDriver {
         begunGuests.append(guest)
         savedWhenBegun.append(savedGuest)
         // The runtime begins the run's record with the ramdisk the boot
-        // uses; a test that plays a boot that never began, or one that
-        // restarted into recovery, sets `sessionRecord` itself.
+        // uses; a test that plays a boot that never began, or one of
+        // another ramdisk, sets `sessionRecord` itself.
         if recordsTheBoot {
             let ramdisk = guest.root.startRooted ? "root" : "stock"
             sessionRecord = SessionRecord(text: """

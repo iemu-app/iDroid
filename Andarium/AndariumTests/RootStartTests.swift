@@ -171,12 +171,12 @@ final class RootStartTests {
         #expect(!model.rootAppInstalling)
     }
 
-    @Test func aBootThatTheRecordSaysUsedRecoveryNeverInstalls() async {
+    @Test func aBootThatTheRecordSaysUsedTheStockRamdiskNeverInstalls() async {
         let shell = Shell(listing: "")
         let (model, driver) = model(rootOn: true, shell: shell)
         model.start(.normal)
-        // Android restarted in place into recovery: what the start asked for is not what booted.
-        driver.sessionRecord = SessionRecord(text: record(end: "restarted", boot: "unfinished", ramdisk: "recovery"))
+        // The record's ramdisk is what booted, whatever the start asked for.
+        driver.sessionRecord = SessionRecord(text: record(end: "restarted", boot: "unfinished", ramdisk: "stock"))
         await model.runRootAppStep(kind: .normal) {}
         #expect(driver.rootInstalls == 0)
         #expect(shell.commands.isEmpty)
@@ -352,8 +352,8 @@ final class RootStartTests {
     }
 
     @Test func aPanicAfterAndroidBootedOrOfAnotherRamdiskChangesNothing() throws {
-        // Booted; a stock boot; recovery after an automatic restart; a record that names no ramdisk.
-        for (ramdisk, boot) in [("root", "completed"), ("stock", "unfinished"), ("recovery", "unobserved")] as [(String?, String)]
+        // Booted; a stock boot, unfinished or unobserved; a record that names no ramdisk.
+        for (ramdisk, boot) in [("root", "completed"), ("stock", "unfinished"), ("stock", "unobserved")] as [(String?, String)]
             + [(nil, "unfinished")]
         {
             let (model, driver) = model(rootOn: true)
@@ -383,11 +383,11 @@ final class RootStartTests {
         #expect(driver.savedGuest?.root.attention == .failedStart)
     }
 
-    @Test func aRestartLoopOfRecoveryBootsIsNoFailedStartWithRoot() {
+    @Test func aRestartLoopOfStockBootsIsNoFailedStartWithRoot() {
         let (model, driver) = model(rootOn: true)
         model.start(.normal)
-        // The start asked for root, but the boot that ended used recovery's ramdisk.
-        driver.sessionRecord = SessionRecord(text: record(end: "restarted", boot: "unfinished", ramdisk: "recovery"))
+        // The start asked for root, but the boot that ended used the stock ramdisk.
+        driver.sessionRecord = SessionRecord(text: record(end: "restarted", boot: "unfinished", ramdisk: "stock"))
         model.runEnded(RunEnd(result: -100, restartedInALoop: true), uptimeSeconds: 4)
         #expect(model.guest?.root.attention == nil)
     }

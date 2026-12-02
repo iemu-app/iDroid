@@ -48,9 +48,9 @@ public struct SessionRecord: Equatable, Sendable {
     /// "unobserved".
     public var bootProgress: BootProgress?
     /// Which ramdisk the boot started with, when the record says (the runtime
-    /// writes it for a guest that reports its boot): the release's own, the
-    /// Magisk-patched one, or, in an earlier runtime's record, recovery's.
-    /// The record of a boot the runtime never began has none.
+    /// writes it for a guest that reports its boot): the release's own or the
+    /// Magisk-patched one. The record of a boot the runtime never began has
+    /// none, and neither has a word this reader does not know.
     public var ramdisk: BootRamdisk?
 
     public enum BootProgress: String, Equatable, Sendable {
@@ -58,7 +58,7 @@ public struct SessionRecord: Equatable, Sendable {
     }
 
     public enum BootRamdisk: String, Equatable, Sendable {
-        case stock, root, recovery
+        case stock, root
     }
     /// How many times the guest had restarted in the process before this
     /// session, for a guest whose boot the record follows.
