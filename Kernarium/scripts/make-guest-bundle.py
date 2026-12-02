@@ -4,10 +4,11 @@
 
 A bundle is a directory the application can boot on its own: the release's
 read-only system disk, its partition layout and kernel command line. The
-runtime creates the guest's writable data disk (guest/data.img) at the first
-launch and only grows it afterwards. The kernel is not part of the bundle: the
-application carries an independently accepted Android kernel artifact in its
-signed runtime framework.
+runtime makes the guest's data and metadata folders (guest/data and
+guest/metadata) and its identity (guest/identity.json) at the first launch.
+The kernel is not part of the bundle: the application carries an
+independently accepted Android kernel artifact in its signed runtime
+framework.
 """
 
 from __future__ import annotations
@@ -81,7 +82,8 @@ def main() -> int:
     if output.exists():
         if not arguments.replace:
             fail(f"{output} already exists; pass --replace to rebuild it")
-        # Replacing discards the data disk with the payload it belongs to.
+        # Replacing discards the guest's folders and identity with the payload
+        # they belong to.
         shutil.rmtree(output)
 
     manifest = json.loads((release / MANIFEST).read_text(encoding="utf-8"))
@@ -97,7 +99,7 @@ def main() -> int:
         copy(release / relative, output / relative)
     print(
         f"guest bundle ready: {output}\n"
-        "  the application creates guest/data.img at the first boot"
+        "  the runtime makes guest/data and guest/metadata at the first boot"
     )
     return 0
 

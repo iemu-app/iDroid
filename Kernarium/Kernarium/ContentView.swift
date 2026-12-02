@@ -431,8 +431,16 @@ struct GuestRunEnd: Equatable {
         result == Int32(KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED) && !requested
     }
 
+    /// Android failed to boot several times and asked whether to erase its
+    /// data (RescueParty), so the runtime did not boot it again. Kernarium
+    /// keeps the data (`EmulatorLauncher.keepDataAfterRescuePrompt`).
+    var rescuePrompt: Bool {
+        result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT) && !requested
+    }
+
     var title: String {
         if hostRefusedMemory { return "The virtual machine can\u{2019}t start" }
+        if rescuePrompt { return "Android could not start" }
         if restartedInALoop { return "Guest kept restarting" }
         return shutDown ? "Guest shut down" : "Guest stopped with an error"
     }
@@ -446,6 +454,11 @@ struct GuestRunEnd: Equatable {
                 ? cause + "Choose a smaller size in Emulator settings. " + relaunch
                 : cause + relaunch
         }
+        if rescuePrompt {
+            return "Android failed to start several times and asked " +
+                "whether to erase its data. Kernarium kept the data. " +
+                relaunch
+        }
         if restartedInALoop {
             return "The guest restarted itself again and again within " +
                 "seconds of booting, so Kernarium stopped booting it. " +
@@ -458,6 +471,7 @@ struct GuestRunEnd: Equatable {
 
     var systemName: String {
         if hostRefusedMemory { return "memorychip" }
+        if rescuePrompt { return "arrow.clockwise" }
         if restartedInALoop { return "arrow.trianglehead.2.clockwise.rotate.90" }
         return shutDown ? "power" : "exclamationmark.triangle"
     }
@@ -807,30 +821,19 @@ enum ThermalStateReport {
 /// of the run, which spans the entire guest lifetime.
 private struct PreparedBoot: Sendable {
     private let paths: [String?]
-    let androidBootMode: AndroidBootMode
-    /// The data disk's capacity: the runtime creates a missing disk this size
-    /// and grows a smaller one to it. 0 leaves an existing disk alone.
-    let androidDataGiB: UInt32
 
     init(rootfs: URL, overlay: URL) {
-        paths = [rootfs.path, overlay.path, nil, nil]
-        androidBootMode = .automatic
-        androidDataGiB = 0
+        paths = [rootfs.path, overlay.path, nil, nil, nil]
     }
 
-    init(
-        bundle: GuestBundle,
-        androidBootMode: AndroidBootMode,
-        androidDataGiB: UInt32
-    ) {
+    init(bundle: GuestBundle) {
         paths = [
             nil,
             nil,
-            bundle.dataDisk.path,
             bundle.url.path,
+            bundle.dataFolder.path,
+            bundle.metadataFolder.path,
         ]
-        self.androidBootMode = androidBootMode
-        self.androidDataGiB = androidDataGiB
     }
 
     func withCPaths<Result>(
@@ -887,16 +890,15 @@ private func runGuest(
         request.dots_per_inch = dotsPerInch
         request.guest_memory_mib = guestMemoryMiB
         request.guest_processor_count = vCPUCount
-        request.android_boot_mode = boot.androidBootMode.rawValue
         request.auto_resize_guest = autoResizeGuest ? 1 : 0
         request.gpu_budget_application_mib = gpuBudget.applicationMiB
         request.gpu_budget_engine_mib = gpuBudget.engineMiB
         request.gpu_budget_headroom_mib = gpuBudget.headroomMiB
         request.rootfs_path = paths[0]
         request.overlay_path = paths[1]
-        request.android_data_disk_path = paths[2]
-        request.android_release_path = paths[3]
-        request.android_data_gib = boot.androidDataGiB
+        request.android_release_path = paths[2]
+        request.android_data_folder_path = paths[3]
+        request.android_metadata_folder_path = paths[4]
         return withUnsafePointer(to: &request) { pointer in
             kernarium_runtime_loader_run(view, pointer)
         }
@@ -944,6 +946,9 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
     /// The name the running guest's own settings are stored under.
     private(set) var runningGuestName: String?
     private(set) var runningGuestIsAndroid = false
+    /// The bundle of the running Android guest, whose folders an answer to
+    /// RescueParty names.
+    private var runningBundle: GuestBundle?
     /// The application asked the run to stop, which is how a run the person
     /// ended ends.
     private(set) var stopRequested = false
@@ -1046,6 +1051,7 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         if startShortage != nil { startShortage = nil }
         runningGuestName = rootfsFilename
         runningGuestIsAndroid = selection.flavor == .android
+        if case let .bundle(bundle) = selection { runningBundle = bundle }
         guard kernarium_runtime_loader_select(
             selection.flavor.rawValue
         ) == 0 else {
@@ -1190,19 +1196,15 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         }
     }
 
-    /// A bundle keeps its writable data disk beside its payload, so guest
-    /// state survives the app being closed and reopened. The runtime creates
-    /// and grows that disk.
+    /// A bundle keeps the guest's data and metadata folders beside its
+    /// payload, so guest state survives the app being closed and reopened.
+    /// The runtime makes the folders.
     private func prepareBundleBoot(bundle: GuestBundle) -> PreparedBoot? {
         guard FileManager.default.isWritableFile(atPath: bundle.url.path) else {
             print("Kernarium: \(bundle.name) is not writable")
             return nil
         }
-        return PreparedBoot(
-            bundle: bundle,
-            androidBootMode: configuration.androidBootMode,
-            androidDataGiB: UInt32(configuration.androidDiskSizeGiB)
-        )
+        return PreparedBoot(bundle: bundle)
     }
 
     fileprivate func guestRestarted(_ event: GuestRestartEvent) {
@@ -1225,6 +1227,17 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         phase = .ended(result: result)
         UIApplication.shared.isIdleTimerDisabled = false
         print("Kernarium: runtime returned \(result)")
+        if result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT),
+           let bundle = runningBundle {
+            let answer = Self.keepDataAfterRescuePrompt(bundle)
+            print(
+                answer == 0
+                    ? "Kernarium: Android asked whether to erase its data; " +
+                        "the data is kept and the next launch boots it"
+                    : "Kernarium: cannot answer Android's rescue request: " +
+                        "\(answer)"
+            )
+        }
         // The job keeps a guest running in the background. A guest whose run
         // is over has nothing left to keep, whichever way it ended, and a job
         // that went on would hold the application alive for no reason.
@@ -1243,16 +1256,30 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         if stop.request() { deliverStop(stop) }
     }
 
+    /// Answers RescueParty's request, after a run ended with
+    /// `KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT`, as the macOS launcher does
+    /// unless told to erase: the request is cleared and the data kept, so the
+    /// next launch boots Android again. Returns the loader's result.
+    nonisolated static func keepDataAfterRescuePrompt(
+        _ bundle: GuestBundle
+    ) -> Int32 {
+        kernarium_runtime_loader_answer_rescue_prompt(
+            bundle.dataFolder.path,
+            bundle.metadataFolder.path,
+            UInt32(KERNARIUM_RUNTIME_RESCUE_TRY_AGAIN)
+        )
+    }
+
     /// What a start lacks in free space, nil when there is enough. A guest's
-    /// disk grows as it writes: a start needs room for its first writes, and
-    /// a bundle that has no data disk yet needs the first start's.
+    /// storage grows as it writes: a start needs room for its first writes,
+    /// and a bundle that has no data folder yet needs the first start's.
     static func startShortage(
         for selection: GuestSelection, freeBytes: UInt64
     ) -> StartSpace? {
         let firstStart: Bool
         if case let .bundle(bundle) = selection {
             firstStart = !FileManager.default.fileExists(
-                atPath: bundle.dataDisk.path
+                atPath: bundle.dataFolder.path
             )
         } else {
             firstStart = false

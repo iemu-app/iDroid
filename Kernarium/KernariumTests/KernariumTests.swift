@@ -704,11 +704,23 @@ struct KernariumTests {
         let bundle = GuestBundle.load(at: directory, fileManager: manager)
 
         #expect(bundle?.systemDisk.lastPathComponent == "system.img")
-        #expect(bundle?.dataDisk.lastPathComponent == "data.img")
+        #expect(
+            bundle?.dataFolder ==
+                directory.appendingPathComponent("guest/data", isDirectory: true)
+        )
+        #expect(
+            bundle?.metadataFolder == directory.appendingPathComponent(
+                "guest/metadata", isDirectory: true
+            )
+        )
+        #expect(
+            bundle?.identity ==
+                directory.appendingPathComponent("guest/identity.json")
+        )
         #expect(bundle?.flavor == .android)
 
-        // The data disk is the runtime's to create; a release missing a
-        // required file is no bundle.
+        // The folders are the runtime's to make; a release missing a required
+        // file is no bundle.
         try manager.removeItem(at: directory.appendingPathComponent(
             GuestBundle.Android.layout
         ))
@@ -736,11 +748,9 @@ struct KernariumTests {
                 ))
         )
         #expect(configuration.overlaySizeGiB == 8)
-        #expect(configuration.androidDiskSizeGiB == 8)
         #expect(configuration.rootfsFilename == "kde-20260929-r2.erofs")
         #expect(configuration.retinaMode == false)
         #expect(configuration.autoResizeGuest == true)
-        #expect(configuration.androidBootMode == .automatic)
     }
 
     /// Every physical core is the default and the most the settings, a stored
@@ -902,11 +912,9 @@ struct KernariumTests {
             vCPUCount: 4,
             guestMemoryMiB: 2048,
             overlaySizeGiB: 16,
-            androidDiskSizeGiB: 32,
             rootfsFilename: "phosh.erofs",
             retinaMode: true,
-            autoResizeGuest: false,
-            androidBootMode: .recovery
+            autoResizeGuest: false
         ).save(defaults: defaults)
         #expect(
             EmulatorConfiguration.load(
@@ -917,18 +925,18 @@ struct KernariumTests {
                 vCPUCount: 4,
                 guestMemoryMiB: 2048,
                 overlaySizeGiB: 16,
-                androidDiskSizeGiB: 32,
                 rootfsFilename: "phosh.erofs",
-                    retinaMode: true,
-                autoResizeGuest: false,
-                androidBootMode: .recovery
+                retinaMode: true,
+                autoResizeGuest: false
             )
         )
 
         defaults.set(99, forKey: "emulator.vCPUCount")
         defaults.set(1000, forKey: "emulator.guestMemoryMiB")
         defaults.set(0, forKey: "emulator.overlaySizeGiB")
+        // An earlier build's Android disk size and boot mode are ignored.
         defaults.set(128, forKey: "emulator.androidDiskSizeGiB")
+        defaults.set(2, forKey: "emulator.androidBootMode")
         defaults.set("../phosh.erofs", forKey: "emulator.rootfsFilename")
         let normalized = EmulatorConfiguration.load(
             defaults: defaults,
@@ -938,45 +946,9 @@ struct KernariumTests {
         #expect(normalized.vCPUCount == 6)
         #expect(normalized.guestMemoryMiB == 1024)
         #expect(normalized.overlaySizeGiB == 1)
-        #expect(normalized.androidDiskSizeGiB == 64)
         #expect(normalized.rootfsFilename == "kde-20260929-r2.erofs")
         #expect(normalized.retinaMode == true)
         #expect(normalized.autoResizeGuest == false)
-        #expect(normalized.androidBootMode == .recovery)
-    }
-
-    @Test
-    func androidDiskSizeRangeIsSixThroughSixtyFourGiB() {
-        #expect(EmulatorConfiguration.androidDiskSizeRangeGiB == 6...64)
-        #expect(EmulatorConfiguration.defaultAndroidDiskSizeGiB == 8)
-
-        let (defaults, suiteName) = isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        // A disk stored below the range, as an older version allowed, is
-        // raised to its floor.
-        defaults.set(4, forKey: "emulator.androidDiskSizeGiB")
-        #expect(
-            EmulatorConfiguration.load(
-                defaults: defaults,
-                physicalProcessorCount: 6
-            ).androidDiskSizeGiB == 6
-        )
-
-        // The environment override takes a size inside the range only; any
-        // other leaves the stored value.
-        defaults.set(12, forKey: "emulator.androidDiskSizeGiB")
-        for (value, expected) in [("5", 12), ("6", 6), ("64", 64), ("65", 12)] {
-            #expect(
-                EmulatorConfiguration.load(
-                    defaults: defaults,
-                    physicalProcessorCount: 6,
-                    environment: [
-                        EmulatorConfiguration.androidDiskSizeEnvironmentKey:
-                            value
-                    ]
-                ).androidDiskSizeGiB == expected
-            )
-        }
     }
 
     @Test
@@ -1143,8 +1115,7 @@ struct KernariumTests {
         // The system's own answer is some size of the stepper's range.
         var configuration = EmulatorConfiguration(
             vCPUCount: 4, guestMemoryMiB: 1024, overlaySizeGiB: 8,
-            androidDiskSizeGiB: 8, rootfsFilename: "x.erofs",
-            retinaMode: false, autoResizeGuest: true, androidBootMode: .automatic
+            rootfsFilename: "x.erofs", retinaMode: false, autoResizeGuest: true
         )
         let system = configuration.maximumGuestMemoryMiB(vCPUCount: 4)
         #expect(EmulatorConfiguration.guestMemoryRangeMiB.contains(system))
@@ -1180,9 +1151,7 @@ struct KernariumTests {
         let ceiling = EmulatorConfiguration.guestMemoryCeilingMiB
         let configuration = EmulatorConfiguration(
             vCPUCount: 1, guestMemoryMiB: 1024, overlaySizeGiB: 8,
-            androidDiskSizeGiB: 8, rootfsFilename: "x.erofs",
-            retinaMode: false, autoResizeGuest: true,
-            androidBootMode: .automatic
+            rootfsFilename: "x.erofs", retinaMode: false, autoResizeGuest: true
         )
         for vCPUs in 1...8 {
             let maximum = configuration.maximumGuestMemoryMiB(vCPUCount: vCPUs)
@@ -1439,8 +1408,7 @@ struct KernariumTests {
     func raisingTheVCPUCountTakesGuestMemoryDownToTheNewMaximum() {
         var configuration = EmulatorConfiguration(
             vCPUCount: 1, guestMemoryMiB: 2304, overlaySizeGiB: 8,
-            androidDiskSizeGiB: 8, rootfsFilename: "x.erofs",
-            retinaMode: false, autoResizeGuest: true, androidBootMode: .automatic
+            rootfsFilename: "x.erofs", retinaMode: false, autoResizeGuest: true
         )
         let bound = Self.mainGuestMemoryBound
         #expect(
@@ -1523,27 +1491,23 @@ struct KernariumTests {
             vCPUCount: 3,
             guestMemoryMiB: 1536,
             overlaySizeGiB: 12,
-            androidDiskSizeGiB: 20,
             rootfsFilename: "phosh.erofs",
             retinaMode: true,
-            autoResizeGuest: false,
-            androidBootMode: .normal
+            autoResizeGuest: false
         ).save(defaults: defaults)
 
         #expect(defaults.integer(forKey: "emulator.vCPUCount") == 3)
         #expect(defaults.integer(forKey: "emulator.guestMemoryMiB") == 1536)
         #expect(defaults.integer(forKey: "emulator.overlaySizeGiB") == 12)
-        #expect(defaults.integer(forKey: "emulator.androidDiskSizeGiB") == 20)
         #expect(defaults.string(forKey: "emulator.rootfsFilename") == "phosh.erofs")
         #expect(defaults.object(forKey: "emulator.retinaMode") as? Bool == true)
         #expect(
             defaults.object(forKey: "emulator.autoResizeGuest") as? Bool == false
         )
-        #expect(defaults.integer(forKey: "emulator.androidBootMode") == 1)
         // Nothing else is stored.
         #expect(
             defaults.dictionaryRepresentation().keys
-                .filter { $0.hasPrefix("emulator.") }.count == 8
+                .filter { $0.hasPrefix("emulator.") }.count == 6
         )
     }
 
@@ -1554,8 +1518,6 @@ struct KernariumTests {
         defaults.set("four", forKey: "emulator.vCPUCount")
         defaults.set("big", forKey: "emulator.guestMemoryMiB")
         defaults.set("x", forKey: "emulator.overlaySizeGiB")
-        defaults.set("x", forKey: "emulator.androidDiskSizeGiB")
-        defaults.set(99, forKey: "emulator.androidBootMode")
 
         let configuration = EmulatorConfiguration.load(
             defaults: defaults,
@@ -1565,8 +1527,6 @@ struct KernariumTests {
         #expect(configuration.vCPUCount == 1)
         #expect(configuration.guestMemoryMiB == 512)
         #expect(configuration.overlaySizeGiB == 1)
-        #expect(configuration.androidDiskSizeGiB == 6)
-        #expect(configuration.androidBootMode == .automatic)
 
         // Only "0" and "1" choose a switch from the environment.
         for ignored in ["", " 1", "yes", "true", "01"] {
@@ -1614,10 +1574,6 @@ struct KernariumTests {
         defaults.set(16, forKey: "emulator.overlaySizeGiB")
         defaults.set(true, forKey: "emulator.retinaMode")
         defaults.set(false, forKey: "emulator.autoResizeGuest")
-        defaults.set(
-            AndroidBootMode.normal.rawValue,
-            forKey: "emulator.androidBootMode"
-        )
 
         let selected = EmulatorConfiguration.load(
             defaults: defaults,
@@ -1628,7 +1584,6 @@ struct KernariumTests {
                 EmulatorConfiguration.overlaySizeEnvironmentKey: "8",
                 EmulatorConfiguration.retinaEnvironmentKey: "0",
                 EmulatorConfiguration.autoResizeGuestEnvironmentKey: "1",
-                AndroidBootMode.environmentKey: "recovery"
             ],
             guestMemoryBound: Self.unboundedGuestMemory
         )
@@ -1637,7 +1592,6 @@ struct KernariumTests {
         #expect(selected.overlaySizeGiB == 8)
         #expect(selected.retinaMode == false)
         #expect(selected.autoResizeGuest == true)
-        #expect(selected.androidBootMode == .recovery)
 
         let invalid = EmulatorConfiguration.load(
             defaults: defaults,
@@ -1648,7 +1602,6 @@ struct KernariumTests {
                 EmulatorConfiguration.overlaySizeEnvironmentKey: "0",
                 EmulatorConfiguration.retinaEnvironmentKey: "false",
                 EmulatorConfiguration.autoResizeGuestEnvironmentKey: "true",
-                AndroidBootMode.environmentKey: "invalid"
             ],
             guestMemoryBound: Self.unboundedGuestMemory
         )
@@ -1657,7 +1610,6 @@ struct KernariumTests {
         #expect(invalid.overlaySizeGiB == 16)
         #expect(invalid.retinaMode == true)
         #expect(invalid.autoResizeGuest == false)
-        #expect(invalid.androidBootMode == .normal)
     }
 
     @Test

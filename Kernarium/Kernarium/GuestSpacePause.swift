@@ -26,9 +26,10 @@ enum SpaceAnswer: String {
 /// Pauses the running guest when the device runs short of space, and says so
 /// on a screen over it.
 ///
-/// A guest's disk is a sparse file that grows as the guest writes, so a
-/// device that runs out of space under it fails a write the guest cannot
-/// survive. While a run is on, the free space is read now and then
+/// A guest's storage grows as the guest writes (the Linux overlay disk, an
+/// Android bundle's folders), so a device that runs out of space under it
+/// holds the overlay's writes and fails an Android folder's as a full volume.
+/// While a run is on, the free space is read now and then
 /// (`RunSpace.nextCheck`) and the guest is suspended below `RunSpace
 /// .pauseBelowBytes`, with its RAM kept in the process, because the device
 /// has no room for an image of it (`SpacePauser`). The person then resumes

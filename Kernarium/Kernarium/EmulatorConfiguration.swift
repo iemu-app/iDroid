@@ -2,41 +2,10 @@
 
 import Foundation
 
-enum AndroidBootMode: UInt32, CaseIterable, Identifiable {
-    static let environmentKey = "KERNARIUM_ANDROID_BOOT_MODE"
-
-    case automatic = 0
-    case normal = 1
-    case recovery = 2
-
-    var id: UInt32 { rawValue }
-
-    var title: String {
-        switch self {
-        case .automatic:
-            "Automatic"
-        case .normal:
-            "Normal"
-        case .recovery:
-            "Recovery"
-        }
-    }
-
-    init?(environmentValue: String) {
-        switch environmentValue {
-        case "auto": self = .automatic
-        case "normal": self = .normal
-        case "recovery": self = .recovery
-        default: return nil
-        }
-    }
-}
-
 struct EmulatorConfiguration: Equatable {
     static let vCPUEnvironmentKey = "KERNARIUM_VCPU_COUNT"
     static let guestMemoryEnvironmentKey = "KERNARIUM_GUEST_MEMORY_MIB"
     static let overlaySizeEnvironmentKey = "KERNARIUM_OVERLAY_SIZE_GIB"
-    static let androidDiskSizeEnvironmentKey = "KERNARIUM_ANDROID_DISK_SIZE_GIB"
     static let retinaEnvironmentKey = "KERNARIUM_RETINA_MODE"
     static let autoResizeGuestEnvironmentKey = "KERNARIUM_GPU_AUTO_RESIZE"
     // The three launch parameters of the host GPU's fixed budget
@@ -85,9 +54,6 @@ struct EmulatorConfiguration: Equatable {
     static let guestMemoryCeilingMiB =
         Int(kernarium_runtime_loader_guest_memory_ceiling_mib())
     static let overlaySizeRangeGiB = 1...32
-    // The release's data disk template allows 4 through 64 GiB; the setting
-    // keeps its established floor.
-    static let androidDiskSizeRangeGiB = 6...64
     /// The guest RAM a new configuration takes at `vCPUCount` vCPUs, as the
     /// runtime's own rule gives it, read through the loader against the memory
     /// limit the system sets this process: the most the conservative launch
@@ -104,19 +70,15 @@ struct EmulatorConfiguration: Equatable {
         ))
     }
     static let defaultOverlaySizeGiB = 8
-    static let defaultAndroidDiskSizeGiB = 8
     static let defaultRetinaMode = false
     static let defaultAutoResizeGuest = true
-    static let defaultAndroidBootMode = AndroidBootMode.automatic
 
     var vCPUCount: Int
     var guestMemoryMiB: Int
     var overlaySizeGiB: Int
-    var androidDiskSizeGiB: Int
     var rootfsFilename: String
     var retinaMode: Bool
     var autoResizeGuest: Bool
-    var androidBootMode: AndroidBootMode
     var gpuBudgetApplicationMiB = defaultGPUBudgetApplicationMiB
     var gpuBudgetEngineMiB = defaultGPUBudgetEngineMiB
     var gpuBudgetHeadroomMiB = defaultGPUBudgetHeadroomMiB
@@ -222,9 +184,6 @@ struct EmulatorConfiguration: Equatable {
         let storedOverlaySizeGiB = stored(
             Key.overlaySizeGiB, defaultOverlaySizeGiB
         )
-        let storedAndroidDiskSizeGiB = stored(
-            Key.androidDiskSizeGiB, defaultAndroidDiskSizeGiB
-        )
         let storedRootfsFilename = defaults.string(
             forKey: Key.rootfsFilename
         ) ?? RootfsImage.defaultFilename
@@ -232,11 +191,6 @@ struct EmulatorConfiguration: Equatable {
         let storedAutoResizeGuest = stored(
             Key.autoResizeGuest, defaultAutoResizeGuest
         )
-        let storedAndroidBootMode = AndroidBootMode(
-            rawValue: UInt32(clamping: stored(
-                Key.androidBootMode, Int(defaultAndroidBootMode.rawValue)
-            ))
-        ) ?? defaultAndroidBootMode
         let environmentVCPUCount = environmentInteger(
             environment[vCPUEnvironmentKey], in: 1...maximumVCPUCount
         )
@@ -250,10 +204,6 @@ struct EmulatorConfiguration: Equatable {
         let environmentOverlaySizeGiB = environmentInteger(
             environment[overlaySizeEnvironmentKey], in: overlaySizeRangeGiB
         )
-        let environmentAndroidDiskSizeGiB = environmentInteger(
-            environment[androidDiskSizeEnvironmentKey],
-            in: androidDiskSizeRangeGiB
-        )
         func environmentFlag(_ key: String) -> Bool? {
             switch environment[key] {
             case "0"?: false
@@ -265,9 +215,6 @@ struct EmulatorConfiguration: Equatable {
         let environmentAutoResizeGuest = environmentFlag(
             autoResizeGuestEnvironmentKey
         )
-        let environmentAndroidBootMode = environment[
-            AndroidBootMode.environmentKey
-        ].flatMap { AndroidBootMode(environmentValue: $0) }
 
         let rootfsFilename = RootfsImage.validatedFilename(
             storedRootfsFilename
@@ -306,18 +253,10 @@ struct EmulatorConfiguration: Equatable {
                 max(storedOverlaySizeGiB, overlaySizeRangeGiB.lowerBound),
                 overlaySizeRangeGiB.upperBound
             ),
-            androidDiskSizeGiB: environmentAndroidDiskSizeGiB ?? min(
-                max(
-                    storedAndroidDiskSizeGiB,
-                    androidDiskSizeRangeGiB.lowerBound
-                ),
-                androidDiskSizeRangeGiB.upperBound
-            ),
             rootfsFilename: rootfsFilename,
             retinaMode: environmentRetinaMode ?? storedRetinaMode,
             autoResizeGuest: environmentAutoResizeGuest ??
                 storedAutoResizeGuest,
-            androidBootMode: environmentAndroidBootMode ?? storedAndroidBootMode,
             gpuBudgetApplicationMiB: gpuBudgetApplicationMiB,
             gpuBudgetEngineMiB: gpuBudgetEngineMiB,
             gpuBudgetHeadroomMiB: gpuBudgetHeadroomMiB
@@ -334,7 +273,6 @@ struct EmulatorConfiguration: Equatable {
             defaults.set(guestMemoryMiB, forKey: Key.guestMemoryMiB)
         }
         defaults.set(overlaySizeGiB, forKey: Key.overlaySizeGiB)
-        defaults.set(androidDiskSizeGiB, forKey: Key.androidDiskSizeGiB)
         defaults.set(
             RootfsImage.validatedFilename(rootfsFilename) ??
                 RootfsImage.defaultFilename,
@@ -342,7 +280,6 @@ struct EmulatorConfiguration: Equatable {
         )
         defaults.set(retinaMode, forKey: Key.retinaMode)
         defaults.set(autoResizeGuest, forKey: Key.autoResizeGuest)
-        defaults.set(androidBootMode.rawValue, forKey: Key.androidBootMode)
     }
 
     private static func normalizedGuestMemoryMiB(_ value: Int) -> Int {
@@ -385,11 +322,9 @@ struct EmulatorConfiguration: Equatable {
         static let vCPUCount = "emulator.vCPUCount"
         static let guestMemoryMiB = "emulator.guestMemoryMiB"
         static let overlaySizeGiB = "emulator.overlaySizeGiB"
-        static let androidDiskSizeGiB = "emulator.androidDiskSizeGiB"
         static let rootfsFilename = "emulator.rootfsFilename"
         static let retinaMode = "emulator.retinaMode"
         static let autoResizeGuest = "emulator.autoResizeGuest"
-        static let androidBootMode = "emulator.androidBootMode"
     }
 }
 
@@ -398,7 +333,8 @@ struct EmulatorConfiguration: Equatable {
 enum GuestSelection {
     /// A single root filesystem image and the runtime profile it requires.
     case image(URL, flavor: GuestFlavor)
-    /// A self-contained bundle carrying its own payload and writable disk.
+    /// A self-contained bundle carrying its own payload and the guest's
+    /// folders.
     case bundle(GuestBundle)
 
     var flavor: GuestFlavor {

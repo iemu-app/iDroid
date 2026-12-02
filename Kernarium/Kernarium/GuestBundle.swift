@@ -11,20 +11,23 @@ enum GuestFlavor: UInt32 {
 }
 
 /// A guest bundle is a directory in Documents holding everything one guest
-/// needs, including the writable disk it accumulates. The extension is neutral
-/// about the operating system inside; the payload names the flavour.
+/// needs, including the folders its data accumulates in. The extension is
+/// neutral about the operating system inside; the payload names the flavour.
 struct GuestBundle: Equatable {
     static let pathExtension = "kern"
 
     /// Android rootfs payload layout: the release's files, which the runtime
-    /// reads in place, and the instance's writable data disk, which it creates
-    /// at the first launch. The signed runtime carries its kernel
-    /// independently, so a kernel-only app update does not rewrite the bundle.
+    /// reads in place, and the instance's data and metadata folders and its
+    /// identity, which the runtime makes at the first launch. The signed
+    /// runtime carries its kernel independently, so a kernel-only app update
+    /// does not rewrite the bundle.
     enum Android {
         static let commandLine = "boot/kernel-command-line.txt"
         static let systemDisk = "guest/system.img"
         static let layout = "guest/partition-layout.json"
-        static let dataDisk = "guest/data.img"
+        static let dataFolder = "guest/data"
+        static let metadataFolder = "guest/metadata"
+        static let identity = "guest/identity.json"
     }
 
     let url: URL
@@ -34,10 +37,18 @@ struct GuestBundle: Equatable {
     var commandLine: URL { url.appendingPathComponent(Android.commandLine) }
     var systemDisk: URL { url.appendingPathComponent(Android.systemDisk) }
     var layout: URL { url.appendingPathComponent(Android.layout) }
-    /// The guest's only writable disk. Every launch reopens it, so guest state
-    /// survives the app being closed and reopened. The runtime creates it when
-    /// it is absent and only ever grows it.
-    var dataDisk: URL { url.appendingPathComponent(Android.dataDisk) }
+    /// The guest's /data and /metadata. Every launch reopens them, so guest
+    /// state survives the app being closed and reopened; the runtime makes
+    /// each when it is absent. Only the guest changes them while it runs.
+    var dataFolder: URL {
+        url.appendingPathComponent(Android.dataFolder, isDirectory: true)
+    }
+    var metadataFolder: URL {
+        url.appendingPathComponent(Android.metadataFolder, isDirectory: true)
+    }
+    /// The installation's serial number and eth0 address, which the runtime
+    /// makes with the folders and keeps beside them.
+    var identity: URL { url.appendingPathComponent(Android.identity) }
 
     /// Recognises a bundle from the inputs needed to launch it. The release
     /// manifest is provenance for people and tools, not a runtime identity.

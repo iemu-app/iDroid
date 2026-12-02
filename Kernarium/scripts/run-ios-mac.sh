@@ -51,8 +51,8 @@ usage()
 		"                 (default: the accepted KDE desktop image that" \
 		"                 Kernarium selects when its settings name none)" \
 		"  --guest-bundle NAME  Assemble NAME.kern from the accepted" \
-		"                 Android release and select it; its writable disk" \
-		"                 is kept across runs" \
+		"                 Android release and select it; its data and" \
+		"                 metadata folders are kept across runs" \
 		"  --artifact PATH  Accepted kernel artifact directory" \
 		"  --jobs NUMBER  Parallel build jobs (default: 4)" \
 		"  --no-build     Stage and launch the installed app as it stands" \
@@ -266,7 +266,7 @@ if [ -n "$GUEST_BUNDLE" ]; then
 	*/*|"") fail "--guest-bundle takes a plain name, not a path" ;;
 	esac
 	BUNDLE_PATH="$DATA_CONTAINER/Documents/${GUEST_BUNDLE%.kern}.kern"
-	# Assembling again would discard the writable disk the guest has been
+	# Assembling again would discard the folders the guest has been
 	# accumulating, so an existing bundle is reused as it stands.
 	if [ -d "$BUNDLE_PATH" ]; then
 		printf '%s\n' "reusing existing guest bundle $BUNDLE_PATH"

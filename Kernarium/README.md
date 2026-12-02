@@ -120,8 +120,10 @@ folders ([`darwin/device/block`](../darwin/device/block/README.md)), and acts
 on the guest's bootloader message before every boot: a factory reset empties
 the folders, and RescueParty's request ends the run with
 `KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT` until the application answers it
-(`answer_rescue_prompt`, API 49). A folder has no capacity: the guest's data
-takes the device's free space. Compressed delivery is an application concern:
+(`answer_rescue_prompt`, API 49). Kernarium answers by keeping the data, as
+the macOS launcher does unless told to erase, and its notice says that the next
+launch boots Android again. A folder has no capacity: the guest's data takes
+the device's free space. Compressed delivery is an application concern:
 `ZstdUtil` publishes its destination only after a complete decode.
 
 ## Guest boot

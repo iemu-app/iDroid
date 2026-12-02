@@ -12,8 +12,8 @@ import Testing
 struct DisplayScaleTests {
     private func launcher(retinaMode: Bool) -> EmulatorLauncher {
         EmulatorLauncher(configuration: EmulatorConfiguration(
-            vCPUCount: 2, guestMemoryMiB: 1536, overlaySizeGiB: 8, androidDiskSizeGiB: 8,
-            rootfsFilename: "x.erofs", retinaMode: retinaMode, autoResizeGuest: true, androidBootMode: .automatic
+            vCPUCount: 2, guestMemoryMiB: 1536, overlaySizeGiB: 8,
+            rootfsFilename: "x.erofs", retinaMode: retinaMode, autoResizeGuest: true
         ))
     }
 

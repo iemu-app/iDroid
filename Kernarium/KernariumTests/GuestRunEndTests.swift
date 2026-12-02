@@ -108,6 +108,31 @@ struct GuestRunEndTests {
         #expect(!GuestRunEnd(result: -4).restartedInALoop)
     }
 
+    /// Android's RescueParty asked whether to erase its data: Kernarium kept
+    /// it, and the notice says so rather than print the runtime's status.
+    @Test
+    func theNoticeTellsAndroidsRescueRequestFromAnError() {
+        let rescue = GuestRunEnd(
+            result: Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT)
+        )
+        #expect(rescue.rescuePrompt)
+        #expect(rescue.title == "Android could not start")
+        #expect(rescue.message.contains("kept the data"))
+        #expect(!rescue.message.contains("returned"))
+        #expect(
+            rescue.message.hasSuffix("Relaunch Kernarium to start it again.")
+        )
+        #expect(rescue.systemName != GuestRunEnd(result: -5).systemName)
+        #expect(!GuestRunEnd(result: -5).rescuePrompt)
+        // A run the application stopped is a stop, whatever it returned.
+        #expect(
+            !GuestRunEnd(
+                result: Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT),
+                requested: true
+            ).rescuePrompt
+        )
+    }
+
     /// Stops the application's own guest, so it runs once per test process.
     /// The application boots its guest as it launches. The kernel retires a
     /// stop cleanly only once its boot is under way, so the test gives it a

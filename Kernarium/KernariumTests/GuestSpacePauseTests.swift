@@ -742,7 +742,7 @@ struct GuestSpacePauseTests {
     }
 
     @Test
-    func aBundleWithoutADataDiskNeedsTheFirstStartsRoom() throws {
+    func aBundleWithoutADataFolderNeedsTheFirstStartsRoom() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("start-space-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -754,7 +754,7 @@ struct GuestSpacePauseTests {
         let bundle = GuestBundle(url: url, flavor: .android)
         let selection = GuestSelection.bundle(bundle)
 
-        // No data disk yet: the first start writes its first setup.
+        // No data folder yet: the first start writes its first setup.
         let first = EmulatorLauncher.startShortage(
             for: selection, freeBytes: 2 * Bytes.gib
         )
@@ -766,8 +766,8 @@ struct GuestSpacePauseTests {
         )
 
         // With one, the ordinary start's room is enough.
-        FileManager.default.createFile(
-            atPath: bundle.dataDisk.path, contents: Data()
+        try FileManager.default.createDirectory(
+            at: bundle.dataFolder, withIntermediateDirectories: true
         )
         #expect(
             EmulatorLauncher.startShortage(
