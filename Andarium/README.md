@@ -278,7 +278,9 @@ The privacy manifests of the application (`Config/PrivacyInfo.xcprivacy`) and
 of the frameworks (`Kernarium/PrivacyManifests`) declare the required-reason
 APIs the binaries use, which `scripts/check-privacy-manifests.py` checks for
 the frameworks as they are packaged. The application also reads the system
-uptime for its thermal report, which its manifest does not declare.
+uptime for its thermal report, which its manifest does not declare. The
+application's manifest declares coarse location, not linked and not for
+tracking, for the weather widget's request to Open-Meteo.
 
 ### Follow developer on X
 
