@@ -149,10 +149,15 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         layoutCards()
     }
 
+    /// The height the prompt and its gap take above the cards while it shows.
+    private var promptRoom: CGFloat {
+        prompt.isHidden ? 0 : prompt.sizeThatFits(CGSize(width: bounds.width - 40, height: 200)).height + 16
+    }
+
     private var cardSize: CGSize {
         let shape = guestScreen.width > 0 && guestScreen.height > 0 ? guestScreen.size : bounds.size
         let aspect = shape.height > 0 ? shape.width / shape.height : 0.5
-        let room = max(100, bounds.height - safeAreaInsets.top - bottomInset - 160)
+        let room = max(100, bounds.height - safeAreaInsets.top - bottomInset - 160 - promptRoom)
         let width = min(bounds.width * 0.64, 380, room * aspect)
         return CGSize(width: width, height: width / aspect)
     }
@@ -162,7 +167,9 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         let step = size.width + Self.spacing
         let padding = (bounds.width - size.width) / 2
         let count = CGFloat(cards.count)
-        let top = max(safeAreaInsets.top + 12, (bounds.height - bottomInset - size.height - Self.header - 70) / 2)
+        let above = promptRoom
+        let top = max(safeAreaInsets.top + 12 + above,
+                      (bounds.height - bottomInset - size.height - Self.header - 70 - above) / 2 + above)
         scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: size.height + Self.header)
         let width = padding * 2 + count * size.width + max(0, count - 1) * Self.spacing
         scroll.contentSize = CGSize(width: max(bounds.width, width), height: scroll.frame.height)
@@ -185,9 +192,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         let button = clearAll.intrinsicContentSize
         clearAll.frame = CGRect(x: (bounds.width - button.width) / 2, y: scroll.frame.maxY + 24,
                                 width: button.width, height: button.height)
-        let promptHeight = prompt.sizeThatFits(CGSize(width: bounds.width - 40, height: 200)).height
-        prompt.frame = CGRect(x: 20, y: max(safeAreaInsets.top + 8, scroll.frame.minY - promptHeight - 16),
-                              width: bounds.width - 40, height: promptHeight)
+        prompt.frame = CGRect(x: 20, y: scroll.frame.minY - above, width: bounds.width - 40, height: max(0, above - 16))
     }
 
     /// The cards stop with one in the middle.
