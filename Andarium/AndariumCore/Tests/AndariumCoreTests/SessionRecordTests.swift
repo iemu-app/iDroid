@@ -682,7 +682,7 @@ struct RunRecordTests {
         let earlier = diagnostics.appendingPathComponent(BugReportAttachments.earlierRunRecord)
         let run = RunRecord(in: diagnostics)
         // The launch kept the record of the process that ended badly.
-        let ended = state("recovery", ended: true, started: 50)
+        let ended = state("stock", ended: true, started: 50)
         try ended.write(to: previous)
         // Three runs of this process, each asked for after the one before ended.
         for (ramdisk, started) in [("stock", 100), ("root", 200)] {
