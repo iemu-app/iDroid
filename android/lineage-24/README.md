@@ -838,8 +838,10 @@ outcomes are known and not defects of the image:
   (route `p0027`; `ro.lmk.gpu_reclaim`, set by the product, turns it on). It does
   nothing on a kernel without the file.
 - The virtio-gpu display is paced by a kernel vblank timer, so the product drops
-  the inherited `present_fence_not_reliable` property and the guest needs a
-  kernel with the pacing. Incremental installs need a kernel with Incremental FS.
+  the inherited `present_fence_not_reliable` property and SurfaceFlinger keeps
+  its present fences (hardware vsync stops while nothing is drawn), and the
+  guest needs a kernel with the pacing. Incremental installs need a kernel with
+  Incremental FS.
 - The guest's wall clock is the host's, so the platform takes no network time;
   the verifier fails any NTP server or network time origin in the framework
   overlay.

@@ -1120,10 +1120,13 @@ UML_ZRAM_DEVICE = "/dev/block/zram0"
 UML_SWAPON_COMMAND = "swapon_all /vendor/etc/fstab.uml"
 # The inherited Cuttlefish graphics script also copied the goldfish composer
 # mode and the ANGLE feature overrides; this product has neither, and their
-# androidboot sources never exist.
+# androidboot sources never exist. It also told SurfaceFlinger to ignore the
+# present fences, which keeps hardware vsync on while nothing is drawn; the
+# virtio-gpu display's fences are reliable (PRESENT_FENCE_PROPERTY).
 UML_INIT_FORBIDDEN = (
     "ro.vendor.hwcomposer.mode",
     "debug.angle.",
+    "debug.sf.vsync_reactor_ignore_present_fences",
     "metrics_helper",
     "rename_eth0",
     "setup_wifi",

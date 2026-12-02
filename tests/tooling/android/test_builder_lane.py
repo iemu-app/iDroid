@@ -1878,6 +1878,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "    setprop debug.angle.feature_overrides_enabled "
                         "${ro.boot.hardware.angle_feature_overrides_enabled}\n"
                     )
+                if init_variant == "ignored-present-fences":
+                    graphics += "    setprop debug.sf.vsync_reactor_ignore_present_fences true\n"
                 density = (
                     "on early-init\n"
                     if init_variant == "ungated-density"
@@ -4478,6 +4480,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("vendor-init-cannot-set-ring", {"audio_ring_variant": "vendor-init-cannot-set"}),
             ("timeout-copy-without-default", {"init_variant": "timeout-copy-without-default"}),
             ("angle-copy", {"init_variant": "angle-copy"}),
+            ("ignored-present-fences", {"init_variant": "ignored-present-fences"}),
             ("ungated-density", {"init_variant": "ungated-density"}),
             ("missing-rcu-restore", {"init_variant": "missing-rcu-restore"}),
             ("rcu-restore-at-boot", {"init_variant": "rcu-restore-at-boot"}),
