@@ -25,6 +25,25 @@ CONFIG_NFS_V4_1=y
 CONFIG_NFS_V4_2=y
 CONFIG_IP_SCTP=y
 
+# A desktop guest's disks are ext2 or ext4, with quotas. Security xattrs are
+# what a labelled root filesystem stores its LSM contexts in; they are storage
+# support, independent of which LSM is active. Per-file fscrypt and fs-verity
+# are general-purpose ext4 capabilities, exercised by the unified rootfs LTP
+# payload against disposable loop-backed filesystems. The Android product
+# mounts only erofs and darwinfs and leaves them all out (see android.fragment).
+CONFIG_EXT2_FS=y
+CONFIG_EXT2_FS_XATTR=y
+CONFIG_EXT2_FS_SECURITY=y
+CONFIG_EXT4_FS=y
+CONFIG_EXT4_FS_POSIX_ACL=y
+CONFIG_EXT4_FS_SECURITY=y
+CONFIG_QUOTA=y
+CONFIG_QUOTA_NETLINK_INTERFACE=y
+CONFIG_QFMT_V1=y
+CONFIG_QFMT_V2=y
+CONFIG_FS_ENCRYPTION=y
+CONFIG_FS_VERITY=y
+
 # A desktop guest mounts the other general-purpose filesystems and network
 # shares too: XFS and Btrfs on attached disks, SMB shares through the CIFS
 # client. The Android product mounts none of them and leaves all three out

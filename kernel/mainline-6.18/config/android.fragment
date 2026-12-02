@@ -10,14 +10,19 @@
 CONFIG_BOOT_CONFIG=y
 
 # --- Block devices and the storage stack ------------------------------------
-# Android's file-based encryption can use inline encryption. UML's UBD device
-# has no hardware inline-encryption capability, so the block-crypto software
-# fallback and the fscrypt hooks must be built into the one signed kernel ELF.
-# The product's userdata is not encrypted, and the ACK-only dm-default-key
-# target that metadata encryption would need is not carried.
-CONFIG_BLK_INLINE_ENCRYPTION=y
-CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y
-CONFIG_FS_ENCRYPTION_INLINE_CRYPT=y
+# Android's partitions are erofs images and its /data and /metadata are
+# darwinfs folders of the host: nothing it mounts is ext2 or ext4, keeps
+# quotas, or takes an fscrypt policy or fs-verity. The desktop product keeps
+# them all (see mainline.fragment); this one leaves them out, with the block
+# layer's inline encryption that only fscrypt uses. The ACK-only
+# dm-default-key target that metadata encryption would need is not carried
+# either.
+# CONFIG_EXT2_FS is not set
+# CONFIG_EXT4_FS is not set
+# CONFIG_QUOTA is not set
+# CONFIG_FS_ENCRYPTION is not set
+# CONFIG_FS_VERITY is not set
+# CONFIG_BLK_INLINE_ENCRYPTION is not set
 
 # --- Root and general-purpose filesystems -----------------------------------
 CONFIG_UNICODE=y
