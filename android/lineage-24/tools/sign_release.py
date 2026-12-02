@@ -171,11 +171,12 @@ def certificate_digests(keys: Path) -> dict[str, str]:
 def check_ota_certificates(
     signed_output: Path, keys: Path, aosp_source: Path, build_variant: str
 ) -> None:
-    """Every otacerts.zip, in the system and the recovery, must trust the
-    release certificate and no public AOSP or LineageOS certificate.
+    """Every otacerts.zip the signed archive holds, the system's and the
+    recovery's that the signer writes, must trust the release certificate and
+    no public AOSP or LineageOS certificate.
 
-    Without the OTA key replacement the recovery and the system keep the AOSP
-    public test certificate, which would let anyone sideload an update."""
+    Without the OTA key replacement the system keeps the AOSP public test
+    certificate, which would let anyone install an update."""
     member = signed_ota_certificate_member(build_variant)
     release = pem_digest((keys / "releasekey.x509.pem").read_bytes())
     public = {

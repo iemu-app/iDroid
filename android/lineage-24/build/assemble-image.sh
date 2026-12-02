@@ -10,7 +10,6 @@ TARGET_FILES_VERIFIER="$ANDROID_ROOT/tools/verify-target-files.py"
 DISK_TOOL="$ANDROID_ROOT/tools/ubd-disk.py"
 BOOT_IMAGE_TOOL="$ANDROID_ROOT/tools/boot-image.py"
 INITRAMFS_VERIFIER="$ANDROID_ROOT/tools/verify-initramfs.py"
-RECOVERY_VERIFIER="$ANDROID_ROOT/tools/verify-lineage-recovery.py"
 MAGISK_BOOT_TOOL="$ANDROID_ROOT/tools/magisk-boot.py"
 MAGISK_VERIFIER="$ANDROID_ROOT/tools/verify-magisk-boot.py"
 
@@ -134,7 +133,6 @@ fi
 [[ -x "$DISK_TOOL" ]] || fail "system disk tool is missing"
 [[ -x "$BOOT_IMAGE_TOOL" ]] || fail "boot-image verifier is missing"
 [[ -x "$INITRAMFS_VERIFIER" ]] || fail "initramfs verifier is missing"
-[[ -x "$RECOVERY_VERIFIER" ]] || fail "LineageOS recovery verifier is missing"
 [[ -f "$POLICY" ]] || fail "disk policy is missing"
 [[ -f "$TARGET_FILES" && ! -L "$TARGET_FILES" ]] ||
 	fail "target-files archive must be a regular non-symlink file"
@@ -153,9 +151,6 @@ TARGET_FILES_DIR=${TARGET_FILES%.zip}
 IMAGES_DIR="$TARGET_FILES_DIR/IMAGES"
 [[ -d "$IMAGES_DIR" && ! -L "$IMAGES_DIR" ]] ||
 	fail "target-files IMAGES staging directory is missing"
-RECOVERY_IMAGE="$IMAGES_DIR/recovery.img"
-[[ -f "$RECOVERY_IMAGE" && ! -L "$RECOVERY_IMAGE" ]] ||
-	fail "target-files recovery image must be a regular non-symlink file"
 RAMDISK_SOURCE="$TARGET_FILES_DIR/INIT_BOOT/RAMDISK"
 VENDOR_FSTAB="$TARGET_FILES_DIR/VENDOR_BOOT/RAMDISK/first_stage_ramdisk/fstab.uml"
 FILESYSTEM_CONFIG_SOURCE="$TARGET_FILES_DIR/META/init_boot_filesystem_config.txt"
@@ -203,8 +198,6 @@ EOF
 
 "$MKBOOTIMG" --header_version 4 --ramdisk "$RAMDISK" --output "$INIT_BOOT_IMAGE"
 "$BOOT_IMAGE_TOOL" verify --image "$INIT_BOOT_IMAGE" --ramdisk "$RAMDISK"
-"$BOOT_IMAGE_TOOL" verify --image "$RECOVERY_IMAGE"
-"$RECOVERY_VERIFIER" --android-root "$ANDROID_ROOT" --image "$RECOVERY_IMAGE"
 "$DISK_TOOL" assemble --policy "$POLICY" --images-dir "$IMAGES_DIR" \
 	--image "init_boot=$INIT_BOOT_IMAGE" --output-dir "$OUTPUT_DIR"
 LAYOUT="$OUTPUT_DIR/partition-layout.json"

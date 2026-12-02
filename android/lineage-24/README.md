@@ -22,9 +22,9 @@ route `p0002`, keeps `lunch` from calling LineageOS's network-reading
 `roomservice.py`).
 
 The producer has three independent outputs: the `lineage_andarium` target files
-of the configured build variant (with the kernel-less `init_boot` and LineageOS
-recovery images); one static GPT guest disk containing both boot ramdisks; and a
-compact rootfs release installed by Apple consumers. Use the scripts under
+of the configured build variant (with the kernel-less `init_boot` image and no
+recovery); one static GPT guest disk containing the boot ramdisk; and a compact
+rootfs release installed by Apple consumers. Use the scripts under
 `build/` in that order; each script's `--help` is the canonical interface.
 
 The kernel is an input, not an output: the `android-6.18` artifact the Mac
@@ -358,8 +358,7 @@ ends, or a host that connects again, removes every device, and the host creates
 its controllers again after the relay's `HELLO`. A driver request that the host
 cannot get is answered with `EIO` at once, so a driver never waits out uhid's
 five seconds. Writes to the host never block: a frame that does not go whole
-shuts the connection down. With no controller the relay only waits, and
-Recovery does not run it.
+shuts the connection down. With no controller the relay only waits.
 `overlay/gamepad/gamepad_protocol.hpp` and
 `Andarium/AndariumCore/Sources/AndariumCore/GamepadProtocol.swift` own the wire
 format, which the golden frames in `tests/unit/andarium/fixtures` pin.
@@ -520,7 +519,7 @@ the product declares `android.hardware.wifi` and not
 `android.hardware.ethernet`. Turning Wi-Fi or airplane mode off removes the
 framework's network, but apps' sockets still reach the host's. adbd listens on
 TCP at `ro.boot.kernarium.adb_port` (5555 by default), which the host's sockets
-carry to the same port of the host, in Android and in recovery alike. The platform
+carry to the same port of the host. The platform
 validates a Wi-Fi network before it checks it (route `p0029`): NetworkMonitor
 reports it validated once private DNS passes and then probes it, again after a
 back-off while the checks fail, and without evaluating private DNS again. A
@@ -1334,9 +1333,8 @@ deletes the work directory whether or not signing succeeded. `--disk-dir`,
 The signed archives name the release certificate `keys/releasekey.x509.pem`
 (`verify-target-files.py --signed` checks it), so no build-host path or temporary
 name enters a release. Signing fails when any file stays signed with a key
-outside `DIR`, and the tool requires the system's and the recovery's
-`otacerts.zip` to trust the release certificate and no public AOSP or LineageOS
-certificate. A presigned file keeps its upstream signature and is named in the
+outside `DIR`, and the tool requires the system's `otacerts.zip` to trust the
+release certificate and no public AOSP or LineageOS certificate. A presigned file keeps its upstream signature and is named in the
 build receipt. The key directory, its backup and the transfer to the builder are
 the maintainer's responsibility.
 
@@ -1531,7 +1529,7 @@ manifest, at their release paths, for the application to bundle. See
 
 Producer verification covers pinned source/patch identity, target files, VINTF,
 SELinux policy, executable alignment, module exclusion, partition layout, boot
-ramdisks, and release inventory. Runtime boot, persistence, recovery, graphics,
+ramdisks, and release inventory. Runtime boot, persistence, factory reset, graphics,
 input, networking, connected-device memory limits, and application compatibility
 are separate Apple-product gates.
 

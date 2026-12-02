@@ -176,27 +176,14 @@ BOARD_ODMIMAGE_PARTITION_SIZE := 4194304
 BOARD_METADATAIMAGE_PARTITION_SIZE :=
 BOARD_USERDATAIMAGE_PARTITION_SIZE :=
 BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE := 8388608
-BOARD_RECOVERYIMAGE_PARTITION_SIZE := 20971520
 
-# The final GPT has init_boot and recovery ramdisk containers, but the Android
-# UML kernel remains the separately signed executable. Both images therefore
-# use Android boot image v4 with no embedded kernel.
+# The system disk's init_boot is a ramdisk container, and the Android UML kernel
+# remains the separately signed executable: boot image v4 with no embedded
+# kernel.
 BOARD_INIT_BOOT_HEADER_VERSION := 4
 BOARD_BOOT_HEADER_VERSION := 4
-BOARD_EXCLUDE_KERNEL_FROM_RECOVERY_IMAGE := true
-BOARD_USES_FULL_RECOVERY_IMAGE := true
-TARGET_RECOVERY_FSTAB := device/kernarium/andarium/config/recovery.fstab
-# The inherited recovery UI reaches ADB over eth1, which Cuttlefish provides and
-# this machine does not. Darwin's own UI manages no interface: adbd's listener
-# is carried on the host's sockets.
-TARGET_RECOVERY_UI_LIB := librecovery_ui_andarium
-# Recovery draws into a dumb buffer, which the Virtio-GPU driver always creates
-# as B8G8R8X8 whatever format the framebuffer declares afterwards. The inherited
-# ABGR_8888 declares RGBA8888 for bytes in R, G, B, A order that nothing
-# converts, so red and blue swap on screen. BGRX_8888 is XRGB8888, the
-# buffer's own byte order.
-TARGET_RECOVERY_PIXEL_FORMAT := BGRX_8888
-TARGET_NO_RECOVERY := false
+# There is no recovery: the host answers the bootloader message itself.
+TARGET_NO_RECOVERY := true
 
 BOARD_SUPER_PARTITION_SIZE :=
 BOARD_SUPER_PARTITION_GROUPS :=

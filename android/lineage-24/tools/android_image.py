@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """What the Android image verifiers share.
 
-boot-image.py, verify-initramfs.py, verify-target-files.py and
-verify-lineage-recovery.py read the same formats: the kernelless boot-image
-v4 header, a partition's range in partition-layout.json, uncompressed newc
-archives and the program headers of AArch64 and Arm ELF payloads. They also compare
+boot-image.py, verify-initramfs.py, verify-target-files.py and the Magisk tools
+read the same formats: the kernelless boot-image v4 header, a partition's range
+in partition-layout.json, uncompressed newc archives and the program headers of
+AArch64 and Arm ELF payloads. They also compare
 against the same tracked first-stage fstab and reject the same kernel
 module files. The EROFS superblock and the product's two EROFS parameters are
 read here too. Each caller passes its own error type, so diagnostics keep

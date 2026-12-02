@@ -1612,8 +1612,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "META/erofs_default_compress_hints.txt", erofs_compress_hints
                 )
                 archive.writestr("META/ramdisk_node_list", "")
-                for image in ("init_boot.img", "recovery.img"):
-                    archive.writestr(f"IMAGES/{image}", b"image")
+                archive.writestr("IMAGES/init_boot.img", b"image")
                 # AOSP writes the EROFS images sparse; one of them is here, to read both forms.
                 for image in ("odm", "product", "system", "system_ext", "vendor"):
                     archive.writestr(
@@ -3442,14 +3441,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     'name="android.hardware.bluetooth"/></permissions>',
                 )
                 archive.writestr(
-                    "RECOVERY/RAMDISK/system/bin/recovery", b"recovery"
-                )
-                archive.writestr(
-                    "RECOVERY/RAMDISK/system/bin/hw/"
-                    "android.hardware.health-service.example_recovery",
-                    b"health-recovery",
-                )
-                archive.writestr(
                     "VENDOR/etc/vintf/compatibility_matrix.xml",
                     "<compatibility-matrix/>\n",
                 )
@@ -3738,21 +3729,25 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                else b"Wi-Fi internet check failed, the network stays validated\x00"),
                         )
                     archive.writestr("SYSTEM/priv-app/NetworkStack/NetworkStack.apk", network_stack.getvalue())
-                # The OTA certificates, the system's and the recovery's: an unsigned build of either variant holds
-                # the AOSP test certificate under its file name, and the signer names the release certificate after
-                # the release key's path.
+                # The OTA certificates: an unsigned build of either variant holds the AOSP test certificate under
+                # its file name in the system's, and the signer names the release certificate after the release
+                # key's path and also writes a recovery's copy, although the image has no recovery.
                 ota_state = ota_certificates or ("release" if signed else "build")
                 state_member = "keys/releasekey.x509.pem" if signed else "testkey.x509.pem"
                 for ota_name in ("SYSTEM/etc/security/otacerts.zip",
                                  "RECOVERY/RAMDISK/system/etc/security/otacerts.zip"):
-                    if ota_state == "missing-recovery" and ota_name.startswith("RECOVERY"):
+                    if ota_name.startswith("RECOVERY") and not signed:
+                        continue
+                    if ota_state == "missing-system" and ota_name.startswith("SYSTEM"):
                         continue
                     members = {
                         "build": ["testkey.x509.pem"],
                         "release": ["keys/releasekey.x509.pem"],
                         "test-key-path": ["build/make/target/product/security/testkey.x509.pem"],
                         "extra": [state_member, "build/make/target/product/security/testkey.x509.pem"],
-                        "missing-recovery": [state_member],
+                        "missing-system": [state_member],
+                        "recovery-copy-test-key": (["testkey.x509.pem"] if ota_name.startswith("RECOVERY")
+                                                   else [state_member]),
                     }[ota_state]
                     certificates = io.BytesIO()
                     with zipfile.ZipFile(certificates, "w") as bundle:
@@ -4339,10 +4334,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("signed-with-the-test-key", {"signed": True, "ota_certificates": "build"}),
             ("signed-with-the-test-key-path", {"signed": True, "ota_certificates": "test-key-path"}),
             ("signed-with-an-extra-certificate", {"signed": True, "ota_certificates": "extra"}),
-            ("signed-without-recovery-certificates", {"signed": True, "ota_certificates": "missing-recovery"}),
+            ("signed-without-system-certificates", {"signed": True, "ota_certificates": "missing-system"}),
+            ("signed-recovery-copy-with-the-test-key",
+             {"signed": True, "ota_certificates": "recovery-copy-test-key"}),
             ("unsigned-with-the-release-member", {"ota_certificates": "release"}),
             ("unsigned-with-an-extra-certificate", {"ota_certificates": "extra"}),
-            ("unsigned-without-recovery-certificates", {"ota_certificates": "missing-recovery"}),
+            ("unsigned-without-system-certificates", {"ota_certificates": "missing-system"}),
             ("missing-services-jar", {"services_jar_variant": "missing"}),
             ("missing-network-stack", {"network_stack_variant": "missing"}),
             ("adbd-cannot-read-launch-properties", {"adbd_launch_unreadable": True}),
@@ -5277,6 +5274,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "nonstatic image or metadata is forbidden: IMAGES/metadata.img"),
             ("hostdata-fstab-cause", {"entries": {"VENDOR/etc/fstab.uml_hostdata": b"fstab"}},
              "nonstatic image or metadata is forbidden: VENDOR/etc/fstab.uml_hostdata"),
+            # There is no recovery: the host answers the bootloader message itself.
+            ("recovery-image-cause", {"entries": {"IMAGES/recovery.img": b"image"}},
+             "nonstatic image or metadata is forbidden: IMAGES/recovery.img"),
+            ("recovery-binary-cause", {"entries": {"RECOVERY/RAMDISK/system/bin/recovery": b"recovery"}},
+             "nonstatic image or metadata is forbidden: RECOVERY/RAMDISK/system/bin/recovery"),
             ("casefolded-storage-cause", {"casefold": "1"},
              re.escape("unexpected vendor external_storage.casefold.enabled: ['1'], expected '0'")),
             ("unstated-casefold-cause", {"casefold": None},
@@ -5349,14 +5351,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "not signed with the release keys"),
             ("signed-with-an-extra-certificate-cause", {"signed": True, "ota_certificates": "extra"},
              "not signed with the release keys"),
-            ("signed-without-recovery-certificates-cause", {"signed": True, "ota_certificates": "missing-recovery"},
-             "RECOVERY/RAMDISK/system/etc/security/otacerts.zip is missing from the signed"),
+            ("signed-without-system-certificates-cause", {"signed": True, "ota_certificates": "missing-system"},
+             "SYSTEM/etc/security/otacerts.zip is missing from the signed"),
+            ("signed-recovery-copy-with-the-test-key-cause",
+             {"signed": True, "ota_certificates": "recovery-copy-test-key"},
+             "RECOVERY/RAMDISK/system/etc/security/otacerts.zip holds the members .* not signed with the release keys"),
             ("unsigned-with-the-release-member-cause", {"ota_certificates": "release"},
              "holds the members .* not only testkey.x509.pem: the target files are not an unsigned build"),
             ("unsigned-with-an-extra-certificate-cause", {"ota_certificates": "extra"},
              "not an unsigned build"),
-            ("unsigned-without-recovery-certificates-cause", {"ota_certificates": "missing-recovery"},
-             "RECOVERY/RAMDISK/system/etc/security/otacerts.zip is missing from the unsigned"),
+            ("unsigned-without-system-certificates-cause", {"ota_certificates": "missing-system"},
+             "SYSTEM/etc/security/otacerts.zip is missing from the unsigned"),
             ("services-jar-without-the-adb-topics-cause", {"services_jar_variant": "no-marker"},
              "lacks the AdbService topics of route p0007"),
             ("services-jar-without-the-display-topic-cause", {"services_jar_variant": "no-display-marker"},
@@ -7031,7 +7036,6 @@ def verify_erofs_board(android_root: Path) -> None:
                 fail(f"{name} repeats the EROFS parameter {repeated}")
     for name, flags in (
         ("overlay/config/fstab.uml", "wait,first_stage_mount"),
-        ("overlay/config/recovery.fstab", "wait"),
     ):
         text = (android_root / name).read_text()
         for partition in ("system", "system_ext", "product", "vendor", "odm"):
@@ -7108,6 +7112,12 @@ def verify_folder_storage(android_root: Path) -> None:
             fail(f"the product does not leave out {tool}, but no filesystem the guest mounts is ext4")
     if "fstab.uml_hostdata" in product:
         fail("the product still installs fstab.uml_hostdata, but one fstab serves every launch")
+    board = (android_root / "overlay/BoardConfig.mk").read_text()
+    if "TARGET_NO_RECOVERY := true\n" not in board or "TARGET_NO_RECOVERY := true\n" not in product:
+        fail("the board and the product do not both say TARGET_NO_RECOVERY := true")
+    for leftover in ("overlay/recovery", "overlay/config/recovery.fstab", "overlay/config/init.recovery.rc"):
+        if (android_root / leftover).exists():
+            fail(f"{leftover} is left, but the guest has no recovery")
 
 
 def verify_zram_fstab(android_root: Path) -> None:
@@ -8663,8 +8673,10 @@ def verify_lmkd_gpu_reclaim(android_root: Path) -> None:
     if f"+{setting}" not in sepolicy or "lmkd_config_prop" not in sepolicy:
         fail(f"the p0020 topics do not label {setting}")
     projects = (android_root / "patches/projects.tsv").read_text().splitlines()
-    if [line.split("\t")[4] for line in projects if line.startswith("25\t")] != ["system/memory/lmkd"]:
-        fail("the route table does not route system/memory/lmkd as its 25th route")
+    if [line.split("\t")[4] for line in projects if line.split("\t")[1:2] == ["p0027"]] != [
+        "system/memory/lmkd"
+    ]:
+        fail("the route table does not route system/memory/lmkd as p0027")
 
 
 NETWORK_STACK_PROJECT = "platform/packages/modules/NetworkStack"
@@ -9931,377 +9943,6 @@ def verify_boot_image_fixtures(verifier: Path) -> None:
                 fail(f"boot-image verifier accepted {label}")
 
 
-def lz4_literal_block(payload: bytes) -> bytes:
-    """One LZ4 block that carries `payload` as a single literal run."""
-    length = len(payload)
-    token = min(length, 15) << 4
-    extension = bytearray()
-    if length >= 15:
-        remaining = length - 15
-        while remaining >= 255:
-            extension.append(255)
-            remaining -= 255
-        extension.append(remaining)
-    return bytes([token]) + bytes(extension) + payload
-
-
-def lz4_legacy_frame(payload: bytes, block_size: int = 1 << 20) -> bytes:
-    """An LZ4 legacy frame, the format of Android's compressed recovery ramdisk."""
-    frame = bytearray(b"\x02\x21\x4c\x18")
-    for offset in range(0, len(payload), block_size):
-        block = lz4_literal_block(payload[offset:offset + block_size])
-        frame += struct.pack("<I", len(block)) + block
-    return bytes(frame)
-
-
-def synthetic_selinux_policy(
-    *, udp: tuple[str, ...] = ("create", "ioctl"), ioctls: tuple[int, ...] = (0x8916, 0x891C),
-    capabilities: tuple[str, ...] = ("net_admin",), domain: str = "recovery", version: int = 30,
-) -> bytes:
-    """A kernel binary policy (version 30) with two types, a capability class and a UDP socket
-    class that inherits the socket class's permissions, and the given rules of `domain` on itself."""
-
-    def word(*values: int) -> bytes:
-        return struct.pack(f"<{len(values)}I", *values)
-
-    def named(text: str) -> bytes:
-        return text.encode()
-
-    empty_bitmap = word(64, 0, 0)
-    one_bit_bitmap = word(64, 1, 1) + word(0) + struct.pack("<Q", 2)
-    table_header = lambda count: word(count, count)  # noqa: E731 - primary names, elements
-    common_permissions = {"ioctl": 1, "read": 2, "write": 3, "create": 4}
-    udp_permissions = {"name_bind": 5}
-    capability_permissions = {"chown": 1, "net_admin": 13}
-
-    def permissions(table: dict[str, int]) -> bytes:
-        return b"".join(word(len(name), value) + named(name) for name, value in table.items())
-
-    # One constraint with an attribute comparison and a name list, so that the reader skips both.
-    constraint = (
-        word(1, 2) + word(4, 1, 1) + word(5, 2, 1) + one_bit_bitmap + empty_bitmap + empty_bitmap + word(0)
-    )
-    commons = table_header(1) + word(6, 1, 4, 4) + named("socket") + permissions(common_permissions)
-    classes = table_header(2) + (
-        word(10, 0, 1, 2, 2, 0) + named("capability") + permissions(capability_permissions)
-        + word(0) + word(0, 0, 0, 0)
-        + word(10, 6, 2, 5, 1, 1) + named("udp_socket") + named("socket")
-        + permissions(udp_permissions) + constraint + word(0) + word(0, 0, 0, 0)
-    )
-    roles = table_header(1) + word(8, 1, 0) + named("object_r") + empty_bitmap + one_bit_bitmap
-    types = table_header(2) + word(8, 1, 1, 0) + named("recovery") + word(5, 2, 1, 0) + named("other")
-    users = (
-        table_header(1) + word(8, 1, 0) + named("system_u") + one_bit_bitmap
-        + word(1) + word(1) + empty_bitmap + word(1) + empty_bitmap
-    )
-    booleans = table_header(1) + word(1, 0, 6) + named("a_bool")
-    sensitivities = table_header(1) + word(2, 0) + named("s0") + word(1) + empty_bitmap
-    categories = table_header(1) + word(2, 1, 0) + named("c0")
-
-    type_ids = {"recovery": 1, "other": 2}
-    source = type_ids[domain]
-    class_ids = {"capability": 1, "udp_socket": 2}
-
-    def allow(klass: str, target: int, mask: int) -> bytes:
-        return struct.pack("<4H", source, target, class_ids[klass], 0x0001) + word(mask)
-
-    rules = [
-        # The domain's own rules, and a decoy that grants another type's access to it.
-        allow("capability", source, sum(1 << (capability_permissions[name] - 1) for name in capabilities)),
-        allow("udp_socket", source, sum(1 << ({**common_permissions, **udp_permissions}[name] - 1) for name in udp)),
-        struct.pack("<4H", 2, source, 2, 0x0001) + word(0xFF),
-    ]
-    by_driver: dict[int, int] = {}
-    for command in ioctls:
-        by_driver[command >> 8] = by_driver.get(command >> 8, 0) | 1 << (command & 0xFF)
-    for driver, bits in sorted(by_driver.items()):
-        rules.append(
-            struct.pack("<4H", source, source, class_ids["udp_socket"], 0x0100)
-            + struct.pack("<BB", 1, driver) + bits.to_bytes(32, "little")
-        )
-    return (
-        word(0xF97CFF8C, 8) + b"SE Linux" + word(version, 1, 8, 0) + empty_bitmap + empty_bitmap
-        + commons + classes + roles + types + users + booleans + sensitivities + categories
-        + word(len(rules)) + b"".join(rules)
-        # What follows the rules is never read.
-        + word(0, 0)
-    )
-
-
-def synthetic_lineage_ramdisk_for(
-    fstab: bytes, *, alignment: int = 16384, omit_dependency: bool = False,
-    interface: bytes = b"", compression: str = "lz4",
-    module: str | None = None, no_memfd: bool = False,
-    elf_edit: tuple[str, int, int] | None = None,
-    pixel_format: bytes = b"BGRX_8888",
-    art: dict[str, bytes] | None = None,
-    script: bytes = b"", imported: bytes | None = b"service console /system/bin/sh\n",
-    script_name: str = "init.recovery.cutf_cvm.rc", policy: bytes | None = None,
-    no_policy: bool = False,
-) -> bytes:
-    entries = [
-        newc_entry(
-            "init", 0o100750, synthetic_aarch64_elf(alignment, edit=elf_edit), 1
-        ),
-        newc_entry(
-            "prop.default",
-            0o100644,
-            b"ro.product.system.device=andarium\n"
-            b"persist.adb.tcp.port=5555\n"
-            + (b"" if no_memfd else b"sys.use_memfd=true\n")
-            + b"ro.minui.pixel_format=" + pixel_format + b"\n",
-            2,
-        ),
-        newc_entry(
-            "system/bin/adbd", 0o100755,
-            synthetic_aarch64_elf(alignment, needed=("libfixture.so",)), 3,
-        ),
-        *([] if no_policy else [
-            newc_entry("sepolicy", 0o100644, policy if policy is not None else synthetic_selinux_policy(), 16)
-        ]),
-        newc_entry("system/bin/e2fsck", 0o100755, b"tool", 4),
-        newc_entry("system/bin/mke2fs", 0o100755, b"tool", 5),
-        newc_entry(
-            "system/bin/recovery", 0o100755,
-            synthetic_aarch64_elf(alignment, needed=("librecovery_ui.so",)), 6,
-        ),
-        newc_entry("system/bin/resize2fs", 0o100755, b"tool", 7),
-        newc_entry("system/bin/tune2fs", 0o100755, b"tool", 8),
-        newc_entry("system/etc/recovery.fstab", 0o100644, fstab, 9),
-        newc_entry(
-            "system/lib64/librecovery_ui.so", 0o100644,
-            synthetic_aarch64_elf(alignment), 10,
-        ),
-        newc_entry(
-            "system/lib64/librecovery_ui_ext.so", 0o100644,
-            synthetic_aarch64_elf(alignment) + interface, 11,
-        ),
-        *([] if omit_dependency else [
-            newc_entry(
-                "system/lib64/libfixture.so", 0o100644,
-                synthetic_aarch64_elf(alignment), 12,
-            )
-        ]),
-        *([newc_entry(f"lib/modules/{module}", 0o100644, b"module", 13)] if module else []),
-        *[
-            newc_entry(f"res/images/{name}", 0o100644, payload, 100 + index)
-            for index, (name, payload) in enumerate(sorted((art or {}).items()))
-        ],
-        # The product's recovery script, and the Cuttlefish one it imports.
-        *([newc_entry(script_name, 0o100644, script, 14)] if script_name else []),
-        *([newc_entry("init.recovery.cuttlefish.rc", 0o100644, imported, 15)]
-          if imported is not None else []),
-    ]
-    entries.append(newc_entry("TRAILER!!!", 0, b"", len(entries) + 1))
-    archive = b"".join(entries)
-    if compression == "gzip":
-        return gzip.compress(archive, mtime=0)
-    if compression == "lz4":
-        return lz4_legacy_frame(archive)
-    return archive
-
-
-def verify_lineage_recovery_fixtures(verifier: Path, android_root: Path) -> None:
-    fstab = (android_root / "overlay/config/recovery.fstab").read_bytes()
-    script = (android_root / "overlay/config/init.recovery.rc").read_bytes()
-    module = load_tool(verifier)
-    # The product's recovery artwork, which the ramdisk of a good image carries.
-    art = {
-        path.name: path.read_bytes()
-        for path in sorted((android_root / module.ART_DIRECTORY).iterdir())
-    }
-    if len(art) != 33 or not set(module.ART_REQUIRED) <= art.keys():
-        fail(f"the product's recovery artwork is {len(art)} files, not the 33 of the design")
-
-    def ramdisk_for(fstab_bytes: bytes, **options: object) -> bytes:
-        return synthetic_lineage_ramdisk_for(
-            fstab_bytes, **{"script": script, "art": art, **options}
-        )
-
-    # A match whose offset is shorter than its length repeats the pattern.
-    if module.lz4_block(b"\x35abc\x03\x00\x20de", 1 << 20) != b"abcabcabcabcde":
-        fail("LZ4 block decoder mis-decoded an overlapping match")
-    for label, block in (
-        ("offset past the output", b"\x15a\x02\x00\x10b"),
-        ("zero offset", b"\x15a\x00\x00\x10b"),
-        ("literal run past the block", b"\x50ab"),
-        ("truncated length", b"\xf0"),
-    ):
-        try:
-            module.lz4_block(block, 1 << 20)
-        except module.VerificationError:
-            continue
-        fail(f"LZ4 block decoder accepted {label}")
-
-    def run(image: Path, root: Path = android_root) -> subprocess.CompletedProcess[str]:
-        return run_tool(
-            verifier, "--android-root", root, "--image", image
-        )
-
-    with tempfile.TemporaryDirectory(prefix="android-lineage-recovery-") as temporary:
-        root = Path(temporary)
-        for compression in ("lz4", "gzip"):
-            good = root / f"recovery-{compression}.img"
-            good.write_bytes(
-                synthetic_boot_image(
-                    ramdisk_for(fstab, compression=compression)
-                )
-            )
-            result = run(good)
-            if result.returncode != 0:
-                fail(f"Lineage recovery verifier rejected a {compression} fixture: {result.stdout}")
-        for label, ramdisk in (
-            ("a 4 KiB-only ELF", ramdisk_for(fstab, alignment=4096)),
-            (
-                "a missing ELF dependency",
-                ramdisk_for(fstab, omit_dependency=True),
-            ),
-            (
-                "the Cuttlefish interface",
-                ramdisk_for(fstab, interface=b"eth1\0"),
-            ),
-            (
-                "a loadable module",
-                ramdisk_for(fstab, module="fixture.ko"),
-            ),
-            (
-                "properties without sys.use_memfd",
-                ramdisk_for(fstab, no_memfd=True),
-            ),
-            (
-                "the Cuttlefish ABGR_8888 pixel format",
-                ramdisk_for(fstab, pixel_format=b"ABGR_8888"),
-            ),
-            (
-                "a changed fstab",
-                ramdisk_for(fstab + b"# changed\n"),
-            ),
-            (
-                "an uncompressed ramdisk",
-                ramdisk_for(fstab, compression="none"),
-            ),
-            (
-                "a ramdisk without the product's artwork",
-                ramdisk_for(fstab, art={}),
-            ),
-            (
-                "a ramdisk without the header image",
-                ramdisk_for(fstab, art={k: v for k, v in art.items() if k != "logo_image_switch.png"}),
-            ),
-            (
-                "LineageOS's header image",
-                ramdisk_for(fstab, art={**art, "logo_image_switch.png": b"the wire logo"}),
-            ),
-            (
-                "a missing progress frame",
-                ramdisk_for(fstab, art={k: v for k, v in art.items() if k != "loop00017.png"}),
-            ),
-            (
-                "a stock progress frame the product does not supply",
-                ramdisk_for(fstab, art={**art, "loop00030.png": b"stock"}),
-            ),
-        ):
-            bad = root / "recovery-bad.img"
-            bad.write_bytes(synthetic_boot_image(ramdisk))
-            if run(bad).returncode == 0:
-                fail(f"Lineage recovery verifier accepted {label}")
-        # Rejections that must name their cause: kernel module files and
-        # metadata in any case, and an ELF whose header is not an AArch64
-        # little-endian ELF64 with whole program-header entries.
-        for label, options, reason in (
-            ("a module object suffix", {"module": "fixture.ko.xz"}, "loadable-module payload"),
-            ("module metadata", {"module": "modules.dep"}, "loadable-module payload"),
-            ("module metadata in capitals", {"module": "MODULES.Dep"}, "loadable-module payload"),
-            ("a module blocklist", {"module": "modules.blocklist"}, "loadable-module payload"),
-            ("a module device-name index", {"module": "modules.devname"}, "loadable-module payload"),
-            ("a module symbol index", {"module": "modules.symbols.bin"}, "loadable-module payload"),
-            (
-                "a built-in alias index",
-                {"module": "modules.builtin.alias.bin"},
-                "loadable-module payload",
-            ),
-            ("a missing logo", {"art": {k: v for k, v in art.items() if k != "logo_image.png"}},
-             "lacks the product's artwork res/images/logo_image.png"),
-            ("a stock fastbootd image", {"art": {**art, "fastbootd.png": b"stock"}},
-             "res/images/fastbootd.png is not the product's artwork"),
-            ("a surplus frame", {"art": {**art, "loop00031.png": b"stock"}},
-             "animation frames the product does not supply: .*loop00031.png"),
-            ("a ramdisk without a policy", {"no_policy": True},
-             "missing required paths.*sepolicy"),
-            ("a policy that is not a policy", {"policy": b"not a policy at all"},
-             "not a readable kernel policy: not a kernel binary SELinux policy"),
-            ("a policy of an unsupported version", {"policy": synthetic_selinux_policy(version=29)},
-             "not a readable kernel policy: policy version 29"),
-            ("a truncated policy", {"policy": synthetic_selinux_policy()[:300]},
-             "not a readable kernel policy: the policy ends inside a record"),
-            ("an Ethernet interface in the UI", {"interface": b"eth0\0"},
-             "still manages an Ethernet interface"),
-            ("the user network's address in the UI", {"interface": b"10.0.2.15\0"},
-             "still manages an Ethernet interface"),
-            ("a 32-bit ELF", {"elf_edit": ("<B", 4, 1)}, "little-endian ELF64"),
-            ("a big-endian ELF", {"elf_edit": ("<B", 5, 2)}, "little-endian ELF64"),
-            ("a foreign machine", {"elf_edit": ("<H", 18, 62)}, "not AArch64"),
-            ("a short program-header entry", {"elf_edit": ("<H", 54, 32)}, "program.header"),
-        ):
-            bad = root / "recovery-bad.img"
-            bad.write_bytes(
-                synthetic_boot_image(ramdisk_for(fstab, **options))
-            )
-            result = run(bad)
-            if result.returncode == 0 or not re.search(reason, result.stdout):
-                fail(f"Lineage recovery verifier did not reject {label} for {reason!r}: {result.stdout}")
-        # The recovery script that publishes the display density: Cuttlefish's
-        # script back under the product's name, the product's without the
-        # density, and either script absent.
-        no_density = b"".join(
-            line for line in script.splitlines(keepends=True) if b"lcd_density" not in line
-        )
-        if no_density == script:
-            fail("the recovery script fixture did not remove the density publication")
-        changed = "differs from the checked device tree"
-        for label, options, reason in (
-            (
-                "Cuttlefish's recovery script", {"script": b"service console /system/bin/sh\n"},
-                changed,
-            ),
-            ("a recovery script without the density", {"script": no_density}, changed),
-            ("a changed recovery script", {"script": script + b"# changed\n"}, changed),
-            ("no recovery script", {"script_name": ""}, "missing required paths.*cutf_cvm"),
-            ("no imported Cuttlefish script", {"imported": None}, "missing required paths.*cuttlefish"),
-        ):
-            bad = root / "recovery-bad.img"
-            bad.write_bytes(synthetic_boot_image(ramdisk_for(fstab, **options)))
-            result = run(bad)
-            if result.returncode == 0 or not re.search(reason, result.stdout):
-                fail(f"Lineage recovery verifier did not reject {label} for {reason!r}: {result.stdout}")
-        # The checked script itself must import Cuttlefish's and publish the
-        # density, whatever a ramdisk holds.
-        tree = root / "tree"
-        (tree / "overlay/config").mkdir(parents=True)
-        (tree / "overlay/config/recovery.fstab").write_bytes(fstab)
-        for label, checked, reason in (
-            ("a checked script without the density", no_density, "does not run 'setprop ro.sf.lcd_density"),
-            (
-                "a checked script with the density under another trigger",
-                script.replace(b"on early-init &&", b"on init &&"),
-                "does not run 'setprop ro.sf.lcd_density .* at 'on early-init",
-            ),
-            (
-                "a checked script without the import",
-                script.replace(b"import /init.recovery.cuttlefish.rc", b"# no import"),
-                "does not import init.recovery.cuttlefish.rc",
-            ),
-        ):
-            if checked == script:
-                fail(f"the recovery script fixture for {label} did not change the script")
-            (tree / "overlay/config/init.recovery.rc").write_bytes(checked)
-            bad = root / "recovery-bad.img"
-            bad.write_bytes(synthetic_boot_image(synthetic_lineage_ramdisk_for(fstab, script=checked)))
-            result = run(bad, tree)
-            if result.returncode == 0 or not re.search(reason, result.stdout):
-                fail(f"Lineage recovery verifier did not reject {label} for {reason!r}: {result.stdout}")
-
-
 def synthetic_sparse_image() -> bytes:
     block_size = 4096
     raw = b"A" * block_size
@@ -10786,9 +10427,6 @@ def main() -> None:
     verify_pin_manifest(android_root / "tools/render-pin-manifest.py")
     verify_initramfs_fixtures(android_root / "tools/verify-initramfs.py")
     verify_boot_image_fixtures(android_root / "tools/boot-image.py")
-    verify_lineage_recovery_fixtures(
-        android_root / "tools/verify-lineage-recovery.py", android_root
-    )
     verify_ubd_disk_fixtures(
         android_root / "tools/ubd-disk.py",
         android_root / "support/image/disk-policy.json",

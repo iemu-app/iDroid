@@ -360,8 +360,7 @@ for variable in \
 	BOARD_PRODUCTIMAGE_PARTITION_SIZE \
 	BOARD_VENDORIMAGE_PARTITION_SIZE \
 	BOARD_ODMIMAGE_PARTITION_SIZE \
-	BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE \
-	BOARD_RECOVERYIMAGE_PARTITION_SIZE; do
+	BOARD_INIT_BOOT_IMAGE_PARTITION_SIZE; do
 	[[ "$(get_build_var "$variable")" =~ ^[1-9][0-9]*$ ]] ||
 		fail "$variable must state the image builder's size limit"
 done
@@ -375,16 +374,15 @@ for variable in \
 done
 [[ "$(get_build_var PRODUCT_BUILD_USERDATA_IMAGE)" == false ]] ||
 	fail "PRODUCT_BUILD_USERDATA_IMAGE must be false: /data is the host's folder"
-[[ "$(get_build_var TARGET_NO_RECOVERY)" == false ]] ||
-	fail "TARGET_NO_RECOVERY must be false for the recovery partition"
-[[ "$(get_build_var PRODUCT_BUILD_RECOVERY_IMAGE)" == true ]] ||
-	fail "PRODUCT_BUILD_RECOVERY_IMAGE must be true"
-[[ "$(get_build_var BOARD_EXCLUDE_KERNEL_FROM_RECOVERY_IMAGE)" == true ]] ||
-	fail "recovery must use the separately built Android kernel"
-[[ "$(get_build_var BOARD_USES_FULL_RECOVERY_IMAGE)" == true ]] ||
-	fail "recovery must remain a full standalone partition image"
+# There is no recovery: the host answers the bootloader message itself.
+[[ "$(get_build_var TARGET_NO_RECOVERY)" == true ]] ||
+	fail "TARGET_NO_RECOVERY must be true: the guest has no recovery"
+[[ "$(get_build_var PRODUCT_BUILD_RECOVERY_IMAGE)" == false ]] ||
+	fail "PRODUCT_BUILD_RECOVERY_IMAGE must be false: the guest has no recovery"
+[[ -z "$(get_build_var BOARD_RECOVERYIMAGE_PARTITION_SIZE)" ]] ||
+	fail "BOARD_RECOVERYIMAGE_PARTITION_SIZE must be empty: the guest has no recovery"
 [[ "$(get_build_var BOARD_BOOT_HEADER_VERSION)" == 4 ]] ||
-	fail "recovery must use boot image header v4"
+	fail "boot must use boot image header v4"
 [[ "$(get_build_var BOARD_INIT_BOOT_HEADER_VERSION)" == 4 ]] ||
 	fail "init_boot must use boot image header v4"
 for property in $(get_build_var PRODUCT_VENDOR_PROPERTIES); do
@@ -449,7 +447,6 @@ PRODUCT_PACKAGES=" $(get_build_var PRODUCT_PACKAGES) "
 	fail "ODM_MANIFEST_SKUS must be exactly haptics: the vibrator HAL exists only in that SKU's manifest"
 for package in \
 	android.hardware.health-service.example \
-	android.hardware.health-service.example_recovery \
 	com.android.bt \
 	com.android.devicelock \
 	com.android.hardware.gatekeeper.nonsecure \
@@ -737,8 +734,8 @@ for package in \
 done
 
 # target-files always carries a kernel input. Stage only the published Android
-# artifact's runtime image in the output tree; the product's init_boot and
-# recovery images deliberately exclude it, and no AOSP source project owns a
+# artifact's runtime image in the output tree; the product's init_boot image
+# deliberately excludes it, and no AOSP source project owns a
 # copy. The build's own vmlinux keeps the DWARF that pahole reads and would not
 # fit the boot image.
 PRODUCT_OUT=$(get_build_var PRODUCT_OUT)

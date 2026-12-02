@@ -266,7 +266,6 @@ REQUIRED_ENTRIES = {
     "IMAGES/init_boot.img",
     "IMAGES/odm.img",
     "IMAGES/product.img",
-    "IMAGES/recovery.img",
     "IMAGES/system.img",
     "IMAGES/system_ext.img",
     "IMAGES/vendor.img",
@@ -285,8 +284,6 @@ REQUIRED_ENTRIES = {
     "SYSTEM/bin/prefetch",
     "PRODUCT/etc/build.prop",
     "SYSTEM/build.prop",
-    "RECOVERY/RAMDISK/system/bin/hw/android.hardware.health-service.example_recovery",
-    "RECOVERY/RAMDISK/system/bin/recovery",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk",
     "SYSTEM_EXT/priv-app/Provision/Provision.apk",
@@ -440,6 +437,9 @@ FORBIDDEN_STATIC_ENTRIES = {
     "SYSTEM/bin/resize2fs",
     # One fstab serves every launch.
     "VENDOR/etc/fstab.uml_hostdata",
+    # There is no recovery: the host answers the bootloader message itself.
+    "IMAGES/recovery.img",
+    "RECOVERY/RAMDISK/system/bin/recovery",
     "IMAGES/system_other.img",
     "IMAGES/vbmeta.img",
     "IMAGES/vbmeta_system.img",
@@ -3173,7 +3173,8 @@ def check_wifi_tracker_users(archive: zipfile.ZipFile, infos: dict[str, zipfile.
 def check_ota_certificates(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo], build_variant: str, signed: bool
 ) -> None:
-    """The system's and the recovery's otacerts.zip each hold the one member the build state names.
+    """Every otacerts.zip holds the one member the build state names: the system's, which every
+    build has, and the recovery's, which the signer writes although the image has no recovery.
 
     An unsigned build of either variant holds the AOSP test certificate's file name. The signed
     target files of a release trust the release certificate alone: sign_target_files_apks names it
@@ -3186,6 +3187,7 @@ def check_ota_certificates(
     for name in OTA_CERTIFICATE_ARCHIVES:
         if name not in infos:
             fail(f"{name} is missing from the {state} target files")
+    for name in sorted({*OTA_CERTIFICATE_ARCHIVES, *(path for path in infos if path.endswith("/otacerts.zip"))}):
         try:
             with zipfile.ZipFile(io.BytesIO(read_small(archive, infos[name]))) as certificates:
                 members = sorted(certificates.namelist())

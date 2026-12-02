@@ -315,9 +315,8 @@ reports listed at the start to a new directory on the Mac, outside every
 checkout, checks each copy by type and size (not byte for byte), and only then
 empties the store, failing the run if the slots stay short. A report that
 arrives after that listing is moved without a checked copy, into the mover's
-own directory. Android recovery qualification uses a fresh
-disposable bundle with `TEST_RUNNER_KERNARIUM_ANDROID_BOOT_MODE=recovery`;
-never run wipe checks against an existing user bundle.
+own directory. Android factory-reset qualification uses a fresh disposable
+bundle; never run wipe checks against an existing user bundle.
 
 Kernarium's opt-in `SpacePauseGuestTests` pauses the application's own Linux
 or Android guest through a free-space number, then resumes and shuts it down

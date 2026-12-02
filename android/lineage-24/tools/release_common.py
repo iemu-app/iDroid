@@ -78,21 +78,20 @@ def require_release_build_variant(variant: str) -> None:
         )
 
 
-# The one member of every otacerts.zip (the system's and the recovery's), by build variant. An unsigned
-# build, of either variant, holds the AOSP test key's certificate under its file name: the r7 build's
-# system, recovery and target-files copies each held testkey.x509.pem alone. sign_target_files_apks
-# replaces it with a member named after the path it is given for the release key, which sign_release.py
-# makes keys/releasekey.x509.pem. Only a user build is signed, every one of them with the one release key
-# set; a userdebug build keeps the member the build wrote and is never re-signed.
+# The one member of every otacerts.zip, by build variant. An unsigned build, of either variant, holds
+# the AOSP test key's certificate under its file name: the r7 build's system and target-files copies
+# each held testkey.x509.pem alone. sign_target_files_apks replaces it with a member named after the
+# path it is given for the release key, which sign_release.py makes keys/releasekey.x509.pem, and also
+# writes a recovery's copy, although the image has no recovery. Only a user build is signed, every one
+# of them with the one release key set; a userdebug build keeps the member the build wrote and is never
+# re-signed.
 OTA_CERTIFICATE_BUILD_MEMBER = "testkey.x509.pem"
 OTA_CERTIFICATE_MEMBERS = {
     "user": "keys/releasekey.x509.pem",
     "userdebug": OTA_CERTIFICATE_BUILD_MEMBER,
 }
-OTA_CERTIFICATE_ARCHIVES = (
-    "SYSTEM/etc/security/otacerts.zip",
-    "RECOVERY/RAMDISK/system/etc/security/otacerts.zip",
-)
+# The otacerts.zip every build holds.
+OTA_CERTIFICATE_ARCHIVES = ("SYSTEM/etc/security/otacerts.zip",)
 
 
 def signed_ota_certificate_member(variant: str) -> str:
@@ -106,7 +105,7 @@ def signed_ota_certificate_member(variant: str) -> str:
 
 
 def ota_certificate_member(variant: str, signed: bool) -> str:
-    """The member both otacerts.zip hold: the build's test certificate until the build is signed."""
+    """The member every otacerts.zip holds: the build's test certificate until the build is signed."""
     if variant not in OTA_CERTIFICATE_MEMBERS:
         fail(f"no OTA certificate member is known for the build variant {variant}")
     return signed_ota_certificate_member(variant) if signed else OTA_CERTIFICATE_BUILD_MEMBER

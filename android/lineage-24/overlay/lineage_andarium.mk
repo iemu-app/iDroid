@@ -79,7 +79,8 @@ TARGET_DISABLE_BIOMETRICS_FACE := true
 TARGET_NO_TELEPHONY := true
 TARGET_USES_CF_RILD := false
 TARGET_DEDICATED_RECOVERY := true
-TARGET_NO_RECOVERY := false
+# There is no recovery: the host answers the bootloader message itself.
+TARGET_NO_RECOVERY := true
 
 # LineageOS switches, read while its configuration is inherited below. The
 # machine has no charger or fastboot transport, and no hardware to apply
@@ -148,9 +149,10 @@ PRODUCT_COPY_FILES_EXCLUDE += \
     vendor/lineage/prebuilt/common/media/audio/% \
     $(foreach sound,$(KERNARIUM_DROPPED_NOTIFICATION_SOUNDS),%:$(TARGET_COPY_OUT_PRODUCT)/media/audio/notifications/$(sound).ogg)
 
-# LineageOS's recovery also trusts the public LineageOS release certificate, so
-# the project's own builds can be sideloaded. This product is signed with its
-# owner's key alone: the recovery and the system trust that key and no other.
+# The image has no recovery, but the release signer still writes a recovery's OTA
+# certificates into the target files, with LineageOS's public release certificate
+# among them unless it is cleared here: they trust the owner's key alone, as the
+# system's do.
 PRODUCT_EXTRA_RECOVERY_KEYS :=
 
 PRODUCT_PACKAGES_EXCLUDE += cuttlefish_sensor_injection
@@ -278,7 +280,7 @@ PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD :=
 PRODUCT_VIRTUAL_AB_COMPRESSION_FACTOR :=
 PRODUCT_OTA_FORCE_NON_AB_PACKAGE := false
 AB_OTA_POSTINSTALL_CONFIG :=
-PRODUCT_BUILD_RECOVERY_IMAGE := true
+PRODUCT_BUILD_RECOVERY_IMAGE := false
 PRODUCT_BUILD_USERDATA_IMAGE := false
 
 # Replace generic Cuttlefish boot policy modules with files owned by this
@@ -291,12 +293,7 @@ PRODUCT_PACKAGES_EXCLUDE += \
     device_google_cuttlefish_uml_config_ueventd_rc \
     fstab.uml \
     fstab.uml.vendor_ramdisk
-# The first source for a destination wins, including inherited copy entries.
-PRODUCT_COPY_FILES := \
-    device/kernarium/andarium/config/init.recovery.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.cutf_cvm.rc \
-    $(PRODUCT_COPY_FILES)
 PRODUCT_COPY_FILES += \
-    device/google/cuttlefish/shared/config/init.recovery.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.cuttlefish.rc \
     device/kernarium/andarium/config/init.vendor.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.kernarium.rc \
     device/kernarium/andarium/config/ueventd.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
     device/kernarium/andarium/config/fstab.uml:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.uml \
@@ -524,8 +521,7 @@ PRODUCT_PACKAGES_EXCLUDE += \
 PRODUCT_PACKAGES += TalkBack
 
 PRODUCT_PACKAGES += \
-    android.hardware.health-service.example \
-    android.hardware.health-service.example_recovery
+    android.hardware.health-service.example
 
 # No on-device signing: ART runs the system image's boot image and nothing
 # compiles it again on the device, so odsign is left out and init gets the

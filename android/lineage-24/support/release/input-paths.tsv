@@ -62,12 +62,10 @@ excluded	android/lineage-24/tools/install-release.py	verifies and installs a pub
 excluded	android/lineage-24/tools/pinned_source.py	shared by the verifiers and regenerators
 excluded	android/lineage-24/tools/regenerate-aosp-patches.py	regenerates the series, which are the input
 excluded	android/lineage-24/tools/regenerate-mesa-venus-patches.py	regenerates the series, which are the input
-excluded	android/lineage-24/tools/selinux_policy.py	reads a policy for a verifier
 excluded	android/lineage-24/tools/snapshot-source.py	rewrites the metadata, which is the input
 excluded	android/lineage-24/tools/verify-accessibility-source.py	verifier
 excluded	android/lineage-24/tools/verify-aosp-patches.py	verifier
 excluded	android/lineage-24/tools/verify-initramfs.py	verifier
 excluded	android/lineage-24/tools/verify-magisk-boot.py	verifier
-excluded	android/lineage-24/tools/verify-lineage-recovery.py	verifier
 excluded	android/lineage-24/tools/verify-mesa-venus-source.py	verifier
 excluded	android/lineage-24/tools/verify-target-files.py	verifier
