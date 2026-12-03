@@ -7,8 +7,9 @@ import UIKit
 /// that covers it and takes no touch of its own but these: in gesture
 /// navigation, every touch that starts in the bottom gesture inset, which
 /// Android never sees (`LauncherGesture`); the multitasking cards while
-/// they show (`LauncherOverviewView`); and a large screen's navigation bar,
-/// which it draws (`LauncherBarView`). In three-button navigation the cards
+/// they show (`LauncherOverviewView`); a large screen's navigation bar,
+/// which it draws (`LauncherBarView`); and Slide Over's handle and tab in
+/// tablet mode (`LauncherSlideOverView`). In three-button navigation the cards
 /// leave the navigation bar to Android, or to the bar drawn here. The parts it
 /// takes are reserved on the display, so a region showing through the frame
 /// there does not take them instead.
@@ -20,6 +21,7 @@ final class LauncherOverlayView: UIView {
     private var drag: LauncherFrameDrag?
     private var overview: LauncherOverviewView?
     private var barView: LauncherBarView?
+    private let slideOver: LauncherSlideOverView
     /// PC mode's menu of every app, over a layer that closes it at a touch beside it.
     private var appMenu: LauncherAppMenuView?
     private var appMenuShade: UIView?
@@ -28,9 +30,11 @@ final class LauncherOverlayView: UIView {
 
     init(launcher: NativeLauncher) {
         self.launcher = launcher
+        slideOver = LauncherSlideOverView(launcher: launcher)
         super.init(frame: .zero)
         backgroundColor = .clear
         isMultipleTouchEnabled = false
+        addSubview(slideOver)
     }
 
     @available(*, unavailable)
@@ -69,7 +73,14 @@ final class LauncherOverlayView: UIView {
             reserved.append(CGRect(x: guest.minX, y: guest.minY, width: guest.width, height: status))
         }
         if let overview { reserved.append(overview.frame) }
-        if let bar = placeBar(in: guest, screen: screen), bar.takesTouches { reserved.append(bar.frame) }
+        let placedBar = placeBar(in: guest, screen: screen)
+        if let bar = placedBar, bar.takesTouches { reserved.append(bar.frame) }
+        // Slide Over's panel stands above the bar, or the gesture inset.
+        slideOver.frame = bounds
+        slideOver.update(screen: screen, guest: guest,
+                         floor: min(placedBar?.frame.minY ?? guest.maxY, gestures ? band.minY : guest.maxY),
+                         overCards: overview != nil)
+        reserved.append(contentsOf: slideOver.touchRects)
         if appMenu != nil, barView?.appMenuAnchor == nil { hideAppMenu() }
         if let appMenu, let shade = appMenuShade {
             shade.frame = bounds
@@ -112,6 +123,7 @@ final class LauncherOverlayView: UIView {
 
     func connectionLost() {
         cancelGesture()
+        slideOver.cancelTouch()
         hideOverview(animated: false)
         hideAppMenu()
     }
@@ -161,6 +173,7 @@ final class LauncherOverlayView: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if gestures, band.contains(point) { return self }
+        if let hit = slideOver.hitTest(convert(point, to: slideOver), with: event) { return hit }
         if let barView, barView.frame.contains(point), let hit = barView.hitTest(convert(point, to: barView), with: event) {
             return hit
         }

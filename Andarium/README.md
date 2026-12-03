@@ -1158,7 +1158,16 @@ address space holds, so this is a fallback.
   (a click brings one to the front, restored if minimized, and minimizes the
   one in front), the device's network, battery and clock, and the buttons that
   drop SystemUI's notifications and quick settings from the top. The gesture
-  bar is off in PC mode.
+  bar is off in PC mode. In tablet mode a guest that offers
+  `launcher.slideover` is asked for Slide Over (`LauncherSlideOver`):
+  iDroidLauncher is Android's bubble bar, and an app's bubble is a panel
+  Android draws at the left or right of the screen over the apps, the split
+  screen's included. Under the panel the device draws a handle
+  (`LauncherSlideOverView`): a quick swipe sideways switches between the
+  bubbles, a swipe up puts the panel away, and a finger held, or pulled
+  slowly, lifts the panel to the side it is let go over
+  (`LauncherSlideOverGesture`); while the panel is away a tab at that edge
+  of the screen brings it back. An app's menu on Home opens it in Slide Over.
 - **Free space.** Free space is the space a write can use (`HostStorage`,
   `statfs(2)`), the one figure the watch, the start and transfer checks and
   every screen use; it leaves out the purgeable space iOS Settings counts, so

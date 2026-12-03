@@ -22,6 +22,9 @@ public enum LauncherMessage: Equatable, Sendable {
     /// The guest's smallest width and the navigation bar the host draws on
     /// a large screen (a guest whose `hello` names `launcher.bar`).
     case bar(LauncherBar)
+    /// Slide Over's bubbles, while the guest is Android's bubble bar (a
+    /// guest whose `hello` names `launcher.slideover`); none once it is not.
+    case bubbles(LauncherBubbles)
     // The host's.
     case open(LauncherAppKey)
     case task(id: Int, action: LauncherTaskAction)
@@ -55,6 +58,12 @@ public enum LauncherMessage: Equatable, Sendable {
     /// A web search Android performs (a guest whose `hello` names
     /// `launcher.search`).
     case search(query: String)
+    /// Whether the guest is Android's bubble bar, whose app bubbles are Slide
+    /// Over: in tablet mode (a guest whose `hello` names `launcher.slideover`).
+    case slideOver(enabled: Bool)
+    /// A request of Slide Over's bubbles (a guest whose `hello` names
+    /// `launcher.slideover`).
+    case bubble(LauncherBubbleCommand)
 }
 
 extension LauncherMessage {
@@ -232,6 +241,34 @@ extension LauncherMessage {
             return (app("launcher.info", key), Data())
         case let .search(query):
             return (["t": "launcher.search", "query": query], Data())
+        case let .bubbles(state):
+            let bubbles = state.bubbles.map { bubble -> [String: Any] in
+                ["key": bubble.key, "package": bubble.package, "user": bubble.user, "label": bubble.label,
+                 "app": bubble.app]
+            }
+            var header: [String: Any] = ["t": "launcher.bubbles", "bubbles": bubbles,
+                                         "selected": state.selected ?? NSNull(), "expanded": state.expanded,
+                                         "side": state.side.rawValue]
+            if let panel = state.panel {
+                header["panel"] = [Int(panel.minX), Int(panel.minY), Int(panel.maxX), Int(panel.maxY)]
+            }
+            return (header, Data())
+        case let .slideOver(enabled):
+            return (["t": "launcher.slideover", "enabled": enabled], Data())
+        case let .bubble(command):
+            var header: [String: Any] = ["t": "launcher.bubble"]
+            switch command {
+            case let .show(key): header.merge(["action": "show", "key": key]) { $1 }
+            case .collapse: header["action"] = "collapse"
+            case let .drag(key): header.merge(["action": "drag", "key": key]) { $1 }
+            case let .drop(side): header.merge(["action": "drop", "side": side.rawValue]) { $1 }
+            case let .dismiss(key): header.merge(["action": "dismiss", "key": key]) { $1 }
+            case let .fullscreen(key): header.merge(["action": "fullscreen", "key": key]) { $1 }
+            case let .open(app, side):
+                header.merge(["action": "open", "component": app.component.identifier, "user": app.user]) { $1 }
+                if let side { header["side"] = side.rawValue }
+            }
+            return (header, Data())
         }
     }
 
@@ -325,6 +362,12 @@ extension LauncherMessage {
         case "launcher.search":
             guard let query = fields["query"] as? String else { throw malformed }
             return .search(query: query)
+        case "launcher.bubbles":
+            return .bubbles(try LauncherBubbles.decode(fields))
+        case "launcher.slideover":
+            return .slideOver(enabled: try bool("enabled"))
+        case "launcher.bubble":
+            return .bubble(try LauncherBubbleCommand.decode(fields))
         default:
             return nil
         }

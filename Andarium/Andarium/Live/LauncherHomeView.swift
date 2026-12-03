@@ -51,6 +51,8 @@ final class LauncherHomeModel {
     var insets = UIEdgeInsets.zero
     /// Whether the guest opens an app's details.
     var offersInfo = false
+    /// Whether the guest opens an app in Slide Over (tablet mode, `launcher.slideover`).
+    var offersSlideOver = false
     /// Whether the guest's launcher takes pages, folders and widgets
     /// (`launcher.layout2`); without, Home is one list of apps.
     var rich = false
@@ -99,6 +101,7 @@ final class LauncherHomeModel {
 
     @ObservationIgnored var open: (LauncherApp) -> Void = { _ in }
     @ObservationIgnored var info: (LauncherAppKey) -> Void = { _ in }
+    @ObservationIgnored var slideOver: (LauncherAppKey) -> Void = { _ in }
     /// Applies an edit to Home's layout (`LauncherArrangement`).
     @ObservationIgnored var edit: ((LauncherLayout) -> LauncherLayout) -> Void = { _ in }
     @ObservationIgnored var search: (String) -> Void = { _ in }
@@ -613,7 +616,8 @@ struct LauncherIconImage: View {
 }
 
 /// One app: its icon, its name and its count. A tap opens it; a long press
-/// offers its details and its removal, or in the drawer its place on Home.
+/// offers its details, Slide Over and its removal, or in the drawer its place
+/// on Home.
 struct LauncherAppIcon: View {
     let model: LauncherHomeModel
     let app: LauncherApp
@@ -658,6 +662,11 @@ struct LauncherAppIcon: View {
     private var menu: some View {
         if model.offersInfo {
             Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
+        }
+        if model.offersSlideOver {
+            Button(String(localized: "Open in Slide Over"), systemImage: "rectangle.righthalf.inset.filled") {
+                model.slideOver(app.key)
+            }
         }
         switch place {
         case .home:
