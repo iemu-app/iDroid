@@ -1181,8 +1181,8 @@ address space holds, so this is a fallback.
   finger's throw would end (`LauncherProjection`), a pause and a flick: a
   flick or a far swipe up goes Home, a pause once the app has shrunk opens
   the cards, and pulled back down the app returns; on a large screen a
-  release once the cards have begun opens them too, with the dock, and a
-  shorter one leaves the dock out. A finger catches an app springing back.
+  release once the cards have begun opens them too, and a shorter one leaves
+  the dock out; a tablet's cards have its dock in them. A finger catches an app springing back.
   Apps open out of their icon on Home's page or dock in front and close onto
   it, through the swipe or the bar's Home (`LauncherMotionView`, where
   `LauncherHomeAnchoring` gives the icon), and from or to the screen's middle

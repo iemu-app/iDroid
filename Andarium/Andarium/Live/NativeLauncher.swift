@@ -766,7 +766,8 @@ final class NativeLauncher {
     func showOverviewFromGesture() {
         guard !overviewShown else { return }
         returnTask = home.visible ? nil : tasks.foregroundTask?.id
-        overlay.showOverview()
+        // The motion covers the screen: the cards show at once under it.
+        overlay.showOverview(animated: false)
         // Android's Home comes to the front under the cards, its frame copied above.
         updateHeldBack(cards: true)
     }
@@ -919,6 +920,13 @@ final class NativeLauncher {
         guard let homeAnchors else { return }
         dockShown = shown
         homeAnchors.settleDock(shown: shown)
+    }
+
+    /// A tablet's cards have its dock in them, as iPadOS's app switcher has:
+    /// the dock out over the app moves into them, or comes up there.
+    func dockJoinsCards(_ cards: UIView) {
+        guard homeAnchors != nil, bar?.kind == .gestures || bar?.kind == .buttons else { return }
+        if homeContainer.showDock(in: cards) { dockShown = true }
     }
 
     /// The dock left out over an app goes.

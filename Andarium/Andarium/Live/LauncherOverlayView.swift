@@ -202,7 +202,9 @@ final class LauncherOverlayView: UIView {
 
     // MARK: The cards
 
-    func showOverview() {
+    /// Shows the cards, faded in unless a motion covers the screen
+    /// (`animated` false), with a tablet's dock in them.
+    func showOverview(animated: Bool = true) {
         guard overview == nil, let launcher else { return }
         let view = LauncherOverviewView(launcher: launcher) { [weak self] closing in
             // A late call of cards that closed already leaves newer ones open.
@@ -213,8 +215,9 @@ final class LauncherOverlayView: UIView {
         insertSubview(view, at: 0)
         stateChanged()
         view.reload()
-        view.appear()
+        view.appear(animated: animated)
         launcher.overviewDidChange(shown: true)
+        launcher.dockJoinsCards(view)
     }
 
     func hideOverview(animated: Bool) {

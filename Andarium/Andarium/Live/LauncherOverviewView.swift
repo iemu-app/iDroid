@@ -80,9 +80,14 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         close(self)
     }
 
-    func appear() {
+    /// Shows the cards: faded in, or at once where a motion covers the screen.
+    func appear(animated: Bool = true) {
         layoutIfNeeded()
-        UIView.animate(withDuration: 0.18) { self.alpha = 1 }
+        if animated {
+            UIView.animate(withDuration: 0.18) { self.alpha = 1 }
+        } else {
+            alpha = 1
+        }
         let focus: UIView = cards.first { $0.holds(focusID) } ?? empty
         UIAccessibility.post(notification: .screenChanged, argument: focus)
     }

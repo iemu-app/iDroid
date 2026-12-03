@@ -228,6 +228,22 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
         dock.follow(progress)
     }
 
+    /// The dock in `host` (the cards), shown: the one out over the app
+    /// moves there, or one comes up from below. False where Home has no
+    /// such dock (not a tablet's).
+    func showDock(in host: UIView) -> Bool {
+        guard model.mode == .tablet else { return false }
+        let dock = floatingDock ?? LauncherFloatingDock(model: model)
+        let fresh = dock.superview == nil
+        if dock.superview !== host { host.addSubview(dock) }
+        floatingDock = dock
+        dock.place(in: host, bottom: floatingBottom())
+        if fresh { dock.follow(0) }
+        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) { dock.follow(1) }
+        return true
+    }
+
     func settleDock(shown: Bool) {
         guard let dock = floatingDock else { return }
         if shown, model.mode == .tablet {
