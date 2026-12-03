@@ -760,6 +760,16 @@ struct LauncherHomeView: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $model.page)
+        // At rest the page is the one shown: an animated scroll to a page
+        // (Home again) can leave the position at the page it started from.
+        .onScrollPhaseChange { _, phase, context in
+            guard phase == .idle else { return }
+            let width = context.geometry.containerSize.width
+            let pages = model.pages(screens.count)
+            guard width > 0 else { return }
+            let index = Int((context.geometry.contentOffset.x / width).rounded())
+            if pages.indices.contains(index), model.page != pages[index] { model.page = pages[index] }
+        }
         .scrollIndicators(.hidden)
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
             // Down on a screen, and more down than sideways: the App Library's search, as Spotlight opens.
