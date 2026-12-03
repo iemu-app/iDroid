@@ -255,6 +255,9 @@ struct HostServicesTests {
         #expect(playing == [.nowPlaying(.init(state: .playing, package: "p", app: "a", title: "t", duration: 1000,
                                               actions: [.play, .pause], art: 3, artwork: Data([1])))])
         #expect(try decoded(#"{"t":"nowplaying","state":"error"}"#) == [.nowPlaying(nil)])
+        #expect(try decoded(#"{"t":"screen.keep_on","on":true}"#) == [.screenKeepOn(true)])
+        #expect(try decoded(#"{"t":"screen.keep_on","on":false}"#) == [.screenKeepOn(false)])
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decoded(#"{"t":"screen.keep_on"}"#) }
         #expect(try decoded(#"{"t":"nowplaying.command","action":"rewind"}"#)
             == [.unknown(type: "nowplaying.command")])
     }

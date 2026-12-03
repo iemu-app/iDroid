@@ -111,6 +111,10 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// rest of its display: the guest stops drawing it until this says
     /// otherwise.
     case pictureInPicture(active: Bool)
+    /// Whether something keeps Android's screen on (an app's window or wake
+    /// lock): the device stays awake only while it does, since Android's
+    /// screen never times out by itself.
+    case screenKeepOn(Bool)
     /// The Android activities that take what other applications share, for
     /// the device's share extension to list.
     case shareTargets([ReceiveTarget])
@@ -655,6 +659,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             body = playing.artwork ?? Data()
         case let .pictureInPicture(active):
             header = ["t": "pip", "active": active]
+        case let .screenKeepOn(on):
+            header = ["t": "screen.keep_on", "on": on]
         case let .nowPlayingCommand(command):
             let action: String
             switch command {
@@ -919,6 +925,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             }
             return .shareReceive(ShareReceive(id: id, target: fields["target"] as? String, text: fields["text"] as? String,
                                               subject: fields["subject"] as? String, files: files))
+        case "screen.keep_on":
+            guard let on = fields["on"] as? Bool else { throw Failure.malformed }
+            return .screenKeepOn(on)
         case "nowplaying":
             let state = fields["state"] as? String ?? "none"
             guard state != "none" else { return .nowPlaying(nil) }
@@ -1266,7 +1275,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
-        "speech", "link", "launcher",
+        "speech", "link", "launcher", "screen",
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

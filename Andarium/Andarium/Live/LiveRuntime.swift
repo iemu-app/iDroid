@@ -184,8 +184,11 @@ final class LiveRuntime: RuntimeDriver {
     private var cameraRotationSent: UInt32?
     /// The runtime runs a guest, from its start until its run returns.
     private var runActive = false { didSet { publishSnapshotActivity() } }
-    /// Whether Android's screen was on at the last look (`readGuestScreen`).
-    private var guestScreenOn: Bool?
+    /// Whether something keeps Android's screen on, as the guest reports it
+    /// (`screen.keep_on`); nil from a guest that does not.
+    private var guestKeepsScreenOn: Bool?
+    /// Whether the run keeps the device awake (`applyScreen`).
+    private var deviceKeptAwake: Bool?
     private var screenWatch: Timer?
     private static let screenWatchInterval: TimeInterval = 1
     private var active = UIApplication.shared.applicationState == .active
@@ -715,6 +718,7 @@ final class LiveRuntime: RuntimeDriver {
         hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         hostServices.dataFolder = URL(fileURLWithPath: dataFolderPath, isDirectory: true)
         hostServices.pcModeChoiceChanged = { [weak self] offered in self?.model?.guestOffersPCMode = offered }
+        hostServices.screenKeptOnChanged = { [weak self] on in self?.guestKeepsScreenOnChanged(on) }
         reachedBootCompleted = false
         normalRun = run.mode == .normal
         beginPartialSweep()
@@ -1168,6 +1172,7 @@ final class LiveRuntime: RuntimeDriver {
         let seconds = Int(Date().timeIntervalSince(bootStartedAt))
         if bootCompleted {
             reachedBootCompleted = true
+            applyScreen()
             partialSweep?.guestBooted()
             updateThermal()
             updateGuestRotation()
@@ -1187,6 +1192,7 @@ final class LiveRuntime: RuntimeDriver {
         // The boot that follows is another one: it ends an update only by
         // reaching sys.boot_completed itself, and its console is read afresh.
         reachedBootCompleted = false
+        applyScreen()
         console?.restarted()
         // No import outlives the restart (the browser stops its transfer
         // below and the guest's adb connections end with it), so the files of
@@ -1306,39 +1312,57 @@ final class LiveRuntime: RuntimeDriver {
 
     // MARK: Screen
 
-    /// Keeps the device awake while Android's screen is on, and lets it lock
-    /// once the screen is off: Android decides when that is (its timeout, and
-    /// an app that keeps the screen on), and the system may then suspend. The
-    /// guest's scanout says whether the screen is on; a guest that has not
-    /// booted counts as on.
+    /// Keeps the device awake while something keeps Android's screen on (an
+    /// app's window or wake lock, which the guest reports as
+    /// `screen.keep_on`), and otherwise leaves sleeping to the device: Android's
+    /// screen never times out by itself. Until Android has booted the device
+    /// stays awake. A guest that does not report it is followed by its
+    /// scanout, looked at each interval: awake while its screen is on.
     private func startScreenWatch() {
-        screenWatch?.invalidate()
-        guestScreenOn = nil
-        let watch = Timer(timeInterval: Self.screenWatchInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readGuestScreen() }
-        }
-        watch.tolerance = Self.screenWatchInterval / 2
-        RunLoop.main.add(watch, forMode: .common)
-        screenWatch = watch
-        readGuestScreen()
+        guestKeepsScreenOn = nil
+        deviceKeptAwake = nil
+        applyScreen()
     }
 
-    private func readGuestScreen() {
-        // The boot sets its scanout up more than once: until Android has
-        // booted, its screen counts as on.
-        let on = !reachedBootCompleted || kernarium_runtime_loader_guest_display_active() != 0
-        guard on != guestScreenOn else { return }
-        if guestScreenOn != nil || !on {
-            print("Andarium: Android's screen is \(on ? "on: the device stays awake" : "off: the device may lock")")
+    private func guestKeepsScreenOnChanged(_ on: Bool?) {
+        guestKeepsScreenOn = on
+        applyScreen()
+    }
+
+    private func applyScreen() {
+        let awake: Bool
+        if !reachedBootCompleted {
+            awake = true
+        } else if let keepOn = guestKeepsScreenOn {
+            awake = keepOn
+        } else {
+            awake = kernarium_runtime_loader_guest_display_active() != 0
         }
-        guestScreenOn = on
-        UIApplication.shared.isIdleTimerDisabled = on
+        let looks = runActive && (!reachedBootCompleted || guestKeepsScreenOn == nil)
+        if looks, screenWatch == nil {
+            let watch = Timer(timeInterval: Self.screenWatchInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyScreen() }
+            }
+            watch.tolerance = Self.screenWatchInterval / 2
+            RunLoop.main.add(watch, forMode: .common)
+            screenWatch = watch
+        } else if !looks {
+            screenWatch?.invalidate()
+            screenWatch = nil
+        }
+        guard awake != deviceKeptAwake else { return }
+        if deviceKeptAwake != nil || !awake {
+            print("Andarium: the device \(awake ? "stays awake: Android's screen is kept on" : "may sleep: nothing keeps Android's screen on")")
+        }
+        deviceKeptAwake = awake
+        UIApplication.shared.isIdleTimerDisabled = awake
     }
 
     private func stopScreenWatch() {
         screenWatch?.invalidate()
         screenWatch = nil
-        guestScreenOn = nil
+        guestKeepsScreenOn = nil
+        deviceKeptAwake = nil
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
@@ -1348,7 +1372,6 @@ final class LiveRuntime: RuntimeDriver {
     func touchBegan() {
         guard runActive, reachedBootCompleted,
               kernarium_runtime_loader_guest_display_active() == 0 else { return }
-        guestScreenOn = nil
         press(.wakeup)
     }
 

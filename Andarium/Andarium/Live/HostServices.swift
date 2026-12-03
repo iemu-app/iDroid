@@ -44,6 +44,9 @@ final class HostServices {
     /// The running guest's screen came to offer tablet and PC mode, or no
     /// longer does (`LauncherMode.offersChoice`).
     var pcModeChoiceChanged: (Bool) -> Void = { _ in }
+    /// Whether something keeps Android's screen on, as a guest that reports
+    /// it says (`screen.keep_on`); nil once no such guest is connected.
+    var screenKeptOnChanged: (Bool?) -> Void = { _ in }
     private var connected = false
     private var active = false
     private var pasteboardSeen: Int?
@@ -211,6 +214,7 @@ final class HostServices {
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
             launcher.disconnected()
+            screenKeptOnChanged(nil)
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
             let options: [UIPasteboard.OptionsKey: Any] = sensitive
@@ -282,6 +286,9 @@ final class HostServices {
         case let .message(.launcher(message)):
             guard capabilities.contains("launcher") else { return }
             launcher.handle(message)
+        case let .message(.screenKeepOn(on)):
+            guard capabilities.contains("screen") else { return }
+            screenKeptOnChanged(on)
         case let .message(.open(url, callbackScheme)):
             open(url, callbackScheme: callbackScheme)
         case let .message(.link(link)):
