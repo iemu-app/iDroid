@@ -669,17 +669,22 @@ struct LauncherHomeView: View {
             ZStack(alignment: .topLeading) {
                 LauncherBackground.view(dark: colorScheme == .dark)
                 pager(screens, grid: grid, area: area, size: size)
-                if onScreen {
-                    LauncherPageDots(model: model, count: screens.count)
-                        .frame(width: size.width, height: LauncherHomeMetrics.dots)
-                        .offset(y: LauncherHomeMetrics.dotsTop(size, model: model))
-                        .transition(.opacity)
-                }
-                if model.showsDock, onScreen {
+                // The dots and the dock stay in the view and follow the page,
+                // so what shows is the page's whatever animation was cut short.
+                LauncherPageDots(model: model, count: screens.count)
+                    .frame(width: size.width, height: LauncherHomeMetrics.dots)
+                    .offset(y: LauncherHomeMetrics.dotsTop(size, model: model))
+                    .opacity(onScreen ? 1 : 0)
+                    .allowsHitTesting(onScreen)
+                    .accessibilityHidden(!onScreen)
+                if model.showsDock {
+                    let height = LauncherHomeMetrics.dockHeight(model)
                     LauncherDockBar(model: model, floating: false)
-                        .frame(width: size.width, height: LauncherHomeMetrics.dockHeight(model))
-                        .offset(y: size.height - model.insets.bottom - LauncherHomeMetrics.dockHeight(model))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .frame(width: size.width, height: height)
+                        .offset(y: size.height - model.insets.bottom - (onScreen ? height : 0))
+                        .opacity(onScreen ? 1 : 0)
+                        .allowsHitTesting(onScreen)
+                        .accessibilityHidden(!onScreen)
                 }
                 panels(size: size, grid: grid)
             }
