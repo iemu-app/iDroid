@@ -570,7 +570,10 @@ into an ALSA ring of four such periods (route `p0005` and the
 `ro.hardware.audio.tinyalsa.*` vendor properties); the boot command line lowers
 the Virtio sound driver's minimum period to 5 ms for it. The output reports its
 position from its ALSA device, less the frames in the ring and the latency the
-host reports for its output (route `p0005`). The input's ALSA read alone
+host reports for its output (route `p0005`). It counts the frames its ALSA write
+took: a write that fails, as writes do while the host holds the sound, reports
+no frame, so the position never runs ahead of the device; its fast mixer drops
+such a buffer, as before (route `p0005`). The input's ALSA read alone
 paces its I/O thread, and the frames its client takes keep to real time: a read
 waits for its frames until a short slack after the last of them is due and makes
 the missing ones up then, so that a stall of the device leaves the audio of a
