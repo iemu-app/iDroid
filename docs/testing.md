@@ -199,7 +199,8 @@ disable, `vhost-user-backend-wait` the budget of the wait for a backend
 request's acknowledgement and the end of the main socket during it, in time the
 test moves, and
 `gpu-device-suspend-held-fence` the Virtio-GPU device's fenced command across
-one, on a renderer the test controls. A driver path that only a
+one, on a renderer the test controls; `gpu-device-fence-poll` when that device
+polls the fences it holds. A driver path that only a
 misbehaving device reaches, such as a device that was reset during a suspend
 (`guest-video-camera-reset`) or is late to stop a stream
 (`guest-video-camera-slow-clear`, `guest-video-camera-slow-stop`), is reached by
@@ -836,6 +837,12 @@ blocker in every one of them.
   process of its own; `runtime-release-reselects-aot` (a build with the
   component) boots the test kernel, powers it off, releases its guest, and
   checks that the next session can take the component;
+  `arm64-aot-cross-table` (a build with the component) holds the cross
+  table's lookup to the scan over its entries (every edge of every entry and
+  random addresses, tables of 0 to 128 instances, overlapping and empty
+  entries, and a table rebuilt over the guesses of an older one), its
+  capacity to 128, and the offsets of the table and its entries to what
+  `tools/aot/rewrite.py` reads;
   `emulator-options` holds the `--aot=` and `--aot-release=` parsing and
   `android-release-identity` the launcher's reading of the release identity.
   `aot-archive-switch` (tooling) selects the accepted artifact for each Apple

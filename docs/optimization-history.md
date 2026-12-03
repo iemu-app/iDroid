@@ -579,6 +579,7 @@ often a fast path is taken before assuming its cost is the thing to reduce.
 | CPU readback as native presentation | Retained only as a diagnostic fallback; sustained native qualification requires the Metal texture path. |
 | Profile Chromium H.264 playback | Accepted. Fence polling and VNC scanout readback dominated the GPU thread while decode was small; packed damage readback, persistent staging, predicate-aware fence polling, reusable codec buffers and NV12 IOSurface/Metal copies raised delivered frames by about half. |
 | Defer Virgl fence completion | Accepted. Host-owned per-context timeline cookies keep multiple fenced submissions and transfers in flight without blocking the GPU transport thread; renderer-state mutations remain barriers. |
+| Cheaper GPU fence polling | Accepted. The poll of held fences ran every 100 us from before the host had run the command that made the fence, and each poll of a busy fence was a kernel trap in Metal's wait with no time left, so a game's busy fences cost thousands of wake-ups and traps a second. Arming the timer once the fence is held, backing off to a millisecond while fences stay busy, polling Virgl once for all of its contexts, and reading a Metal event's value instead of waiting on it for zero time cut the timer wake-ups and fence checks of a scrolling guest by a fifth to a half per retired fence and removed the traps, and no retirement is noticed more than a millisecond later. A poll is a read; build it as one, and bound what the interval may add instead of removing it. |
 | Post-deferred-fence Chromium H.264 candidates | Rejected under a 1080p60 A-B-B-A protocol: none cleared the screen. VideoToolbox and fence waits are mostly blocked wall time while vCPU execution dominates actual CPU. |
 | VideoToolbox H.264 candidate sweep | Rejected under the same protocol; direct decoder-output aliasing is invalid at the resource-semantics gate, so the synchronous decode and Metal-copy path stays. |
 | Use the native JIT for Chromium H.264 playback | Rejected. Translation-cache churn stalled this browser workload before playback, so the qualified gadget engine remains the performance baseline. |
@@ -650,6 +651,12 @@ often a fast path is taken before assuming its cost is the thing to reduce.
 | Attempt | Disposition and lesson |
 | --- | --- |
 | Replace direct Python/Cairo window drawing with C++ GPU composition | Accepted. Cache glyphs and scene geometry, animate through shader parameters and publish complete EGL/GBM frames; unchanged progress needs no redraw, and status polling stays separate from animation cadence. |
+
+## Library load
+
+| Attempt | Disposition and lesson |
+| --- | --- |
+| Bind every import of the KosmicKrisp library to the library that exports it | Accepted. The library was linked with dynamic lookup, so its 3038 imports (system symbols of frameworks it never named, and the optional entrypoints the driver does not implement, which stay undefined and read as NULL) each made dyld search every loaded image: a cold load took about 190 ms on a Mac and most of the runtime load on a phone. The frameworks are linked by name and a probe link names the entrypoints to define as NULL in the real link; the load takes about 1.5 ms. A flat-namespace import costs a search of the loaded images per symbol, so prefix verification rejects one. |
 
 ## Layout-sensitive cleanups
 

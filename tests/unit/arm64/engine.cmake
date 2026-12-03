@@ -502,6 +502,12 @@ get_property(_uml_static_mmu GLOBAL PROPERTY UML_STATIC_MMU_TARGET)
                 $<TARGET_OBJECTS:uml_arm64_gadget_engine>)
         target_compile_definitions(uml_arm64_aot_selection_tests PRIVATE
             UML_AOT_DIAGNOSTICS=$<BOOL:${UML_AOT_DIAGNOSTICS}>)
+        # The cross-library lookup against the scan it replaces, and the
+        # table layout the generated code reads (tools/aot/rewrite.py).
+        uml_add_arm64_unit_test(aot_cross_table WITHOUT_HARNESS
+            OBJECTS ${UML_ARM64_GADGET_RUNTIME_TEST_OBJECTS}
+                $<TARGET_OBJECTS:uml_arm64_gadget_engine>
+            ARGS ${PROJECT_SOURCE_DIR}/tools/aot)
     endif()
     # The differential harness drives the executor with the AOT component on
     # and off and reads the diagnostics build's counters. It runs every

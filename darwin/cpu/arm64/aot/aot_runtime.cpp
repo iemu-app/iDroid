@@ -1373,33 +1373,27 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 	 * (both fixed by the entries and the blob). A page not yet verified is
 	 * not: the host verifies it before the next lookup. */
 	bool covered = false;
-	for (std::uint64_t index = 0; index < table->count; ++index) {
-		const auto &entry = table->entries[index];
-		if (address < entry.low || address >= entry.high)
-			continue;
-		covered = true;
+	if (const auto *const found = table->find(address);
+	    found != nullptr && ((address - found->bias) & 3U) == 0) {
+		const auto &entry = *found;
 		const auto library = directory().library(entry.library);
 		const std::uint64_t offset = address - entry.bias;
-		if ((offset & 3U) != 0) {
-			covered = false;
-			break;
-		}
+		const auto page = (offset - library.table_base) / page_size;
 		/* The target's text page must have matched its stored hash; a
 		 * page not yet verified ends the entry at the branch, and the
 		 * host verifies it before the next one. */
-		if (entry.pages[(offset - library.table_base) / page_size] == 0)
-			break;
-		const auto native =
-			native_entry(library, (offset - library.table_base) / 4);
-		if (native == 0) {
-			covered = false;
-			break;
+		if (entry.pages[page] == 0) {
+			covered = true;
+		} else if (const auto native = native_entry(library,
+				   (offset - library.table_base) / 4);
+			   native != 0) {
+			UML_AOT_COUNT(cross_hits, 1);
+			const void *const code =
+				uml_aot_blob + library.unit_offset + native;
+			remember(table, address,
+				{key, code, &entry, &entry.pages[page]});
+			return {code, &entry};
 		}
-		UML_AOT_COUNT(cross_hits, 1);
-		const void *const code = uml_aot_blob + library.unit_offset + native;
-		remember(table, address, {key, code, &entry,
-			&entry.pages[(offset - library.table_base) / page_size]});
-		return {code, &entry};
 	}
 	UML_AOT_COUNT(cross_misses, 1);
 #if UML_AOT_DIAGNOSTICS
@@ -1409,6 +1403,63 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 		remember(table, address, {key, nullptr, nullptr, nullptr});
 	return {};
 }
+
+} // namespace
+
+const CrossTable::Entry *CrossTable::find_by_scan(
+	std::uint64_t address) const noexcept
+{
+	for (std::uint64_t index = 0; index < count; ++index) {
+		const auto &entry = entries[index];
+		if (address >= entry.low && address < entry.high)
+			return &entry;
+	}
+	return nullptr;
+}
+
+const CrossTable::Entry *CrossTable::find(std::uint64_t address) const noexcept
+{
+	if (!indexed)
+		return find_by_scan(address);
+	/* The entries are sorted, none is empty and none overlaps the next: at
+	 * most one holds the address, and it is the nearest at or below it. The
+	 * guess is tried first, and the search runs when it is wrong (and for an
+	 * address no entry holds). */
+	auto &guess = hint[hint_slot(address)];
+	if (guess < count) {
+		const auto &entry = entries[guess];
+		if (address >= entry.low && address < entry.high)
+			return &entry;
+	}
+	if (count == 0)
+		return nullptr;
+	const Entry *nearest = entries.data();
+	for (std::uint64_t length = count; length > 1;) {
+		const auto half = length / 2;
+		nearest = nearest[half].low <= address ? nearest + half : nearest;
+		length -= half;
+	}
+	if (address < nearest->low || address >= nearest->high)
+		return nullptr;
+	guess = static_cast<std::uint8_t>(nearest - entries.data());
+	return nearest;
+}
+
+void CrossTable::seal() noexcept
+{
+	std::sort(entries.begin(), entries.begin() +
+		static_cast<std::ptrdiff_t>(count),
+		[](const Entry &a, const Entry &b) { return a.low < b.low; });
+	bool sound = true;
+	for (std::uint64_t index = 0; index < count; ++index) {
+		const auto &entry = entries[index];
+		sound = sound && entry.low < entry.high &&
+			(index == 0 || entries[index - 1].high <= entry.low);
+	}
+	indexed = sound;
+}
+
+namespace {
 
 /* The transfer of a binder no executor named one for: a crossing site's
  * transfer fails, and the site steps. */
@@ -2559,11 +2610,7 @@ const CrossTable &Binder::cross(unsigned long generation,
 			instance.bias + library.table_end, instance.bias,
 			instance.pages, instance.library, 0};
 	}
-	std::sort(table.entries.begin(), table.entries.begin() +
-		static_cast<std::ptrdiff_t>(table.count),
-		[](const CrossTable::Entry &a, const CrossTable::Entry &b) {
-			return a.low < b.low;
-		});
+	table.seal();
 	slot->generation = generation;
 	slot->changes = code_changes;
 	slot->used = cross_ticks_;

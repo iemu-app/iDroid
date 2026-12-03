@@ -172,9 +172,32 @@ using Transfer = std::uint32_t (*)(::uml::memory::Tlb *tlb,
 /* What rewritten code asks the host for, and the libraries it may branch to
  * without leaving: the instances of the entered address space. The first
  * four members are called by the generated refill, lookup, MOPS and budget
- * thunks (tools/aot/rewrite.py: XTAB_*). */
+ * thunks (tools/aot/rewrite.py: XTAB_*); the generated code also reads
+ * `host_features`, `transfer`, `version` and `remembered`, and everything
+ * else is the host's alone.
+ *
+ * One table belongs to one binder and so to one executor thread: that thread
+ * rebuilds it (Binder::cross) and the rewritten code it runs reads it, never
+ * at the same time and never from another thread. */
 struct CrossTable final {
-	static constexpr std::size_t capacity = 64;
+	/* The instances of one address space the table holds; one more is left
+	 * to the engine. The hint names an entry in a byte. */
+	static constexpr std::size_t capacity = 128;
+	static_assert(capacity < 255);
+	/* A lookup's guess is kept per 2^hint_shift bytes of address, folded to
+	 * 2^hint_bits slots. */
+	static constexpr unsigned hint_shift = 18;
+	static constexpr unsigned hint_bits = 9;
+	static constexpr std::size_t hint_slots = std::size_t{1} << hint_bits;
+	[[nodiscard]] static constexpr std::size_t hint_slot(
+		std::uint64_t address) noexcept
+	{
+		return static_cast<std::size_t>((address >> hint_shift) ^
+			(address >> (hint_shift + hint_bits))) & (hint_slots - 1);
+	}
+	/* Where the blob's generated code reads `version` (tools/aot/rewrite.py:
+	 * XTAB_VERSION); `remembered` follows at the next 64 bytes. */
+	static constexpr std::size_t version_offset = 2616;
 	using Entry = CrossEntry;
 	/* Fill the TLB entry of an access: `address` is the address the probe
 	 * formed (the last byte of an access of more than one byte) and `code`
@@ -207,7 +230,19 @@ struct CrossTable final {
 	 * site of tools/aot/crossing.py moves its bytes through it. */
 	Transfer transfer{};
 	std::uint64_t count{};
-	std::array<Entry, capacity> entries{};
+	/* Set by seal(): the entries are not empty and none overlaps the next,
+	 * so at most one holds any address (the first one then is that one) and
+	 * the nearest entry at or below an address is the only one that can. */
+	bool indexed{};
+	/* A guess for each slot of the address: the entry that last held an
+	 * address of it. Only a guess: find() uses one only when it is below
+	 * `count` and its entry holds the address, so that what an older table
+	 * left in a slot cannot change an answer, and it learns a slot only
+	 * from the answer of the search that found it. */
+	mutable std::array<std::uint8_t, hint_slots> hint{};
+	/* Unused: the members before keep `version` at its offset. */
+	std::array<std::uint8_t, version_offset - 7 * sizeof(std::uint64_t) -
+		sizeof(bool) - hint_slots> spare{};
 	/* The lookups this set of entries answered, which rewritten code reads
 	 * itself before it asks (tools/aot/rewrite.py: XTAB_VERSION,
 	 * XTAB_REMEMBERED): a target's set is remembered_set() of it, either
@@ -244,7 +279,22 @@ struct CrossTable final {
 	/* The entry's stop conditions, which the binder sets with the table for
 	 * each entry (Binder::cross). */
 	const Poll *poll_state{};
+	/* The instances, [0, `count`) of them, sorted by `low` (seal()). */
+	std::array<Entry, capacity> entries{};
+
+	/* The host's lookup of the entry that holds `address`. Both answer the
+	 * first entry of the table whose [low, high) holds it, or null. */
+	[[nodiscard]] const Entry *find(std::uint64_t address) const noexcept;
+	/* The scan over every entry in order: what find() must equal, and what
+	 * it does for a table it cannot index. */
+	[[nodiscard]] const Entry *find_by_scan(
+		std::uint64_t address) const noexcept;
+	/* Make `entries`[0, `count`), written in any order, the table: sort them
+	 * by their low addresses and decide whether find() may index them. Call
+	 * after every change to them. */
+	void seal() noexcept;
 };
+static_assert(std::is_standard_layout_v<CrossTable>);
 static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
 	offsetof(CrossTable, poll) == 24 &&
@@ -256,6 +306,7 @@ static_assert(offsetof(CrossTable, refill) == 0 &&
 	CrossTable::remembered_ways == 2,
 	"tools/aot/rewrite.py: XTAB_*, REMEMBERED_SLOT_BITS, "
 	"REMEMBERED_SET_BITS and REMEMBERED_FOLD");
+static_assert(offsetof(CrossTable, version) == CrossTable::version_offset);
 
 /* The bits of CrossTable::host_features (tools/aot/rewrite.py:
  * HOST_FEATURE_*). */

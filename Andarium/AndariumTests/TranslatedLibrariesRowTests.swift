@@ -107,7 +107,8 @@ struct TranslatedLibrariesRowTests {
             controller.view.layoutIfNeeded()
             return switches(in: controller.view).count == count
         }
-        try #require(drawn, "the section drew \(switches(in: controller.view).count) switches, not \(count)")
+        let seen = switches(in: controller.view).count
+        try #require(drawn, "the section drew \(seen) switches, not \(count); is ApplicationAccessibilityEnabled on?")
         if count == 0 {
             // Give a section that should not be there the time it would take.
             try? await Task.sleep(for: .milliseconds(400))
