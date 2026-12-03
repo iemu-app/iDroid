@@ -81,8 +81,11 @@ struct GuestLayer: View {
             scale: model.resolution,
             accessibility: accessibility,
             // A touch beside the side keys reaches the guest, and
-            // puts the keys away.
-            touchDidBegin: { model.session.closeSideKeys() },
+            // puts the keys away; one on a screen that is off wakes it.
+            touchDidBegin: {
+                model.session.closeSideKeys()
+                (model.driver as? LiveRuntime)?.touchBegan()
+            },
             // The application's views under the regions the guest leaves to
             // it, and the video layers' view for picture in picture.
             displayLayerView: Self.regionView,

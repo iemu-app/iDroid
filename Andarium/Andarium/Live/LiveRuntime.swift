@@ -184,6 +184,10 @@ final class LiveRuntime: RuntimeDriver {
     private var cameraRotationSent: UInt32?
     /// The runtime runs a guest, from its start until its run returns.
     private var runActive = false { didSet { publishSnapshotActivity() } }
+    /// Whether Android's screen was on at the last look (`readGuestScreen`).
+    private var guestScreenOn: Bool?
+    private var screenWatch: Timer?
+    private static let screenWatchInterval: TimeInterval = 1
     private var active = UIApplication.shared.applicationState == .active
     /// The space a write can use on the device (`HostStorage`), which the run
     /// watches and every screen shows. The application's own reading unless a
@@ -696,7 +700,7 @@ final class LiveRuntime: RuntimeDriver {
         let width = UInt32(size.width.rounded(.down))
         let height = UInt32(size.height.rounded(.down))
         view.setGuestDisplay(width: width, height: height)
-        UIApplication.shared.isIdleTimerDisabled = true
+        startScreenWatch()
 
         let releasePath = storage.releaseDirectory.path
         let dataFolderPath = storage.dataFolderPath
@@ -1236,7 +1240,7 @@ final class LiveRuntime: RuntimeDriver {
         view = nil
         geometry = nil
         launching = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        stopScreenWatch()
         print(ConsoleReport.runtimeReturned(result))
         // A start that reached sys.boot_completed and ended with Android's own
         // power-off is a completed one (`lastCompleted`); the pending update it
@@ -1298,6 +1302,54 @@ final class LiveRuntime: RuntimeDriver {
                 partials.diskErased()
             }
         }
+    }
+
+    // MARK: Screen
+
+    /// Keeps the device awake while Android's screen is on, and lets it lock
+    /// once the screen is off: Android decides when that is (its timeout, and
+    /// an app that keeps the screen on), and the system may then suspend. The
+    /// guest's scanout says whether the screen is on; a guest that has not
+    /// booted counts as on.
+    private func startScreenWatch() {
+        screenWatch?.invalidate()
+        guestScreenOn = nil
+        let watch = Timer(timeInterval: Self.screenWatchInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readGuestScreen() }
+        }
+        watch.tolerance = Self.screenWatchInterval / 2
+        RunLoop.main.add(watch, forMode: .common)
+        screenWatch = watch
+        readGuestScreen()
+    }
+
+    private func readGuestScreen() {
+        // The boot sets its scanout up more than once: until Android has
+        // booted, its screen counts as on.
+        let on = !reachedBootCompleted || kernarium_runtime_loader_guest_display_active() != 0
+        guard on != guestScreenOn else { return }
+        if guestScreenOn != nil || !on {
+            print("Andarium: Android's screen is \(on ? "on: the device stays awake" : "off: the device may lock")")
+        }
+        guestScreenOn = on
+        UIApplication.shared.isIdleTimerDisabled = on
+    }
+
+    private func stopScreenWatch() {
+        screenWatch?.invalidate()
+        screenWatch = nil
+        guestScreenOn = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    /// A touch on the display: one on a screen that is off wakes it, as a
+    /// phone that wakes on a tap does. Wakeup leaves a screen that came on
+    /// meanwhile as it is, and its key press ends the system suspend.
+    func touchBegan() {
+        guard runActive, reachedBootCompleted,
+              kernarium_runtime_loader_guest_display_active() == 0 else { return }
+        guestScreenOn = nil
+        press(.wakeup)
     }
 
     // MARK: Keys

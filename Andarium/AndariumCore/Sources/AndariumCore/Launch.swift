@@ -175,6 +175,8 @@ public struct DisplayOptions: Codable, Equatable, Sendable {
 /// generic key layout maps each to the Android key of the same meaning.
 public enum GuestKey: UInt16, CaseIterable, Sendable {
     case power = 116
+    /// Turns a screen that is off on, and leaves one that is on alone.
+    case wakeup = 143
     case volumeUp = 115
     case volumeDown = 114
     case back = 158

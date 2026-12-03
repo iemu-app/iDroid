@@ -137,6 +137,7 @@ struct ReportTests {
         #expect(GuestKey.back.rawValue == 158)
         #expect(GuestKey.home.rawValue == 172)
         #expect(GuestKey.power.rawValue == 116)
+        #expect(GuestKey.wakeup.rawValue == 143)
     }
 
     @Test func bootStepsFollowMilestones() {

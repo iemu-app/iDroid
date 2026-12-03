@@ -518,6 +518,12 @@ address space holds, so this is a fallback.
   Android booted) carries a panel saying that Android has no Google apps. Its
   strings are the only ones that name Google, which `scripts/localization.py`
   allows by key.
+- **Screen and lock.** The device stays awake while Android's screen is on
+  and may lock once it is off: Android turns its screen off when nothing keeps
+  it on (its timeout, which apps hold off as on a phone), and may then suspend.
+  The run reads the guest's scanout (`guest_display_active`) once a second for
+  it. A touch on the display while the screen is off sends Wakeup
+  (`GuestKey.wakeup`), which wakes a suspended guest and turns the screen on.
 - **Slow start.** A start still on the boot screen after three minutes
   (`SlowStart`; eight for a guest's first start and the first start after an
   update, which also get a title that does not say the start is slower than
