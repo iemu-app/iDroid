@@ -128,6 +128,7 @@ struct AppEntry {
         "settings-performance": "stats", "settings-performance-menu": "stats", "settings-performance-off": "stats",
         "settings-performance-hot": "stats", "settings-performance-hot-off": "stats",
         "settings-performance-120": "stats",
+        "settings-permissions": "permissions", "settings-factory-reset": "factory-reset",
     ]
 
     /// The page of Info a screen opens on.
@@ -167,12 +168,12 @@ struct AppEntry {
     func makeModel() -> AppModel {
         CaptureState.begin(screen: screen)
         applyColorScheme()
-        let lowSpace = lowSpace || ["create-low-space", "start-low-space", "home-low-space", "add-home-wait-space"].contains(screen)
+        let lowSpace = lowSpace || ["specs-low-space", "start-low-space", "home-low-space", "add-home-wait-space"].contains(screen)
         let host = WhatsNewPreview.host(for: screen) ?? SnapshotPreview.host(for: screen)
             ?? PreviewData.host(lowSpace: lowSpace, device: device)
         var guest: Guest? = PreviewData.sampleGuest(on: host)
         if let memoryMiB { guest?.memoryMiB = memoryMiB }
-        if ["welcome", "welcome-menu", "create", "create-low-space"].contains(screen) { guest = nil }
+        if screen.hasPrefix("specs") { guest = nil }
         let model = AppModel(
             guest: guest, host: host, system: PreviewData.system, capabilities: .preview,
             createRequirementBytes: PreviewData.createRequirementBytes
@@ -244,9 +245,17 @@ struct AppEntry {
         }
 
         switch screen {
-        case "home-new":
-            model.guest = Guest.fresh(on: host)
-            model.plan = .firstStart
+        case "specs-prefilled":
+            // After a factory reset: the choices the guest had.
+            var previous = PreviewData.sampleGuest(on: host)
+            previous.cores = max(1, host.processorCount / 2)
+            previous.microphone = .on
+            previous.camera = .off
+            model.specsPrefill = previous.erased
+        case "specs-mic-on":
+            model.microphoneState = .granted
+            model.specsDraft = model.specs
+            model.specsDraft?.microphone = .on
         case "home-rescue":
             model.rescuePrompt = true
         case "home-update":
@@ -300,17 +309,17 @@ struct AppEntry {
             model.previewJitDebugger = false
             model.jitLastStart = .noDebugger
         case "home-mic-on":
-            model.guest?.microphone = true
+            model.guest?.microphone = .on
             model.microphoneState = .granted
         case "home-mic-denied", "home-mic-alert":
             model.microphoneState = .denied
         case "home-haptics-off":
             model.guest?.haptics = false
         case "home-location-on":
-            model.guest?.location = true
+            model.guest?.location = .on
             model.locationAuthorization = .precise
         case "home-location-approximate", "home-location-approximate-alert":
-            model.guest?.location = true
+            model.guest?.location = .on
             model.locationAuthorization = .approximate
         case "home-location-denied", "home-location-alert":
             model.locationAuthorization = .denied
@@ -319,7 +328,7 @@ struct AppEntry {
         case "home-location-services-off", "home-location-services-off-alert":
             model.locationAuthorization = .servicesOff
         case "home-camera-on", "system-edit-camera":
-            model.guest?.camera = true
+            model.guest?.camera = .on
             model.cameraAccess = .authorized
         case "home-camera-denied", "home-camera-alert":
             model.cameraAccess = .denied
@@ -403,7 +412,7 @@ struct AppEntry {
             if screen == "session-camera-notice" { model.previewCameraNotice() }
             if screen == "session-camera-off-notice" { model.previewCameraNotice(.blockedInUse) }
         case "settings", "settings-medium", "settings-adb-off", "settings-adb-no-address", "settings-adb", "settings-stats",
-             "settings-accessibility", "settings-accessibility-left",
+             "settings-accessibility", "settings-accessibility-left", "settings-permissions", "settings-factory-reset",
              "settings-performance", "settings-performance-menu", "settings-performance-off",
              "settings-performance-hot", "settings-performance-hot-off", "settings-performance-120",
              "install-apk", "install-parts", "install-legacy", "install-done", "install-failed", "install-not-apk",
@@ -687,8 +696,9 @@ struct AppEntry {
         await AddToHomePreview.applyDeferred(screen: screen, model: model)
         UpdatePreview.applyDeferred(screen: screen, model: model)
         switch screen {
-        case "create", "create-low-space":
-            model.sheet = .create
+        case "settings-factory-reset":
+            try? await Task.sleep(for: .milliseconds(600))
+            model.confirmingFactoryReset = true
         case "system-edit", "system-memory-warning":
             model.sheet = .system
         case "system-edit-camera":
@@ -703,14 +713,14 @@ struct AppEntry {
         case "resolution-sheet":
             model.sheet = .resolution
         case "home-mic-alert":
-            model.setMicrophone(true)
+            model.setMicrophone(.on)
         case "home-location-alert", "home-location-restricted-alert", "home-location-services-off-alert",
              "home-location-ask":
-            model.setLocation(true)
+            model.setLocation(.on)
         case "home-location-approximate-alert":
             model.permissionPrompt = .location
         case "home-camera-alert", "home-camera-restricted-alert", "home-camera-ask":
-            model.setCamera(true)
+            model.setCamera(.on)
         case "erase":
             model.confirmingErase = true
         case "info", "info-acknowledgements", "info-license", "info-license-gpl", "whatsnew-info",

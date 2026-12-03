@@ -36,9 +36,9 @@ final class GuestMicrophone {
     func tell(_ on: Bool) { told.append(on) }
 }
 
-/// Microphone asks iOS when it is turned on, shows itself off and unusable
-/// when iOS refuses or the person takes the access away, and gives the guest
-/// no input then.
+/// Microphone asks iOS when On is chosen, or under Ask when Android first
+/// uses it; a refusal makes On Ask, and the guest hears the microphone only
+/// while the choice is not Off and iOS allows it.
 @MainActor
 struct CapabilitiesFlowTests {
     private let host = HostDevice(
@@ -53,14 +53,19 @@ struct CapabilitiesFlowTests {
     }
 
     /// A model with the device's wiring: a driver that keeps the guest, and
-    /// the microphone controller on a fake permission in `access`.
-    private func setup(_ access: MicrophoneState = .notAsked, controller: Bool = true) -> Setup {
+    /// the microphone controller on a fake permission in `access`. The
+    /// guest's choice is `chosen`, Off unless a test says otherwise.
+    private func setup(
+        _ access: MicrophoneState = .notAsked, controller: Bool = true, chosen: PermissionChoice = .off
+    ) -> Setup {
         let system = SystemInfo(
             version: "17", release: "r2", kernel: "Linux 6.18",
             architecture: "arm64, 4 KiB pages", appVersion: "1"
         )
+        var stored = Guest.fresh(on: host)
+        stored.microphone = chosen
         let model = AppModel(
-            guest: Guest.fresh(on: host), host: host, system: system, capabilities: .device,
+            guest: stored, host: host, system: system, capabilities: .device,
             createRequirementBytes: 1
         )
         let driver = StubDriver(plan: .normal)
@@ -77,54 +82,114 @@ struct CapabilitiesFlowTests {
 
     // MARK: Not asked yet -> allowed or refused
 
-    @Test func turningItOnAsksIOSAtOnceAndTheGuestWaitsForTheAnswer() {
+    @Test func aNewGuestAsksAndNothingIsAskedBeforeAndroidUsesIt() {
+        let s = setup(chosen: Guest.fresh(on: host).microphone)
+        #expect(s.model.guest?.microphone == .ask)
+        #expect(s.model.microphoneShown == .ask)
+        #expect(!s.model.microphoneOpen)
+        #expect(s.system.asked == 0)
+    }
+
+    @Test func choosingOnAsksIOSAtOnceAndTheGuestWaitsForTheAnswer() {
         let s = setup()
         #expect(s.model.microphoneState == .notAsked)
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         #expect(s.system.asked == 1)
-        #expect(s.model.guest?.microphone == true)
-        #expect(s.model.microphoneShownOn)
+        #expect(s.model.guest?.microphone == .on)
+        #expect(s.model.microphoneShown == .on)
         // The guest hears nothing until the person has answered.
         #expect(s.guest.told == [false])
         s.system.answer(.granted)
         #expect(s.model.microphoneState == .granted)
-        #expect(s.model.microphoneShownOn)
+        #expect(s.model.microphoneShown == .on)
         #expect(s.model.permissionPrompt == nil)
         #expect(s.guest.told == [false, true])
-        #expect(s.driver.savedGuest?.microphone == true)
+        #expect(s.driver.savedGuest?.microphone == .on)
     }
 
-    @Test func aRefusalTakesTheChoiceBackAndTheGuestStaysDeaf() {
+    @Test func aRefusalMakesOnAskAndTheGuestStaysDeaf() {
         let s = setup()
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         s.system.answer(.denied)
         #expect(s.model.microphoneState == .denied)
-        #expect(s.model.guest?.microphone == false)
-        #expect(!s.model.microphoneShownOn)
-        #expect(s.driver.savedGuest?.microphone == false)
+        #expect(s.model.guest?.microphone == .ask)
+        #expect(s.model.microphoneShown == .ask)
+        #expect(s.driver.savedGuest?.microphone == .ask)
         #expect(s.guest.told == [false, false])
     }
 
     @Test func iOSIsAskedOnlyOnce() {
         let s = setup()
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         s.system.answer(.granted)
-        s.model.setMicrophone(false)
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.off)
+        s.model.setMicrophone(.on)
         #expect(s.system.asked == 1)
         #expect(s.guest.told == [false, true, false, true])
     }
 
+    // MARK: Ask
+
+    /// Ask asks iOS the first time Android uses the microphone (the runtime's
+    /// report of it comes with runtime API 51; here the model's entry point is
+    /// called as that report will call it), and the guest hears it from iOS's
+    /// yes on.
+    @Test func askAsksIOSWhenAndroidFirstUsesItAndTheGuestHearsFromTheYes() {
+        let s = setup(chosen: .ask)
+        s.model.microphone?.guestStarting()
+        #expect(s.guest.told == [false])
+        s.model.guestUses(.microphone)
+        #expect(s.system.asked == 1)
+        #expect(s.guest.told == [false, false])
+        s.system.answer(.granted)
+        #expect(s.guest.told == [false, false, true])
+        #expect(s.model.guest?.microphone == .ask && s.model.microphoneOpen)
+        // Asked once: a later use asks nothing.
+        s.model.guestUses(.microphone)
+        #expect(s.system.asked == 1)
+    }
+
+    @Test func askThatIOSRefusesGivesNothingAndStaysAsk() {
+        let s = setup(chosen: .ask)
+        s.model.guestUses(.microphone)
+        s.system.answer(.denied)
+        #expect(s.model.guest?.microphone == .ask)
+        #expect(!s.model.microphoneOpen)
+        #expect(s.guest.told.allSatisfy { !$0 })
+        #expect(s.model.permissionPrompt == nil)
+        s.model.guestUses(.microphone)
+        #expect(s.system.asked == 1)
+    }
+
+    /// Where iOS has answered already, Ask is On for the guest; Off and On ask
+    /// nothing when Android uses the microphone.
+    @Test func askWhereIOSHasAllowedItIsOnAndUseAsksNothingUnderTheOthers() {
+        let allowed = setup(.granted, chosen: .ask)
+        allowed.model.microphone?.guestStarting()
+        #expect(allowed.guest.told == [true])
+        allowed.model.guestUses(.microphone)
+        #expect(allowed.system.asked == 0)
+        for choice in [PermissionChoice.off, .on] {
+            let s = setup(chosen: choice)
+            s.model.guestUses(.microphone)
+            #expect(s.system.asked == 0, "\(choice)")
+        }
+        let away = setup(chosen: .ask)
+        away.model.applicationActive = false
+        away.model.guestUses(.microphone)
+        #expect(away.system.asked == 0)
+    }
+
     // MARK: Refused -> Settings
 
-    @Test func afterARefusalTheSwitchExplainsAndOffersSettings() {
+    @Test func afterARefusalChoosingOnExplainsAndOffersSettings() {
         let s = setup(.denied)
         var opened = 0
         s.model.openSettings = { opened += 1 }
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         // Nothing is asked and nothing is turned on: the person is told.
         #expect(s.model.permissionPrompt == .microphone)
-        #expect(s.model.guest?.microphone == false)
+        #expect(s.model.guest?.microphone == .off)
         #expect(s.system.asked == 0)
         #expect(s.guest.told.isEmpty)
         #expect(opened == 0)
@@ -133,90 +198,91 @@ struct CapabilitiesFlowTests {
         #expect(s.model.microphoneAwaitsSettings)
     }
 
-    @Test func allowingItInSettingsTurnsTheSwitchTheyTappedOnWhenAndariumIsActive() {
+    @Test func allowingItInSettingsMakesTheRowTheyTappedOnWhenAndariumIsActive() {
         let s = setup(.denied)
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         s.model.openMicrophoneSettings()
         // Nothing changes while the person is in Settings...
-        #expect(!s.model.microphoneShownOn)
-        // ...and back in Andarium with access, the switch is on and the guest hears.
+        #expect(s.model.microphoneShown == .off)
+        // ...and back in Andarium with access, the row is on and the guest hears.
         s.system.state = .granted
         s.model.microphone?.refresh()
         #expect(s.model.microphoneState == .granted)
-        #expect(s.model.microphoneShownOn)
+        #expect(s.model.microphoneShown == .on)
         #expect(s.guest.told.last == true)
         #expect(!s.model.microphoneAwaitsSettings)
     }
 
-    @Test func comingBackWithoutAccessLeavesItOffAndForgetsTheRequest() {
+    @Test func comingBackWithoutAccessLeavesItAsItWasAndForgetsTheRequest() {
         let s = setup(.denied)
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         s.model.openMicrophoneSettings()
         s.model.microphone?.refresh()
-        #expect(!s.model.microphoneShownOn)
+        #expect(s.model.microphoneShown == .off)
         #expect(!s.model.microphoneAwaitsSettings)
-        // Allowing it later, unprompted, does not turn it on by itself.
+        // Allowing it later, unprompted, does not change the choice.
         s.system.state = .granted
         s.model.microphone?.refresh()
-        #expect(!s.model.microphoneShownOn)
+        #expect(s.model.microphoneShown == .off)
         #expect(s.guest.told.allSatisfy { !$0 })
     }
 
     // MARK: Allowed -> taken away
 
-    @Test func accessTakenAwayWhileInTheBackgroundShowsItDisabledOnActivation() {
+    @Test func accessTakenAwayWhileInTheBackgroundMakesOnAskOnActivation() {
         let s = setup(.granted)
-        s.model.setMicrophone(true)
-        #expect(s.model.microphoneShownOn)
+        s.model.setMicrophone(.on)
+        #expect(s.model.microphoneShown == .on)
         #expect(s.guest.told == [true])
         // Settings > Andarium > Microphone is switched off; Andarium becomes active.
         s.system.state = .denied
         s.model.microphone?.refresh()
         #expect(s.model.microphoneState == .denied)
-        #expect(!s.model.microphoneShownOn)
-        #expect(s.model.guest?.microphone == false)
-        #expect(s.driver.savedGuest?.microphone == false)
+        #expect(s.model.microphoneShown == .ask)
+        #expect(s.model.guest?.microphone == .ask)
+        #expect(s.driver.savedGuest?.microphone == .ask)
         #expect(s.guest.told == [true, false])
     }
 
-    @Test func accessGivenBackLaterDoesNotTurnTheSwitchBackOn() {
+    /// The choice is Ask then, and Ask with access is On for the guest: access
+    /// given back hears again, with the choice left as Ask.
+    @Test func accessGivenBackLaterLeavesTheChoiceAskAndTheGuestHears() {
         let s = setup(.granted)
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         s.system.state = .denied
         s.model.microphone?.refresh()
         s.system.state = .granted
         s.model.microphone?.refresh()
         #expect(s.model.microphoneState == .granted)
-        #expect(!s.model.microphoneShownOn)
-        #expect(s.guest.told.last == false)
+        #expect(s.model.microphoneShown == .ask)
+        #expect(s.guest.told.last == true)
     }
 
     // MARK: The guest's input
 
-    @Test func theGuestGetsNoInputWhileTheSwitchIsDisabled() {
-        let s = setup(.denied)
-        s.model.setMicrophone(true)
+    @Test func theGuestGetsNoInputWhileIOSRefuses() {
+        let s = setup(.denied, chosen: .ask)
+        s.model.setMicrophone(.on)
         s.model.microphone?.guestStarting()
         #expect(s.guest.told == [false])
-        #expect(s.guest.told.allSatisfy { !$0 })
     }
 
-    @Test func aStartingGuestFollowsTheSwitchAsItShows() {
+    @Test func aStartingGuestFollowsTheChoice() {
         let s = setup(.granted)
         s.model.microphone?.guestStarting()
         #expect(s.guest.told == [false])
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         s.model.microphone?.guestStarting()
         #expect(s.guest.told == [false, true, true])
     }
 
-    @Test func turningItOffTellsTheGuest() {
+    @Test func choosingOffTellsTheGuest() {
         let s = setup(.granted)
-        s.model.setMicrophone(true)
-        s.model.setMicrophone(false)
-        #expect(!s.model.microphoneShownOn)
+        s.model.setMicrophone(.on)
+        s.model.setMicrophone(.off)
+        #expect(s.model.microphoneShown == .off)
         #expect(s.guest.told == [true, false])
-        #expect(s.driver.savedGuest?.microphone == false)
+        #expect(s.driver.savedGuest?.microphone == .off)
     }
 
     @Test func theControllerReadsTheAccessWhenItStarts() {
@@ -246,9 +312,9 @@ struct CapabilitiesFlowTests {
 
     @Test func thePreviewWithoutAControllerTakesAccessAsGiven() {
         let s = setup(controller: false)
-        s.model.setMicrophone(true)
+        s.model.setMicrophone(.on)
         #expect(s.model.microphoneState == .granted)
-        #expect(s.model.microphoneShownOn)
+        #expect(s.model.microphoneShown == .on)
     }
 
     @Test func hapticsAreOnByDefaultAndAskForNothing() {
@@ -269,8 +335,8 @@ struct CapabilitiesFlowTests {
         #expect(s.driver.savedGuest?.haptics == true)
         #expect(s.driver.haptics)
         #expect(s.system.asked == 0)
-        // The other switches were never touched.
-        #expect(s.model.guest?.location == false && s.model.guest?.microphone == false)
+        // The other choices were never touched.
+        #expect(s.model.guest?.location == .ask && s.model.guest?.microphone == .off)
     }
 
     /// A harness launch that silences haptics runs as if the switch were off:

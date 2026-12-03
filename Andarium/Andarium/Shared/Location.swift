@@ -21,18 +21,19 @@ protocol LocationAccessSource: AnyObject {
 }
 
 /// The Location setting's conversation with the system, for the device
-/// application and the Simulator preview alike: turning it on asks iOS at
-/// once, the first time; an answer, or access the person gave or took away in
-/// Settings, goes to the model, which keeps the switch; and the guest hears a
-/// position only while the switch shows on and iOS allows it
-/// (`LocationSession`).
+/// application and the Simulator preview alike: choosing on asks iOS at once,
+/// the first time, and the guest's receiver powering on under ask does
+/// (`AppModel.guestUses`); an answer, or access the person gave or took away
+/// in Settings, goes to the model, which keeps the choice; and the guest hears
+/// a position only while the model says it is open and iOS allows it
+/// (`AppModel.locationOpen`, `LocationSession`).
 @MainActor
 final class LocationController {
     private weak var model: AppModel?
     private let source: any LocationAccessSource
     private let applied: @MainActor () -> Void
 
-    /// `applied` runs after every change of the switch or of the access, so
+    /// `applied` runs after every change of the choice or of the access, so
     /// the one who runs the guest can set its session to match.
     init(model: AppModel, source: any LocationAccessSource, applied: @escaping @MainActor () -> Void) {
         self.model = model
@@ -42,11 +43,13 @@ final class LocationController {
         source.changed = { [weak self] in self?.refresh() }
     }
 
-    /// The switch changed, and the model has stored the choice.
-    func setOn(_ on: Bool) {
+    /// The choice changed, or the guest's receiver powered on under ask, and
+    /// the model has stored the choice. `asking` asks iOS where it has not
+    /// asked the person yet.
+    func update(asking: Bool) {
         let access = source.state
         model?.locationAccessChanged(access)
-        if on, access == .notDetermined { source.request() }
+        if asking, access == .notDetermined { source.request() }
         applied()
     }
 

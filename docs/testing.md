@@ -505,6 +505,14 @@ and the keys the build writes (`UPDATE_SOURCE_HOST=example.com` and
 `UpdateNoticeUITests` of `AndariumPreviewUITests` tap the same screens in the
 preview, where a made-up version file is read by the real rules.
 `HomePlainInfoTests` checks that Home's toolbar holds the plain Info button.
+`SpecsAndLaunchTests` check on a fake driver the specs page's Start (set up
+and started with the page's choices), the person's launch that starts Android
+and each thing that keeps Home first, and the session's Factory Reset (power
+off, erase, the specs page with the choices, and a power-off or erase that
+fails). The permission choices' hosted tests (`CapabilitiesFlowTests`,
+`LocationFlowTests`, `CameraFlowTests`) play Off, Ask and On against fake iOS
+permissions, Android's first use through the model's entry point
+(`AppModel.guestUses`).
 `TranslatedLibrariesRowTests` and `TranslatedLibrariesUITests` (of
 `AndariumPreviewUITests`) check Home's AOT row: there only in a build that
 carries the translated-code framework, below JIT in the same section, on by
@@ -596,11 +604,11 @@ no Escape, Delete, Caps Lock, F13, lone Shift or Globe key, and no raw mouse
 motion under the pointer lock. `SideKeysTipUITests` leaves the side keys' tip
 on and taps the keys once: they open. `NoGoogleNoticeUITests` holds the one
 test of the target that is not a probe session, and boots a real guest: it
-creates a virtual machine in the Simulator and starts it for real, so it needs
-the Simulator Android runtime packaged and the system image staged
-([Build](../Andarium/README.md#build)), and it takes about a minute to reach
-Android (the test allows ten minutes to create the machine and 25 for the
-boot). `AddToHomeUITests` (`ANDARIUM_ANDROID_APPS_PROBE`, a played list of
+creates a virtual machine from the specs page in the Simulator and starts it
+for real, so it needs the Simulator Android runtime packaged and the system
+image staged ([Build](../Andarium/README.md#build)), and it takes about a
+minute to reach Android (the test allows twelve minutes to create the machine
+and reach the boot screen, and 25 for the boot). `AddToHomeUITests` (`ANDARIUM_ANDROID_APPS_PROBE`, a played list of
 Android apps) walks Settings > Apps > Add to Home Screen to the guide and presses
 Apple's Shortcuts button: Shortcuts opens on Andarium's page with a tile for each
 app. The feature is offered from iOS 27: on an iOS 26 Simulator those walks are

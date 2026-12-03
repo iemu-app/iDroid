@@ -53,7 +53,8 @@ public struct Lifecycle: Equatable, Sendable {
     }
 
     /// Erase guest: nothing is left of the guest, its choices included, and
-    /// the application is where it was before the first one was set up.
+    /// the application shows the specs page, as before the first one was set
+    /// up.
     public mutating func erase() {
         guest = nil
         notice = nil
@@ -86,6 +87,18 @@ public struct Lifecycle: Equatable, Sendable {
         case .firstStart, .normal, .update:
             return .allowed(plan.bootKind(mode))
         }
+    }
+
+    /// Whether the person's launch of the application starts Android at once
+    /// instead of showing Home: a start would be allowed as it is, there is
+    /// room for Android's first start, no update is left unfinished and no
+    /// earlier run ended in a way Home tells of. Otherwise Home shows, with
+    /// the card that says what stands in the way.
+    public func startsAtLaunch(host: HostDevice, plan: StartPlan) -> Bool {
+        guard case .allowed = startVerdict(.normal, host: host, plan: plan) else { return false }
+        if case .unfinishedUpdate = plan { return false }
+        if case .sessionEnded = notice { return false }
+        return host.hasRoom(for: Limits.firstStartReserveBytes)
     }
 
     /// Starts the guest if the host allows it; the verdict says why not. An

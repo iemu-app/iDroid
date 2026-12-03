@@ -12,37 +12,39 @@ struct CameraTests {
         name: "iPad", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
     )
 
-    @Test func theChoiceIsOffForANewGuestAndForOneStoredBefore() throws {
-        #expect(!Guest.fresh(on: host).camera)
+    @Test func theChoiceAsksForANewGuestAndForOneStoredBefore() throws {
+        #expect(Guest.fresh(on: host).camera == .ask)
         let before = Data(#"{"cores":2,"memoryMiB":1024,"capacityGiB":8,"microphone":true,"includeInBackups":false}"#.utf8)
-        #expect(try JSONDecoder().decode(Guest.self, from: before).camera == false)
+        #expect(try JSONDecoder().decode(Guest.self, from: before).camera == .ask)
     }
 
     @Test func theChoiceIsKeptAsChosenThroughSaveAndErase() throws {
         var guest = Guest.fresh(on: host)
-        guest.camera = true
-        let saved = try JSONEncoder().encode(guest)
-        #expect(try JSONDecoder().decode(Guest.self, from: saved).camera)
-        #expect(try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest.erased)).camera)
-        guest.camera = false
-        #expect(try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest)).camera == false)
+        for choice in PermissionChoice.allCases {
+            guest.camera = choice
+            let saved = try JSONEncoder().encode(guest)
+            #expect(try JSONDecoder().decode(Guest.self, from: saved).camera == choice)
+            #expect(try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest.erased)).camera == choice)
+        }
     }
 
     @Test func theChoiceDoesNotDisturbTheOthersAStoredGuestHas() throws {
         var guest = Guest.fresh(on: host)
-        guest.microphone = true
-        guest.location = true
+        guest.microphone = .on
+        guest.location = .off
         guest.haptics = false
-        guest.camera = true
+        guest.camera = .on
         let decoded = try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest))
-        #expect(decoded.microphone && decoded.location && !decoded.haptics && decoded.camera)
+        #expect(decoded.microphone == .on && decoded.location == .off && !decoded.haptics && decoded.camera == .on)
     }
 
-    @Test func aSessionIsLiveOnlyWhenTheSwitchIsOnAndIOSAllowsCapture() {
+    /// Ask and On both capture where iOS already allows it: the choice only
+    /// decides when iOS is asked.
+    @Test func aSessionIsLiveOnlyWhenTheChoiceIsNotOffAndIOSAllowsCapture() {
         let access: [CameraAccess] = [.unavailable, .notDetermined, .restricted, .denied, .authorized]
-        for choice in [false, true] {
+        for choice in PermissionChoice.allCases {
             for state in access {
-                let expected: CameraMode = choice && state == .authorized ? .live : .blocked
+                let expected: CameraMode = choice != .off && state == .authorized ? .live : .blocked
                 #expect(CameraSession.mode(choice: choice, access: state) == expected)
             }
         }

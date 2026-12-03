@@ -92,10 +92,11 @@ final class CameraNoticePace {
     }
 }
 
-/// Camera asks iOS when it is turned on, shows itself off and unusable when iOS
-/// refuses or the device has no camera, is read once when the guest starts
-/// (live only while it is on and allowed), and keeps the person's choice
-/// across launches. Nothing here opens a camera.
+/// Camera asks iOS when On is chosen, or under Ask when Android uses a camera;
+/// a refusal makes On Ask, a device with no camera shows Off; the choice is
+/// read once when the guest starts (live only while it is not Off and iOS
+/// allows it), and the person's choice is kept across launches. Nothing here
+/// opens a camera.
 @MainActor
 struct CameraFlowTests {
     private let host = HostDevice(
@@ -108,7 +109,10 @@ struct CameraFlowTests {
         let system: FakeCamera
     }
 
-    private func setup(_ access: CameraAccess = .notDetermined, controller: Bool = true, chosen: Bool = false) -> Setup {
+    /// The guest's choice is `chosen`, Off unless a test says otherwise.
+    private func setup(
+        _ access: CameraAccess = .notDetermined, controller: Bool = true, chosen: PermissionChoice = .off
+    ) -> Setup {
         let system = SystemInfo(
             version: "17", release: "r2", kernel: "Linux 6.18",
             architecture: "arm64, 4 KiB pages", appVersion: "1"
@@ -125,59 +129,88 @@ struct CameraFlowTests {
         return Setup(model: model, driver: driver, system: fake)
     }
 
-    // MARK: The switch
+    // MARK: The choice
 
-    @Test func itIsOffForANewGuestAndTheSessionIsBlocked() {
-        let s = setup(.authorized)
-        #expect(s.model.guest?.camera == false)
-        #expect(!s.model.cameraShownOn)
-        #expect(s.model.cameraMode == .blocked)
-        #expect(s.system.asked == 0)
+    /// A new guest asks: where iOS allows the camera already its session is
+    /// live as under On, and where iOS has not been asked it is blocked and
+    /// nothing is asked (the runtime's report of Android's use comes with
+    /// runtime API 51).
+    @Test func aNewGuestAsksAndIsLiveOnlyWhereIOSAllowsItAlready() {
+        let allowed = setup(.authorized, chosen: Guest.fresh(on: host).camera)
+        #expect(allowed.model.guest?.camera == .ask && allowed.model.cameraShown == .ask)
+        #expect(allowed.model.cameraMode == .live)
+        let unasked = setup(.notDetermined, chosen: .ask)
+        #expect(unasked.model.cameraMode == .blocked)
+        #expect(unasked.system.asked == 0)
+        let off = setup(.authorized, chosen: .off)
+        #expect(off.model.cameraMode == .blocked && off.model.cameraShown == .off)
+    }
+
+    /// Android's use of a camera under Ask asks iOS if it has not been asked;
+    /// the answer is the next start's (the camera is read when the guest
+    /// starts). Off and On ask nothing at use.
+    @Test func askAsksIOSWhenAndroidUsesACameraAndTheYesIsTheNextStarts() {
+        let s = setup(.notDetermined, chosen: .ask)
+        s.model.guestUses(.camera)
+        #expect(s.system.asked == 1)
+        s.system.answer(.authorized)
+        #expect(s.model.guest?.camera == .ask && s.model.cameraMode == .live)
+        s.model.guestUses(.camera)
+        #expect(s.system.asked == 1)
+        for choice in [PermissionChoice.off, .on] {
+            let other = setup(.notDetermined, chosen: choice)
+            other.model.guestUses(.camera)
+            #expect(other.system.asked == 0, "\(choice)")
+        }
+        let refused = setup(.notDetermined, chosen: .ask)
+        refused.model.guestUses(.camera)
+        refused.system.answer(.denied)
+        #expect(refused.model.guest?.camera == .ask && refused.model.cameraMode == .blocked)
     }
 
     @Test func turningItOnAsksIOSAtOnceAndTheSessionIsLiveOnceItAllows() {
         let s = setup()
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         #expect(s.system.asked == 1)
-        #expect(s.model.guest?.camera == true)
-        #expect(s.model.cameraShownOn)
+        #expect(s.model.guest?.camera == .on)
+        #expect(s.model.cameraShown == .on)
         // Until the person has answered the session is still blocked.
         #expect(s.model.cameraMode == .blocked)
         s.system.answer(.authorized)
         #expect(s.model.cameraAccess == .authorized)
-        #expect(s.model.cameraShownOn && s.model.cameraMode == .live)
+        #expect(s.model.cameraShown == .on && s.model.cameraMode == .live)
         #expect(s.model.permissionPrompt == nil)
-        #expect(s.driver.savedGuest?.camera == true)
+        #expect(s.driver.savedGuest?.camera == .on)
     }
 
-    @Test func aRefusalTakesTheChoiceBackAndTheSessionStaysBlocked() {
+    @Test func aRefusalMakesOnAskAndTheSessionStaysBlocked() {
         let s = setup()
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         s.system.answer(.denied)
         #expect(s.model.cameraAccess == .denied)
-        #expect(s.model.guest?.camera == false)
-        #expect(!s.model.cameraShownOn && s.model.cameraMode == .blocked)
-        #expect(s.driver.savedGuest?.camera == false)
+        #expect(s.model.guest?.camera == .ask)
+        #expect(s.model.cameraShown == .ask && s.model.cameraMode == .blocked)
+        #expect(s.driver.savedGuest?.camera == .ask)
     }
 
     @Test func iOSIsAskedOnlyOnce() {
         let s = setup()
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         s.system.answer(.authorized)
-        s.model.setCamera(false)
-        s.model.setCamera(true)
+        s.model.setCamera(.off)
+        s.model.setCamera(.on)
         #expect(s.system.asked == 1)
         #expect(s.model.cameraMode == .live)
-        s.model.setCamera(false)
-        #expect(s.model.cameraMode == .blocked && s.driver.savedGuest?.camera == false)
+        s.model.setCamera(.off)
+        #expect(s.model.cameraMode == .blocked && s.driver.savedGuest?.camera == .off)
     }
 
     @Test func aPreviewWithoutAControllerTakesTheAccessAsGiven() {
         let s = setup(controller: false)
         // The preview states a device with a camera iOS has not been asked about.
         s.model.cameraAccess = .notDetermined
-        s.model.setCamera(true)
-        #expect(s.model.cameraShownOn && s.model.cameraAccess == .authorized)
+        s.model.setCamera(.on)
+        #expect(s.model.cameraShown == .on && s.model.cameraAccess == .authorized)
     }
 
     // MARK: The memory a live session holds
@@ -222,13 +255,13 @@ struct CameraFlowTests {
         #expect(pool(s.model) == 534, "off, the budget, and the runtime is not asked")
         await s.model.refreshCameraReserve().value
         #expect(planner.asked == 0)
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         await s.model.cameraReserveTask?.value
         #expect(planner.asked == 1)
         #expect(s.model.cameraMode == .live)
         #expect(pool(s.model) == 363, "534 less the layout's 171, not the ceiling's 197")
         // Off again: the budget is the figure, whatever the policy holds.
-        s.model.setCamera(false)
+        s.model.setCamera(.off)
         #expect(pool(s.model) == 534)
     }
 
@@ -238,7 +271,7 @@ struct CameraFlowTests {
         s.model.host.memory = tightPolicy
         let planner = Planner([205], exact: false)
         s.model.cameraReservePlanner = planner.plan
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         await s.model.cameraReserveTask?.value
         #expect(planner.asked == 1)
         #expect(pool(s.model) == 329, "534 less the 205 the planner answered, not the policy's own 197")
@@ -249,7 +282,7 @@ struct CameraFlowTests {
         let s = setup(.authorized)
         s.model.host.memory = tightPolicy
         s.model.cameraReservePlanner = Planner([0]).plan
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         await s.model.cameraReserveTask?.value
         #expect(pool(s.model) == 534)
     }
@@ -259,7 +292,7 @@ struct CameraFlowTests {
         s.model.host.memory = tightPolicy
         let planner = Planner([124])
         s.model.cameraReservePlanner = planner.plan
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         await s.model.cameraReserveTask?.value
         let askedBeforeTheAnswer = planner.asked
         #expect(askedBeforeTheAnswer >= 1, "asked at once, before the person has answered")
@@ -274,7 +307,7 @@ struct CameraFlowTests {
         refused.model.host.memory = tightPolicy
         let refusedPlanner = Planner([124])
         refused.model.cameraReservePlanner = refusedPlanner.plan
-        refused.model.setCamera(true)
+        refused.model.setCamera(.on)
         refused.system.answer(.denied)
         await refused.model.cameraReserveTask?.value
         #expect(refused.model.cameraMode == .blocked && pool(refused.model) == 534)
@@ -287,7 +320,7 @@ struct CameraFlowTests {
             s.model.host.memory = tightPolicy
             let planner = Planner([171])
             s.model.cameraReservePlanner = planner.plan
-            s.model.setCamera(true)
+            s.model.setCamera(.on)
             await s.model.cameraReserveTask?.value
             #expect(planner.asked == 0, "\(access)")
             #expect(s.model.cameraMode == .blocked && pool(s.model) == 534)
@@ -295,7 +328,7 @@ struct CameraFlowTests {
     }
 
     @Test func theReserveIsReadAgainWhenTheAccessChangesAndAfterARun() async {
-        let s = setup(.authorized, chosen: true)
+        let s = setup(.authorized, chosen: .on)
         s.model.host.memory = tightPolicy
         // A run taught the store that no lens takes a RAW still: 99, where a layout that may is 171.
         let planner = Planner([171, 99, 171])
@@ -315,7 +348,7 @@ struct CameraFlowTests {
     }
 
     @Test func questionsAreAnsweredInOrderAndTheLastWins() async {
-        let s = setup(.authorized, chosen: true)
+        let s = setup(.authorized, chosen: .on)
         s.model.host.memory = tightPolicy
         let planner = Planner([99, 124, 171])
         s.model.cameraReservePlanner = planner.plan
@@ -328,43 +361,43 @@ struct CameraFlowTests {
 
     // MARK: Refused, restricted, absent
 
-    @Test func afterARefusalTheSwitchExplainsAndOffersSettings() {
+    @Test func afterARefusalChoosingOnExplainsAndOffersSettings() {
         let s = setup(.denied)
         var opened = 0
         s.model.openSettings = { opened += 1 }
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         #expect(s.model.permissionPrompt == .camera)
-        #expect(s.model.guest?.camera == false)
+        #expect(s.model.guest?.camera == .off)
         #expect(s.system.asked == 0)
         #expect(opened == 0)
         s.model.openCameraSettings()
         #expect(opened == 1 && s.model.cameraAwaitsSettings)
     }
 
-    @Test func allowingItInSettingsTurnsTheSwitchTheyTappedOnWhenAndariumIsActive() {
+    @Test func allowingItInSettingsMakesTheRowTheyTappedOnWhenAndariumIsActive() {
         let s = setup(.denied)
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         s.model.openCameraSettings()
-        #expect(!s.model.cameraShownOn)
+        #expect(s.model.cameraShown != .on)
         s.system.access = .authorized
         s.model.camera?.refresh()
-        #expect(s.model.cameraShownOn && s.model.cameraMode == .live)
-        #expect(s.driver.savedGuest?.camera == true)
+        #expect(s.model.cameraShown == .on && s.model.cameraMode == .live)
+        #expect(s.driver.savedGuest?.camera == .on)
         #expect(!s.model.cameraAwaitsSettings)
     }
 
-    @Test func accessAnotherAppSettingTookAwayTurnsTheSwitchOffAndBlocksTheSession() {
-        let s = setup(.authorized, chosen: true)
+    @Test func accessAnotherAppSettingTookAwayMakesOnAskAndBlocksTheSession() {
+        let s = setup(.authorized, chosen: .on)
         #expect(s.model.cameraMode == .live)
         s.system.access = .denied
         s.model.camera?.refresh()
-        #expect(!s.model.cameraShownOn && s.model.guest?.camera == false)
+        #expect(s.model.cameraShown == .ask && s.model.guest?.camera == .ask)
         #expect(s.model.cameraMode == .blocked)
     }
 
     @Test func aRestrictedCameraIsExplainedAndNeverOffersSettings() {
         let s = setup(.restricted)
-        s.model.setCamera(true)
+        s.model.setCamera(.on)
         #expect(s.model.permissionPrompt == .camera)
         let alert = CameraWords.alert(for: .restricted)
         #expect(alert?.offersSettings == false)
@@ -376,29 +409,29 @@ struct CameraFlowTests {
     }
 
     @Test func aDeviceWithoutACameraCannotTurnItOnAndKeepsAChoiceMadeBefore() {
-        let s = setup(.unavailable, chosen: true)
-        // The device says it has none: the row shows the switch off and
-        // disabled and the session is blocked, but the choice is not taken back.
+        let s = setup(.unavailable, chosen: .on)
+        // The device says it has none: the row shows Off, disabled, and the
+        // session is blocked, but the choice is not taken back.
         s.model.camera?.refresh()
-        #expect(s.model.guest?.camera == true)
-        #expect(!s.model.cameraShownOn && !s.model.cameraAccess.offered)
+        #expect(s.model.guest?.camera == .on)
+        #expect(s.model.cameraShown == .off && !s.model.cameraAccess.offered)
         #expect(s.model.cameraMode == .blocked)
         #expect(s.driver.savedGuest == nil, "nothing was written for it")
-        s.model.setCamera(true)
-        #expect(!s.model.cameraShownOn)
+        s.model.setCamera(.on)
+        #expect(s.model.cameraShown != .on)
         #expect(s.model.permissionPrompt == nil && s.system.asked == 0)
         #expect(s.model.cameraMode == .blocked)
         // The camera comes back (a Continuity camera in reach, the guest moved
-        // to another device): the switch is on again as the person left it.
+        // to another device): the row is on again as the person left it.
         s.system.access = .authorized
         s.model.camera?.refresh()
-        #expect(s.model.cameraShownOn && s.model.cameraMode == .live)
+        #expect(s.model.cameraShown == .on && s.model.cameraMode == .live)
     }
 
     @Test func aDeviceWithoutACameraTurnedOffStaysOff() {
-        let s = setup(.unavailable, chosen: false)
+        let s = setup(.unavailable, chosen: .off)
         s.model.camera?.refresh()
-        #expect(s.model.guest?.camera == false && !s.model.cameraShownOn)
+        #expect(s.model.guest?.camera == .off && s.model.cameraShown == .off)
         #expect(s.model.cameraMode == .blocked)
     }
 
@@ -406,7 +439,7 @@ struct CameraFlowTests {
 
     @Test func theChoiceAndTheSessionModeSurviveARelaunch() throws {
         let first = setup(.notDetermined)
-        first.model.setCamera(true)
+        first.model.setCamera(.on)
         first.system.answer(.authorized)
         let stored = try #require(first.driver.savedGuest)
         let data = try JSONEncoder().encode(stored)
@@ -418,21 +451,21 @@ struct CameraFlowTests {
         let guest = try JSONDecoder().decode(Guest.self, from: data)
         let model = AppModel(guest: guest, host: host, system: system, capabilities: .device, createRequirementBytes: 1)
         model.camera = CameraController(model: model, source: FakeCamera(.authorized))
-        #expect(model.cameraShownOn && model.cameraMode == .live)
+        #expect(model.cameraShown == .on && model.cameraMode == .live)
 
-        // iOS no longer allows it at that launch: off, and blocked.
+        // iOS no longer allows it at that launch: Ask, and blocked.
         let revoked = AppModel(guest: guest, host: host, system: system, capabilities: .device, createRequirementBytes: 1)
         let denied = FakeCamera(.authorized)
         revoked.camera = CameraController(model: revoked, source: denied)
         denied.access = .denied
         revoked.camera?.refresh()
-        #expect(!revoked.cameraShownOn && revoked.cameraMode == .blocked && revoked.guest?.camera == false)
+        #expect(revoked.cameraShown == .ask && revoked.cameraMode == .blocked && revoked.guest?.camera == .ask)
     }
 
     // MARK: The notice for other apps sharing the screen
 
     @Test func theNoticeFollowsTheMultitaskingInterruptionAloneWhileCameraIsOn() {
-        let s = setup(.authorized, chosen: true)
+        let s = setup(.authorized, chosen: .on)
         #expect(!s.model.cameraNoticeShowing)
         for capture in [CameraCapture.streaming, .interrupted, .interruptedBySystemPressure] {
             s.model.cameraCaptureChanged(capture)
@@ -445,7 +478,7 @@ struct CameraFlowTests {
     }
 
     @Test func aDismissedNoticeStaysGoneUntilTheNextInterruption() {
-        let s = setup(.authorized, chosen: true)
+        let s = setup(.authorized, chosen: .on)
         s.model.cameraCaptureChanged(.interruptedByMultitasking)
         s.model.dismissCameraNotice()
         #expect(!s.model.cameraNoticeShowing)
@@ -457,7 +490,7 @@ struct CameraFlowTests {
     }
 
     @Test func theEndOfARunClearsTheNotice() {
-        let s = setup(.authorized, chosen: true)
+        let s = setup(.authorized, chosen: .on)
         s.model.cameraCaptureChanged(.interruptedByMultitasking)
         s.model.runEnded(RunEnd(result: 0), uptimeSeconds: 10)
         #expect(!s.model.cameraNoticeShowing && s.model.cameraCapture == .idle)
@@ -566,19 +599,19 @@ struct CameraFlowTests {
         let none = setup(.unavailable)
         none.model.cameraCaptureChanged(.blockedInUse)
         #expect(none.model.cameraNoticeKind == nil)
-        // With the switch on the notice would contradict the row.
-        let on = setup(.authorized, chosen: true)
+        // With the choice on the notice would contradict the row.
+        let on = setup(.authorized, chosen: .on)
         on.model.cameraCaptureChanged(.blockedInUse)
         #expect(on.model.cameraNoticeKind == nil)
     }
 
-    @Test func theNoticeIsAboutTheNextStartBecauseTheRowOnlyChangesOnHome() {
+    @Test func theNoticeIsAboutTheNextStartBecauseTheCameraIsReadAtTheStart() {
         let s = setup(.authorized)
         s.model.cameraCaptureChanged(.blockedInUse)
         #expect(s.model.cameraNoticeKind == .cameraOff)
-        // Turning the row on, as Home does between runs, is what the notice
-        // asks for: the session it applies to is the next one.
-        s.model.setCamera(true)
+        // Choosing On, as Settings does in the run, is what the notice asks
+        // for: the session it applies to is the next one.
+        s.model.setCamera(.on)
         #expect(s.model.cameraMode == .live)
         #expect(s.model.cameraNoticeKind == nil)
     }
@@ -586,10 +619,10 @@ struct CameraFlowTests {
     @Test func theCameraOffWordsSayWhatToDo() {
         #expect(CameraWords.noticeTitle(for: .cameraOff) == "Camera is off")
         #expect(CameraWords.noticeDetail(for: .cameraOff)
-            == "Shut down the virtual machine, then turn on Camera in Capabilities.")
+            == "Turn on Camera in Settings. It applies the next time the virtual machine starts.")
         #expect(CameraWords.noticeTitle(for: .pausedForOtherApps) == CameraWords.pausedTitle)
         #expect(CameraWords.noticeDetail(for: .pausedForOtherApps) == nil)
-        // The row the words name is on Home, under the section they name.
+        // The row the words name is in Settings.
         #expect(CameraWords.title == "Camera")
     }
 
@@ -609,7 +642,7 @@ struct CameraFlowTests {
         let storage = TwoDiskStorage(
             locations: GuestLocations(directory: directory), release: release.identity, releaseDirectory: systemDirectory
         )
-        let s = setup(.authorized, chosen: true)
+        let s = setup(.authorized, chosen: .on)
         let runtime = LiveRuntime(
             model: s.model, storage: storage, marker: PauseMarker(url: directory.appendingPathComponent("pause.json")))
         // The runtime put the system's own source on the model; the test puts the fake back.
@@ -618,14 +651,14 @@ struct CameraFlowTests {
         // iOS takes the access away after Home read it: the boot says blocked.
         s.system.access = .denied
         #expect(runtime.cameraBootMode() == UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED))
-        #expect(s.model.guest?.camera == false)
+        #expect(s.model.guest?.camera == .ask)
         // Off, or no camera at all: blocked.
-        let off = setup(.authorized, chosen: false)
+        let off = setup(.authorized, chosen: .off)
         let offRuntime = LiveRuntime(
             model: off.model, storage: storage, marker: PauseMarker(url: directory.appendingPathComponent("pause.json")))
         off.model.camera = CameraController(model: off.model, source: off.system)
         #expect(offRuntime.cameraBootMode() == UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED))
-        let none = setup(.unavailable, chosen: true)
+        let none = setup(.unavailable, chosen: .on)
         let noneRuntime = LiveRuntime(
             model: none.model, storage: storage, marker: PauseMarker(url: directory.appendingPathComponent("pause.json")))
         none.model.camera = CameraController(model: none.model, source: none.system)
@@ -717,9 +750,9 @@ struct CameraFlowTests {
         #expect(unknown == .interrupted && CameraNotice.raised(by: unknown) == nil)
     }
 
-    // MARK: The notes under Capabilities
+    // MARK: The notes under Permissions
 
-    @Test func onlyADeviceWithoutACameraHasANoteUnderCapabilities() {
+    @Test func onlyADeviceWithoutACameraHasANoteUnderPermissions() {
         // Photos taken sideways need no note: the guest always has the device's motion sensors where it has them.
         #expect(CameraWords.notes(access: .unavailable) == [CameraWords.noCamera])
         for access in [CameraAccess.notDetermined, .authorized, .denied, .restricted] {
@@ -785,10 +818,10 @@ struct CameraFlowTests {
             // The choice is still off: a row that could be turned on would have the guest's open of a camera say so.
             s.model.cameraCaptureChanged(.blockedInUse)
             #expect(s.model.cameraNoticeKind == nil, "\(host): no row to turn on, so no notice")
-            s.model.setCamera(true)
+            s.model.setCamera(.on)
             s.model.camera?.refresh()
             #expect(s.model.permissionPrompt == nil && source.asked == 0, "\(host): nothing is asked")
-            #expect(s.model.guest?.camera == false && !s.model.cameraShownOn && s.model.cameraMode == .blocked, "\(host)")
+            #expect(s.model.guest?.camera == .off && s.model.cameraShown == .off && s.model.cameraMode == .blocked, "\(host)")
             rows[host] = CameraWords.notes(access: s.model.cameraAccess)
         }
         #expect(rows["Vision Pro"] == rows["Mac"])
@@ -801,7 +834,7 @@ struct CameraFlowTests {
     }
 }
 
-/// The Capabilities rows: Camera follows Microphone.
+/// The permission rows: Camera follows Microphone.
 @MainActor
 struct CameraRowTests {
     @Test func cameraFollowsMicrophone() {

@@ -268,8 +268,8 @@ public enum FoldScreen: Equatable, Sendable {
     /// A card, an overlay or a step that has no rule of its own: it sits where
     /// the system puts its alerts.
     case card
-    /// The screen before a virtual machine exists.
-    case welcome
+    /// The specs page, before a virtual machine exists.
+    case specs
     /// The boot's steps.
     case boot
 }
@@ -305,12 +305,13 @@ public struct FoldHalves: Equatable, Sendable {
     public var card: CGRect { upright ? first : second }
 
     /// Where `screen` goes, so that the fold never crosses it:
-    /// - Welcome and a card: on the half where the system puts its own alerts.
+    /// - The specs page and a card: on the half where the system puts its own
+    ///   alerts.
     /// - Boot: on the upper half when the device stands turned, the half that
     ///   faces the person; on the alerts' half upright.
     public func area(for screen: FoldScreen) -> CGRect {
         switch screen {
-        case .card, .welcome: return card
+        case .card, .specs: return card
         case .boot: return upright ? card : first
         }
     }

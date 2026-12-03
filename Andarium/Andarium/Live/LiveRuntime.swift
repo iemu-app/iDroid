@@ -314,9 +314,13 @@ final class LiveRuntime: RuntimeDriver {
         }
         // The guest's receiver powers up when an Android app wants a position
         // and again when it stops; the loader delivers each event on the main
-        // queue.
+        // queue. Powering up is Android's use of the location, which under Ask
+        // asks iOS the first time (`AppModel.guestUses`).
         kernarium_runtime_loader_set_location_receiver_handler { @Sendable [weak self] powered in
-            MainActor.assumeIsolated { self?.location.receiverPower(powered) }
+            MainActor.assumeIsolated {
+                self?.location.receiverPower(powered)
+                if powered { self?.model?.guestUses(.location) }
+            }
         }
         // The camera is read once, when the guest starts; the runtime says
         // what the host is doing for it (the notice for other apps sharing the
@@ -1619,15 +1623,15 @@ final class LiveRuntime: RuntimeDriver {
 
     // MARK: Location
 
-    /// Sets the location session to what is wanted now: the switch as the
-    /// screens show it, what iOS allows, whether Andarium is in front and not
-    /// holding the guest still, and whether a normal run goes on. The guest's
-    /// own receiver decides the rest, and the session ends it all the moment
-    /// a run does.
+    /// Sets the location session to what is wanted now: the choice and what
+    /// iOS allows (`AppModel.locationOpen`), whether Andarium is in front and
+    /// not holding the guest still, and whether a normal run goes on. The
+    /// guest's own receiver decides the rest, and the session ends it all the
+    /// moment a run does.
     private func updateLocation() {
         guard let model else { return }
         location.update(
-            enabled: model.locationShownOn, authorization: model.locationAuthorization,
+            enabled: model.locationOpen, authorization: model.locationAuthorization,
             foreground: active && !holdsGuestStill, running: normalRun)
     }
 
@@ -1924,6 +1928,34 @@ final class LiveRuntime: RuntimeDriver {
             throw AdbFailure(message: String(localized: "Android is still paused."))
         }
         do {
+            try await askAndroidToPowerOff()
+        } catch {
+            shuttingDown = false
+            spaceAlertOpen = false
+            updateGuestRotation()
+            updateSpaceWatch()
+            throw error
+        }
+    }
+
+    func powerOffGuest() async throws {
+        guard runActive else { return }
+        shuttingDown = true
+        do {
+            try await askAndroidToPowerOff()
+        } catch {
+            shuttingDown = false
+            updateGuestRotation()
+            updateSpaceWatch()
+            throw error
+        }
+    }
+
+    /// Asks Android to power off and returns once the run has ended; throws,
+    /// with the run going on, when Android cannot be asked or does not power
+    /// off.
+    private func askAndroidToPowerOff() async throws {
+        do {
             let result = try await operations.shell("reboot -p", limit: .seconds(30))
             if let code = result.exitCode, code != 0 {
                 throw AdbFailure(message: String(localized: "Android refused to power off (\(code))."))
@@ -1936,10 +1968,6 @@ final class LiveRuntime: RuntimeDriver {
             // down: the run ending says so.
             if runActive { try? await waitForRunToEnd(.seconds(5)) }
             guard runActive else { return }
-            shuttingDown = false
-            spaceAlertOpen = false
-            updateGuestRotation()
-            updateSpaceWatch()
             throw error
         }
     }

@@ -120,7 +120,7 @@ struct MotionTests {
                 #"{"cores":2,"memoryMiB":1024,"capacityGiB":8,"microphone":true,"includeInBackups":false,"motionSensors":\#(stored)}"#
                     .utf8)
             let guest = try JSONDecoder().decode(Guest.self, from: old)
-            #expect(guest.cores == 2 && guest.microphone && guest.haptics && !guest.location)
+            #expect(guest.cores == 2 && guest.microphone == .on && guest.haptics && guest.location == .ask)
             let saved = String(decoding: try JSONEncoder().encode(guest.erased), as: UTF8.self)
             #expect(!saved.contains("motionSensors"))
             #expect(try JSONDecoder().decode(Guest.self, from: Data(saved.utf8)) == guest.erased)

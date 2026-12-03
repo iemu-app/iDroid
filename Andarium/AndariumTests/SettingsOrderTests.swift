@@ -9,8 +9,9 @@ import UIKit
 
 /// The session's Settings starts with what a new person came for: Install APK
 /// and the file browser, in that order, above the statistics, Performance, the
-/// developer options and the diagnostics. Each keeps its own condition; what is not
-/// offered leaves the view starting with what comes next.
+/// permissions, the developer options and the diagnostics, and ends with
+/// Factory Reset. Each keeps its own condition; what is not offered leaves the
+/// view starting with what comes next.
 @MainActor
 @Suite(.serialized)
 struct SettingsOrderTests {
@@ -25,8 +26,10 @@ struct SettingsOrderTests {
         case files = "Internal storage"
         case stats = "CPU"
         case performance = "When hot"
+        case permissions = "Microphone"
         case developer = "ADB over network"
         case diagnostics = "Create bug report"
+        case factoryReset = "Factory Reset"
     }
 
     private func model(
@@ -128,22 +131,25 @@ struct SettingsOrderTests {
 
     @Test func installApkAndTheFileBrowserComeFirstInThatOrder() async throws {
         let order = try await rows(of: model())
-        #expect(order == [.install, .files, .stats, .performance, .developer, .diagnostics], "Settings draws \(order)")
+        #expect(
+            order == [.install, .files, .stats, .performance, .permissions, .developer, .diagnostics, .factoryReset],
+            "Settings draws \(order)")
     }
 
     @Test func theViewStartsWithWhatIsOfferedWhenASectionIsNot() async throws {
         var noInstall = Capabilities.device
         noInstall.apkInstall = false
-        #expect(try await rows(of: model(capabilities: noInstall)) == [.files, .stats, .performance, .developer, .diagnostics])
+        let rest: [Row] = [.stats, .performance, .permissions, .developer, .diagnostics, .factoryReset]
+        #expect(try await rows(of: model(capabilities: noInstall)) == [.files] + rest)
         var noFiles = Capabilities.device
         noFiles.guestFiles = false
-        #expect(try await rows(of: model(capabilities: noFiles)) == [.install, .stats, .performance, .developer, .diagnostics])
+        #expect(try await rows(of: model(capabilities: noFiles)) == [.install] + rest)
         // No browser available: the file browser's section is not drawn.
-        #expect(try await rows(of: model(browser: false)) == [.install, .stats, .performance, .developer, .diagnostics])
+        #expect(try await rows(of: model(browser: false)) == [.install] + rest)
         var neither = Capabilities.device
         neither.apkInstall = false
         neither.guestFiles = false
-        #expect(try await rows(of: model(capabilities: neither)) == [.stats, .performance, .developer, .diagnostics])
+        #expect(try await rows(of: model(capabilities: neither)) == rest)
     }
 
     /// ADB over network, on, shows the command for an app on the device itself

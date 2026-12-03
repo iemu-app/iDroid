@@ -40,7 +40,8 @@ struct LocalizationTests {
     }
 
     /// Each word of the Camera setting reads in the language, not in English:
-    /// the switch's reasons, its alerts and the notes under Capabilities.
+    /// the row's reasons, its alerts and the notes under Permissions, and the
+    /// words of the permission choices and Factory Reset.
     @Test(arguments: LocalizationTests.languages)
     func theCameraWordsAreTranslated(language: String) {
         let words: [String.LocalizationValue] = [
@@ -52,6 +53,9 @@ struct LocalizationTests {
             "This device\u{2019}s settings, such as Screen Time or a profile, do not let apps use the camera, so \(AppName.display) cannot share it.",
             "\(AppName.display) is not allowed to use the camera. Turning this on offers to open Settings.",
             "The camera is restricted on this device. Turning this on explains why.",
+            "Permissions", "Off", "Ask", "On", "Ask: iOS asks for access the first time Android uses it.",
+            "Turn on Camera in Settings. It applies the next time the virtual machine starts.",
+            "Set up your virtual machine", "Factory Reset\u{2026}", "Factory Reset?",
         ]
         for word in words {
             let english = text(word, in: "en")

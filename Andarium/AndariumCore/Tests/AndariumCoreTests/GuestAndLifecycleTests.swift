@@ -19,19 +19,21 @@ struct GuestTests {
         // The safe limit is 4096 MiB here: nothing to round down or clamp.
         #expect(guest.memoryMiB == 4096)
         #expect(!guest.includeInBackups)
-        #expect(!guest.microphone)
+        #expect(guest.microphone == .ask && guest.camera == .ask && guest.location == .ask)
+        #expect(guest.haptics)
     }
 
     @Test func erasedKeepsTheChoices() {
         var guest = Guest.fresh(on: ipad)
-        guest.microphone = true
+        guest.microphone = .on
+        guest.camera = .off
         guest.includeInBackups = true
         guest.memoryMiB = 2048
         guest.usedBytes = 5_000_000_000
 
         let erased = guest.erased
         #expect(erased.usedBytes == 0)
-        #expect(erased.microphone)
+        #expect(erased.microphone == .on && erased.camera == .off && erased.location == .ask)
         #expect(erased.includeInBackups)
         #expect(erased.memoryMiB == 2048)
     }
@@ -56,7 +58,42 @@ struct GuestTests {
         // It is a choice of its own: the other switches are as they were.
         let off = Data(#"{"cores":2,"memoryMiB":1024,"capacityGiB":8,"microphone":true,"includeInBackups":false,"haptics":false}"#.utf8)
         let decoded = try JSONDecoder().decode(Guest.self, from: off)
-        #expect(!decoded.haptics && decoded.microphone && !decoded.location)
+        #expect(!decoded.haptics && decoded.microphone == .on && decoded.location == .ask)
+    }
+
+    /// A switch stored before there were three choices: on stays on, and
+    /// off becomes ask, for each of the three; a value that is neither a
+    /// choice nor a switch is ask.
+    @Test func aStoredSwitchReadsAsOnOrAsk() throws {
+        for (stored, choice) in [("true", PermissionChoice.on), ("false", .ask)] {
+            let data = Data(
+                #"{"cores":2,"memoryMiB":1024,"microphone":\#(stored),"location":\#(stored),"camera":\#(stored),"includeInBackups":false}"#
+                    .utf8)
+            let guest = try JSONDecoder().decode(Guest.self, from: data)
+            #expect(guest.microphone == choice && guest.location == choice && guest.camera == choice)
+        }
+        let odd = Data(#"{"cores":2,"memoryMiB":1024,"microphone":"maybe","camera":3,"includeInBackups":false}"#.utf8)
+        let guest = try JSONDecoder().decode(Guest.self, from: odd)
+        #expect(guest.microphone == .ask && guest.camera == .ask && guest.location == .ask)
+    }
+
+    @Test func eachChoiceIsStoredAsItsName() throws {
+        var guest = Guest.fresh(on: ipad)
+        guest.microphone = .off
+        guest.location = .on
+        let text = String(decoding: try JSONEncoder().encode(guest), as: UTF8.self)
+        #expect(text.contains(#""microphone":"off""#) && text.contains(#""location":"on""#))
+        #expect(text.contains(#""camera":"ask""#))
+        #expect(try JSONDecoder().decode(Guest.self, from: Data(text.utf8)) == guest)
+    }
+
+    @Test func aChoiceGivesTheDeviceOnlyWhereIOSAllowsItAndAsksAtUseOnlyUnderAsk() {
+        #expect(!PermissionChoice.off.gives(allowed: true))
+        #expect(PermissionChoice.ask.gives(allowed: true) && PermissionChoice.on.gives(allowed: true))
+        #expect(PermissionChoice.allCases.allSatisfy { !$0.gives(allowed: false) })
+        #expect(PermissionChoice.ask.asksAtUse(notAsked: true))
+        #expect(!PermissionChoice.ask.asksAtUse(notAsked: false))
+        #expect(!PermissionChoice.on.asksAtUse(notAsked: true) && !PermissionChoice.off.asksAtUse(notAsked: true))
     }
 
     @Test func onlyTheChoicesAreStored() throws {
@@ -109,6 +146,43 @@ struct LifecycleTests {
         let verdict = life.start(.normal, host: fullIpad)
         #expect(verdict == .lowSpace(neededBytes: Limits.startReserveBytes, freeBytes: 1_000_000_000))
         #expect(life.phase == .home)
+    }
+
+    /// The person's launch goes straight to Android where Start would, and
+    /// stays on Home where Home has something to say first.
+    @Test func aLaunchStartsAndroidUnlessHomeHasSomethingToSay() {
+        let life = Lifecycle(guest: Guest.fresh(on: ipad))
+        for plan in [StartPlan.normal, .firstStart, .update(from: "r1", to: "r2")] {
+            #expect(life.startsAtLaunch(host: ipad, plan: plan), "\(plan)")
+        }
+        // An update that did not finish, whether or not Start may try it
+        // again, and a guest that cannot start with this Android.
+        #expect(!life.startsAtLaunch(host: ipad, plan: .unfinishedUpdate(to: "r2", canRetry: true, canRestore: true)))
+        #expect(!life.startsAtLaunch(host: ipad, plan: .unfinishedUpdate(to: "r2", canRetry: false, canRestore: false)))
+        #expect(!life.startsAtLaunch(host: ipad, plan: .blocked(.olderAndroid)))
+        // No guest: the specs page.
+        #expect(!Lifecycle(guest: nil).startsAtLaunch(host: ipad, plan: .normal))
+        // Less room than Android's first start needs, though a start's reserve fits.
+        var short = ipad
+        short.freeStorageBytes = Limits.firstStartReserveBytes - 1
+        #expect(short.hasRoom(for: Limits.startReserveBytes))
+        #expect(!life.startsAtLaunch(host: short, plan: .normal))
+        // A chip that cannot draw the guest.
+        var older = ipad
+        older.runsGuestGraphics = false
+        #expect(!life.startsAtLaunch(host: older, plan: .normal))
+        // A run under way or one that failed in this process.
+        var running = life
+        running.phase = .running(.normal)
+        #expect(!running.startsAtLaunch(host: ipad, plan: .normal))
+        // An earlier run that ended badly is told on Home; iOS closing the
+        // application in the background is not a reason to wait.
+        var ended = life
+        ended.notice = .sessionEnded(SessionEndNotice(title: "Ended", text: "It ended."))
+        #expect(!ended.startsAtLaunch(host: ipad, plan: .normal))
+        var closed = life
+        closed.notice = .closedInBackground
+        #expect(closed.startsAtLaunch(host: ipad, plan: .normal))
     }
 
     @Test func aFirstStartBootsThenRuns() {

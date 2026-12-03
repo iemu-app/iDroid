@@ -82,6 +82,18 @@ final class StubDriver: RuntimeDriver {
         if rescueFails { throw POSIXError(.EACCES) }
         rescueAnswers.append(answer)
     }
+    /// The model whose run a power-off ends, as the runtime's end of the run
+    /// reaches it; a test of Factory Reset sets it.
+    weak var model: AppModel?
+    /// How many times the model asked Android to power off; a test makes the
+    /// next one fail, which leaves the run going.
+    private(set) var powerOffs = 0
+    var powerOffFails = false
+    func powerOffGuest() async throws {
+        powerOffs += 1
+        if powerOffFails { throw POSIXError(.EIO) }
+        model?.runEnded(RunEnd(result: 0), uptimeSeconds: 1)
+    }
     /// What the carried release holds for root, and the guest's shell, as a
     /// test with root plays them (`RootStartTests`); none for any other.
     var rootRelease: RootRelease?
@@ -536,8 +548,8 @@ final class UpdateFlowTests {
         #expect(model.busy?.title == "Erasing virtual machine")
         #expect(await eventually { model.busy == nil })
         #expect(driver.erased == 1)
-        // No guest: Home shows the first-launch screen, with no notice that
-        // the guest was erased.
+        // No guest: Home shows the specs page, with no notice that the guest
+        // was erased.
         #expect(model.guest == nil)
         #expect(model.notice == nil)
         #expect(model.phase == .home)

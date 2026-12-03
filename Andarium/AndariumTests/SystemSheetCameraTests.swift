@@ -24,7 +24,9 @@ struct SystemSheetCameraTests {
             graphicsMemory: { _, _ in 534 }, cameraReserve: { _ in 197 }),
         freeStorageBytes: 40_000_000_000)
 
-    private func model(_ access: CameraAccess, chosen: Bool, reserve: Int? = nil, exact: Bool = true) async -> (AppModel, FakeCamera) {
+    private func model(
+        _ access: CameraAccess, chosen: PermissionChoice, reserve: Int? = nil, exact: Bool = true
+    ) async -> (AppModel, FakeCamera) {
         let system = SystemInfo(
             version: "17", release: "r2", kernel: "Linux 6.18", architecture: "arm64, 4 KiB pages", appVersion: "1")
         var guest = Guest.fresh(on: host)
@@ -75,29 +77,29 @@ struct SystemSheetCameraTests {
         let lease = try await HostWindow.take()
         defer { lease.give() }
         // Camera on and allowed: the layout the runtime would compose, 171 MiB (one stream and a RAW still).
-        let live = await model(.authorized, chosen: true, reserve: 171)
+        let live = await model(.authorized, chosen: .on, reserve: 171)
         #expect(live.0.cameraMode == .live)
         #expect(try await vram(of: live.0, in: lease) == "\u{2248} 363 MiB")
         // An answer that is not the layout's own (the policy's reserve is 197 and the answer 205, so the figure
         // can only be this if the plan was applied): shown as answered.
-        let notExact = await model(.authorized, chosen: true, reserve: 205, exact: false)
+        let notExact = await model(.authorized, chosen: .on, reserve: 205, exact: false)
         #expect(try await vram(of: notExact.0, in: lease) == "\u{2248} 329 MiB")
         // A host whose cameras the image cannot describe holds nothing.
-        let none = await model(.authorized, chosen: true, reserve: 0)
+        let none = await model(.authorized, chosen: .on, reserve: 0)
         #expect(try await vram(of: none.0, in: lease) == "\u{2248} 534 MiB")
     }
 
     @Test func theSheetShowsTheWholeBudgetWhereNoSessionIsLive() async throws {
         let lease = try await HostWindow.take()
         defer { lease.give() }
-        // The reserve is known, but the switch is off, so the session is blocked and holds nothing.
-        let off = await model(.authorized, chosen: false, reserve: 171)
+        // The reserve is known, but the choice is off, so the session is blocked and holds nothing.
+        let off = await model(.authorized, chosen: .off, reserve: 171)
         #expect(off.0.cameraMode == .blocked)
         #expect(try await vram(of: off.0, in: lease) == "\u{2248} 534 MiB")
         // The question is on the screen and unanswered: blocked until the person allows it.
-        let asking = await model(.notDetermined, chosen: false)
+        let asking = await model(.notDetermined, chosen: .off)
         asking.0.cameraReservePlanner = { policy in CameraReservePlan(policy: policy.withCameraReserve { _ in 171 }, exact: true) }
-        asking.0.setCamera(true)
+        asking.0.setCamera(.on)
         await asking.0.cameraReserveTask?.value
         #expect(asking.0.cameraMode == .blocked)
         #expect(try await vram(of: asking.0, in: lease) == "\u{2248} 534 MiB")
@@ -106,9 +108,9 @@ struct SystemSheetCameraTests {
         await asking.0.cameraReserveTask?.value
         #expect(asking.0.cameraMode == .live)
         #expect(try await vram(of: asking.0, in: lease) == "\u{2248} 363 MiB")
-        // Refused or restricted access takes the choice back; a device without a camera keeps it, blocked.
+        // Refused or restricted access makes the choice Ask; a device without a camera keeps it, blocked.
         for access in [CameraAccess.denied, .restricted, .unavailable] {
-            let blocked = await model(access, chosen: true, reserve: 171)
+            let blocked = await model(access, chosen: .on, reserve: 171)
             #expect(blocked.0.cameraMode == .blocked, "\(access)")
             #expect(try await vram(of: blocked.0, in: lease) == "\u{2248} 534 MiB", "\(access)")
         }
@@ -117,7 +119,7 @@ struct SystemSheetCameraTests {
     @Test func theSheetAsksTheRuntimeAgainWhenItAppears() async throws {
         let lease = try await HostWindow.take()
         defer { lease.give() }
-        let live = await model(.authorized, chosen: true, reserve: 171)
+        let live = await model(.authorized, chosen: .on, reserve: 171)
         #expect(try await vram(of: live.0, in: lease) == "\u{2248} 363 MiB")
         // A camera came or went without a change of access: the runtime now answers another figure.
         live.0.cameraReservePlanner = { policy in

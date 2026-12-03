@@ -4435,29 +4435,6 @@
         }
       }
     },
-    "Capabilities" : {
-      "comment" : "Home section: what the virtual machine may use of this device (location, microphone, haptics).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "デバイス機能"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "设备功能"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "裝置功能"
-          }
-        }
-      }
-    },
     "Cellular data is off for %@" : {
       "comment" : "Title of the notice shown when iOS blocks Andarium's cellular data. Cellular Data is iOS's own name of the setting.",
       "localizations" : {
@@ -5031,28 +5008,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CPU與記憶體"
-          }
-        }
-      }
-    },
-    "Create" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创建"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "建立"
           }
         }
       }
@@ -7859,28 +7814,6 @@
         }
       }
     },
-    "New virtual machine" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しい仮想マシン"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新建虚拟机"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增虛擬機器"
-          }
-        }
-      }
-    },
     "No access" : {
       "localizations" : {
         "ja" : {
@@ -8099,28 +8032,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有快照"
-          }
-        }
-      }
-    },
-    "No virtual machine yet" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンはまだありません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚无虚拟机"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚無虛擬機器"
           }
         }
       }
@@ -9772,28 +9683,6 @@
         }
       }
     },
-    "Set up virtual machine" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンを設定"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "设置虚拟机"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定虛擬機器"
-          }
-        }
-      }
-    },
     "Sets up for the first time" : {
       "localizations" : {
         "ja" : {
@@ -10084,28 +9973,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關機"
-          }
-        }
-      }
-    },
-    "Shut down the virtual machine, then turn on Camera in Capabilities." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“デバイス機能”の“カメラ”は、仮想マシンをシャットダウンしてからオンにしてください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先将虚拟机关机，然后在“设备功能”中打开“相机”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請先將虛擬機器關機，然後在「裝置功能」中開啟「相機」。"
           }
         }
       }
@@ -14988,6 +14855,321 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "約%@"
+          }
+        }
+      }
+    },
+    "Permissions" : {
+      "comment" : "The section of Home, the specs page and the session's Settings with Location, Microphone, Camera and Haptics.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセス許可"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "權限"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "comment" : "A permission's choice: the virtual machine never gets this device (location, microphone, camera).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
+          }
+        }
+      }
+    },
+    "Ask" : {
+      "comment" : "A permission's choice: iOS asks for access the first time Android uses this device.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "询问"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詢問"
+          }
+        }
+      }
+    },
+    "On" : {
+      "comment" : "A permission's choice: iOS asks for access now, and the virtual machine gets this device.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟"
+          }
+        }
+      }
+    },
+    "Ask: iOS asks for access the first time Android uses it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認：Androidが最初に使用するときに、iOSがアクセスの許可を求めます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "询问：Android首次使用时，iOS会请求访问权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詢問：Android首次使用時，iOS會要求取用權限。"
+          }
+        }
+      }
+    },
+    "A change of Camera applies the next time the virtual machine starts." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“カメラ”の変更は、次回仮想マシンを起動したときに適用されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对“相机”的更改将在下次启动虚拟机时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對「相機」的更改將在下次啟動虛擬機器時生效。"
+          }
+        }
+      }
+    },
+    "Set up your virtual machine" : {
+      "comment" : "The title of the specs page, the first screen before any virtual machine exists.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンを準備"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置你的虚拟机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定你的虛擬機器"
+          }
+        }
+      }
+    },
+    "Choose what it runs with. You can change these later." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの構成を選んでください。あとで変更できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择它的配置。之后可以更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇它的配置。之後可以更改。"
+          }
+        }
+      }
+    },
+    "Shutting down Android." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidをシャットダウンしています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在将Android关机。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在將Android關機。"
+          }
+        }
+      }
+    },
+    "Factory Reset…" : {
+      "comment" : "The last row of the session's Settings: Android shuts down and the virtual machine is erased.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出荷時の状態にリセット…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复出厂设置…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復原廠設定…"
+          }
+        }
+      }
+    },
+    "Factory Reset?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出荷時の状態にリセットしますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要恢复出厂设置吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要恢復原廠設定嗎？"
+          }
+        }
+      }
+    },
+    "Factory Reset" : {
+      "comment" : "Destructive button of the confirmation.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出荷時の状態にリセット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复出厂设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復原廠設定"
+          }
+        }
+      }
+    },
+    "Android shuts down, and everything the virtual machine has stored is deleted, its snapshots included. Then you choose its specs and permissions again, starting from the ones it has now. This can’t be undone." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidがシャットダウンし、仮想マシンに保存されているすべての内容がスナップショットも含めて削除されます。その後、現在の構成と権限をもとに、もう一度選び直します。この操作は取り消せません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android将关机，虚拟机存储的所有内容（包括快照）都将被删除。之后你将以当前的配置和权限为起点重新选择。此操作无法撤销。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android將關機，虛擬機器儲存的所有內容（包括快照）都會被刪除。之後你將以目前的配置和權限為起點重新選擇。此動作無法還原。"
+          }
+        }
+      }
+    },
+    "Turn on Camera in Settings. It applies the next time the virtual machine starts." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“設定”で“カメラ”をオンにしてください。次回仮想マシンを起動したときに適用されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“设置”中打开“相机”。下次启动虚拟机时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在「設定」中開啟「相機」。下次啟動虛擬機器時生效。"
           }
         }
       }

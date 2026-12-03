@@ -161,6 +161,10 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     /// ends the run. Throws when Android cannot be asked; the guest runs on
     /// and the watch starts again then.
     func shutDownAfterSpacePause() async throws
+    /// Settings' Factory Reset: asks Android to power off, which ends the run,
+    /// and returns once it has ended (`AppModel.runEnded` has run). Throws when
+    /// Android cannot be asked or does not power off; the guest runs on then.
+    func powerOffGuest() async throws
     /// Says which denial of the network the notice is up for (nil: none), for
     /// the session record. The runtime keeps it; saying it again changes
     /// nothing.
@@ -310,6 +314,8 @@ extension RuntimeDriver {
     func setHeatLimit(_ on: Bool) {}
     /// A driver with no runtime has no request to answer.
     func answerRescuePrompt(_ answer: RescueAnswer) async throws {}
+    /// A driver with no runtime has no guest to ask.
+    func powerOffGuest() async throws { throw CancellationError() }
     /// A driver with no release to read has no root to offer.
     var rootRelease: RootRelease? { nil }
     var rootApkURL: URL? { nil }

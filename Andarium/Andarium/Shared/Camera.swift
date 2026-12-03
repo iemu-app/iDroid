@@ -17,9 +17,9 @@ protocol CameraAccessSource {
 }
 
 /// The Camera setting's conversation with the system, for the device
-/// application and the Simulator preview alike: turning it on asks iOS at once,
+/// application and the Simulator preview alike: choosing on asks iOS at once,
 /// the first time; an answer, or access the person gave or took away in
-/// Settings, goes to the model, which keeps the switch. Unlike the microphone,
+/// Settings, goes to the model, which keeps the choice. Unlike the microphone,
 /// nothing tells the guest: the camera is read once, when the guest starts
 /// (`AppModel.cameraMode`).
 @MainActor
@@ -33,11 +33,13 @@ final class CameraController {
         model.cameraAccess = source.access
     }
 
-    /// The switch changed, and the model has stored the choice.
-    func setOn(_ on: Bool) {
+    /// The choice changed, or Android uses a camera under ask, and the model
+    /// has stored the choice. `asking` asks iOS where it has not asked the
+    /// person yet.
+    func update(asking: Bool) {
         let access = source.access
         model?.cameraAccessChanged(access)
-        guard on, access == .notDetermined else { return }
+        guard asking, access == .notDetermined else { return }
         source.request { [weak self] answer in self?.model?.cameraAccessChanged(answer) }
     }
 
@@ -50,7 +52,7 @@ final class CameraController {
 }
 
 /// The words of the Camera setting: the row's detail line, its alerts, the
-/// notes under Capabilities and the notices in a session. They are one place so
+/// notes under Permissions and the notices in a session. They are one place so
 /// the text can change without touching the logic.
 enum CameraWords {
     static let title = String(localized: "Camera")
@@ -59,9 +61,9 @@ enum CameraWords {
     static let noCamera = String(localized: "This device has no camera to share.")
     static let pausedTitle = String(localized: "Camera paused while other apps are on screen")
     static let offTitle = String(localized: "Camera is off")
-    /// The row only changes on Home, so the notice says to shut the guest down
-    /// and turn it on there.
-    static let offDetail = String(localized: "Shut down the virtual machine, then turn on Camera in Capabilities.")
+    /// The choice is read when the guest starts, so the notice says where to
+    /// change it and when that applies.
+    static let offDetail = String(localized: "Turn on Camera in Settings. It applies the next time the virtual machine starts.")
 
     /// The notice over the session: its one line, and the line under it where
     /// it has one.
@@ -127,7 +129,7 @@ enum CameraWords {
         }
     }
 
-    /// The notes under Capabilities, top to bottom: that the device has no
+    /// The notes under Permissions, top to bottom: that the device has no
     /// camera to share.
     static func notes(access: CameraAccess) -> [String] {
         access == .unavailable ? [noCamera] : []

@@ -74,9 +74,9 @@ struct CameraGuestTests {
                 // The runtime put the system's own source on the model; the
                 // test plays the permission iOS would give. The microphone
                 // is off, so the boot asks iOS for no second permission.
-                model.setMicrophone(false)
+                model.setMicrophone(.off)
                 model.camera = CameraController(model: model, source: access)
-                model.setCamera(mode == .live)
+                model.setCamera(mode == .live ? .on : .off)
                 try #require(model.cameraMode == mode, "the session is \(mode)")
             }
         ) { _, operations in

@@ -3,58 +3,6 @@
 import AndariumCore
 import SwiftUI
 
-/// Setting up the one guest: its backups. A new guest takes every vCPU the
-/// device offers and the default memory (`Guest.fresh`), which the System
-/// section of Home can change afterwards; its data takes the device's free
-/// space.
-struct NewGuestSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: Guest?
-
-    private var draftBinding: Binding<Guest> {
-        Binding(
-            get: { draft ?? Guest.fresh(on: model.host) },
-            set: { draft = $0 }
-        )
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 22) {
-                    if !model.canCreate {
-                        NoticeCard(
-                            symbol: "externaldrive.badge.exclamationmark", color: .orange,
-                            title: StartSpaceWords.title,
-                            text: String(localized: "Setting up the virtual machine needs \(Formats.size(bytes: model.createRequirementBytes)) of free space. This \(model.host.name) has \(Formats.size(bytes: model.host.freeStorageBytes)). Free up space in Settings › General › \(model.host.name) Storage.")
-                        )
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
-            }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("New virtual machine")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        model.create(draft ?? Guest.fresh(on: model.host))
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(!model.canCreate)
-                }
-            }
-        }
-    }
-}
-
 /// Edit on Home's System section: the guest's vCPUs and memory on their
 /// rulers, with the limits of the device. Save applies them; they take effect
 /// when the guest next starts.

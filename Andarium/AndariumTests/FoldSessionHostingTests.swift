@@ -7,7 +7,7 @@ import Testing
 import UIKit
 @testable import Andarium
 
-/// A model whose host has a fixed free space. Home and Welcome state the
+/// A model whose host has a fixed free space. Home and the specs page state the
 /// device's, in a width of its own, and a test that lays a screen out twice
 /// to compare the two would otherwise see a layout change where the disk
 /// merely filled or emptied in between.
@@ -628,13 +628,13 @@ struct FoldSessionHostingTests {
 
     // MARK: The other screens
 
-    /// Welcome as `pose` lays it out, or as a display with no hinge does in
-    /// the same window when `plain`: its column and its footer, and whether it
-    /// is in a scroll view. Welcome is the view alone in a view the size of the
-    /// pose, with the pose's safe area: the navigation stack Home puts it in
-    /// lays out by the window the system has, which is not the pose's here, and
-    /// its bar and strip are the captures'.
-    private func welcome(on pose: Pose, plain: Bool = false) async throws -> (column: CGRect, footer: CGRect, scrolls: Bool) {
+    /// The specs page as `pose` lays it out, or as a display with no hinge
+    /// does in the same window when `plain`: its title and its Start. The page
+    /// is the view alone in a view the size of the pose, with the pose's safe
+    /// area: the navigation stack Home puts it in lays out by the window the
+    /// system has, which is not the pose's here, and its bar and strip are the
+    /// captures'.
+    private func specs(on pose: Pose, plain: Bool = false) async throws -> (title: CGRect, start: CGRect) {
         let lease = try await HostWindow.take()
         defer { lease.give() }
         let model = steadyModel()
@@ -644,7 +644,7 @@ struct FoldSessionHostingTests {
         lease.window.rootViewController = container
         let holder = UIView(frame: pose.reading.window)
         container.view.addSubview(holder)
-        let host = UIHostingController(rootView: WelcomeView().environment(model))
+        let host = UIHostingController(rootView: SpecsView().environment(model))
         container.addChild(host)
         host.view.frame = holder.bounds
         holder.addSubview(host.view)
@@ -668,48 +668,29 @@ struct FoldSessionHostingTests {
         try await Task.sleep(for: .milliseconds(800))
         host.view.layoutIfNeeded()
         let elements = Self.labelled(in: host.view, relativeTo: holder)
-        let shown = elements.filter {
-            $0.label.contains("No virtual machine yet") || $0.label.contains("Set up virtual machine")
-        }
-        let column = try #require(shown.map(\.frame).reduce(nil as CGRect?) { $0?.union($1) ?? $1 }, "no Welcome")
-        let footer = try #require(elements.first { $0.label.contains("free on this") }?.frame, "no footer")
-        // An iPad app on a Mac has no accessibility element for a scroll indicator: there Welcome scrolls when a
-        // scroll view holds it.
-        func holdsScrollView(_ view: UIView) -> Bool { view is UIScrollView || view.subviews.contains(where: holdsScrollView) }
-        let scrolls = ProcessInfo.processInfo.isiOSAppOnMac
-            ? holdsScrollView(host.view) : elements.contains { $0.label.hasPrefix("Vertical scroll bar") }
-        return (column, footer, scrolls)
+        let title = try #require(
+            elements.first { $0.label.contains("Set up your virtual machine") }?.frame, "no specs page")
+        let start = try #require(elements.first { $0.label == "Start" }?.frame, "no Start")
+        return (title, start)
     }
 
-    /// Flat, Welcome is where it is on a display that does not fold, as on an
-    /// iPad, in the same window; bent, it is on the half where the system puts
-    /// its alerts, off the fold.
+    /// Flat, the specs page is where it is on a display that does not fold, as
+    /// on an iPad, in the same window; bent, it is on the half where the
+    /// system puts its alerts, off the fold, Start included.
     @Test(arguments: Pose.allCases.filter(\.inner))
-    func welcomeIsTheIPadsWhenFlatAndOnAHalfWhenBent(_ pose: Pose) async throws {
-        let shown = try await welcome(on: pose)
+    func theSpecsPageIsTheIPadsWhenFlatAndOnAHalfWhenBent(_ pose: Pose) async throws {
+        let shown = try await specs(on: pose)
         let band = try #require(pose.reading.division).frame
         if pose == .uprightFlat || pose == .turnedFlat {
-            let expected = try await welcome(on: pose, plain: true)
-            #expect(near(shown.column, expected.column), "\(pose): Welcome is at \(shown.column), not as with no hinge at \(expected.column)")
-            #expect(near(shown.footer, expected.footer), "\(pose): the footer is at \(shown.footer), not as with no hinge at \(expected.footer)")
+            let expected = try await specs(on: pose, plain: true)
+            #expect(near(shown.title, expected.title), "\(pose): the title is at \(shown.title), not as with no hinge at \(expected.title)")
+            #expect(near(shown.start, expected.start), "\(pose): Start is at \(shown.start), not as with no hinge at \(expected.start)")
         } else {
             let card = try #require(FoldHalves(pose.reading)).card
-            #expect(!shown.column.intersects(band), "\(pose): Welcome is on the fold at \(shown.column)")
-            #expect(card.insetBy(dx: -1, dy: -1).contains(shown.column), "\(pose): Welcome \(shown.column) is not on \(card)")
-        }
-    }
-
-    /// Welcome scrolls when taller than its place only while the device is
-    /// bent, where a half can be shorter than the column (the end screen has
-    /// the same modifier); flat and on the cover it is what a display with no
-    /// hinge shows.
-    @Test(arguments: Pose.allCases)
-    func welcomeIsInAScrollViewOnlyWhileBent(_ pose: Pose) async throws {
-        let shown = try await welcome(on: pose)
-        #expect(shown.scrolls == pose.reading.pose.spreads, "\(pose): Welcome scrolls: \(shown.scrolls)")
-        if pose == .uprightFlat {
-            let plain = try await welcome(on: pose, plain: true)
-            #expect(!plain.scrolls, "with no hinge Welcome scrolls")
+            for (name, frame) in [("the title", shown.title), ("Start", shown.start)] {
+                #expect(!frame.intersects(band), "\(pose): \(name) is on the fold at \(frame)")
+                #expect(card.insetBy(dx: -1, dy: -1).contains(frame), "\(pose): \(name) \(frame) is not on \(card)")
+            }
         }
     }
 

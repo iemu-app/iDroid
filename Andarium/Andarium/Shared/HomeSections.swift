@@ -383,12 +383,13 @@ struct HighRefreshNote: View {
     var body: some View { SpokenNote(HighRefreshWords.note) }
 }
 
-// MARK: Capabilities
+// MARK: Permissions
 
 /// What the guest may use of this device: the location, the microphone and the
-/// camera, which iOS asks about when they are turned on, and the haptics on a
-/// device that has them. The motion sensors are always the guest's where the device
-/// has them, so there is no row for them.
+/// camera, each Off, Ask or On (`PermissionChoice`), and the haptics on a
+/// device that has them. Home, the specs page and the session's Settings show
+/// the same rows (`PermissionRowState`). The motion sensors are always the
+/// guest's where the device has them, so there is no row for them.
 struct CapabilitiesSection: View {
     @Environment(AppModel.self) private var model
 
@@ -405,76 +406,144 @@ struct CapabilitiesSection: View {
     }
 
     var body: some View {
-        if model.guest != nil {
-            HomeSection(title: "Capabilities") {
-                ForEach(Array(Self.rows(hapticsAvailable: model.hapticsAvailable).enumerated()), id: \.element) { index, row in
-                    if index > 0 { RowDivider() }
-                    switch row {
-                    case .location: LocationRow()
-                    case .microphone: MicrophoneRow()
-                    case .camera: CameraRow()
-                    case .haptics: HapticsRow()
-                    }
+        HomeSection(title: "Permissions") {
+            ForEach(Array(Self.rows(hapticsAvailable: model.hapticsAvailable).enumerated()), id: \.element) { index, row in
+                if index > 0 { RowDivider() }
+                switch row {
+                case .location: PermissionRow(state: model.permissionRow(.location))
+                case .microphone: PermissionRow(state: model.permissionRow(.microphone))
+                case .camera: PermissionRow(state: model.permissionRow(.camera))
+                case .haptics: HapticsRow()
                 }
-            } footer: {
-                ForEach(CameraWords.notes(access: model.cameraAccess), id: \.self) { SectionNote($0) }
             }
-            .id("capabilities")
+        } footer: {
+            ForEach(PermissionWords.notes(access: model.cameraAccess), id: \.self) { SectionNote($0) }
         }
+        .id("capabilities")
     }
 }
 
-/// The words under Microphone while iOS refuses access.
-enum CapabilityWords {
+/// The words of the permission rows that are not one device's.
+enum PermissionWords {
+    /// The Microphone row's line while iOS refuses access.
     static let microphoneDenied = String(localized: "Not allowed in Settings")
-}
 
-struct MicrophoneRow: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let denied = model.microphoneState == .denied
-        OptionRow(
-            title: String(localized: "Microphone"), symbol: "mic.fill",
-            detail: denied ? CapabilityWords.microphoneDenied : nil, dimmed: denied
-        ) {
-            Toggle("Microphone", isOn: Binding(
-                get: { model.microphoneShownOn },
-                set: { model.setMicrophone($0) }
-            ))
-            .labelsHidden()
+    /// A choice as its menu names it.
+    static func name(_ choice: PermissionChoice) -> String {
+        switch choice {
+        case .off: String(localized: "Off", comment: "A permission's choice: the virtual machine never gets this device (location, microphone, camera).")
+        case .ask: String(localized: "Ask", comment: "A permission's choice: iOS asks for access the first time Android uses this device.")
+        case .on: String(localized: "On", comment: "A permission's choice: iOS asks for access now, and the virtual machine gets this device.")
         }
-        .accessibilityHint(denied ? String(localized: "\(AppName.display) is not allowed to use the microphone. Turning this on offers to open Settings.") : "")
+    }
+
+    /// What Ask does, under the rows.
+    static let askNote = String(localized: "Ask: iOS asks for access the first time Android uses it.")
+
+    /// The notes under the rows, top to bottom: what Ask does, and that the
+    /// device has no camera to share.
+    static func notes(access: CameraAccess) -> [String] {
+        [askNote] + CameraWords.notes(access: access)
+    }
+
+    /// That a change of the camera waits for the next start: the session's
+    /// Settings says so, since Home and the specs page show only before one.
+    static let cameraNextStart = String(localized: "A change of Camera applies the next time the virtual machine starts.")
+
+    /// The notes under the rows of the session's Settings.
+    static func sessionNotes(access: CameraAccess) -> [String] {
+        [askNote] + (access.offered ? [cameraNextStart] : []) + CameraWords.notes(access: access)
     }
 }
 
-/// What the guest's camera apps see: the device's cameras, from the next
-/// start. The switch is read when the guest starts and never during a run, so
-/// it is on Home, which shows only while no guest runs.
-struct CameraRow: View {
-    @Environment(AppModel.self) private var model
+/// One permission row as every screen that has it draws it: its words, the
+/// choice it shows and what choosing does.
+struct PermissionRowState {
+    let title: String
+    let symbol: String
+    /// The choice the menu shows (`AppModel.microphoneShown` and the others).
+    let shown: PermissionChoice
+    var detail: String?
+    var detailAction: (() -> Void)?
+    /// The device is out of reach: the tile and the words dim.
+    var dimmed = false
+    /// Nothing can be chosen (a device without a camera).
+    var disabled = false
+    var hint = ""
+    let identifier: String
+    let choose: (PermissionChoice) -> Void
+}
+
+extension AppModel {
+    /// The row of `device`, as Home, the specs page and Settings draw it.
+    func permissionRow(_ device: GuestDevice) -> PermissionRowState {
+        switch device {
+        case .location:
+            let access = locationAuthorization
+            let shown = locationShown
+            let approximate = access.isApproximate && shown != .off
+            return PermissionRowState(
+                title: LocationWords.title, symbol: "location.fill", shown: shown,
+                detail: LocationWords.detail(for: access, shownOn: shown != .off),
+                detailAction: approximate ? { [weak self] in self?.permissionPrompt = .location } : nil,
+                dimmed: access.refuses, hint: LocationWords.hint(for: access, shownOn: shown != .off),
+                identifier: "permission-location", choose: { [weak self] in self?.setLocation($0) })
+        case .microphone:
+            let denied = microphoneState == .denied
+            return PermissionRowState(
+                title: String(localized: "Microphone"), symbol: "mic.fill", shown: microphoneShown,
+                detail: denied ? PermissionWords.microphoneDenied : nil, dimmed: denied,
+                hint: denied ? String(localized: "\(AppName.display) is not allowed to use the microphone. Turning this on offers to open Settings.") : "",
+                identifier: "permission-microphone", choose: { [weak self] in self?.setMicrophone($0) })
+        case .camera:
+            let access = cameraAccess
+            return PermissionRowState(
+                title: CameraWords.title, symbol: "camera.fill", shown: cameraShown,
+                detail: CameraWords.detail(for: access), dimmed: access.refuses, disabled: !access.offered,
+                hint: CameraWords.hint(for: access),
+                identifier: "permission-camera", choose: { [weak self] in self?.setCamera($0) })
+        }
+    }
+}
+
+/// The menu of a permission row: Off, Ask and On.
+struct PermissionMenu: View {
+    let state: PermissionRowState
 
     var body: some View {
-        let access = model.cameraAccess
-        OptionRow(
-            title: CameraWords.title, symbol: "camera.fill",
-            detail: CameraWords.detail(for: access), dimmed: access.refuses
-        ) {
-            Toggle(CameraWords.title, isOn: Binding(
-                get: { model.cameraShownOn },
-                set: { model.setCamera($0) }
-            ))
-            .labelsHidden()
-            .disabled(!access.offered)
-            .accessibilityIdentifier("home-camera-switch")
+        Picker(state.title, selection: Binding(get: { state.shown }, set: { state.choose($0) })) {
+            ForEach(PermissionChoice.allCases, id: \.self) { choice in
+                Text(PermissionWords.name(choice)).tag(choice)
+            }
         }
-        .accessibilityHint(CameraWords.hint(for: access))
+        .pickerStyle(.menu)
+        .disabled(state.disabled)
+        .accessibilityIdentifier(state.identifier)
+    }
+}
+
+/// A permission row of Home and the specs page: the tile, the title and its
+/// line, and the menu.
+struct PermissionRow: View {
+    let state: PermissionRowState
+
+    var body: some View {
+        OptionRow(
+            title: state.title, symbol: state.symbol, detail: state.detail, detailAction: state.detailAction,
+            dimmed: state.dimmed
+        ) {
+            PermissionMenu(state: state)
+                .labelsHidden()
+                .fixedSize()
+        }
+        .accessibilityHint(state.hint)
     }
 }
 
 /// What the guest plays on this device's Taptic Engine: Android's vibrator
 /// and haptic feedback. A game controller's rumble is the controller's and
-/// stays as it is.
+/// stays as it is. It asks iOS for nothing, so it is a switch, on until the
+/// person turns it off.
 struct HapticsRow: View {
     @Environment(AppModel.self) private var model
 
@@ -491,30 +560,6 @@ struct HapticsRow: View {
             .labelsHidden()
             .accessibilityIdentifier("home-haptics-switch")
         }
-    }
-}
-
-struct LocationRow: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let access = model.locationAuthorization
-        let shownOn = model.locationShownOn
-        let approximate = access.isApproximate && shownOn
-        OptionRow(
-            title: LocationWords.title, symbol: "location.fill",
-            detail: LocationWords.detail(for: access, shownOn: shownOn),
-            detailAction: approximate ? { model.permissionPrompt = .location } : nil,
-            dimmed: access.refuses
-        ) {
-            Toggle(LocationWords.title, isOn: Binding(
-                get: { model.locationShownOn },
-                set: { model.setLocation($0) }
-            ))
-            .labelsHidden()
-            .accessibilityIdentifier("home-location-switch")
-        }
-        .accessibilityHint(LocationWords.hint(for: access, shownOn: shownOn))
     }
 }
 

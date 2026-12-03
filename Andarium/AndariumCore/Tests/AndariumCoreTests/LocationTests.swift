@@ -1160,19 +1160,19 @@ struct LocationAuthorizationTests {
         name: "iPad", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 40_000_000_000
     )
 
-    @Test func theChoiceIsOffForANewGuestAndForOneStoredBefore() throws {
-        #expect(!Guest.fresh(on: host).location)
+    @Test func theChoiceAsksForANewGuestAndForOneStoredBefore() throws {
+        #expect(Guest.fresh(on: host).location == .ask)
         let before = Data(#"{"cores":2,"memoryMiB":1024,"capacityGiB":8,"microphone":true,"includeInBackups":false}"#.utf8)
-        #expect(try JSONDecoder().decode(Guest.self, from: before).location == false)
+        #expect(try JSONDecoder().decode(Guest.self, from: before).location == .ask)
     }
 
     @Test func theChoiceIsKeptAsChosenThroughSaveAndErase() throws {
         var guest = Guest.fresh(on: host)
-        guest.location = true
-        let saved = try JSONEncoder().encode(guest)
-        #expect(try JSONDecoder().decode(Guest.self, from: saved).location)
-        #expect(try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest.erased)).location)
-        guest.location = false
-        #expect(try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest)).location == false)
+        for choice in PermissionChoice.allCases {
+            guest.location = choice
+            let saved = try JSONEncoder().encode(guest)
+            #expect(try JSONDecoder().decode(Guest.self, from: saved).location == choice)
+            #expect(try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(guest.erased)).location == choice)
+        }
     }
 }

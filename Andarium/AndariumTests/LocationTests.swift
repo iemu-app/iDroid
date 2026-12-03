@@ -46,10 +46,10 @@ final class RecordingReceiver: LocationUpdates, LocationSink {
     func deliver(_ fix: LocationFix) { stream?.deliver(fix) }
 }
 
-/// Location asks iOS when it is turned on, shows itself off and unusable when
-/// iOS refuses or the person takes the access away, tags what iOS gives as
-/// approximate, and gives the guest a position only while all of it holds. The
-/// switch applies at once in a run. Nothing here reads a real location.
+/// Location asks iOS when On is chosen, or under Ask when the guest's receiver
+/// first powers on; a refusal makes On Ask, and the guest has a position only
+/// while the choice is not Off and iOS allows it, tagged as iOS gives it. A
+/// change applies at once in a run. Nothing here reads a real location.
 @MainActor
 struct LocationFlowTests {
     private let host = HostDevice(
@@ -64,6 +64,14 @@ struct LocationFlowTests {
         let session: LocationSession
         var applied: Int { appliedCount.value }
         let appliedCount: Counter
+
+        /// The guest's receiver powers on or off, as `LiveRuntime` hears it:
+        /// the session follows, and powering on is Android's use of the
+        /// location.
+        func receiverPower(_ powered: Bool) {
+            session.receiverPower(powered)
+            if powered { model.guestUses(.location) }
+        }
     }
 
     @MainActor final class Counter { var value = 0 }
@@ -71,10 +79,11 @@ struct LocationFlowTests {
     /// A model with the device's wiring: a driver that keeps the guest, the
     /// location controller on a fake permission in `access`, and a session
     /// set the way `LiveRuntime.updateLocation` sets it, for a normal run in
-    /// front (`running`).
+    /// front (`running`). The guest's choice is `chosen`, Off unless a test
+    /// says otherwise.
     private func setup(
         _ access: LocationAuthorization = .notDetermined, controller: Bool = true, running: Bool = true,
-        chosen: Bool = false
+        chosen: PermissionChoice = .off
     ) -> Setup {
         let system = SystemInfo(
             version: "17", release: "r2", kernel: "Linux 6.18",
@@ -96,7 +105,7 @@ struct LocationFlowTests {
                 counter.value += 1
                 guard let model else { return }
                 session.update(
-                    enabled: model.locationShownOn, authorization: model.locationAuthorization,
+                    enabled: model.locationOpen, authorization: model.locationAuthorization,
                     foreground: true, running: running)
             }
         }
@@ -114,53 +123,116 @@ struct LocationFlowTests {
 
     // MARK: Not asked yet -> allowed or refused
 
-    @Test func aNewGuestHasItOff() {
-        let s = setup()
-        #expect(s.model.guest?.location == false)
-        #expect(!s.model.locationShownOn)
+    @Test func aNewGuestAsksAndNothingIsAskedBeforeAndroidUsesIt() {
+        let s = setup(chosen: Guest.fresh(on: host).location)
+        #expect(s.model.guest?.location == .ask)
+        #expect(s.model.locationShown == .ask)
+        #expect(!s.model.locationOpen)
         #expect(s.system.asked == 0)
     }
 
-    @Test func turningItOnAsksIOSAtOnceAndNothingIsSharedUntilTheAnswer() {
+    @Test func choosingOnAsksIOSAtOnceAndNothingIsSharedUntilTheAnswer() {
         let s = setup()
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         #expect(s.system.asked == 1)
-        #expect(s.model.guest?.location == true)
-        #expect(s.model.locationShownOn)
+        #expect(s.model.guest?.location == .on)
+        #expect(s.model.locationShown == .on)
         s.session.receiverPower(true)
         #expect(!s.session.isLocating)
 
         s.system.answer(.precise)
         #expect(s.model.locationAuthorization == .precise)
-        #expect(s.model.locationShownOn)
+        #expect(s.model.locationShown == .on)
         #expect(s.session.isLocating)
-        #expect(s.driver.savedGuest?.location == true)
+        #expect(s.driver.savedGuest?.location == .on)
         // Nothing asked again.
         #expect(s.system.asked == 1)
     }
 
-    @Test func aRefusalTakesTheChoiceBackAndTheGuestGetsNothing() {
+    @Test func aRefusalMakesOnAskAndTheGuestGetsNothing() {
         let s = setup()
-        s.model.setLocation(true)
-        s.session.receiverPower(true)
+        s.model.setLocation(.on)
+        s.receiverPower(true)
         s.system.answer(.denied)
         #expect(s.model.locationAuthorization == .denied)
-        #expect(s.model.guest?.location == false)
-        #expect(!s.model.locationShownOn)
-        #expect(s.driver.savedGuest?.location == false)
+        #expect(s.model.guest?.location == .ask)
+        #expect(s.model.locationShown == .ask)
+        #expect(s.driver.savedGuest?.location == .ask)
         #expect(!s.session.isLocating)
         #expect(s.receiver.reports.isEmpty)
+        // Android using it again asks nothing: iOS has answered.
+        s.receiverPower(false)
+        s.receiverPower(true)
+        #expect(s.system.asked == 1)
+    }
+
+    // MARK: Ask
+
+    /// Ask asks iOS the first time the guest's receiver powers on, and the
+    /// guest has positions from iOS's yes on, in the same run.
+    @Test func askAsksIOSWhenTheReceiverFirstPowersOnAndTheGuestHasPositionsFromTheYes() {
+        let s = setup(chosen: .ask)
+        #expect(s.system.asked == 0)
+        s.receiverPower(true)
+        #expect(s.system.asked == 1)
+        #expect(!s.session.isLocating)
+        s.system.answer(.precise)
+        #expect(s.model.locationOpen && s.session.isLocating)
+        s.receiver.deliver(fix())
+        #expect(s.receiver.reports.count == 1)
+        // The choice stays Ask, and iOS is not asked again.
+        #expect(s.model.guest?.location == .ask)
+        s.receiverPower(false)
+        s.receiverPower(true)
+        #expect(s.system.asked == 1 && s.session.isLocating)
+    }
+
+    @Test func askThatIOSRefusesGivesNothingAndStaysAsk() {
+        let s = setup(chosen: .ask)
+        s.receiverPower(true)
+        s.system.answer(.denied)
+        #expect(s.model.guest?.location == .ask)
+        #expect(!s.model.locationOpen && !s.session.isLocating)
+        #expect(s.model.permissionPrompt == nil)
+        s.receiverPower(true)
+        #expect(s.system.asked == 1)
+    }
+
+    /// Where iOS has answered already, Ask asks nothing: allowed, the guest
+    /// has positions as under On; refused, it has none.
+    @Test(arguments: [LocationAuthorization.precise, .approximate, .denied, .restricted, .servicesOff])
+    func askWhereIOSHasAnsweredAsksNothing(_ access: LocationAuthorization) {
+        let s = setup(access, chosen: .ask)
+        s.model.location?.refresh()
+        s.receiverPower(true)
+        #expect(s.system.asked == 0)
+        #expect(s.model.locationOpen == access.allowsLocating)
+        #expect(s.session.isLocating == access.allowsLocating)
+    }
+
+    @Test func offAsksNothingAndGivesNothing() {
+        let s = setup(.precise, chosen: .off)
+        s.model.location?.refresh()
+        s.receiverPower(true)
+        #expect(s.system.asked == 0 && !s.model.locationOpen && !s.session.isLocating)
+    }
+
+    @Test func androidsUseOutOfTheForegroundAsksNothing() {
+        let s = setup(chosen: .ask)
+        s.model.applicationActive = false
+        s.receiverPower(true)
+        #expect(s.system.asked == 0)
     }
 
     // MARK: Refused: nothing to ask
 
     @Test(arguments: [LocationAuthorization.denied, .restricted, .servicesOff])
-    func turningItOnWhereIOSRefusesExplainsAndAsksNothing(_ access: LocationAuthorization) {
+    func choosingOnWhereIOSRefusesExplainsAndAsksNothing(_ access: LocationAuthorization) {
         let s = setup(access)
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         #expect(s.model.permissionPrompt == .location)
-        #expect(s.model.guest?.location == false)
-        #expect(!s.model.locationShownOn)
+        #expect(s.model.guest?.location == .off)
+        #expect(s.model.locationShown == .off)
         #expect(s.system.asked == 0)
         #expect(LocationWords.alert(for: access) != nil)
     }
@@ -174,69 +246,69 @@ struct LocationFlowTests {
         #expect(LocationWords.alert(for: .notDetermined) == nil)
     }
 
-    @Test func allowingItInSettingsTurnsOnTheSwitchTheyTapped() {
+    @Test func allowingItInSettingsMakesTheRowTheyTappedOn() {
         let s = setup(.denied)
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         s.model.openLocationSettings()
         #expect(s.model.locationAwaitsSettings)
-        #expect(!s.model.locationShownOn)
+        #expect(s.model.locationShown != .on)
         // The person allows it in Settings and returns.
         s.system.state = .precise
         s.model.location?.refresh()
         #expect(s.model.locationAuthorization == .precise)
-        #expect(s.model.locationShownOn)
-        #expect(s.model.guest?.location == true)
+        #expect(s.model.locationShown == .on)
+        #expect(s.model.guest?.location == .on)
         #expect(!s.model.locationAwaitsSettings)
-        #expect(s.driver.savedGuest?.location == true)
+        #expect(s.driver.savedGuest?.location == .on)
     }
 
-    @Test func goingToSettingsAndComingBackWithoutAllowingLeavesItOff() {
+    @Test func goingToSettingsAndComingBackWithoutAllowingLeavesItAsItWas() {
         let s = setup(.denied)
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         s.model.openLocationSettings()
         s.model.location?.refresh()
-        #expect(!s.model.locationShownOn)
+        #expect(s.model.locationShown == .off)
         #expect(!s.model.locationAwaitsSettings || s.model.locationAuthorization == .denied)
-        // A later allowance, with no tap, does not turn it on.
+        // A later allowance, with no tap, does not change the choice.
         s.model.locationAwaitsSettings = false
         s.system.state = .precise
         s.model.location?.refresh()
-        #expect(!s.model.locationShownOn)
+        #expect(s.model.locationShown == .off && !s.model.locationOpen)
     }
 
     // MARK: Access taken away or changed while it is on
 
-    @Test func accessTakenAwayInSettingsTurnsItOffAndStopsTheGuestsPosition() {
-        let s = setup(.precise, chosen: true)
+    @Test func accessTakenAwayInSettingsMakesOnAskAndStopsTheGuestsPosition() {
+        let s = setup(.precise, chosen: .on)
         s.model.location?.refresh()
-        s.session.receiverPower(true)
+        s.receiverPower(true)
         s.receiver.deliver(fix())
         #expect(s.receiver.reports.count == 1 && s.session.isLocating)
         let clears = s.receiver.clears
 
         s.system.answer(.denied)
-        #expect(!s.model.locationShownOn)
-        #expect(s.model.guest?.location == false)
-        #expect(s.driver.savedGuest?.location == false)
+        #expect(s.model.locationShown == .ask)
+        #expect(s.model.guest?.location == .ask)
+        #expect(s.driver.savedGuest?.location == .ask)
         #expect(!s.session.isLocating)
         #expect(s.receiver.clears > clears)
     }
 
     @Test func locationServicesTurnedOffStopsIt() {
-        let s = setup(.precise, chosen: true)
+        let s = setup(.precise, chosen: .on)
         s.model.location?.refresh()
-        s.session.receiverPower(true)
+        s.receiverPower(true)
         s.system.answer(.servicesOff)
-        #expect(!s.model.locationShownOn)
+        #expect(s.model.locationShown != .on)
         #expect(!s.session.isLocating)
         #expect(LocationWords.detail(for: .servicesOff, shownOn: false) == LocationWords.servicesOff)
     }
 
     @Test func approximateAccessStaysOnAndTagsWhatTheGuestGets() {
-        let s = setup(.approximate, chosen: true)
+        let s = setup(.approximate, chosen: .on)
         s.model.location?.refresh()
-        #expect(s.model.locationShownOn)
-        s.session.receiverPower(true)
+        #expect(s.model.locationShown == .on)
+        s.receiverPower(true)
         #expect(s.session.isLocating)
         // A precise position under reduced access is dropped, however it is
         // tagged: iOS gives no approximate position that fine.
@@ -249,15 +321,15 @@ struct LocationFlowTests {
         #expect(LocationWords.detail(for: .approximate, shownOn: false) == nil)
     }
 
-    @Test func aChangeOfAccuracyInSettingsClearsTheHeldPositionAndKeepsTheSwitch() {
-        let s = setup(.precise, chosen: true)
+    @Test func aChangeOfAccuracyInSettingsClearsTheHeldPositionAndKeepsTheChoice() {
+        let s = setup(.precise, chosen: .on)
         s.model.location?.refresh()
-        s.session.receiverPower(true)
+        s.receiverPower(true)
         s.receiver.deliver(fix())
         let before = s.receiver.stream
         let clears = s.receiver.clears
         s.system.answer(.approximate)
-        #expect(s.model.locationShownOn)
+        #expect(s.model.locationShown == .on)
         #expect(s.receiver.clears == clears + 1)
         // A position still on its way from before the change belongs to the
         // old reading, whatever it is tagged now.
@@ -269,62 +341,69 @@ struct LocationFlowTests {
         #expect(s.receiver.reports.last?.approximate == true)
     }
 
+    /// On was stored while iOS allowed it once; iOS asks again, and no
+    /// question is under way: the choice is Ask, which asks at Android's next
+    /// use.
     @Test func accessThatWasOnlyForOnceHasEndedByTheNextLaunch() {
-        // The choice was stored while iOS allowed it once; iOS asks again, and
-        // no question is under way.
-        let s = setup(.notDetermined, chosen: true)
+        let s = setup(.notDetermined, chosen: .on)
         s.model.location?.refresh()
         #expect(s.model.locationAuthorization == .notDetermined)
-        #expect(s.model.guest?.location == false)
-        #expect(!s.model.locationShownOn)
-        #expect(s.driver.savedGuest?.location == false)
+        #expect(s.model.guest?.location == .ask)
+        #expect(s.model.locationShown == .ask)
+        #expect(s.driver.savedGuest?.location == .ask)
         #expect(s.system.asked == 0)
+        s.receiverPower(true)
+        #expect(s.system.asked == 1)
     }
 
     @Test func aQuestionOnScreenIsNotMistakenForOnceAccessEnding() {
         let s = setup()
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         s.model.location?.refresh()
-        #expect(s.model.guest?.location == true)
-        #expect(s.model.locationShownOn)
+        #expect(s.model.guest?.location == .on)
+        #expect(s.model.locationShown == .on)
     }
 
     // MARK: Live
 
-    @Test func theSwitchAppliesAtOnceInARunAndTheGuestsPositionGoesWithIt() {
+    @Test func aChangeAppliesAtOnceInARunAndTheGuestsPositionGoesWithIt() {
         let s = setup(.precise)
         s.model.location?.refresh()
-        s.model.setLocation(true)
-        s.session.receiverPower(true)
+        s.model.setLocation(.on)
+        s.receiverPower(true)
         #expect(s.session.isLocating)
         s.receiver.deliver(fix())
         #expect(s.receiver.reading)
 
         let clears = s.receiver.clears
-        s.model.setLocation(false)
+        s.model.setLocation(.off)
         #expect(!s.session.isLocating && !s.receiver.reading)
         #expect(s.receiver.clears > clears)
-        #expect(s.driver.savedGuest?.location == false)
+        #expect(s.driver.savedGuest?.location == .off)
 
-        s.model.setLocation(true)
+        // Ask where iOS allows it is the same as On for the guest.
+        s.model.setLocation(.ask)
+        #expect(s.session.isLocating && s.receiver.reading)
+        #expect(s.driver.savedGuest?.location == .ask)
+        s.model.setLocation(.on)
         #expect(s.session.isLocating && s.receiver.reading)
     }
 
-    @Test func noRunMeansNoReadingWhateverTheSwitchSays() {
+    @Test func noRunMeansNoReadingWhateverTheChoice() {
         let s = setup(.precise, running: false)
         s.model.location?.refresh()
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         s.session.receiverPower(true)
         #expect(!s.session.isLocating)
     }
 
     @Test func aPreviewWithoutAControllerTakesTheAccessAsGiven() {
         let s = setup(controller: false)
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         #expect(s.model.locationAuthorization == .precise)
-        #expect(s.model.locationShownOn)
-        s.model.setLocation(false)
-        #expect(!s.model.locationShownOn)
+        #expect(s.model.locationShown == .on)
+        s.model.setLocation(.off)
+        #expect(s.model.locationShown == .off)
     }
 
     @Test func theControllerReadsTheAccessWhenItIsMade() {
@@ -333,11 +412,11 @@ struct LocationFlowTests {
         #expect(setup(.notDetermined).model.locationAuthorization == .notDetermined)
     }
 
-    @Test func turningItOffForgetsAPendingTripToSettings() {
+    @Test func choosingOffForgetsAPendingTripToSettings() {
         let s = setup(.denied)
-        s.model.setLocation(true)
+        s.model.setLocation(.on)
         s.model.openLocationSettings()
-        s.model.setLocation(false)
+        s.model.setLocation(.off)
         #expect(!s.model.locationAwaitsSettings)
     }
 }

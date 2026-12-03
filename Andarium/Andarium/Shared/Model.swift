@@ -13,7 +13,7 @@ enum StatisticsViewer: Hashable {
 }
 
 enum SheetKind: String, Identifiable, Hashable, CaseIterable {
-    case create, info, system, resolution, whatsNew, snapshots, appUpdate
+    case info, system, resolution, whatsNew, snapshots, appUpdate
 
     var id: String { rawValue }
 }
@@ -138,6 +138,16 @@ final class AppModel {
     var startBlocked = false
     /// Erase guest is asking to be confirmed.
     var confirmingErase = false
+    /// The session's Factory Reset is asking to be confirmed.
+    var confirmingFactoryReset = false
+    /// The specs page's choices as the person has changed them; nil until
+    /// they change one, the page showing `specsPrefill` or the host's
+    /// defaults meanwhile.
+    var specsDraft: Guest?
+    /// What the specs page starts from after a factory reset: the choices the
+    /// guest had. Nil on a first launch and after Erase virtual machine, where
+    /// it starts from the host's defaults (`Guest.fresh`).
+    var specsPrefill: Guest?
     /// Android's rescue, after boots that failed, asks Home whether to try
     /// again or to erase its data (`RunEnd.rescuePrompt`); the question stands
     /// until the person answers (`answerRescuePrompt`).
@@ -1007,16 +1017,17 @@ final class AppModel {
     /// cameras changes, after a run, and when the System sheet opens, because
     /// the cameras the host has and the colour data they have learned decide
     /// the layout. It matters only
-    /// while the Camera choice is on, so that is when the runtime is asked; the
-    /// policy keeps its own figure meanwhile. Questions are answered in order,
-    /// and the result is the task that ends with this one.
+    /// while a run's cameras may be live (`cameraMayBeLive`), so that is when
+    /// the runtime is asked; the policy keeps its own figure meanwhile.
+    /// Questions are answered in order, and the result is the task that ends
+    /// with this one.
     @discardableResult
     func refreshCameraReserve() -> Task<Void, Never> {
         let before = cameraReserveTask
-        guard let planner = cameraReservePlanner, guest?.camera == true else { return before ?? Task {} }
+        guard let planner = cameraReservePlanner, cameraMayBeLive else { return before ?? Task {} }
         let task = Task { [weak self] in
             await before?.value
-            guard let self, self.guest?.camera == true else { return }
+            guard let self, self.cameraMayBeLive else { return }
             let current = self.host.memory
             let plan = await Task.detached(priority: .utility) { planner(current) }.value
             if self.host.memory == current, plan.policy != current { self.host.memory = plan.policy }
@@ -1053,11 +1064,24 @@ final class AppModel {
         }
     }
 
-    func create(_ guest: Guest) {
+    /// What the specs page shows, and what its Start sets up.
+    var specs: Guest { specsDraft ?? specsPrefill ?? Guest.fresh(on: host) }
+
+    /// The specs page's Start: the virtual machine is set up with the page's
+    /// choices and Android starts.
+    func createFromSpecs() {
+        create(specs, thenStart: true)
+    }
+
+    /// Sets the virtual machine up; with `thenStart`, Android starts once it is.
+    func create(_ guest: Guest, thenStart: Bool = false) {
         guard let driver else {
             lifecycle.create(guest)
             plan = .firstStart
             forgetSnapshots()
+            specsDraft = nil
+            specsPrefill = nil
+            if thenStart { start(.normal) }
             return
         }
         runBusy(
@@ -1071,6 +1095,12 @@ final class AppModel {
             self.lifecycle.create(made)
             self.forgetSnapshots()
             self.refreshPlan()
+            self.specsDraft = nil
+            self.specsPrefill = nil
+            if thenStart {
+                // The start follows the overlay, which a start does not wait for.
+                Task { @MainActor in self.start(.normal) }
+            }
         }
     }
 
@@ -1096,13 +1126,11 @@ final class AppModel {
     }
 
     /// Erase guest: everything the guest stored is deleted, its choices
-    /// included, and Andarium returns to the first-launch screen.
+    /// included, and Andarium shows the specs page with the host's defaults.
     func erase() {
         guard let driver, guest != nil else {
-            lifecycle.erase()
+            guestErased(prefill: nil)
             plan = .firstStart
-            forgetSnapshots()
-            androidAppsErased()
             return
         }
         runBusy(
@@ -1113,12 +1141,85 @@ final class AppModel {
             // back after the files are gone.
             self.persistTask?.cancel()
             try await driver.erase(progress: progress)
-            self.lifecycle.erase()
-            self.forgetSnapshots()
-            self.androidAppsErased()
-            self.sheet = nil
+            self.guestErased(prefill: nil)
             self.refreshPlan()
         }
+    }
+
+    /// What is left once the guest's files are gone: no guest, no snapshots
+    /// and no Android apps, and the specs page, which starts from `prefill`
+    /// where there is one.
+    private func guestErased(prefill: Guest?) {
+        lifecycle.erase()
+        forgetSnapshots()
+        androidAppsErased()
+        sheet = nil
+        rescuePrompt = false
+        specsDraft = nil
+        specsPrefill = prefill
+    }
+
+    /// The session's Factory Reset, confirmed: Android powers off, everything
+    /// the virtual machine stored is erased as Erase virtual machine does, and
+    /// the specs page shows with the choices the guest had. A power-off that
+    /// fails leaves Android running and says so; a run that does not end
+    /// released (`RunEnd.released`) erases nothing, its end screen says why.
+    func factoryResetFromSettings() {
+        guard let current = guest, case .running = phase, busy == nil else { return }
+        sessionSettingsOpen = false
+        let prefill = current.erased.memoryWithinBound(on: host)
+        guard let driver else {
+            // The preview plays the power-off and the erase at once.
+            powerOff()
+            guestErased(prefill: prefill)
+            plan = .firstStart
+            return
+        }
+        busy = BusyState(title: String(localized: "Erasing virtual machine"), detail: String(localized: "Shutting down Android."), progress: nil)
+        Task { [weak self] in
+            do {
+                try await driver.powerOffGuest()
+            } catch {
+                guard let self else { return }
+                self.busy = nil
+                self.alert = AppAlert(title: String(localized: "Android could not be shut down"), message: error.localizedDescription)
+                return
+            }
+            guard let self else { return }
+            // `runEnded` has run: a guest that was not released stays as it is.
+            guard self.phase == .home, self.guest != nil else {
+                self.busy = nil
+                return
+            }
+            self.busy = BusyState(
+                title: String(localized: "Erasing virtual machine"),
+                detail: String(localized: "Deleting everything the virtual machine stored."), progress: 0)
+            do {
+                // A choice saved a moment after the last change must not come
+                // back after the files are gone.
+                self.persistTask?.cancel()
+                try await driver.erase { fraction in
+                    Task { @MainActor in self.busy?.progress = fraction }
+                }
+                self.guestErased(prefill: prefill)
+                self.refreshPlan()
+            } catch {
+                self.alert = AppAlert(title: String(localized: "The virtual machine could not be erased"), message: error.localizedDescription)
+            }
+            self.busy = nil
+        }
+    }
+
+    /// The person's launch: Android starts at once unless Home has something
+    /// to say first (`Lifecycle.startsAtLaunch`), the launch raised an alert,
+    /// Android's rescue waits for an answer, a request to open an Android app
+    /// waits on Home, or a snapshot operation holds the guest's files. Home
+    /// shows then, and after Android powers off.
+    func startAtLaunch() {
+        guard alert == nil, busy == nil, !rescuePrompt, !snapshotActivity.holdsGuestFiles,
+            androidApps.open.pending == nil, lifecycle.startsAtLaunch(host: host, plan: plan)
+        else { return }
+        start(.normal)
     }
 
     /// Runs `work` behind the busy overlay, with a failure alert if it throws.
@@ -2081,7 +2182,7 @@ final class AppModel {
 
     /// The Haptics switch as the screens show it: the guest's choice, which
     /// is on until the person turns it off.
-    var hapticsOn: Bool { guest?.haptics ?? true }
+    var hapticsOn: Bool { choices.haptics }
 
     /// The launch plays none of the guest's haptics on the device, whatever
     /// the switch says (`HapticsLaunch`): the switch and the stored choice stay
@@ -2106,60 +2207,109 @@ final class AppModel {
     /// The Haptics switch. It asks for nothing and applies at once, in a run
     /// too: the guest keeps its vibrator either way.
     func setHaptics(_ on: Bool) {
-        guard guest != nil else { return }
-        guest?.haptics = on
+        choices.haptics = on
         persistNow()
-        driver?.setHaptics(on)
+        if guest != nil { driver?.setHaptics(on) }
     }
 
-    /// The Microphone switch as the screens show it: the guest's choice is on
-    /// and iOS lets Andarium record. Access that was refused or taken away
-    /// shows it off, and the guest hears nothing then.
-    var microphoneShownOn: Bool { guest?.microphone == true && microphoneState != .denied }
+    // MARK: Permissions
 
-    /// The Microphone switch. Turning it on asks iOS for access at once, the
-    /// first time. After a refusal there is nothing to ask: the person is told
-    /// and offered Andarium's page in Settings.
-    func setMicrophone(_ on: Bool) {
-        guard guest != nil else { return }
-        guard on else {
+    /// The choices the permission rows show and change: the guest's, or the
+    /// specs page's while there is no guest.
+    var choices: Guest {
+        get { guest ?? specs }
+        set {
+            if guest != nil {
+                guest = newValue
+            } else {
+                specsDraft = newValue
+            }
+        }
+    }
+
+    /// Android began to use `device`: the guest's GNSS receiver powered on (a
+    /// run's microphone and camera report nothing yet). Under ask, iOS is asked
+    /// now if it has not been asked, and the guest has the device from its yes
+    /// on; under off and on, and once iOS has answered, nothing changes. iOS
+    /// can ask only while Andarium is active.
+    func guestUses(_ device: GuestDevice) {
+        guard let guest, applicationActive else { return }
+        switch device {
+        case .location:
+            guard guest.location.asksAtUse(notAsked: locationAuthorization == .notDetermined) else { return }
+            if let location { location.update(asking: true) } else { locationAccessChanged(.precise) }
+        case .microphone:
+            guard guest.microphone.asksAtUse(notAsked: microphoneState == .notAsked) else { return }
+            if let microphone { microphone.update(asking: true) } else { microphoneAccessChanged(.granted) }
+        case .camera:
+            guard guest.camera.asksAtUse(notAsked: cameraAccess == .notDetermined) else { return }
+            if let camera { camera.update(asking: true) } else { cameraAccessChanged(.authorized) }
+        }
+    }
+
+    // MARK: Microphone
+
+    /// The Microphone choice as the rows show it: on while iOS refuses
+    /// Andarium shows as ask, which is what a refusal makes of it.
+    var microphoneShown: PermissionChoice {
+        let choice = choices.microphone
+        return choice == .on && microphoneState == .denied ? .ask : choice
+    }
+
+    /// Whether the guest hears the microphone now: never under off; under ask
+    /// once iOS lets Andarium record; under on unless iOS refuses (until the
+    /// person answers iOS's question the guest records silence).
+    var microphoneOpen: Bool {
+        switch guest?.microphone {
+        case nil, .off?: false
+        case .ask?: microphoneState == .granted
+        case .on?: microphoneState != .denied
+        }
+    }
+
+    /// The Microphone row. Choosing on asks iOS for access at once, the first
+    /// time; after a refusal there is nothing to ask, and the person is told
+    /// and offered Andarium's page in Settings. Off and ask ask nothing. It
+    /// applies at once, in a run too.
+    func setMicrophone(_ choice: PermissionChoice) {
+        guard choice == .on else {
             microphoneAwaitsSettings = false
-            guest?.microphone = false
+            choices.microphone = choice
             persistNow()
-            microphone?.setOn(false)
+            microphone?.update(asking: false)
             return
         }
         switch microphoneState {
         case .denied:
             permissionPrompt = .microphone
         case .notAsked:
-            guest?.microphone = true
+            choices.microphone = .on
             persistNow()
             // The controller asks iOS and reports the answer to
             // `microphoneAccessChanged`. A preview without one has no system
             // prompt to show and takes it as given.
-            if let microphone { microphone.setOn(true) } else { microphoneAccessChanged(.granted) }
+            if let microphone { microphone.update(asking: true) } else { microphoneAccessChanged(.granted) }
         case .granted:
-            guest?.microphone = true
+            choices.microphone = .on
             persistNow()
-            microphone?.setOn(true)
+            microphone?.update(asking: false)
         }
     }
 
     /// iOS answered the microphone question, or the person changed Andarium's
-    /// access in Settings. A refusal takes the choice back with it; access the
-    /// person went to Settings to give turns the switch they tapped on.
+    /// access in Settings. A refusal makes on ask; access the person went to
+    /// Settings to give makes the row they tapped on.
     func microphoneAccessChanged(_ state: MicrophoneState) {
         microphoneState = state
         switch state {
         case .denied:
-            if guest?.microphone == true {
-                guest?.microphone = false
+            if choices.microphone == .on {
+                choices.microphone = .ask
                 persistNow()
             }
         case .granted:
-            if microphoneAwaitsSettings, guest != nil, guest?.microphone != true {
-                guest?.microphone = true
+            if microphoneAwaitsSettings, choices.microphone != .on {
+                choices.microphone = .on
                 persistNow()
             }
         case .notAsked:
@@ -2174,67 +2324,78 @@ final class AppModel {
         openSettings()
     }
 
-    /// The Location switch as the screens show it: the guest's choice is on
-    /// and iOS lets Andarium read the location, or has not been asked yet and
-    /// the question is under way. Access that was refused or taken away, or
-    /// Location Services off, shows it off, and the guest gets no position.
-    var locationShownOn: Bool {
-        guard guest?.location == true else { return false }
-        return locationAuthorization.allowsLocating || locationAuthorization == .notDetermined
+    // MARK: Location
+
+    /// The Location choice as the rows show it: on while iOS refuses, the
+    /// device restricts the location or Location Services are off shows as
+    /// ask, which is what a refusal makes of it.
+    var locationShown: PermissionChoice {
+        let choice = choices.location
+        return choice == .on && locationAuthorization.refuses ? .ask : choice
     }
 
-    /// The Location switch. Turning it on asks iOS for access at once, the
-    /// first time. Where there is nothing to ask (refused, restricted, Location
+    /// Whether the guest's receiver may be given positions now (the location
+    /// session's switch): never under off; under ask once iOS allows it; under
+    /// on also while iOS's question is under way.
+    var locationOpen: Bool {
+        switch guest?.location {
+        case nil, .off?: false
+        case .ask?: locationAuthorization.allowsLocating
+        case .on?: locationAuthorization.allowsLocating || locationAuthorization == .notDetermined
+        }
+    }
+
+    /// The Location row. Choosing on asks iOS for access at once, the first
+    /// time. Where there is nothing to ask (refused, restricted, Location
     /// Services off) the person is told why and, where Settings has the way
     /// out, offered Andarium's page there. It applies at once, in a run too.
-    func setLocation(_ on: Bool) {
-        guard guest != nil else { return }
-        guard on else {
+    func setLocation(_ choice: PermissionChoice) {
+        guard choice == .on else {
             locationAwaitsSettings = false
             locationAsking = false
-            guest?.location = false
+            choices.location = choice
             persistNow()
-            location?.setOn(false)
+            location?.update(asking: false)
             return
         }
         switch locationAuthorization {
         case .servicesOff, .restricted, .denied:
             permissionPrompt = .location
         case .notDetermined:
-            guest?.location = true
+            choices.location = .on
             locationAsking = true
             persistNow()
             // The controller asks iOS and reports the answer to
             // `locationAccessChanged`. A preview without one has no system
             // prompt to show and takes it as given.
-            if let location { location.setOn(true) } else { locationAccessChanged(.precise) }
+            if let location { location.update(asking: true) } else { locationAccessChanged(.precise) }
         case .precise, .approximate:
-            guest?.location = true
+            choices.location = .on
             persistNow()
-            location?.setOn(true)
+            location?.update(asking: false)
         }
     }
 
     /// iOS answered the location question, or the person changed Andarium's
-    /// access, Location Services or Precise Location. A refusal takes the
-    /// choice back with it; access the person went to Settings to give turns
-    /// on the switch they tapped.
+    /// access, Location Services or Precise Location. A refusal makes on ask,
+    /// and so does access that ended without one (iOS's "Allow Once"); access
+    /// the person went to Settings to give makes the row they tapped on.
     func locationAccessChanged(_ state: LocationAuthorization) {
         locationAuthorization = state
         switch state {
         case .servicesOff, .restricted, .denied:
-            if guest?.location == true {
-                guest?.location = false
+            if choices.location == .on {
+                choices.location = .ask
                 persistNow()
             }
         case .precise, .approximate:
-            if locationAwaitsSettings, guest != nil, guest?.location != true {
-                guest?.location = true
+            if locationAwaitsSettings, choices.location != .on {
+                choices.location = .on
                 persistNow()
             }
         case .notDetermined:
-            if !locationAsking, guest?.location == true {
-                guest?.location = false
+            if !locationAsking, choices.location == .on {
+                choices.location = .ask
                 persistNow()
             }
         }
@@ -2244,7 +2405,7 @@ final class AppModel {
         }
     }
 
-    /// The alert's Open Settings: for a refusal, the switch the person tapped
+    /// The alert's Open Settings: for a refusal, the row the person tapped
     /// turns on when Andarium is active again with access.
     func openLocationSettings() {
         locationAwaitsSettings = locationAuthorization.refuses
@@ -2253,33 +2414,43 @@ final class AppModel {
 
     // MARK: Camera
 
-    /// The Camera switch as the screens show it: the guest's choice is on and
-    /// iOS lets Andarium capture, or has not been asked yet and the question is
-    /// under way. Access that was refused or taken away, or a device without
-    /// cameras, shows it off.
-    var cameraShownOn: Bool {
-        guard guest?.camera == true else { return false }
-        return cameraAccess == .authorized || cameraAccess == .notDetermined
+    /// The Camera choice as the rows show it: on while iOS refuses or the
+    /// device restricts the camera shows as ask, which is what a refusal makes
+    /// of it, and a device without cameras shows off (the choice is kept).
+    var cameraShown: PermissionChoice {
+        let choice = choices.camera
+        switch cameraAccess {
+        case .unavailable: return .off
+        case .restricted, .denied: return choice == .on ? .ask : choice
+        case .notDetermined, .authorized: return choice
+        }
     }
 
-    /// What the cameras do in the run that starts now: live only while the
-    /// switch is on and iOS lets Andarium capture. The runtime reads it at the
+    /// Whether a run's cameras may be live, now or once iOS has answered: the
+    /// choice is not off, and iOS allows the capture or has not been asked.
+    var cameraMayBeLive: Bool {
+        choices.camera != .off && (cameraAccess == .authorized || cameraAccess == .notDetermined)
+    }
+
+    /// What the cameras do in the run that starts now: live while the choice
+    /// is not off and iOS lets Andarium capture. The runtime reads it at the
     /// start and nothing changes it until the guest powers off.
     var cameraMode: CameraMode {
-        CameraSession.mode(choice: guest?.camera == true, access: cameraAccess)
+        CameraSession.mode(choice: guest?.camera ?? .off, access: cameraAccess)
     }
 
-    /// The Camera switch. It exists on Home, so it can only change between
-    /// runs. Turning it on asks iOS for access at once, the first time. After a
-    /// refusal there is nothing to ask: the person is told why and, where
-    /// Settings has the way out, offered Andarium's page there.
-    func setCamera(_ on: Bool) {
-        guard guest != nil else { return }
-        guard on else {
+    /// The Camera row. The choice is read when the guest starts, so a change
+    /// in a run applies at the next start. Choosing on asks iOS for access at
+    /// once, the first time. After a refusal there is nothing to ask: the
+    /// person is told why and, where Settings has the way out, offered
+    /// Andarium's page there.
+    func setCamera(_ choice: PermissionChoice) {
+        guard choice == .on else {
             cameraAwaitsSettings = false
             cameraAsking = false
-            guest?.camera = false
+            choices.camera = choice
             persistNow()
+            refreshCameraReserve()
             return
         }
         switch cameraAccess {
@@ -2288,47 +2459,47 @@ final class AppModel {
         case .restricted, .denied:
             permissionPrompt = .camera
         case .notDetermined:
-            guest?.camera = true
+            choices.camera = .on
             cameraAsking = true
             persistNow()
             refreshCameraReserve()
             // The controller asks iOS and reports the answer to
             // `cameraAccessChanged`. A preview without one has no system
             // prompt to show and takes it as given.
-            if let camera { camera.setOn(true) } else { cameraAccessChanged(.authorized) }
+            if let camera { camera.update(asking: true) } else { cameraAccessChanged(.authorized) }
         case .authorized:
-            guest?.camera = true
+            choices.camera = .on
             persistNow()
             refreshCameraReserve()
         }
     }
 
     /// iOS answered the camera question, or the person changed Andarium's
-    /// access in Settings. A refusal takes the choice back with it, and a
-    /// device without a camera keeps it; access the person went to Settings to
-    /// give turns the switch they tapped on.
+    /// access in Settings. A refusal makes on ask, and a device without a
+    /// camera keeps the choice; access the person went to Settings to give
+    /// makes the row they tapped on.
     func cameraAccessChanged(_ access: CameraAccess) {
         cameraAccess = access
         switch access {
         case .unavailable:
             // No camera to share is not a choice taken back: a Continuity
             // camera that is away, or a device the guest moves to, leaves the
-            // person's switch as it was. The row shows it off and disabled,
-            // and the session is blocked (`cameraShownOn`, `cameraMode`).
+            // person's choice as it was. The row shows it off and disabled,
+            // and the session is blocked (`cameraShown`, `cameraMode`).
             break
         case .restricted, .denied:
-            if guest?.camera == true {
-                guest?.camera = false
+            if choices.camera == .on {
+                choices.camera = .ask
                 persistNow()
             }
         case .authorized:
-            if cameraAwaitsSettings, guest != nil, guest?.camera != true {
-                guest?.camera = true
+            if cameraAwaitsSettings, choices.camera != .on {
+                choices.camera = .on
                 persistNow()
             }
         case .notDetermined:
-            if !cameraAsking, guest?.camera == true {
-                guest?.camera = false
+            if !cameraAsking, choices.camera == .on {
+                choices.camera = .ask
                 persistNow()
             }
         }
@@ -2341,7 +2512,7 @@ final class AppModel {
         refreshCameraReserve()
     }
 
-    /// The alert's Open Settings: for a refusal, the switch the person tapped
+    /// The alert's Open Settings: for a refusal, the row the person tapped
     /// turns on when Andarium is active again with access.
     func openCameraSettings() {
         cameraAwaitsSettings = cameraAccess.refuses
@@ -2380,9 +2551,9 @@ final class AppModel {
     /// camera and returns at a later open. A dismissed Camera-is-off notice
     /// stays away for the rest of the run. Camera off is said only where the
     /// row can be turned on: not on a device with no camera to share, and not
-    /// when the switch is on.
+    /// when the choice is on.
     var cameraNoticeKind: CameraNotice? {
-        cameraNotice.showing(canTurnOn: cameraAccess.offered && !cameraShownOn)
+        cameraNotice.showing(canTurnOn: cameraAccess.offered && cameraShown != .on)
     }
 
     var cameraNoticeShowing: Bool { cameraNoticeKind != nil }

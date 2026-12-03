@@ -38,20 +38,22 @@ final class RootUITests: XCTestCase {
     }
 
     @MainActor
-    func testTheSectionSitsBetweenCapabilitiesAndBackupAndStartsOff() {
+    func testTheSectionSitsBetweenPermissionsAndEraseAndStartsOff() {
         let app = launch("home-root")
         let toggle = rootSwitch(app)
         XCTAssertTrue(toggle.waitForExistence(timeout: 20), "no Root row")
         XCTAssertEqual(toggle.value as? String, "0")
         XCTAssertTrue(app.staticTexts["Apps you allow in Magisk can run as root. Takes effect at the next start."].exists)
         XCTAssertFalse(app.staticTexts["Paused after a failed start"].exists)
-        // Capabilities is above it and Backup below it, in the order VoiceOver reads.
-        let capabilities = app.staticTexts["Capabilities"].firstMatch
+        // Permissions is above it and the Erase card below it, in the order VoiceOver reads.
+        let permissions = app.staticTexts["Permissions"].firstMatch
         let root = app.staticTexts["Root"].firstMatch
-        let backup = app.staticTexts["Backup"].firstMatch
-        XCTAssertTrue(capabilities.exists && root.exists && backup.exists)
-        XCTAssertLessThan(capabilities.frame.minY, root.frame.minY)
-        XCTAssertLessThan(root.frame.minY, backup.frame.minY)
+        let erase = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Erase virtual machine")).firstMatch
+        XCTAssertTrue(permissions.exists, "no Permissions heading")
+        XCTAssertTrue(root.exists, "no Root heading")
+        XCTAssertTrue(erase.exists, "no Erase card")
+        XCTAssertLessThan(permissions.frame.minY, root.frame.minY)
+        XCTAssertLessThan(root.frame.minY, erase.frame.minY)
     }
 
     @MainActor

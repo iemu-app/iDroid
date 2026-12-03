@@ -20,15 +20,17 @@ public enum BootKind: Hashable, Sendable {
 public struct Guest: Equatable, Codable, Sendable {
     public var cores: Int
     public var memoryMiB: Int
-    public var microphone: Bool
+    /// The person's choice to share this device's microphone with the guest.
+    /// Ask for a new guest; a switch stored before there were three choices
+    /// reads as `PermissionChoice(storedSwitch:)`, as for the camera and the
+    /// location.
+    public var microphone: PermissionChoice
     /// The person's choice to share this device's cameras with the guest, read
-    /// when the guest starts and never during a run (`CameraSession`). Off for
-    /// a new guest and for one stored before the switch existed.
-    public var camera: Bool
+    /// when the guest starts and never during a run (`CameraSession`).
+    public var camera: PermissionChoice
     /// The person's choice to share this device's location with the guest's
-    /// GNSS receiver. Off for a new guest and for one stored before the
-    /// switch existed.
-    public var location: Bool
+    /// GNSS receiver.
+    public var location: PermissionChoice
     /// The person's choice to let the guest play its haptics (Android's
     /// vibrator and haptic feedback) on this device's Taptic Engine. On for
     /// a new guest and for one stored before the switch existed. A game
@@ -60,8 +62,9 @@ public struct Guest: Equatable, Codable, Sendable {
     }
 
     public init(
-        cores: Int, memoryMiB: Int, microphone: Bool = false, includeInBackups: Bool = false,
-        location: Bool = false, haptics: Bool = true, camera: Bool = false, root: RootState = RootState(),
+        cores: Int, memoryMiB: Int, microphone: PermissionChoice = .ask, includeInBackups: Bool = false,
+        location: PermissionChoice = .ask, haptics: Bool = true, camera: PermissionChoice = .ask,
+        root: RootState = RootState(),
         sharedStorageInFiles: Bool = false, usedBytes: UInt64 = 0
     ) {
         self.cores = cores
@@ -80,11 +83,11 @@ public struct Guest: Equatable, Codable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         cores = try values.decode(Int.self, forKey: .cores)
         memoryMiB = try values.decode(Int.self, forKey: .memoryMiB)
-        microphone = try values.decode(Bool.self, forKey: .microphone)
-        location = try values.decodeIfPresent(Bool.self, forKey: .location) ?? false
+        microphone = PermissionChoice.decode(.microphone, in: values)
+        location = PermissionChoice.decode(.location, in: values)
         includeInBackups = try values.decode(Bool.self, forKey: .includeInBackups)
         haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? true
-        camera = try values.decodeIfPresent(Bool.self, forKey: .camera) ?? false
+        camera = PermissionChoice.decode(.camera, in: values)
         root = try values.decodeIfPresent(RootState.self, forKey: .root) ?? RootState()
         sharedStorageInFiles = try values.decodeIfPresent(Bool.self, forKey: .sharedStorageInFiles) ?? false
     }
@@ -92,7 +95,7 @@ public struct Guest: Equatable, Codable, Sendable {
     public var usedGiB: Double { Double(usedBytes) / Double(Limits.bytesPerGiB) }
 
     /// The same choices with nothing in it: what Android's own factory reset
-    /// leaves behind.
+    /// leaves behind, and what the specs page offers after a factory reset.
     public var erased: Guest {
         var guest = self
         guest.usedBytes = 0

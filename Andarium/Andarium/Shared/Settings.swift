@@ -8,9 +8,10 @@ import UniformTypeIdentifiers
 /// Settings while the guest runs, opened from the side keys. It slides up over
 /// the guest, which keeps running behind it: install an app from Files and
 /// browse the guest's files (the first sections, where the side keys' tip
-/// points), watch the stats, connect a computer with adb, make a bug report
-/// and, last, turn Android's screen reader (TalkBack) on and off. An operation on the guest dismisses
-/// Settings and shows the full-screen progress, and then how it ended.
+/// points), watch the stats, change the permissions, connect a computer with
+/// adb, make a bug report, turn Android's screen reader (TalkBack) on and off
+/// and, last, Factory Reset. An operation on the guest dismisses Settings and
+/// shows the full-screen progress, and then how it ended.
 struct SessionSettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -39,12 +40,14 @@ struct SessionSettingsSheet: View {
                     if normalSession, model.capabilities.guestFiles, model.fileBrowser != nil { files }
                     if model.capabilities.statistics { stats(session) }
                     if normalSession { PerformanceSection() }
+                    if normalSession { permissions }
                     if normalSession, model.guestOffersPCMode { pcMode }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
                     if normalSession, model.capabilities.adbOverNetwork { adbOverNetwork(session) }
                     if normalSession, model.capabilities.bugReport { diagnostics }
                     if normalSession, model.capabilities.screenReader { accessibility(session) }
+                    if normalSession { factoryReset }
                 }
                 .task {
                     guard let target = model.sessionPreset.settingsScroll else { return }
@@ -92,6 +95,16 @@ struct SessionSettingsSheet: View {
                 } message: { problem in
                     Text(problem.message.keepingTogether)
                 }
+        }
+        // The rows' own alerts (iOS refuses a device) and Factory Reset's
+        // question, the sheet's own so that they show over it.
+        .background {
+            Color.clear
+                .accessibilityHidden(true)
+                .microphoneAccessAlert()
+                .locationAccessAlert()
+                .cameraAccessAlert()
+                .factoryResetAlert()
         }
         .environment(\.filesBarHeight, filesBarHeight)
         // The bar is outside the pages, so folders slide under it.
@@ -163,6 +176,62 @@ struct SessionSettingsSheet: View {
     private var offersInstall: Bool {
         guard case .running(let mode) = model.phase else { return false }
         return model.capabilities.offersApkInstall(in: mode)
+    }
+
+    // MARK: Permissions
+
+    /// The permission rows of Home and the specs page (`PermissionRowState`)
+    /// and Haptics. The location, the microphone and the haptics change at
+    /// once; the camera is read when the guest starts, so its change applies
+    /// at the next start.
+    private var permissions: some View {
+        Section {
+            ForEach(CapabilitiesSection.rows(hapticsAvailable: model.hapticsAvailable), id: \.self) { row in
+                switch row {
+                case .location: SettingsPermissionRow(state: model.permissionRow(.location))
+                case .microphone: SettingsPermissionRow(state: model.permissionRow(.microphone))
+                case .camera: SettingsPermissionRow(state: model.permissionRow(.camera))
+                case .haptics:
+                    Toggle(isOn: Binding(get: { model.hapticsOn }, set: { model.setHaptics($0) })) {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: HapticsRow.symbol)
+                            Text("Haptics")
+                        }
+                    }
+                    .accessibilityIdentifier("settings-haptics")
+                }
+            }
+        } header: {
+            Text("Permissions")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(PermissionWords.sessionNotes(access: model.cameraAccess), id: \.self) { Text($0) }
+            }
+        }
+        .id("permissions")
+    }
+
+    // MARK: Factory Reset
+
+    /// Factory Reset, last: confirmed, Android powers off, the virtual machine
+    /// is erased and the specs page shows with its choices
+    /// (`AppModel.factoryResetFromSettings`).
+    private var factoryReset: some View {
+        Section {
+            Button {
+                model.confirmingFactoryReset = true
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "arrow.counterclockwise", color: .red)
+                    Text("Factory Reset\u{2026}")
+                        .foregroundStyle(.red)
+                    Spacer()
+                }
+            }
+            .disabled(model.busy != nil)
+            .accessibilityIdentifier("settings-factory-reset")
+        }
+        .id("factory-reset")
     }
 
     // MARK: Accessibility
@@ -504,4 +573,53 @@ extension View {
                 .foldSheet(model, reachesBehind: true)
         }
     }
+}
+
+/// A permission row of the session's Settings: the tile, the title and its
+/// line, and the menu of Off, Ask and On as a list row.
+struct SettingsPermissionRow: View {
+    let state: PermissionRowState
+
+    var body: some View {
+        Picker(selection: Binding(get: { state.shown }, set: { state.choose($0) })) {
+            ForEach(PermissionChoice.allCases, id: \.self) { choice in
+                Text(PermissionWords.name(choice)).tag(choice)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                IconTile(symbol: state.symbol, color: state.dimmed ? .gray : .accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(state.title)
+                    if let detail = state.detail {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(state.disabled)
+        .accessibilityIdentifier("settings-\(state.identifier)")
+        .accessibilityHint(state.hint)
+    }
+}
+
+/// Factory Reset's question: what goes, and that it cannot be undone.
+private struct FactoryResetAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        content.alert("Factory Reset?", isPresented: $model.confirmingFactoryReset) {
+            Button("Factory Reset", role: .destructive) { model.factoryResetFromSettings() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(String(localized: "Android shuts down, and everything the virtual machine has stored is deleted, its snapshots included. Then you choose its specs and permissions again, starting from the ones it has now. This can\u{2019}t be undone.").keepingTogether)
+        }
+    }
+}
+
+extension View {
+    fileprivate func factoryResetAlert() -> some View { modifier(FactoryResetAlert()) }
 }

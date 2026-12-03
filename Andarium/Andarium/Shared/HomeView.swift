@@ -3,8 +3,10 @@
 import AndariumCore
 import SwiftUI
 
-/// The only screen before a run: the guest's storage, processors and memory,
-/// its options and Start. Without a guest it offers to set one up.
+/// The screen while no guest runs: the guest's storage, processors and memory,
+/// its options and Start. A launch starts Android at once unless Home has
+/// something to say first (`AppModel.startAtLaunch`), so it shows mostly after
+/// Android powers off. Without a guest it is the specs page (`SpecsView`).
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,7 +45,7 @@ struct HomeView: View {
                         }
                         .safeAreaBar(edge: .bottom) { startBar(wide: wide) }
                     } else {
-                        WelcomeView()
+                        SpecsView()
                     }
                 }
             }
@@ -64,7 +66,6 @@ struct HomeView: View {
             // sheet is handed the model it reads.
             Group {
                 switch kind {
-                case .create: NewGuestSheet()
                 case .system: SystemSheet()
                 case .resolution: ResolutionSheet()
                 case .info: InfoSheet(page: hints.infoPage)
@@ -220,7 +221,7 @@ struct HomeView: View {
         HomePerformanceSection()
     }
 
-    /// Capabilities and Root: what the guest may use. Include in backups is
+    /// Permissions and Root: what the guest may use. Include in backups is
     /// not offered: a sideloaded copy is not reinstalled by a restore.
     @ViewBuilder
     private var guestSections: some View {
@@ -466,56 +467,6 @@ struct IconTile: View {
                 .frame(width: 16, height: 16)
                 .foregroundStyle(.white)
         }
-    }
-}
-
-/// First launch: there is no guest yet.
-struct WelcomeView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        // While the device is bent a half can be shorter than the column: it
-        // scrolls only then.
-        column
-            .scrollsWhenTall()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onCardHalf(.welcome)
-    }
-
-    private var column: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 20)
-            StackMark(lit: false, width: 150)
-                .padding(.bottom, 34)
-            Text("No virtual machine yet")
-                .font(.title2.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-            if !model.host.runsGuestGraphics {
-                NoticeCard(
-                    symbol: "cpu", color: .orange,
-                    title: DeviceRequirement.title,
-                    text: DeviceRequirement.explanation(deviceName: model.host.name)
-                )
-                .frame(maxWidth: 400)
-                .padding(.top, 20)
-            }
-            Button {
-                model.sheet = .create
-            } label: {
-                Text("Set up virtual machine")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 220, height: 50)
-            }
-            .buttonStyle(.glassProminent)
-            .disabled(!model.host.runsGuestGraphics)
-            .padding(.top, 28)
-            Spacer(minLength: 20)
-            Label("\(Formats.size(bytes: model.host.freeStorageBytes)) free on this \(model.host.name)", systemImage: "internaldrive")
-                .font(.footnote)
-                .foregroundStyle(model.canCreate ? Color.secondary : Color.orange)
-                .padding(.bottom, 12)
-        }
-        .padding(.horizontal, 24)
     }
 }
 

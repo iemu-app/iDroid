@@ -76,13 +76,13 @@ public enum CameraMode: Equatable, Sendable {
     case live
 }
 
-/// The session's camera mode: live only while Camera is on and iOS lets
+/// The session's camera mode: live only while Camera is not off and iOS lets
 /// Andarium capture at the moment the guest starts. Off, access that iOS
 /// refuses or has not been asked for, and a device without cameras are all
 /// blocked.
 public enum CameraSession {
-    public static func mode(choice: Bool, access: CameraAccess) -> CameraMode {
-        choice && access == .authorized ? .live : .blocked
+    public static func mode(choice: PermissionChoice, access: CameraAccess) -> CameraMode {
+        choice.gives(allowed: access == .authorized) ? .live : .blocked
     }
 }
 

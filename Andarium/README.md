@@ -127,12 +127,12 @@ every screen is laid out as on an iPad of the same size and shape.
   notices above them.
 - **Other screens.** Bent, Home is one page each side of the fold; flat it is
   Home as on an iPad, one scrolling list with Start at the foot of the screen.
-  Flat, Welcome, the boot, the busy, low-space and end cards, and the cards
+  Flat, the specs page, the boot, the busy, low-space and end cards, and the cards
   inside a sheet (the system's) are laid out as on a display with no hinge,
   centred in the safe area as the Start bar and the system's alerts are. While
   the device is bent they keep to the half where the system puts its alerts,
-  and the boot of a standing device to the upper half. While bent, Welcome
-  and the end screen scroll when taller than their half. System alerts stay
+  and the boot of a standing device to the upper half. While bent, the end
+  screen scrolls when taller than its half. System alerts stay
   where iOS puts them, inside the device's own safe area. A sheet turned and
   bent rises to a little below the fold; a sheet keeps the placement it opened
   with, and what has been typed in it, until it closes, whatever the hinge or
@@ -402,6 +402,17 @@ control out.
   a thousand positions: it labels only the round numbers of gibibytes that do
   not touch and draws the ticks that have room (`RulerThinning`), and
   VoiceOver's increment and decrement then move to the next labelled one.
+- **Launch and setup.** Without a guest, Home is the specs page
+  (`SpecsView`): processors, memory, resolution and the permissions, from the
+  host's defaults (`Guest.fresh`), or after the session's Factory Reset from
+  the choices the guest had; its Start sets the guest up and starts Android.
+  The person's own launch with a guest starts Android at once unless Home has
+  something to say first (`Lifecycle.startsAtLaunch`,
+  `AppModel.startAtLaunch`); a harness launch starts only as it states
+  ([Automation](#automation)). Home shows then, and after Android powers off.
+  Factory Reset, last in the session's Settings, asks first, then powers
+  Android off, erases the guest as Erase virtual machine does and shows the
+  specs page.
 - **Storage.** A guest's files live in `Library/Guest/` of the application's
   container behind `GuestStorage`. The system disk is Android's, read-only, and
   stays in the release directory, whose path the runtime passes to Linux in a
@@ -586,14 +597,14 @@ address space holds, so this is a fallback.
   not. The HAL sends the effect or primitive and its duration, and
   `HapticShapes` decides what fills it, so the feel is tuned in an app update.
   Android's own vibration settings decide what the guest asks for. Haptics
-  under Capabilities, a per-guest switch that is on until the person turns it
+  under Permissions, a per-guest switch that is on until the person turns it
   off, decides whether this device plays it: off, the application holds no
   connection and no engine for the Taptic Engine and the guest keeps its
   vibrator. A harness launch can keep it off for its run
   ([Automation](#automation)). A game controller's rumble is not governed by
   it. An iPad, a Mac or the Simulator, which have no Taptic Engine, give the
   guest no vibrator and
-  Capabilities no Haptics row. The wire is `HapticsProtocol`, whose golden frames
+  Permissions no Haptics row. The wire is `HapticsProtocol`, whose golden frames
   the HAL's test shares (`tests/unit/andarium/fixtures`); the
   [Android README](../android/lineage-24/README.md) owns the HAL.
 - **Heat.** The application tells the guest's thermal HAL how hot the device is
@@ -663,18 +674,27 @@ address space holds, so this is a fallback.
   profile. There is no switch. An image without the relay is given up on
   quietly after boot; the [Android README](../android/lineage-24/README.md)
   owns the relay.
-- **Location.** Location is a per-guest switch under Capabilities on Home,
-  off for a new guest and for one stored before. iOS is asked, for
-  when-in-use access, only when the person turns it on; Andarium has no
-  background or Always access. The position is read only while the switch is
-  on, iOS allows it, Andarium is in front, a normal run goes on and the
+- **Permissions.** Location, Microphone and Camera are per-guest choices of
+  Off, Ask and On (`PermissionChoice`) under Permissions, on Home, the specs
+  page and the session's Settings. A new guest asks; a switch an earlier
+  version stored reads as On where it was on and as Ask where it was off.
+  The guest has a device only while its choice is not Off and iOS allows it.
+  Choosing On asks iOS at once where it has not been asked; Ask asks it the
+  first time Android uses the device (`AppModel.guestUses`), so far only the
+  location, whose receiver powering on is that use: the microphone and the
+  camera under Ask are On where iOS allows them already and Off elsewhere. A
+  refusal, or access taken away, makes On Ask. The microphone and the location
+  change at once in a run.
+- **Location.** iOS is asked for when-in-use access; Andarium has no
+  background or Always access. The position is read only while the choice is
+  not Off, iOS allows it, Andarium is in front, a normal run goes on and the
   guest's GNSS receiver is powered, and goes to the
   [GNSS device](../darwin/device/gnss/README.md) through the runtime, which
   holds the newest position while the reading is live: a device that stands
   still gets none from iOS for long stretches, and silence means unchanged.
   Every change starts a new reading: an answer of iOS's access that differs
-  from the last (the first answer of a launch excepted when it is Precise), the switch
-  going off, a refusal iOS reports (which also ends the reading until the
+  from the last (the first answer of a launch excepted when it is Precise), the choice
+  going to Off, a refusal iOS reports (which also ends the reading until the
   access changes), the run ending, and a step of the wall clock (the system's
   notification, or the two clocks disagreeing between two events). Starting
   one drops the position the guest's receiver holds, discards the location
@@ -693,22 +713,22 @@ address space holds, so this is a fallback.
   reading's grant, whatever it is tagged, and under reduced access only if it
   is no finer than 1 km, the finest area iOS gives. An error that it cannot
   place the device now drops nothing (it says so when it has nothing new) and
-  shows in the session's state. The guest owns what apps see of it. The row is dimmed and off when iOS refuses, the device restricts
+  shows in the session's state. The guest owns what apps see of it. The row is dimmed when iOS refuses, the device restricts
   location or Location Services are off, and says Approximate location, with an
   explanation and Settings, when Precise Location is off. No test reads a real
   location.
-- **Camera.** Camera is a per-guest switch under Capabilities on Home, after
-  Microphone; it is off for a new guest and for one stored before. iOS is asked
-  for camera access only when the person turns it on. The guest always lists
-  the host's cameras (the layout is composed from them, with no permission
-  asked), and the switch decides one thing: whether the host captures. It is
+- **Camera.** Camera follows Microphone under Permissions. The guest always
+  lists the host's cameras (the layout is composed from them, with no
+  permission asked), and the choice decides one thing: whether the host
+  captures. It is
   read once, when the guest starts, as the boot request's
-  `android_camera_mode` (runtime API 37): live only while it is on and iOS
-  allows it, otherwise blocked, which gives the guest black frames, opens no
-  capture session and reports Android's camera lens cover. The row is off with
-  its reason when iOS refuses or the device restricts the camera, and turning
-  it on then explains why and, for a refusal, offers Settings. A device with no
-  camera shows the row off and disabled with a note and keeps the person's
+  `android_camera_mode` (runtime API 37), so a change in a run applies at the
+  next start: live only while it is not Off and iOS allows it, otherwise
+  blocked, which gives the guest black frames, opens no capture session and
+  reports Android's camera lens cover. The row says why when iOS refuses or the
+  device restricts the camera, and choosing On then explains why and, for a
+  refusal, offers Settings. A device with no camera shows the row Off and
+  disabled with a note and keeps the person's
   choice; a device has one when it has a built-in front camera, the rule the
   guest's layout follows, and the iPad app running on a Mac or on an Apple
   Vision Pro has none and looks for none (`CameraAvailability`; the system
@@ -718,8 +738,8 @@ address space holds, so this is a fallback.
   frames) and shows a notice that goes with the interruption. When a guest app
   opens a camera while the session is blocked, the runtime reports it
   (`KERNARIUM_RUNTIME_CAMERA_STATE_BLOCKED_IN_USE`, runtime API 39) and the
-  session shows a notice that Camera is off and can be turned on only from
-  Home, for the next start. A dismissal holds for the run; an undismissed
+  session shows a notice that Camera is off and can be turned on in Settings,
+  for the next start. A dismissal holds for the run; an undismissed
   notice goes shortly after the guest closes the camera and returns at a
   later open; it is not shown on a device with no camera to share. Camera apps
   in the guest save a photo taken
@@ -750,7 +770,7 @@ address space holds, so this is a fallback.
   reads the vendor SKU, the camera IDs and the lens cover of a live and a
   blocked session.
 - **Root.** Root is a per-guest switch in a section of its own on Home, after
-  Capabilities (`RootSection`; the guest's `RootState`, off for a new guest and
+  Permissions (`RootSection`; the guest's `RootState`, off for a new guest and
   for one stored before). Home shows only while Android is stopped, so a change
   applies at the next start. Turning it on asks first (what an app allowed in
   Magisk can do); turning it off applies at once. The row exists only where the

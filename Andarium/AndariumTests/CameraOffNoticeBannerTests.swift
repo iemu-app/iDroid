@@ -85,7 +85,7 @@ struct CameraOffNoticeBannerTests {
             return
         }
         #expect(found.title.accessibilityLabel == "Camera is off")
-        #expect(found.detail.accessibilityLabel == "Shut down the virtual machine, then turn on Camera in Capabilities.")
+        #expect(found.detail.accessibilityLabel == "Turn on Camera in Settings. It applies the next time the virtual machine starts.")
         #expect(found.dismiss.accessibilityActivate())
         #expect(model.cameraNoticeKind == nil, "dismissing it puts it away")
         #expect(model.cameraCapture == .blockedInUse, "the guest still has the camera open")

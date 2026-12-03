@@ -7,10 +7,11 @@ import Testing
 import UIKit
 @testable import Andarium
 
-/// The Capabilities section as the application draws it: the Haptics row is
-/// there only on a device that has haptics, and its switch is the guest's
-/// choice, kept and passed to the driver. The Simulator has no Taptic Engine,
-/// so a test states the capability the way the runtime does for a device.
+/// The Permissions section as the application draws it: Location, Microphone
+/// and Camera with their menus, and the Haptics switch only on a device that
+/// has haptics, its value the guest's choice, kept and passed to the driver.
+/// The Simulator has no Taptic Engine, so a test states the capability the way
+/// the runtime does for a device.
 @MainActor
 @Suite(.serialized)
 struct CapabilitiesSectionTests {
@@ -45,8 +46,19 @@ struct CapabilitiesSectionTests {
         return found
     }
 
+    /// Every accessibility label the view draws.
+    private func labels(in root: NSObject, depth: Int = 0) -> [String] {
+        guard depth < 64 else { return [] }
+        var found = root.accessibilityLabel.map { [$0] } ?? []
+        var children = (root.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+        if let view = root as? UIView { children += view.subviews }
+        for child in children { found += labels(in: child, depth: depth + 1) }
+        return found
+    }
+
     /// Hosts the section on the application's window, laid out at a phone's
-    /// width, and waits for its switches to be drawn.
+    /// width, and waits for its three permission rows and `count` switches to
+    /// be drawn.
     private func host(_ model: AppModel, count: Int, in lease: HostWindow.Lease) async throws -> UIHostingController<some View> {
         let controller = UIHostingController(rootView: CapabilitiesSection().environment(model).frame(width: 390))
         lease.window.rootViewController = controller
@@ -54,29 +66,31 @@ struct CapabilitiesSectionTests {
         let drawn = await eventually {
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()
-            return switches(in: controller.view).count == count
+            let words = labels(in: controller.view).joined(separator: "\n")
+            return ["Location", "Microphone", "Camera"].allSatisfy(words.contains)
+                && switches(in: controller.view).count == count
         }
-        try #require(drawn, "the section drew \(switches(in: controller.view).count) switches, not \(count)")
+        try #require(drawn, "the section drew \(labels(in: controller.view)) and \(switches(in: controller.view).count) switches")
         return controller
     }
 
-    @Test func theRowIsThereOnADeviceWithHapticsAndAbsentOnOneWithout() async throws {
+    @Test func theSwitchIsThereOnADeviceWithHapticsAndAbsentOnOneWithout() async throws {
         let lease = try await HostWindow.take()
         defer { lease.give() }
+        // Location, Microphone and Camera are menus; Haptics, last, the one switch.
         let with = model(hapticsAvailable: true)
-        let controller = try await host(with.model, count: 4, in: lease)
-        // Location, Microphone, Camera, then Haptics: the motion sensors have no row.
-        #expect(switches(in: controller.view).count == 4)
+        let controller = try await host(with.model, count: 1, in: lease)
+        #expect(switches(in: controller.view).count == 1)
         let without = model(hapticsAvailable: false)
-        let other = try await host(without.model, count: 3, in: lease)
-        #expect(switches(in: other.view).count == 3)
+        let other = try await host(without.model, count: 0, in: lease)
+        #expect(switches(in: other.view).isEmpty)
     }
 
     @Test func theSwitchIsTheGuestsChoiceAndRoundTrips() async throws {
         let lease = try await HostWindow.take()
         defer { lease.give() }
         let (model, driver) = model(hapticsAvailable: true)
-        let controller = try await host(model, count: 4, in: lease)
+        let controller = try await host(model, count: 1, in: lease)
         var haptics = try #require(switches(in: controller.view).last)
         // On for a new guest.
         #expect(haptics.isOn)
@@ -87,8 +101,7 @@ struct CapabilitiesSectionTests {
         #expect(!driver.haptics)
         #expect(driver.savedGuest?.haptics == false)
         // The other three are as they were.
-        let others = switches(in: controller.view).dropLast()
-        #expect(others.map(\.isOn) == [false, false, false])
+        #expect(model.guest?.location == .ask && model.guest?.microphone == .ask && model.guest?.camera == .ask)
 
         haptics = try #require(switches(in: controller.view).last)
         #expect(!haptics.isOn)
@@ -104,7 +117,7 @@ struct CapabilitiesSectionTests {
         defer { lease.give() }
         let (model, _) = model(hapticsAvailable: true)
         model.guest?.haptics = false
-        let controller = try await host(model, count: 4, in: lease)
+        let controller = try await host(model, count: 1, in: lease)
         #expect(try #require(switches(in: controller.view).last).isOn == false)
     }
 }

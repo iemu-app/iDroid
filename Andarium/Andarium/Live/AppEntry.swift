@@ -16,6 +16,12 @@ struct AppEntry {
     /// the release notes with the ribbon and keeps their record. A launch
     /// that builds an entry without `fromArguments`, as a test does, is not.
     var announcesWhatsNew = false
+    /// Whether this launch starts Android at once where Home has nothing to
+    /// say first (`AppModel.startAtLaunch`): the person's own launch, the one
+    /// kind that does. A harness states its start (`LaunchOverrides.start`),
+    /// and a launch that builds an entry without `fromArguments`, as a test
+    /// does, starts nothing.
+    var startsAtLaunch = false
     /// The build this launch runs (`CFBundleVersion`); nil when the bundle
     /// states none as a number.
     var build = AppEntry.bundleBuild()
@@ -31,10 +37,8 @@ struct AppEntry {
             environment: info.environment,
             processorCount: GuestProcessorLimit.vCPUs(physicalProcessorCount: info.activeProcessorCount)
         )
-        return AppEntry(
-            overrides: overrides,
-            announcesWhatsNew: Self.isPersonsLaunch(overrides: overrides, environment: info.environment)
-        )
+        let persons = Self.isPersonsLaunch(overrides: overrides, environment: info.environment)
+        return AppEntry(overrides: overrides, announcesWhatsNew: persons, startsAtLaunch: persons)
     }
 
     /// The adb key of the guest this launch runs.
@@ -332,11 +336,16 @@ struct AppEntry {
     }
 
     /// An automation launch creates the guest if there is none, erases it
-    /// when asked, and starts it; a normal launch stops at Home.
+    /// when asked, and starts it. The person's launch starts Android where
+    /// there is a guest and Home has nothing to say first; without a guest it
+    /// shows the specs page.
     @MainActor
     func applyDeferred(to model: AppModel) async {
         let launch = overrides
-        guard launch.start != nil || launch.erase else { return }
+        guard launch.start != nil || launch.erase else {
+            if startsAtLaunch { model.startAtLaunch() }
+            return
+        }
         if model.guest == nil {
             model.create(Self.launchGuest(launch, on: model))
             guard await Self.idle(model) else { return }
