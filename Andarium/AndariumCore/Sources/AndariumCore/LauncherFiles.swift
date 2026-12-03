@@ -23,14 +23,75 @@ public struct LauncherApp: Equatable, Sendable, Identifiable {
     public let label: String
     /// The count on its icon; 0 for none.
     public let badge: Int
+    /// What a launcher that names `launcher.library` says of it.
+    public let details: LauncherAppDetails?
 
     public var id: LauncherAppKey { key }
     public var component: AndroidComponent { key.component }
 
-    public init(key: LauncherAppKey, label: String, badge: Int = 0) {
+    public init(key: LauncherAppKey, label: String, badge: Int = 0, details: LauncherAppDetails? = nil) {
         self.key = key
         self.label = label
         self.badge = badge
+        self.details = details
+    }
+}
+
+/// What the App Library sorts an app by, from Android: its package's
+/// manifest category, version code and install time, what its activities
+/// handle (`handles`, a tag each, such as `browser` or `maps`), and how it was
+/// used lately.
+public struct LauncherAppDetails: Equatable, Sendable {
+    /// The most tags of what an app handles.
+    public static let mostTags = 32
+
+    /// `ApplicationInfo.category` by name (`game`, `audio`, `video`, `image`,
+    /// `social`, `news`, `maps`, `productivity`, `accessibility`); nil for none.
+    public var category: String?
+    public var version: Int
+    /// The first install, in milliseconds since 1970; 0 unknown.
+    public var installed: Int
+    public var handles: [String]
+    /// The last use, in milliseconds since 1970; 0 unknown.
+    public var used: Int
+    /// The minutes in the foreground over the last two weeks.
+    public var usage: Int
+
+    public init(category: String? = nil, version: Int = 0, installed: Int = 0, handles: [String] = [], used: Int = 0,
+                usage: Int = 0) {
+        self.category = category
+        self.version = version
+        self.installed = installed
+        self.handles = handles
+        self.used = used
+        self.usage = usage
+    }
+
+    /// The details of an entry of `apps.json`; nil when it has none (no
+    /// `version`). A detail out of shape refuses the file.
+    static func decode(_ entry: [String: Any]) throws -> LauncherAppDetails? {
+        guard let value = entry["version"] else { return nil }
+        func count(_ value: Any?) throws -> Int {
+            guard let value else { return 0 }
+            guard let number = LauncherJSON.int(value), number >= 0 else { throw LauncherFileError.malformed }
+            return number
+        }
+        let version = try count(value)
+        var category: String?
+        if let value = entry["category"] {
+            guard let name = value as? String, LauncherWidgetKind.valid(name) else { throw LauncherFileError.malformed }
+            category = name
+        }
+        var handles: [String] = []
+        if let value = entry["handles"] {
+            guard let tags = value as? [Any], tags.count <= mostTags else { throw LauncherFileError.malformed }
+            handles = try tags.map {
+                guard let tag = $0 as? String, LauncherWidgetKind.valid(tag) else { throw LauncherFileError.malformed }
+                return tag
+            }
+        }
+        return LauncherAppDetails(category: category, version: version, installed: try count(entry["installed"]),
+                                  handles: handles, used: try count(entry["used"]), usage: try count(entry["usage"]))
     }
 }
 
@@ -82,8 +143,9 @@ public struct LauncherApps: Equatable, Sendable {
                 guard let count = LauncherJSON.int(value), count >= 0 else { throw LauncherFileError.malformed }
                 badge = count
             }
+            let details = try LauncherAppDetails.decode(entry)
             guard seen.insert(key).inserted else { continue }
-            apps.append(LauncherApp(key: key, label: LauncherJSON.line(label), badge: badge))
+            apps.append(LauncherApp(key: key, label: LauncherJSON.line(label), badge: badge, details: details))
         }
         return LauncherApps(generation: generation, apps: apps)
     }

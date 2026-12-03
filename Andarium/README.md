@@ -1100,31 +1100,62 @@ address space holds, so this is a fallback.
   guest's host services offer `launcher`, the device draws Home and the
   multitasking cards (`NativeLauncher`; the frames are `LauncherMessage`). It
   is made at the run's first visible Home and released when another app takes
-  the Home role or the run ends. Home is pages of the launcher's apps, folders
-  and widgets in the display-layer region its HomeActivity leaves, under
-  Android's status bar, shade, dialogs and keyboard; it is read from the
-  launcher's files in the instance's data folder, which the guest alone writes
-  (`LauncherFiles`: lowercase names, no symbolic link, bounded, strictly
-  decoded, the last good copy kept). The layout (`LauncherLayout`) holds each
-  page's items in order; `LauncherArrangement` puts the apps it neither places
-  nor hides at the end of the last page, lays each page out on screens of a
-  grid that fits the region, and makes every edit. A tap opens an app or a
-  folder; a long press offers an app's details and its removal from Home,
-  renames or removes a folder, removes a widget, or on an empty place opens
-  the widget picker; an app dragged onto another makes a folder, onto a
-  folder joins it, and anything dragged elsewhere moves there, a drag held at
-  a side turning the page; a folder left with one app becomes that app. Each
-  edit goes to the guest as the whole new layout, which the launcher writes;
-  a guest whose `hello` does not name `launcher.layout2` takes version 1, one
-  list of apps, and gets no folder or widget. A swipe up on Home, or its
-  button, opens the drawer of every app by name, where an app off Home stays
-  (`LauncherDrawer`: its search ignores case, diacritics and width), and for a
-  guest that names `launcher.search` a web search Android performs. Android's
-  Back closes the drawer, a folder or the widget picker, and its Home closes
-  them all (for a guest that names `launcher.panels`, `launcher.cards` while
-  one is open; otherwise only the bar the host draws). The
-  widgets are the host's own: a clock, a search box that opens the drawer's
-  search, and the weather (`LauncherWeather`: Open-Meteo's current conditions
+  the Home role or the run ends. Home is the Today page of widgets, pages of
+  the launcher's apps, folders and widgets above the dock, and the App
+  Library, paged sideways in the display-layer region its HomeActivity
+  leaves, under Android's status bar, shade, dialogs and keyboard; it is read
+  from the launcher's files in the instance's data folder, which the guest
+  alone writes (`LauncherFiles`: lowercase names, no symbolic link, bounded,
+  strictly decoded, the last good copy kept). For a guest whose `hello` names
+  `launcher.layout3` the layout (`LauncherLayout`) is version 3: each item of
+  a page at a cell of the grid of the screen's kind (`LauncherHomeShape`: a
+  phone's 4×6 with a dock of four, a tablet's 6×5 with a dock of six; with
+  columns and rows swapped while the screen stands the other way, an item at
+  the cell of the same place counted row by row), the dock's pinned apps and
+  folders, and the Today page's widgets. `LauncherPlacement` moves an older
+  layout, or one of another grid, onto that grid (an older file goes to the
+  guest once as version 3, which the launcher writes), puts the apps it
+  neither places nor hides after the last item of the last page, and makes
+  every edit: an item goes to the cell it is dropped on and empty cells stay
+  empty, an icon over another pushes the ones from there along to the next
+  empty cell, a widget moves the icons it covers, and what a page cannot hold
+  goes to the next. A guest that names only `launcher.layout2` keeps version
+  2, each page's items in order on a grid that fits the region
+  (`LauncherArrangement`), with no pinned dock and no Today page; one that
+  names neither takes version 1, one list of apps, and gets no folder or
+  widget. A tap opens an app or a folder; a long press offers an app's details
+  and its removal from Home, renames or removes a folder, removes a widget, or
+  on an empty place opens the widget picker for that page; an app dragged onto
+  another (on a page or in the dock) makes a folder, onto a folder joins it,
+  and anything dragged elsewhere moves there, a drag held at a side turning
+  the page; a folder left with one app becomes that app. Each edit goes to
+  the guest as the whole new layout, which the launcher writes. The dock
+  (`LauncherDock`) is a phone's bar of pinned apps and folders; a tablet's
+  holds its pinned ones, then the three apps of the most recent tasks that are
+  not pinned and the App Library's button; PC mode's taskbar stands in for
+  it. Home's view offers the launcher's motion its icons' frames and, over an
+  app, a tablet's dock floating above the bottom edge
+  (`LauncherHomeAnchoring`). The App Library (`LauncherLibrary`), always the
+  last page and not edited, holds every app: the suggestions (the apps used
+  most and lately, then those of the recent tasks), the apps installed in the
+  last 30 days but not with the system, and a folder for each category, the
+  most used first. Its search field, and a pull down on a page, open the list
+  of every app by name (`LauncherDrawer`: its search ignores case, diacritics
+  and width), and for a guest that names `launcher.search` a web search
+  Android performs. An app's category is its manifest's; else the answer of
+  Apple's on-device model (Foundation Models' `SystemLanguageModel`, guided
+  into the categories from the app's name, package and what its activities
+  handle; asked off the main thread a batch at a time only while it is
+  available, and kept by package and version code in the application's caches:
+  `LauncherCategorizer`); else what its activities handle; else Other. A guest
+  that names `launcher.library` gives these details, its use statistics and
+  install times in the apps file. Nothing about the apps leaves the device.
+  Android's Back closes the list, a folder of either kind or the widget
+  picker, and its Home closes them all (for a guest that names
+  `launcher.panels`, `launcher.cards` while one is open; otherwise only the
+  bar the host draws). The
+  widgets are the host's own: a clock, a search box that opens the App
+  Library's search, and the weather (`LauncherWeather`: Open-Meteo's current conditions
   for the location at reduced accuracy rounded to 0.1°, read at most every 30
   minutes and only while Home shows; the location is asked for when the
   widget is added). An Android widget in the layout shows as a placeholder:

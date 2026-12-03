@@ -87,6 +87,14 @@ public enum LauncherDrop: Equatable, Sendable {
     /// At this place of layout page `page`, counted before the dragged item
     /// leaves it; a page past the last is a new one.
     case place(page: Int, index: Int)
+    /// Version 3: at this cell of layout page `page` (`LauncherPlacement`).
+    case cell(page: Int, slot: LauncherSlot)
+    /// Version 3: at this place of the dock, counted before the dragged item
+    /// leaves it.
+    case dock(index: Int)
+    /// Version 3: at this place of the Today page, counted before the
+    /// dragged widget leaves it.
+    case today(index: Int)
 }
 
 /// Home as the native launcher shows it, and the edits the person makes,
@@ -237,6 +245,8 @@ public enum LauncherArrangement {
             return moving(dragged, page: page, index: index, in: layout)
         case let .place(page, index):
             return moving(dragged, page: page, index: index, in: layout)
+        case .cell, .dock, .today:
+            return layout
         }
     }
 
@@ -374,7 +384,10 @@ public enum LauncherArrangement {
                 }
             }
         }.filter { !$0.isEmpty }
-        return LauncherLayout(version: layout.version, pages: pages, hidden: hidden)
+        var result = layout
+        result.pages = pages
+        result.hidden = hidden
+        return result
     }
 
     /// The folder with id `id`.
@@ -490,6 +503,11 @@ public enum LauncherDragToken {
 public struct LauncherHomeOffers: Equatable, Sendable {
     /// Layouts of version 2: pages, folders and widgets.
     public static let layoutCapability = "launcher.layout2"
+    /// Layouts of version 3: items at cells of a grid, the dock and the
+    /// Today page (`LauncherPlacement`).
+    public static let layout3Capability = "launcher.layout3"
+    /// The apps of `apps.json` carry their details (`LauncherAppDetails`).
+    public static let libraryCapability = "launcher.library"
     /// `launcher.search`, a web search Android performs.
     public static let searchCapability = "launcher.search"
     /// `launcher.cards` while a panel is open over Home: a Home in front
@@ -497,13 +515,22 @@ public struct LauncherHomeOffers: Equatable, Sendable {
     public static let panelsCapability = "launcher.panels"
 
     public var layout2: Bool
+    public var layout3: Bool
+    public var library: Bool
     public var search: Bool
     public var panels: Bool
 
     public init(capabilities: Set<String> = []) {
         layout2 = capabilities.contains(Self.layoutCapability)
+        layout3 = layout2 && capabilities.contains(Self.layout3Capability)
+        library = capabilities.contains(Self.libraryCapability)
         search = capabilities.contains(Self.searchCapability)
         panels = capabilities.contains(Self.panelsCapability)
+    }
+
+    /// The newest layout version the launcher takes.
+    public var layoutVersion: Int {
+        layout3 ? 3 : layout2 ? 2 : 1
     }
 }
 

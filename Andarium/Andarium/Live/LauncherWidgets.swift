@@ -5,9 +5,10 @@ import CoreLocation
 import SwiftUI
 import UIKit
 
-/// A widget on Home: the built-in kinds drawn here (clock, search, weather),
-/// an Android widget's placeholder (nothing hosts Android's widgets), or an
-/// empty slot for a kind this version does not know. A long press removes it.
+/// A widget on Home or the Today page: the built-in kinds drawn here (clock,
+/// search, weather), an Android widget's placeholder (nothing hosts Android's
+/// widgets), or an empty slot for a kind this version does not know. A long
+/// press removes it.
 struct LauncherWidgetView: View {
     let model: LauncherHomeModel
     let widget: LauncherWidget
@@ -78,13 +79,13 @@ private struct LauncherClockWidget: View {
     }
 }
 
-/// A search box: it opens the drawer with its search field, which finds
-/// apps and offers a web search.
+/// A search box: it opens the App Library's list with its search field,
+/// which finds apps and offers a web search.
 private struct LauncherSearchWidget: View {
     let model: LauncherHomeModel
 
     var body: some View {
-        Button { model.openDrawer(searching: true) } label: {
+        Button { model.openSearch() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .accessibilityHidden(true)

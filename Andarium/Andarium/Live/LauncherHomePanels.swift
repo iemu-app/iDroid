@@ -4,13 +4,13 @@ import AndariumCore
 import SwiftUI
 import UIKit
 
-/// The app drawer over Home: every app by name, a search field that keeps
-/// the ones whose name holds what was typed, and, for a guest that takes
-/// `launcher.search`, a web search of it. A swipe down from the top of the
-/// list closes it; an app dragged from it goes onto Home.
-struct LauncherDrawerView: View {
+/// The App Library's list over Home: every app by name in sections of its
+/// first letter, a search field that keeps the ones whose name holds what
+/// was typed, and, for a guest that takes `launcher.search`, a web search of
+/// it. A swipe down from the top of the list closes it; an app dragged from
+/// it goes onto Home.
+struct LauncherSearchView: View {
     @Bindable var model: LauncherHomeModel
-    let columns: Int
     @FocusState private var searching: Bool
     @State private var atTop = true
     @State private var keyboard: CGFloat = 0
@@ -21,7 +21,7 @@ struct LauncherDrawerView: View {
         VStack(spacing: 12) {
             header(typed: !text.isEmpty)
             ScrollView {
-                VStack(spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if !text.isEmpty, model.offersSearch {
                         Button { model.webSearch() } label: {
                             Label(String(localized: "Search the Web for “\(text)”"), systemImage: "globe")
@@ -33,21 +33,32 @@ struct LauncherDrawerView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .padding(.bottom, 12)
                     }
                     if apps.isEmpty {
                         Text(String(localized: "No Results"))
                             .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
                             .padding(.top, 40)
-                    }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: max(columns, 1)),
-                              spacing: 12) {
-                        ForEach(apps) { app in
-                            LauncherAppIcon(model: model, app: app, place: .drawer)
-                                .frame(height: 88)
+                    } else if !text.isEmpty {
+                        ForEach(apps) { row($0) }
+                    } else {
+                        ForEach(Self.sections(apps), id: \.letter) { section in
+                            Section {
+                                ForEach(section.apps) { row($0) }
+                            } header: {
+                                Text(verbatim: section.letter)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 4)
+                                    .background(.regularMaterial)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
                         }
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
             }
             .contentMargins(.bottom, max(model.insets.bottom, keyboard) + 12, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
@@ -61,7 +72,7 @@ struct LauncherDrawerView: View {
         .background(.regularMaterial)
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
             let down = value.translation.height
-            if atTop, down > 80, down > abs(value.translation.width) * 1.5 { model.closeDrawer() }
+            if atTop, down > 80, down > abs(value.translation.width) * 1.5 { model.closeSearch() }
         })
         .onAppear {
             guard model.searchOnOpen else { return }
@@ -76,13 +87,57 @@ struct LauncherDrawerView: View {
         }
     }
 
+    /// The apps, in their order, in sections by their first letter, Latin
+    /// letters each their own and anything else together.
+    static func sections(_ apps: [LauncherApp]) -> [(letter: String, apps: [LauncherApp])] {
+        var sections: [(letter: String, apps: [LauncherApp])] = []
+        for app in apps {
+            let first = String(app.label.prefix(1)).folding(options: [.diacriticInsensitive, .caseInsensitive,
+                                                                       .widthInsensitive], locale: nil).uppercased()
+            let letter = first.count == 1 && ("A"..."Z").contains(first) ? first : "#"
+            if let index = sections.firstIndex(where: { $0.letter == letter }) {
+                sections[index].apps.append(app)
+            } else {
+                sections.append((letter, [app]))
+            }
+        }
+        return sections
+    }
+
+    private func row(_ app: LauncherApp) -> some View {
+        Button { model.launch(app) } label: {
+            HStack(spacing: 12) {
+                LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: 40)
+                Text(app.label)
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(app.label)
+        .contextMenu {
+            if model.offersInfo {
+                Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
+            }
+            if !model.onHome(app.key) {
+                Button(String(localized: "Add to Home Screen"), systemImage: "plus.square") { model.addToHome(app.key) }
+            }
+        }
+        .onDrag { model.provider(.app(app.key), from: .library) } preview: {
+            LauncherIconImage(image: model.icons[app.component.identifier], app: app)
+        }
+    }
+
     private func header(typed: Bool) -> some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField(String(localized: "Search Apps"), text: $model.query)
+                TextField(String(localized: "App Library"), text: $model.query)
                     .focused($searching)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
@@ -99,15 +154,9 @@ struct LauncherDrawerView: View {
             .padding(.horizontal, 12)
             .frame(height: 40)
             .background(.thinMaterial, in: Capsule())
-            Button { model.closeDrawer() } label: {
-                Image(systemName: "chevron.down")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
-                    .background(.thinMaterial, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Close"))
+            Button(String(localized: "Cancel")) { model.closeSearch() }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
         }
         .padding(.horizontal, 16)
         .padding(.top, model.insets.top)
@@ -216,7 +265,8 @@ struct LauncherFolderPanel: View {
     }
 }
 
-/// The built-in widgets to add to the screen shown, each in its sizes.
+/// The built-in widgets to add to the page shown (a screen of Home or the
+/// Today page), each in its sizes.
 struct LauncherWidgetPicker: View {
     let model: LauncherHomeModel
     let size: CGSize
@@ -244,7 +294,7 @@ struct LauncherWidgetPicker: View {
         ZStack {
             Color.black.opacity(0.2)
                 .contentShape(Rectangle())
-                .onTapGesture { model.pickerOpen = false }
+                .onTapGesture { model.picker = nil }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -252,7 +302,7 @@ struct LauncherWidgetPicker: View {
                         .font(.title3.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button { model.pickerOpen = false } label: {
+                    Button { model.picker = nil } label: {
                         Image(systemName: "xmark")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)

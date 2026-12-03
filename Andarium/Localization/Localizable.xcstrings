@@ -1450,7 +1450,7 @@
       }
     },
     "All Apps" : {
-      "comment" : "The button on the native Home that opens the app drawer, as VoiceOver reads it.",
+      "comment" : "The button of PC mode's taskbar that opens the menu of every app, as VoiceOver reads it.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -2785,6 +2785,29 @@
         }
       }
     },
+    "App Library" : {
+      "comment" : "The App Library, the native Home's last page; the placeholder of its search field, its button in a tablet's dock.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appライブラリ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App资源库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App資料庫"
+          }
+        }
+      }
+    },
     "App not installed" : {
       "localizations" : {
         "ja" : {
@@ -3105,6 +3128,52 @@
         }
       }
     },
+    "Creativity" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリエイティビティ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创意"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "創意"
+          }
+        }
+      }
+    },
+    "Dock" : {
+      "comment" : "The dock of the native Home, as VoiceOver names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程序坞"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock"
+          }
+        }
+      }
+    },
     "Drizzle" : {
       "comment" : "The weather widget's sky (WMO codes 51 to 55).",
       "localizations" : {
@@ -3124,6 +3193,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "毛毛雨"
+          }
+        }
+      }
+    },
+    "Education" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "教育"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "教育"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "教育"
+          }
+        }
+      }
+    },
+    "Entertainment" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンターテインメント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "娱乐"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "娛樂"
           }
         }
       }
@@ -3243,6 +3358,133 @@
         }
       }
     },
+    "Games" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲーム"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲"
+          }
+        }
+      }
+    },
+    "Health & Fitness" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヘルスケア／フィットネス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康与健身"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康與健身"
+          }
+        }
+      }
+    },
+    "Information & Reading" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "情報と読書"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信息与阅读"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資訊與閱讀"
+          }
+        }
+      }
+    },
+    "library.other" : {
+      "comment" : "A folder of the App Library on the native Home: the apps of no other category.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その他"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他"
+          }
+        }
+      }
+    },
+    "library.social" : {
+      "comment" : "A folder of the App Library on the native Home: social apps, as iOS names it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Social"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソーシャル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "社交"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "社交"
+          }
+        }
+      }
+    },
     "Location Is Off" : {
       "comment" : "The weather widget when Andarium may not use the location: a tap opens Settings.",
       "localizations" : {
@@ -3354,6 +3596,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PC模式"
+          }
+        }
+      }
+    },
+    "Productivity & Finance" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仕事効率化とファイナンス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "效率与财务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生產力與財務"
           }
         }
       }
@@ -3515,6 +3780,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "陣雨"
+          }
+        }
+      }
+    },
+    "Recently Added" : {
+      "comment" : "A folder of the App Library on the native Home: the apps installed lately.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近追加した項目"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近添加"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近加入"
           }
         }
       }
@@ -9236,29 +9524,6 @@
         }
       }
     },
-    "Search Apps" : {
-      "comment" : "The search field of the app drawer on the native Home.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アプリを検索"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索应用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜尋應用程式"
-          }
-        }
-      }
-    },
     "Search the Web for “%@”" : {
       "comment" : "A button in the app drawer of the native Home: searches the web in Android for what was typed.",
       "localizations" : {
@@ -9571,6 +9836,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "分享"
+          }
+        }
+      }
+    },
+    "Shopping & Food" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショッピングとフード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "购物与美食"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "購物與美食"
           }
         }
       }
@@ -10564,6 +10852,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存空間"
+          }
+        }
+      }
+    },
+    "Suggestions" : {
+      "comment" : "A folder of the App Library on the native Home: the apps used most and lately.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提案"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建议"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建議"
           }
         }
       }
@@ -13454,6 +13765,29 @@
         }
       }
     },
+    "Travel" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旅行"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旅行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旅遊"
+          }
+        }
+      }
+    },
     "Try Again" : {
       "localizations" : {
         "ja" : {
@@ -13920,6 +14254,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "將指標用作觸控"
+          }
+        }
+      }
+    },
+    "Utilities" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ユーティリティ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具程式"
           }
         }
       }
