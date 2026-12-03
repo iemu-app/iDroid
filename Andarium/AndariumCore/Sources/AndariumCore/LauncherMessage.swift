@@ -22,14 +22,16 @@ public enum LauncherMessage: Equatable, Sendable {
     /// The guest's smallest width and the navigation bar the host draws on
     /// a large screen (a guest whose `hello` names `launcher.bar`).
     case bar(LauncherBar)
-    // The host's.
-    case open(LauncherAppKey)
-    case task(id: Int, action: LauncherTaskAction)
+    // The host's. `animate` false on `open`, `task` and `goHome` (a guest
+    // whose `hello` names `launcher.motion`) asks for no window animation of
+    // Android's: the host draws the motion itself.
+    case open(LauncherAppKey, animate: Bool = true)
+    case task(id: Int, action: LauncherTaskAction, animate: Bool = true)
     /// Android's split screen shows two of the tasks, `first` on the left
     /// (or the top) (a guest whose `hello` names `launcher.split`).
     case split(first: Int, second: Int)
     /// Go to Android's Home.
-    case goHome
+    case goHome(animate: Bool = true)
     /// The mode the guest's screen is used in, which the host decides from
     /// its smallest width; the host draws a large screen's navigation bar
     /// once it said one.
@@ -60,6 +62,8 @@ public enum LauncherMessage: Equatable, Sendable {
 extension LauncherMessage {
     /// The longest query of `search`, in UTF-16 code units.
     public static let longestQuery = 1024
+    /// The guest's capability that it takes `animate` false.
+    public static let motionCapability = "launcher.motion"
 }
 
 /// iDroidLauncher's Home: shown or not, the display-layer region its window
@@ -83,6 +87,16 @@ public struct LauncherHomeState: Equatable, Sendable {
         self.region = region
         self.navigation = navigation
         self.gestureInset = gestureInset
+    }
+
+    /// The height in guest pixels of the strip at the bottom of a Home that
+    /// shows where three-button navigation's bar is (the inset is the bar's
+    /// height then), which the host reserves for the guest: the frame between
+    /// the buttons is transparent over Home, so a touch there would land on
+    /// the native Home instead. Nil in gesture navigation, whose band the host
+    /// takes itself, and while Home does not show.
+    public var navigationBar: Int? {
+        visible && navigation == .buttons && gestureInset > 0 ? gestureInset : nil
     }
 }
 
@@ -182,6 +196,10 @@ extension LauncherMessage {
         func app(_ type: String, _ key: LauncherAppKey) -> [String: Any] {
             ["t": type, "component": key.component.identifier, "user": key.user]
         }
+        /// `animate` is said only when it is false.
+        func animated(_ fields: [String: Any], _ animate: Bool) -> [String: Any] {
+            animate ? fields : fields.merging(["animate": false]) { $1 }
+        }
         switch self {
         case let .role(home):
             return (["t": "launcher.role", "home": home], Data())
@@ -208,14 +226,14 @@ extension LauncherMessage {
         case let .bar(bar):
             return (["t": "launcher.bar", "sw": bar.smallestWidth, "kind": bar.kind.rawValue, "shown": bar.shown,
                      "height": bar.height, "dark": bar.dark, "ime": bar.keyboard], Data())
-        case let .open(key):
-            return (app("launcher.open", key), Data())
-        case let .task(id, action):
-            return (["t": "launcher.task", "id": id, "action": action.rawValue], Data())
+        case let .open(key, animate):
+            return (animated(app("launcher.open", key), animate), Data())
+        case let .task(id, action, animate):
+            return (animated(["t": "launcher.task", "id": id, "action": action.rawValue], animate), Data())
         case let .split(first, second):
             return (["t": "launcher.split", "first": first, "second": second], Data())
-        case .goHome:
-            return (["t": "launcher.home.go"], Data())
+        case let .goHome(animate):
+            return (animated(["t": "launcher.home.go"], animate), Data())
         case let .mode(mode):
             return (["t": "launcher.mode", "mode": mode.rawValue], Data())
         case .back:
@@ -250,6 +268,7 @@ extension LauncherMessage {
             guard let key = LauncherJSON.key(fields) else { throw malformed }
             return key
         }
+        var animate: Bool { LauncherJSON.bool(fields["animate"]) ?? true }
         switch type {
         case "launcher.role":
             return .role(home: try bool("home"))
@@ -297,14 +316,14 @@ extension LauncherMessage {
                 height: min(max(height, 0), LauncherHomeState.largestInset),
                 dark: LauncherJSON.bool(fields["dark"]) ?? false, keyboard: LauncherJSON.bool(fields["ime"]) ?? false))
         case "launcher.open":
-            return .open(try app())
+            return .open(try app(), animate: animate)
         case "launcher.task":
             guard let action = (fields["action"] as? String).flatMap(LauncherTaskAction.init) else { throw malformed }
-            return .task(id: try int("id"), action: action)
+            return .task(id: try int("id"), action: action, animate: animate)
         case "launcher.split":
             return .split(first: try int("first"), second: try int("second"))
         case "launcher.home.go":
-            return .goHome
+            return .goHome(animate: animate)
         case "launcher.mode":
             guard let mode = (fields["mode"] as? String).flatMap(LauncherMode.init) else { throw malformed }
             return .mode(mode)

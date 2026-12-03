@@ -1168,11 +1168,28 @@ address space holds, so this is a fallback.
   a card, and Split Screen in the menu of a card's icon has Android's split
   screen show the next card tapped beside it (WM Shell's, for a guest that
   offers `launcher.split`). In three-button navigation Recents opens them and
-  they leave the navigation bar uncovered. In gesture navigation a touch that
+  they leave the navigation bar uncovered. Over Home, every touch on Android's
+  status bar and three-button navigation bar is the guest's, though its frame
+  is transparent between their icons. In gesture navigation a touch that
   starts in the bottom gesture inset is the device's alone (`LauncherGesture`),
-  and Android gets only its result: up goes Home, up and a pause opens the
-  cards with the frame shrinking into its card, and sideways brings the
-  previous or next task to the front. The screen edges' deferral is unchanged.
+  and Android gets only its result. What shows is one function of the
+  finger's position (`LauncherGestureTrack`): on a large screen whose Home
+  offers its dock the dock comes out over the app first, then the app shrinks
+  toward its card with its foot under the finger; sideways, the app and the
+  task it goes to move side by side. The release is read from where the
+  finger's throw would end (`LauncherProjection`), a pause and a flick: a
+  flick or a far swipe up goes Home, a pause once the app has shrunk opens
+  the cards, and pulled back down the app returns; on a large screen a
+  release once the cards have begun opens them too, with the dock, and a
+  shorter one leaves the dock out. A finger catches an app springing back.
+  Apps open out of their icon on Home's page or dock in front and close onto
+  it, through the swipe or the bar's Home (`LauncherMotionView`, where
+  `LauncherHomeAnchoring` gives the icon), and from or to the screen's middle
+  where no icon shows or the scene is not one app's (split screen, desktop
+  windows). The motion's springs are `LauncherSpring`'s, and its last frame
+  covers the guest until the guest shows what was asked
+  (`LauncherMotionTiming`); a guest that offers `launcher.motion` then plays
+  no window animation of its own. The screen edges' deferral is unchanged.
   On a large screen (a smallest width of 600 dp or more) SystemUI draws no
   navigation bar: iDroidLauncher's window gives Android its insets, and once
   the device has told the guest its mode (`LauncherMode`, from the smallest
