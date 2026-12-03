@@ -23,6 +23,7 @@ final class LauncherHost {
     private var offersSplit = false
     private var offersBar = false
     private var offersDesktop = false
+    private var offersMotion = false
     /// The guest's last `launcher.bar`, and the mode last sent for it.
     private var bar: LauncherBar?
     private var sentMode: LauncherMode?
@@ -60,6 +61,7 @@ final class LauncherHost {
         offersSplit = capabilities.contains("launcher.split")
         offersBar = capabilities.contains("launcher.bar")
         offersDesktop = capabilities.contains("launcher.desktop")
+        offersMotion = capabilities.contains(LauncherMessage.motionCapability)
         // The guest says its bar again, and hears its mode again.
         bar = nil
         sentMode = nil
@@ -68,6 +70,7 @@ final class LauncherHost {
         launcher?.offersCards = offersCards
         launcher?.homeOffers = homeOffers
         launcher?.offersSplit = offersSplit
+        launcher?.offersMotion = offersMotion
         launcher?.connected()
         updateChoice()
     }
@@ -115,6 +118,7 @@ final class LauncherHost {
                 made.offersCards = offersCards
                 made.homeOffers = homeOffers
                 made.offersSplit = offersSplit
+                made.offersMotion = offersMotion
                 made.bar = bar
                 made.start()
                 sendMode()
@@ -164,7 +168,9 @@ final class LauncherHost {
 /// instance's data folder, and the multitasking cards and the gesture bar
 /// over the guest's display (`LauncherOverlayView`). Android keeps its own
 /// status bar, shade, dialogs and keyboard over Home; the person's actions
-/// go to the guest as `LauncherMessage`s.
+/// go to the guest as `LauncherMessage`s. Apps open out of their icons and
+/// close onto them (`LauncherMotionView`), where Home says where they are
+/// (`homeAnchors`).
 @MainActor
 final class NativeLauncher {
     /// The run's launcher, for the display's region views.
@@ -202,6 +208,16 @@ final class NativeLauncher {
     private var holdsBack = false
     private(set) var gestureMoving = false
 
+    /// Home's side of the motion: its icons' frames, and the dock a swipe
+    /// brings out over an app. Without it apps open from and close to the
+    /// screen's middle and a swipe has no dock stage.
+    weak var homeAnchors: LauncherHomeAnchoring?
+    /// Whether Home's dock is out over the app in front.
+    private(set) var dockShown = false
+    /// The guest plays no window animation of its own where the host asks
+    /// (`launcher.motion`).
+    var offersMotion = false
+
     var home: LauncherHomeState {
         didSet {
             guard home != oldValue else { return }
@@ -212,6 +228,8 @@ final class NativeLauncher {
             // Android went Home over the cards; a guest that takes `cards` says so itself.
             if home.visible, !oldValue.visible, overviewShown, !offersCards { overlay.hideOverview(animated: true) }
             if !home.visible, oldValue.visible { homeModel.closePanels() }
+            // The dock out over an app goes as Home comes, unless the cards have it.
+            if home.visible, !oldValue.visible, !overviewShown { putDockAway() }
             updateHeldBack()
             updateShown()
         }
@@ -220,6 +238,7 @@ final class NativeLauncher {
     var tasks: LauncherTaskList {
         didSet {
             guard tasks != oldValue else { return }
+            if tasks.foreground != oldValue.foreground, !overviewShown { putDockAway() }
             thumbnails.retain(Set(tasks.tasks.map(\.id)))
             overlay.tasksChanged()
             updateCapture()
@@ -277,7 +296,7 @@ final class NativeLauncher {
         self.offersInfo = offersInfo
         self.active = active
         homeModel.offersInfo = offersInfo
-        homeModel.open = { [weak self] app in self?.send(.open(app.key)) }
+        homeModel.open = { [weak self] app in self?.openFromHome(app) }
         homeModel.info = { [weak self] key in self?.send(.info(key)) }
         homeModel.edit = { [weak self] change in self?.edit(change) }
         homeModel.search = { [weak self] query in
@@ -334,6 +353,7 @@ final class NativeLauncher {
     }
 
     func disconnected() {
+        putDockAway()
         connectedNow = false
         overlay.connectionLost()
         overlay.stateChanged()
@@ -551,6 +571,12 @@ final class NativeLauncher {
     func showOverview() {
         guard !overviewShown else { return }
         if let id = captureTarget(active: active) { capture(id) }
+        showOverviewFromGesture()
+    }
+
+    /// The cards a swipe opened, whose frame was copied as the finger went down.
+    func showOverviewFromGesture() {
+        guard !overviewShown else { return }
         returnTask = home.visible ? nil : tasks.foregroundTask?.id
         overlay.showOverview()
         // Android's Home comes to the front under the cards, its frame copied above.
@@ -568,17 +594,21 @@ final class NativeLauncher {
         if offersCards { send(.cards(shown: held)) }
     }
 
-    /// Closes the cards and brings task `id` to the front, or stays Home.
+    /// Closes the cards and brings task `id` to the front, or stays Home;
+    /// the cards fade over Android's change.
     private func leaveOverview(to id: Int?) {
         overlay.hideOverview(animated: true)
-        if let id, tasks.tasks.contains(where: { $0.id == id }) { send(.task(id: id, action: .front)) }
+        if let task = tasks.tasks.first(where: { $0.id == id }) { bringToFront(task, hostMotion: true) }
     }
 
     func overviewDidChange(shown: Bool) {
         overviewShown = shown
         updateShown()
         homeContainer.dimmed = shown
-        if !shown { returnTask = nil }
+        if !shown {
+            returnTask = nil
+            putDockAway()
+        }
         updateHeldBack()
         updateCapture()
     }
@@ -588,8 +618,10 @@ final class NativeLauncher {
         updateCapture()
     }
 
-    func bringToFront(_ task: LauncherTask) {
-        send(.task(id: task.id, action: .front))
+    /// Brings `task` to the front; `hostMotion` where the host's motion
+    /// covers Android's change, which then plays no animation of its own.
+    func bringToFront(_ task: LauncherTask, hostMotion: Bool = false) {
+        send(.task(id: task.id, action: .front, animate: !(hostMotion && offersMotion)))
     }
 
     /// Android's split screen shows `first` on the left (or the top) and
@@ -610,13 +642,20 @@ final class NativeLauncher {
         goHome()
     }
 
-    func goHome() {
-        send(.goHome)
+    /// Android's Home; `hostMotion` as for `bringToFront`.
+    func goHome(hostMotion: Bool = false) {
+        send(.goHome(animate: !(hostMotion && offersMotion)))
     }
 
-    /// The bar's Home: the cards and Home's panels close too.
+    /// The bar's Home: the cards and Home's panels close too, and an app in
+    /// front goes onto its icon.
     func pressHome() {
-        if overviewShown { overlay.hideOverview(animated: true) }
+        putDockAway()
+        if overviewShown {
+            overlay.hideOverview(animated: true)
+        } else if overlay.zoomHome() {
+            return
+        }
         homeModel.closePanels()
         goHome()
     }
@@ -625,6 +664,77 @@ final class NativeLauncher {
     func back() {
         if home.visible, !overviewShown, homeModel.closeFrontPanel() { return }
         send(.back)
+    }
+
+    // MARK: Motion
+
+    /// An app tapped on Home (its page, dock, a folder or the drawer) opens
+    /// out of its icon where Home shows it in front, else out of the
+    /// screen's middle; in PC mode it opens as Android's desktop window does.
+    private func openFromHome(_ app: LauncherApp) {
+        putDockAway()
+        var zoomed = false
+        if active, connectedNow, !overviewShown, bar?.kind != .taskbar {
+            let package = app.key.component.packageName
+            let anchor = homeModel.drawerOpen || homeModel.pickerOpen
+                ? nil : homeAnchors?.iconFrame(forPackage: package, in: overlay)
+            let task = tasks.tasks.first { $0.component == app.key.component && $0.user == app.key.user }
+            zoomed = overlay.zoomOpen(
+                icon: icons[app.key.component.identifier], anchor: anchor, thumbnail: task.flatMap { thumbnails[$0.id] }
+            ) { [weak self] in
+                guard let self else { return true }
+                return !self.homeRegionShown && self.tasks.foregroundTask?.component?.packageName == package
+            }
+        }
+        send(.open(app.key, animate: !(zoomed && offersMotion)))
+    }
+
+    /// Where the app in front closes to: its icon on Home's page or dock in
+    /// front, in `view`'s points, for one app's scene outside PC mode; nil
+    /// for the middle of the screen.
+    func closeAnchor(in view: UIView) -> CGRect? {
+        let task = tasks.foregroundTask
+        guard bar?.kind != .taskbar, LauncherZoom.closesOntoIcon(task), let package = task?.component?.packageName
+        else { return nil }
+        return homeAnchors?.iconFrame(forPackage: package, in: view)
+    }
+
+    /// Whether the frame shown has Home's region in it: Home shows.
+    var homeRegionShown: Bool {
+        screen?.displayLayers.contains { Int($0.id) == home.region } ?? false
+    }
+
+    /// Home's view while its region is not shown, for the motion to show
+    /// behind an app; the region takes it back as it shows.
+    var lendableHome: UIView? {
+        homeContainer.superview == nil ? homeContainer : nil
+    }
+
+    /// Whether a swipe up from the gesture bar brings Home's dock out before
+    /// the app shrinks: on a large screen in gesture navigation (the host
+    /// draws the pill), with an app in front and a Home that has the dock.
+    var dockStage: Bool {
+        homeAnchors != nil && bar?.kind == .gestures && !home.visible && !overviewShown && tasks.foregroundTask != nil
+    }
+
+    func revealDock(_ progress: Double) {
+        homeAnchors?.revealDock(CGFloat(min(max(progress, 0), 1)))
+    }
+
+    func settleDock(shown: Bool) {
+        guard let homeAnchors else { return }
+        dockShown = shown
+        homeAnchors.settleDock(shown: shown)
+    }
+
+    /// The dock left out over an app goes.
+    private func putDockAway() {
+        if dockShown { settleDock(shown: false) }
+    }
+
+    /// A touch reached the guest: a dock left out over the app goes.
+    func guestTouched() {
+        if !overviewShown { putDockAway() }
     }
 
     // MARK: PC mode's taskbar

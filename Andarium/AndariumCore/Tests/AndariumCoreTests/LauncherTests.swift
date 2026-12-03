@@ -75,7 +75,10 @@ struct LauncherTests {
             .task(id: 31, action: .front),
             .task(id: 29, action: .remove),
             .split(first: 31, second: 29),
-            .goHome,
+            .goHome(),
+            .goHome(animate: false),
+            .open(Self.key(Self.mail), animate: false),
+            .task(id: 31, action: .front, animate: false),
             .mode(.phone),
             .mode(.tablet),
             .mode(.pc),
@@ -102,7 +105,13 @@ struct LauncherTests {
     }
 
     @Test func theHostsMessagesAreTheProtocolsFrames() throws {
-        #expect(try header(.launcher(.goHome)).0 == #"{"t":"launcher.home.go"}"#)
+        #expect(try header(.launcher(.goHome())).0 == #"{"t":"launcher.home.go"}"#)
+        // The host draws the motion: Android plays none of its own.
+        #expect(try header(.launcher(.goHome(animate: false))).0 == #"{"animate":false,"t":"launcher.home.go"}"#)
+        #expect(try header(.launcher(.open(Self.key(Self.maps, user: 10), animate: false))).0
+            == #"{"animate":false,"component":"com.example.maps\/com.example.maps.Maps","t":"launcher.open","user":10}"#)
+        #expect(try header(.launcher(.task(id: 4, action: .front, animate: false))).0
+            == #"{"action":"front","animate":false,"id":4,"t":"launcher.task"}"#)
         #expect(try header(.launcher(.open(Self.key(Self.maps, user: 10)))).0
             == #"{"component":"com.example.maps\/com.example.maps.Maps","t":"launcher.open","user":10}"#)
         #expect(try header(.launcher(.task(id: 4, action: .remove))).0 == #"{"action":"remove","id":4,"t":"launcher.task"}"#)
@@ -437,24 +446,11 @@ struct LauncherTests {
         #expect(LauncherCapture.task(home, homeVisible: false, overviewShown: false, active: true, gesture: false) == nil)
     }
 
-    // MARK: Gesture bar
+    // MARK: Gesture bar (a phone's; LauncherMotionTests has a large screen's)
 
     /// Plays a path of (x, y, time) points through a gesture.
     private func play(_ path: [(Double, Double, Double)], ticks: [Double] = []) -> LauncherGesture.Outcome {
-        var gesture = LauncherGesture()
-        let first = path[0]
-        gesture.begin(at: CGPoint(x: first.0, y: first.1), time: first.2)
-        var pending = ticks
-        for point in path.dropFirst().dropLast() {
-            while let tick = pending.first, tick < point.2 {
-                gesture.tick(at: tick)
-                pending.removeFirst()
-            }
-            gesture.move(to: CGPoint(x: point.0, y: point.1), time: point.2)
-        }
-        let last = path[path.count - 1]
-        for tick in pending where tick < last.2 { gesture.tick(at: tick) }
-        return gesture.end(at: CGPoint(x: last.0, y: last.1), time: last.2)
+        LauncherMotionTests.play(path, ticks: ticks, track: LauncherGestureTrack())
     }
 
     @Test func aSwipeUpGoesHome() {
@@ -488,15 +484,20 @@ struct LauncherTests {
         #expect(play([(100, 800, 0), (115, 800, 0.2), (130, 800, 0.4), (130, 800, 0.6)]) == .cancel)
         // Short but quick.
         #expect(play([(100, 800, 0), (115, 800, 0.01), (140, 800, 0.03), (160, 800, 0.05)]) == .switchTask(.previous))
+        // Thrown back the other way.
+        #expect(play([(100, 800, 0), (180, 800, 0.2), (170, 800, 0.22), (150, 800, 0.24)]) == .cancel)
     }
 
     @Test func theFrameShrinksWithTheSwipe() {
         var gesture = LauncherGesture()
         gesture.begin(at: CGPoint(x: 0, y: 800), time: 0)
-        #expect(gesture.progress == 0)
+        #expect(gesture.card == 0)
         gesture.move(to: CGPoint(x: 0, y: 740), time: 0.1)
         #expect(gesture.phase == .vertical)
-        #expect(abs(gesture.progress - 0.5) < 1e-9)
+        #expect(gesture.distance == 60)
+        #expect(abs(gesture.card - 60 / gesture.track.cardTravel) < 1e-9)
+        // A phone has no dock.
+        #expect(gesture.dock == 0)
         gesture.cancel()
         #expect(gesture.phase == .idle)
         #expect(gesture.end(at: .zero, time: 1) == .cancel)

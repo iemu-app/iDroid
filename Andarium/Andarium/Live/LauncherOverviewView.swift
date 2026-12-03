@@ -268,7 +268,8 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
             }
             return
         }
-        launcher.bringToFront(card.task)
+        // The card growing into the screen covers Android's change.
+        launcher.bringToFront(card.task, hostMotion: true)
         shownForeground = card.task.id
         let target = superview.map { convert(guestScreen, from: $0) } ?? bounds
         let start = convert(card.imageFrame, from: card)

@@ -19,7 +19,13 @@ final class LauncherOverlayView: UIView {
     private var gesture = LauncherGesture()
     private weak var tracked: UITouch?
     private var ticker: CADisplayLink?
-    private var drag: LauncherFrameDrag?
+    /// The app's card as a swipe, an opening or Home moves it.
+    private var motion: LauncherMotionView?
+    /// What the display showed as the finger went down, for a swipe's card.
+    private var shown: UIView?
+    /// Whether the swipe was holding at its last move, for the haptic as it begins.
+    private var held = false
+    private let haptics = UIImpactFeedbackGenerator(style: .light)
     private var overview: LauncherOverviewView?
     private var barView: LauncherBarView?
     /// PC mode's menu of every app, over a layer that closes it at a touch beside it.
@@ -49,6 +55,8 @@ final class LauncherOverlayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // A motion made for other bounds ends.
+        if let motion, motion.frame != bounds { endMotion() }
         stateChanged()
     }
 
@@ -117,6 +125,7 @@ final class LauncherOverlayView: UIView {
 
     func connectionLost() {
         cancelGesture()
+        endMotion()
         hideOverview(animated: false)
         hideAppMenu()
     }
@@ -209,11 +218,26 @@ final class LauncherOverlayView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard tracked == nil, let touch = touches.first, gestures, let launcher else { return }
         tracked = touch
-        gesture.begin(at: touch.location(in: self), time: touch.timestamp)
-        // The frame of the task in front, before the drag moves it.
-        if overview == nil, !launcher.home.visible, let task = launcher.tasks.foregroundTask {
-            launcher.capture(task.id)
+        let guest = guestRect
+        gesture.track = LauncherGestureTrack(dockStage: overview == nil && launcher.dockStage, size: guest.size)
+        // A finger catches an app springing back to full size where it is,
+        // and a dock left out goes on from out; any other motion still
+        // covering the guest ends at once.
+        var caught: CGPoint?
+        if let motion, motion.catchable, overview == nil {
+            caught = gesture.track.caught(motion.stop(), in: guest, dockShown: launcher.dockShown)
+        } else {
+            endMotion()
+            if gesture.track.dockStage, launcher.dockShown { caught = CGPoint(x: 0, y: gesture.track.cardStart) }
         }
+        gesture.begin(at: touch.location(in: self), time: touch.timestamp, caught: caught)
+        held = false
+        if motion == nil, overview == nil {
+            // The frame of the task in front, before the swipe moves it.
+            if !launcher.home.visible, let task = launcher.tasks.foregroundTask { launcher.capture(task.id) }
+            shown = launcher.displayView?.snapshotShownFrame()
+        }
+        haptics.prepare()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         ticker = link
@@ -251,157 +275,260 @@ final class LauncherOverlayView: UIView {
     }
 
     private func cancelGesture() {
-        guard tracked != nil || drag != nil else { return }
+        guard tracked != nil else { return }
         gesture.cancel()
         endTracking()
         finish(.cancel)
     }
 
-    /// The frame follows the finger once the gesture has a direction; over
-    /// the cards, only a swipe up does anything.
+    /// The guest's screen in this view's points.
+    private var guestRect: CGRect {
+        guard let screen = launcher?.displayView else { return bounds }
+        return screen.guestScreenRect.map { convert($0, from: screen) } ?? bounds
+    }
+
+    private var dark: Bool { traitCollection.userInterfaceStyle == .dark }
+
+    /// What shows follows the finger (`LauncherGestureTrack`): on a large
+    /// screen the dock first, then the app shrinking toward its card, its
+    /// foot under the finger; sideways, the app and the task it goes to side
+    /// by side. Over the cards only a swipe up does anything.
     private func follow() {
         guard overview == nil, let launcher else { return }
         switch gesture.phase {
-        case .vertical, .horizontal:
-            if drag == nil, let screen = launcher.displayView, let snapshot = screen.snapshotShownFrame() {
-                let made = LauncherFrameDrag(snapshot: snapshot, frame: bounds,
-                                             dark: traitCollection.userInterfaceStyle == .dark)
-                addSubview(made)
-                drag = made
-                launcher.gestureDidChange(moving: true)
+        case .vertical:
+            if gesture.track.dockStage { launcher.revealDock(gesture.dock) }
+            // A pause that would open the cards is felt, as on iOS.
+            if gesture.holding, !held { haptics.impactOccurred() }
+            held = gesture.holding
+            guard gesture.card > 0 || motion != nil, let motion = swipeMotion() else { return }
+            motion.show(card: gesture.track.frame(distance: gesture.distance, sideways: gesture.sideways,
+                                                  in: motion.screen),
+                        progress: gesture.card)
+        case .horizontal:
+            guard let motion = swipeMotion() else { return }
+            motion.slide(by: CGFloat(gesture.sideways)) { [weak self] fromLeft in
+                guard let self, let task = launcher.tasks.target(of: fromLeft ? .previous : .next) else { return nil }
+                return self.card(of: task)
             }
-            drag?.follow(translation: gesture.translation, progress: gesture.progress, holding: gesture.holding,
-                         vertical: gesture.phase == .vertical)
         case .idle, .pending:
             break
         }
     }
 
+    /// The motion of a swipe, made the first time the app moves: a card of
+    /// what showed as the finger went down, over Home where Home's view is
+    /// free to lend.
+    private func swipeMotion() -> LauncherMotionView? {
+        if let motion { return motion }
+        guard let launcher, let copy = shown else { return nil }
+        let guest = guestRect
+        let card = LauncherMotionCard(content: copy, size: bounds.size, screen: guest,
+                                      icon: launcher.icon(for: launcher.tasks.foregroundTask?.component))
+        let made = LauncherMotionView(frame: bounds, screen: guest, card: card, dark: dark)
+        if let home = launcher.lendableHome { made.lend(home) }
+        addSubview(made)
+        motion = made
+        launcher.gestureDidChange(moving: true)
+        return made
+    }
+
+    /// A card of `task`: its last frame, or its icon on a plain screen.
+    private func card(of task: LauncherTask) -> LauncherMotionCard {
+        let size = guestRect.size
+        let screen = CGRect(origin: .zero, size: size)
+        let icon = launcher?.icon(for: task.component)
+        if let thumbnail = launcher?.thumbnail(for: task) {
+            let image = UIImageView(image: thumbnail)
+            image.contentMode = .scaleAspectFill
+            image.clipsToBounds = true
+            return LauncherMotionCard(content: image, size: size, screen: screen, icon: icon)
+        }
+        return LauncherMotionCard(content: LauncherMotionCard.splash(size: size, icon: icon, dark: dark), size: size,
+                                  screen: screen, icon: icon)
+    }
+
+    /// What the release does (`LauncherGesture.outcome`), the motion going
+    /// on from where the finger left it with the finger's velocity.
     private func finish(_ outcome: LauncherGesture.Outcome) {
         guard let launcher else { return }
-        let drag = self.drag
-        self.drag = nil
-        defer { if drag != nil { launcher.gestureDidChange(moving: false) } }
+        let velocity = gesture.release?.velocity ?? .zero
+        let dockStage = gesture.track.dockStage
+        held = false
+        defer { shown = nil }
         if overview != nil {
             if outcome == .home {
                 launcher.goHome()
                 hideOverview(animated: true)
             }
-            drag?.removeFromSuperview()
+            endMotion()
             return
         }
         switch outcome {
         case .home where launcher.home.visible:
             launcher.closeHomePanels()
-            drag?.restore()
+            settleBack(velocity: velocity)
         case .home:
-            launcher.goHome()
-            drag?.leave(toward: CGPoint(x: bounds.midX, y: bounds.maxY * 0.6))
+            if dockStage { launcher.settleDock(shown: false) }
+            goHome(velocity: velocity)
         case .overview:
-            showOverview()
-            if let drag, let card = overview?.focusedCardFrame() {
-                bringSubviewToFront(drag)
-                drag.settle(into: convert(card, from: overview))
-            } else {
-                drag?.removeFromSuperview()
-            }
+            // The cards have the dock in them.
+            if dockStage { launcher.settleDock(shown: true) }
+            openCards(velocity: velocity)
+        case .dock:
+            launcher.settleDock(shown: true)
+            settleBack(velocity: velocity)
         case let .switchTask(direction):
-            if let target = launcher.tasks.target(of: direction) {
-                launcher.bringToFront(target)
-                drag?.slide(right: direction == .previous)
-            } else {
-                drag?.restore()
-            }
+            if dockStage { launcher.settleDock(shown: false) }
+            switchTask(direction, velocity: velocity)
         case .cancel:
-            drag?.restore()
+            if dockStage { launcher.settleDock(shown: false) }
+            settleBack(velocity: velocity)
         }
     }
-}
 
-/// The guest's frame as the gesture bar drags it: a snapshot over Home's
-/// background, shrinking as it goes up and moving with the finger.
-private final class LauncherFrameDrag: UIView {
-    private let snapshot: UIView
-    private let backdrop = UIView()
-
-    init(snapshot: UIView, frame: CGRect, dark: Bool) {
-        self.snapshot = snapshot
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        backdrop.frame = bounds
-        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        backdrop.backgroundColor = dark ? UIColor(white: 0.04, alpha: 1) : UIColor(white: 0.2, alpha: 1)
-        backdrop.alpha = 0
-        addSubview(backdrop)
-        snapshot.frame = bounds
-        snapshot.layer.cornerCurve = .continuous
-        snapshot.layer.masksToBounds = true
-        addSubview(snapshot)
+    /// The app springs back to full size; a finger may catch it on the way.
+    private func settleBack(velocity: CGPoint) {
+        guard let motion else { return }
+        let from = motion.card.frame
+        let sideways = abs(from.midX - motion.screen.midX) > abs(from.maxY - motion.screen.maxY)
+        let relative = sideways
+            ? LauncherSpring.relativeVelocity(Double(velocity.x), from: Double(from.midX), to: Double(motion.screen.midX))
+            : LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(from.maxY), to: Double(motion.screen.maxY))
+        motion.settle(to: motion.screen, progress: 0, spring: .settle, velocity: relative, catchable: true) {
+            [weak self, weak motion] in self?.motionEnded(motion)
+        }
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    /// Home: the app goes onto its icon on Home's page or dock in front, for
+    /// one app's scene, or shrinks away into the middle of the screen; what
+    /// Home showed covers the guest until its Home shows.
+    private func goHome(velocity: CGPoint) {
+        guard let launcher else { return }
+        guard let motion = swipeMotion() else {
+            launcher.goHome()
+            return
+        }
+        // Home's view is lent and in the window: its icon's frame is now.
+        let anchor = launcher.closeAnchor(in: self)
+        let target = LauncherZoom.anchor(icon: anchor, in: motion.screen)
+        motion.freezeBehind()
+        launcher.goHome(hostMotion: true)
+        let relative = LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(motion.card.frame.midY),
+                                                       to: Double(target.midY))
+        let corner = anchor.map { $0.width * LauncherZoom.iconCornerShare } ?? LauncherMotionView.corner
+        motion.settle(to: target, progress: 0, icon: anchor == nil ? 0 : 1, corner: corner, alpha: anchor == nil ? 0 : 1,
+                      spring: .home, velocity: relative, catchable: false) { [weak self, weak motion, weak launcher] in
+            self?.cover(motion) { launcher?.homeRegionShown ?? true }
+        }
     }
 
-    func follow(translation: CGPoint, progress: Double, holding: Bool, vertical: Bool) {
-        if vertical {
-            let shrink = holding ? 0.55 : max(0.5, 1 - 0.4 * progress)
-            let lift = min(0, translation.y) * 0.5
-            let options: UIView.AnimationOptions = [.beginFromCurrentState, .allowUserInteraction]
-            UIView.animate(withDuration: holding ? 0.18 : 0, delay: 0, options: options) {
-                self.snapshot.transform = CGAffineTransform(translationX: translation.x * 0.3, y: lift)
-                    .scaledBy(x: shrink, y: shrink)
-                self.snapshot.layer.cornerRadius = 40 * (1 - shrink) / 0.5
-                self.backdrop.alpha = min(1, progress * 1.5)
-            }
+    /// The cards: the app becomes the card of its task.
+    private func openCards(velocity: CGPoint) {
+        guard let launcher else { return }
+        launcher.showOverviewFromGesture()
+        guard let motion else { return }
+        guard let card = overview?.focusedCardFrame() else { return motionEnded(motion) }
+        let target = convert(card, from: overview)
+        motion.clearBehind()
+        bringSubviewToFront(motion)
+        let relative = LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(motion.card.frame.midY),
+                                                       to: Double(target.midY))
+        motion.settle(to: target, progress: 1, corner: LauncherOverviewView.cardCorner, spring: .cards,
+                      velocity: relative, catchable: false) { [weak self, weak motion] in self?.motionEnded(motion) }
+    }
+
+    /// The previous or next task takes the screen from the side it was
+    /// swiped from, and covers the guest until it is in front.
+    private func switchTask(_ direction: LauncherSwitch, velocity: CGPoint) {
+        guard let launcher else { return }
+        guard let target = launcher.tasks.target(of: direction) else { return settleBack(velocity: velocity) }
+        launcher.bringToFront(target, hostMotion: true)
+        guard let motion else { return }
+        let slid = motion.slideAway(spring: .switchTask, velocity: velocity.x) { [weak self, weak motion, weak launcher] in
+            self?.cover(motion) { launcher?.tasks.foreground == target.id }
+        }
+        if !slid { motionEnded(motion) }
+    }
+
+    /// The motion's last frame covers the guest until `ready`, and then fades.
+    private func cover(_ motion: LauncherMotionView?, until ready: @escaping () -> Bool) {
+        guard let motion, let launcher else { return }
+        motion.cover(until: ready,
+                     allowance: launcher.offersMotion ? LauncherMotionTiming.frameLag : LauncherMotionTiming.guestAnimation,
+                     longest: LauncherMotionTiming.longestWait, fade: LauncherMotionTiming.fade) {
+            [weak self, weak motion] in self?.motionEnded(motion)
+        }
+    }
+
+    private func motionEnded(_ ended: LauncherMotionView?) {
+        guard let ended else { return }
+        ended.end()
+        guard motion === ended else { return }
+        motion = nil
+        launcher?.gestureDidChange(moving: false)
+    }
+
+    /// Any motion stops and goes at once.
+    private func endMotion() {
+        motionEnded(motion)
+    }
+
+    // MARK: Opening and closing apps
+
+    /// An app opening: it grows out of its icon (`anchor`), or out of the
+    /// middle of the screen, over a copy of what showed, which recedes; the
+    /// motion covers the guest until `ready` says the app shows. False where
+    /// there is none (a swipe is going, or nothing shows).
+    func zoomOpen(icon: UIImage?, anchor: CGRect?, thumbnail: UIImage?, ready: @escaping () -> Bool) -> Bool {
+        guard tracked == nil, let launcher, let copy = launcher.displayView?.snapshotShownFrame() else { return false }
+        endMotion()
+        let guest = guestRect
+        let size = guest.size
+        let content: UIView
+        if let thumbnail {
+            let image = UIImageView(image: thumbnail)
+            image.contentMode = .scaleAspectFill
+            image.clipsToBounds = true
+            content = image
         } else {
-            snapshot.transform = CGAffineTransform(translationX: translation.x, y: 0)
-            backdrop.alpha = min(1, abs(translation.x) / bounds.width * 2)
+            content = LauncherMotionCard.splash(size: size, icon: icon, dark: dark)
         }
+        let card = LauncherMotionCard(content: content, size: size, screen: CGRect(origin: .zero, size: size), icon: icon)
+        let made = LauncherMotionView(frame: bounds, screen: guest, card: card, dark: dark)
+        made.showBehind(copy)
+        let start = LauncherZoom.anchor(icon: anchor, in: guest)
+        made.show(card: start, progress: 0)
+        made.card.layer.cornerRadius = start.width * LauncherZoom.iconCornerShare
+        // From its icon the card is the icon at first; from the middle it fades in.
+        made.card.iconShown = anchor == nil ? 0 : 1
+        made.card.alpha = anchor == nil ? 0 : 1
+        addSubview(made)
+        motion = made
+        // No frame is copied for the cards while the motion covers the guest.
+        launcher.gestureDidChange(moving: true)
+        UIView.animate(withDuration: 0.16, delay: 0.04, options: [.curveEaseOut]) { made.card.iconShown = 0 }
+        made.run(.open, velocity: 0, catchable: false, {
+            made.card.frame = guest
+            made.card.layer.cornerRadius = 0
+            made.card.alpha = 1
+            made.card.layoutIfNeeded()
+            made.recede(1)
+        }, completion: { [weak self, weak made] in self?.cover(made, until: ready) })
+        return true
     }
 
-    /// Home: the frame shrinks away.
-    func leave(toward point: CGPoint) {
-        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseIn]) {
-            self.snapshot.center = point
-            self.snapshot.transform = CGAffineTransform(scaleX: 0.15, y: 0.15)
-            self.snapshot.alpha = 0
-        } completion: { _ in
-            UIView.animate(withDuration: 0.15) { self.alpha = 0 } completion: { _ in self.removeFromSuperview() }
-        }
-    }
-
-    /// The cards: the frame becomes the card of its task.
-    func settle(into card: CGRect) {
-        backdrop.isHidden = true
-        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
-            self.snapshot.transform = .identity
-            self.snapshot.frame = card
-            self.snapshot.layer.cornerRadius = LauncherOverviewView.cardCorner
-        } completion: { _ in
-            self.removeFromSuperview()
-        }
-    }
-
-    /// Another task: the frame goes off the side it was swiped toward.
-    func slide(right: Bool) {
-        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
-            self.snapshot.transform = CGAffineTransform(translationX: (right ? 1 : -1) * self.bounds.width, y: 0)
-        } completion: { _ in
-            UIView.animate(withDuration: 0.12) { self.alpha = 0 } completion: { _ in self.removeFromSuperview() }
-        }
-    }
-
-    /// Back to what was shown.
-    func restore() {
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) {
-            self.snapshot.transform = .identity
-            self.snapshot.layer.cornerRadius = 0
-            self.backdrop.alpha = 0
-        } completion: { _ in
-            self.removeFromSuperview()
-        }
+    /// The bar's Home over an app: the app goes onto its icon as the swipe's
+    /// Home does. False where it does not (Home or the cards show, or a
+    /// swipe or motion is going).
+    func zoomHome() -> Bool {
+        guard tracked == nil, motion == nil, overview == nil, let launcher, !launcher.home.visible,
+              let copy = launcher.displayView?.snapshotShownFrame()
+        else { return false }
+        shown = copy
+        defer { shown = nil }
+        guard swipeMotion() != nil else { return false }
+        goHome(velocity: .zero)
+        return true
     }
 }

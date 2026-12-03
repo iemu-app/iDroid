@@ -81,9 +81,11 @@ struct GuestLayer: View {
             scale: model.resolution,
             accessibility: accessibility,
             // A touch beside the side keys reaches the guest, and
-            // puts the keys away; one on a screen that is off wakes it.
+            // puts the keys away, as it does Home's dock left out over
+            // an app; one on a screen that is off wakes it.
             touchDidBegin: {
                 model.session.closeSideKeys()
+                NativeLauncher.current?.guestTouched()
                 (model.driver as? LiveRuntime)?.touchBegan()
             },
             // The application's views under the regions the guest leaves to
