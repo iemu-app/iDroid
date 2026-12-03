@@ -738,7 +738,9 @@ struct LauncherHomeView: View {
 
     private func pages(_ screens: [LauncherScreen], grid: LauncherGrid, area: CGRect, size: CGSize) -> some View {
         ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
+            // Every page is laid out at its width: a lazy stack places a page
+            // after ones it has not made at a guess, off the paging.
+            HStack(spacing: 0) {
                 ForEach(model.pages(screens.count), id: \.self) { page in
                     Group {
                         switch page {
