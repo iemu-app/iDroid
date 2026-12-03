@@ -25,7 +25,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 169 insertions(+), 3 deletions(-)
 
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f5194d2b3936 100644
+index cd4ae41d3fb64036ca21b52ec9ac1da8e9d252ee..302c6f3f3b6dd1d30712bb85b2d3564829babd66 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
 @@ -20,6 +20,8 @@
@@ -37,7 +37,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
  #include <sys/stat.h>
  #include <unistd.h>
  #include <virtgpu_drm.h>
-@@ -31,14 +33,18 @@
+@@ -31,15 +33,19 @@
  #include <cmath>
  #include <cstdint>
  #include <cstdlib>
@@ -52,11 +52,12 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
  #include <utility>
  #include <vector>
  
+ #include <aidl/android/hardware/graphics/common/BufferUsage.h>
 +#include <android-base/properties.h>
  #include <ui/ColorSpace.h>
  #include <ui/GraphicTypes.h>
  #include <utils/Trace.h>
-@@ -199,6 +205,14 @@ class HostLayerChannel {
+@@ -200,6 +206,14 @@ class HostLayerChannel {
      last = std::move(words);
    }
  
@@ -71,7 +72,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
   private:
    // The capset's data: the version the host speaks and the most layers it
    // takes in a submit.
-@@ -291,6 +305,123 @@ class HostLayerChannel {
+@@ -292,6 +306,123 @@ class HostLayerChannel {
    std::map<std::pair<dev_t, ino_t>, uint32_t> resources_;
  };
  
@@ -195,7 +196,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
  // The display frame of |layer| if it is not empty.
  std::optional<IRect> GetHostLayerFrame(const HwcLayer &layer) {
    const auto &frame = layer.GetLayerData().pi.display_frame.i_rect;
-@@ -613,6 +744,14 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+@@ -621,6 +752,14 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
      flatcon_->NewFrame();
    }
  
@@ -210,7 +211,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
    // Video the host shows itself takes no part in the planning: a layer is
    // the host's when the host shows video and knows the buffer's resource.
    {
-@@ -627,7 +766,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+@@ -635,7 +774,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
      }
    }
  
@@ -232,7 +233,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
  
    // Iterate through the layers to find which layers actually changed.
    std::vector<ChangedLayer> changed_layers;
-@@ -728,8 +880,13 @@ void HwcDisplay::SendHostLayers() {
+@@ -736,8 +888,13 @@ void HwcDisplay::SendHostLayers() {
                             (transform.rotate90 ? 4U : 0U);
      host_layers.push_back(host_layer);
    }
@@ -248,7 +249,7 @@ index bec780c5c3a67e758d56f52f7cca1ac40bc7c596..98bd033e4e3f234e5dc0d3c31a38f519
  }
  
  auto HwcDisplay::GetDisplayBoundsMm() -> std::pair<int32_t, int32_t> {
-@@ -1608,6 +1765,15 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+@@ -1616,6 +1773,15 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
      return false;
    }
  

@@ -1602,7 +1602,9 @@ beside it, a JPEG still, sessions remade while it streams). Every target of each
 repeating request must receive frames, and the launcher's display log
 (`UML_GPU_DISPLAY_ACTIVITY_LOG`, which the runner sets) must name no layer of
 the camera's as decoded video. `android17-camera-scanner-runner` (tooling) runs
-its verdicts without a guest.
+its verdicts without a guest, and `android17-composer-video-layers` (tooling)
+reads what route `p0017`'s topics add: a layer is decoded video only when its
+buffer carries the video decoder's gralloc usage.
 
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only

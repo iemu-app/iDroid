@@ -1108,7 +1108,9 @@ context on the GPU's render node, which the composer's policy lets it open.
 SurfaceFlinger clears only under an opaque layer, so the surface is opaque.
 
 The same topic names hardware-decoded video layers (NV12 or P010 with a
-virtio-gpu resource) to the host. On a host whose capset is at version 3, a
+virtio-gpu resource, allocated with the video decoder's gralloc usage) to the
+host; any other NV12 layer, a camera's preview in a SurfaceView among them, is
+the guest's to compose. On a host whose capset is at version 3, a
 video layer that SurfaceFlinger asks to compose on the device is planned like
 a sideband region and left to the host, which shows the decoder's own picture
 there; SurfaceFlinger still sees device composition. On a version 2 host, and

@@ -8,8 +8,10 @@ pictures it decoded itself, so it first has to find, among the buffers
 the guest composes, those its decoder filled. A host that speaks version
 2 of the display-layers capset (capset 24, read once with GET_CAPS when
 the channel opens) now also hears, with each list, of the layers that
-SurfaceFlinger composes from an NV12 or P010 buffer: in this product only
-the video decoder makes those (there is no camera HAL).
+SurfaceFlinger composes from a buffer the video decoder wrote: NV12 or
+P010, allocated with the decoder's gralloc usage (VIDEO_DECODER), which
+the buffer information now carries from the mapper's metadata. The
+camera's frames are NV12 as well, and the host decoded none of them.
 
 Such a layer goes in a version 2 record ("KDL2", 14 words): the eight
 words of version 1, then the virtio-gpu resource of its buffer, the
@@ -28,11 +30,39 @@ that speaks only version 1 gets the same version 1 list as before.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- hwc/HwcDisplay.cpp | 304 ++++++++++++++++++++++++++++++++++++++-------
- 1 file changed, 262 insertions(+), 42 deletions(-)
+ bufferinfo/BufferInfo.h                 |   3 +
+ bufferinfo/BufferInfoMapperMetadata.cpp |   1 +
+ hwc/HwcDisplay.cpp                      | 313 ++++++++++++++++++++----
+ 3 files changed, 275 insertions(+), 42 deletions(-)
 
+diff --git a/bufferinfo/BufferInfo.h b/bufferinfo/BufferInfo.h
+index 29c40a3a4f32ac36708f8be52b1c50ed97964266..bfc3f8841e19b6e804799cd12bb1affe34ab26d8 100644
+--- a/bufferinfo/BufferInfo.h
++++ b/bufferinfo/BufferInfo.h
+@@ -58,6 +58,9 @@ struct BufferInfo {
+   uint32_t sizes[kBufferMaxPlanes];
+   int prime_fds[kBufferMaxPlanes];
+   uint64_t modifiers[kBufferMaxPlanes];
++  /* The gralloc usage the buffer was allocated with; 0 where the getter does
++   * not read it */
++  uint64_t usage;
+ 
+   BufferColorEncoding color_encoding;
+   BufferSampleRange sample_range;
+diff --git a/bufferinfo/BufferInfoMapperMetadata.cpp b/bufferinfo/BufferInfoMapperMetadata.cpp
+index 80627b178407995ae0d1e62470adc233e0e0e34e..6f1934ae40da45e31dbc7dc099c6e10b87f24335 100644
+--- a/bufferinfo/BufferInfoMapperMetadata.cpp
++++ b/bufferinfo/BufferInfoMapperMetadata.cpp
+@@ -157,6 +157,7 @@ auto BufferInfoMapperMetadata::GetBoInfo(buffer_handle_t handle)
+     ALOGE("Failed to get Usage err=%d", err);
+     return {};
+   }
++  bi.usage = usage;
+ 
+   if ((usage & GRALLOC_USAGE_CURSOR) != 0) {
+     if (layouts.size() > 1) {
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350cd3dd033 100644
+index edc457b6bb299a354224c3d775ca064cae858e72..bc7f291adcd60ef49936dc566ac240b682653486 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
 @@ -18,7 +18,9 @@
@@ -53,16 +83,18 @@ index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350
  #include <cstdint>
  #include <cstdlib>
  #include <cstring>
-@@ -33,6 +36,8 @@
+@@ -33,7 +36,10 @@
  #include <mutex>
  #include <optional>
  #include <sstream>
 +#include <utility>
 +#include <vector>
  
++#include <aidl/android/hardware/graphics/common/BufferUsage.h>
  #include <ui/ColorSpace.h>
  #include <ui/GraphicTypes.h>
-@@ -74,32 +79,110 @@ namespace {
+ #include <utils/Trace.h>
+@@ -74,32 +80,110 @@ namespace {
  // the frame, so the host applies it with that frame. A virtio-gpu file has one
  // context and a PRIME import gives the composer's own file the default one, so
  // the list goes through the device's render node.
@@ -183,7 +215,7 @@ index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350
      drm_virtgpu_execbuffer exec{};
      exec.size = static_cast<uint32_t>(words.size() * sizeof(uint32_t));
      exec.command = reinterpret_cast<uintptr_t>(words.data());
-@@ -108,10 +191,17 @@ class HostLayerChannel {
+@@ -108,10 +192,17 @@ class HostLayerChannel {
        ALOGE("Failed to send the host layers: %s", strerror(errno));
        return;
      }
@@ -202,7 +234,7 @@ index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350
    bool Open(int drm_fd) {
      if (fd_ >= 0 || failed_) {
        return fd_ >= 0;
-@@ -136,16 +226,111 @@ class HostLayerChannel {
+@@ -136,16 +227,119 @@ class HostLayerChannel {
      if (fd_ < 0) {
        failed_ = true;
        ALOGW("The host fills no display layers: %s", strerror(errno));
@@ -292,8 +324,18 @@ index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350
 +  return host_layer;
 +}
 +
++// Whether |bi| is a picture the video decoder wrote: an NV12 or P010 buffer
++// allocated for the decoder (its gralloc usage has VIDEO_DECODER). The camera's
++// frames are NV12 too, and no host decoded them.
++bool IsDecodedVideoBuffer(const BufferInfo &bi) {
++  constexpr auto kDecoderUsage = static_cast<uint64_t>(
++      aidl::android::hardware::graphics::common::BufferUsage::VIDEO_DECODER);
++  return (bi.format == DRM_FORMAT_NV12 || bi.format == DRM_FORMAT_P010) &&
++         (bi.usage & kDecoderUsage) != 0 && bi.prime_fds[0] > 0;
++}
++
 +// Whether SurfaceFlinger composes |layer| from a buffer that the video decoder
-+// filled: nothing else makes NV12 or P010 buffers here (there is no camera).
++// filled.
 +bool IsDecodedVideoLayer(const HwcLayer &layer) {
 +  const auto type = layer.GetValidatedType();
 +  if (type == CompositionType::kInvalid || type == CompositionType::kSideband ||
@@ -301,9 +343,7 @@ index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350
 +    return false;
 +  }
 +  const auto &bi = layer.GetLayerData().bi;
-+  return bi.has_value() &&
-+         (bi->format == DRM_FORMAT_NV12 || bi->format == DRM_FORMAT_P010) &&
-+         bi->prime_fds[0] > 0;
++  return bi.has_value() && IsDecodedVideoBuffer(*bi);
 +}
 +
 +// A coordinate of a source crop, in buffer pixels, as a word.
@@ -315,7 +355,7 @@ index edc457b6bb299a354224c3d775ca064cae858e72..bb354e6df3170aeb924719a6f4bc4350
  }  // namespace
  
  using FlattenReason = CompositionPlanner::FlattenReason;
-@@ -439,40 +624,75 @@ auto HwcDisplay::GetSidebandLayerIds() const -> std::vector<ILayerId> {
+@@ -439,40 +633,75 @@ auto HwcDisplay::GetSidebandLayerIds() const -> std::vector<ILayerId> {
  }
  
  void HwcDisplay::SendHostLayers() {
