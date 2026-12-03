@@ -73,7 +73,10 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
   application whose native libraries are all 32-bit does not install. The
   kernel runs 4 KiB pages, as every arm64 guest does. ABI support does not lower
   the minimum installable target SDK; test an older APK with
-  `adb install --bypass-low-target-sdk-block`.
+  `adb install --bypass-low-target-sdk-block`. Route `p0048` (bionic) allows the
+  old 32-bit `getdents` system call (ARM 141) in the application seccomp policy,
+  which a 32-bit program an application starts inherits: the one line of the
+  allowlist that Android 17 dropped; nothing else of the policy changes.
 - **Applications.** Settings, a home screen, Files, Package Installer, the LineageOS
   WebView and TalkBack ([Accessibility](#accessibility)). There is no browser, app store or
   install restriction, no microG, and no Google apps, services or closed-source
