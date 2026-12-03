@@ -220,12 +220,12 @@ struct HomeView: View {
         HomePerformanceSection()
     }
 
-    /// Capabilities, Root and Backup: what the guest may use.
+    /// Capabilities and Root: what the guest may use. Include in backups is
+    /// not offered: a sideloaded copy is not reinstalled by a restore.
     @ViewBuilder
     private var guestSections: some View {
         CapabilitiesSection()
         RootSection()
-        BackupSection()
     }
 
     @ViewBuilder

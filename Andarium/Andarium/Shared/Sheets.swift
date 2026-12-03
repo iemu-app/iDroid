@@ -30,14 +30,6 @@ struct NewGuestSheet: View {
                             text: String(localized: "Setting up the virtual machine needs \(Formats.size(bytes: model.createRequirementBytes)) of free space. This \(model.host.name) has \(Formats.size(bytes: model.host.freeStorageBytes)). Free up space in Settings › General › \(model.host.name) Storage.")
                         )
                     }
-                    HomeSection(title: "Backup") {
-                        BackupOption(isOn: Binding(
-                            get: { draftBinding.wrappedValue.includeInBackups },
-                            set: { draftBinding.wrappedValue.includeInBackups = $0 }
-                        ))
-                    } footer: {
-                        BackupNote(host: model.host)
-                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)

@@ -436,8 +436,8 @@ control out.
   snapshots, the adb key, its installation identity and the shared storage
   folder's contents of a guest that kept its shared storage there included.
 - **Backup.** The guest, its shared storage folder included, is left out of
-  iCloud and computer backups unless the user turns on Include in backups. Its
-  snapshots are never backed up.
+  iCloud and computer backups unless its record says Include in backups, which
+  no screen offers. Its snapshots are never backed up.
 - **Snapshots.** A snapshot is an APFS clone of the `data` and `metadata`
   folders with a copy of `instance.json`, in `Library/Guest/Snapshots/`
   (`SnapshotStore`): it costs nothing when made and then the blocks the guest
