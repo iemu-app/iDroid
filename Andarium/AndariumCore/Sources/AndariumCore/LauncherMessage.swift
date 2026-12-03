@@ -33,6 +33,10 @@ public enum LauncherMessage: Equatable, Sendable {
     /// Android's split screen shows two of the tasks, `first` on the left
     /// (or the top) (a guest whose `hello` names `launcher.split`).
     case split(first: Int, second: Int)
+    /// Opens a launcher activity in Android's split screen at a side: beside
+    /// the app in front, or in place of the split screen's app at that side
+    /// (a guest whose `hello` names `launcher.split.open`).
+    case splitOpen(LauncherAppKey, position: LauncherSplitPosition)
     /// Go to Android's Home.
     case goHome(animate: Bool = true)
     /// The mode the guest's screen is used in, which the host decides from
@@ -73,6 +77,9 @@ extension LauncherMessage {
     public static let longestQuery = 1024
     /// The guest's capability that it takes `animate` false.
     public static let motionCapability = "launcher.motion"
+    /// The guest's capability that it takes `splitOpen` and says its split
+    /// screen's axis in `bar`.
+    public static let splitOpenCapability = "launcher.split.open"
 }
 
 /// iDroidLauncher's Home: shown or not, the display-layer region its window
@@ -133,14 +140,20 @@ public struct LauncherBar: Equatable, Sendable {
     public var dark: Bool
     /// The keyboard is up: Back puts it away.
     public var keyboard: Bool
+    /// How Android's split screen places its apps on the screen as it stands
+    /// (a guest whose `hello` names `launcher.split.open`); nil when the
+    /// guest does not say.
+    public var split: LauncherSplitAxis?
 
-    public init(smallestWidth: Int, kind: Kind, shown: Bool, height: Int, dark: Bool = false, keyboard: Bool = false) {
+    public init(smallestWidth: Int, kind: Kind, shown: Bool, height: Int, dark: Bool = false, keyboard: Bool = false,
+                split: LauncherSplitAxis? = nil) {
         self.smallestWidth = smallestWidth
         self.kind = kind
         self.shown = shown
         self.height = height
         self.dark = dark
         self.keyboard = keyboard
+        self.split = split
     }
 
     /// Whether the host draws the bar now.
@@ -233,14 +246,19 @@ extension LauncherMessage {
         case let .overview(action):
             return (["t": "launcher.overview", "action": action.rawValue], Data())
         case let .bar(bar):
-            return (["t": "launcher.bar", "sw": bar.smallestWidth, "kind": bar.kind.rawValue, "shown": bar.shown,
-                     "height": bar.height, "dark": bar.dark, "ime": bar.keyboard], Data())
+            var header: [String: Any] = ["t": "launcher.bar", "sw": bar.smallestWidth, "kind": bar.kind.rawValue,
+                                         "shown": bar.shown, "height": bar.height, "dark": bar.dark,
+                                         "ime": bar.keyboard]
+            if let split = bar.split { header["split"] = split.rawValue }
+            return (header, Data())
         case let .open(key, animate):
             return (animated(app("launcher.open", key), animate), Data())
         case let .task(id, action, animate):
             return (animated(["t": "launcher.task", "id": id, "action": action.rawValue], animate), Data())
         case let .split(first, second):
             return (["t": "launcher.split", "first": first, "second": second], Data())
+        case let .splitOpen(key, position):
+            return (app("launcher.split.open", key).merging(["position": position.rawValue]) { $1 }, Data())
         case let .goHome(animate):
             return (animated(["t": "launcher.home.go"], animate), Data())
         case let .mode(mode):
@@ -351,7 +369,9 @@ extension LauncherMessage {
             return .bar(LauncherBar(
                 smallestWidth: try int("sw"), kind: kind, shown: try bool("shown"),
                 height: min(max(height, 0), LauncherHomeState.largestInset),
-                dark: LauncherJSON.bool(fields["dark"]) ?? false, keyboard: LauncherJSON.bool(fields["ime"]) ?? false))
+                dark: LauncherJSON.bool(fields["dark"]) ?? false, keyboard: LauncherJSON.bool(fields["ime"]) ?? false,
+                // An axis this side does not know is one the guest did not say.
+                split: (fields["split"] as? String).flatMap(LauncherSplitAxis.init)))
         case "launcher.open":
             return .open(try app(), animate: animate)
         case "launcher.task":
@@ -359,6 +379,11 @@ extension LauncherMessage {
             return .task(id: try int("id"), action: action, animate: animate)
         case "launcher.split":
             return .split(first: try int("first"), second: try int("second"))
+        case "launcher.split.open":
+            guard let position = (fields["position"] as? String).flatMap(LauncherSplitPosition.init) else {
+                throw malformed
+            }
+            return .splitOpen(try app(), position: position)
         case "launcher.home.go":
             return .goHome(animate: animate)
         case "launcher.mode":

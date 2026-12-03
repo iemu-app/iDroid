@@ -14,7 +14,7 @@ import UIKit
 /// takes are reserved on the display, so a region showing through the frame
 /// there does not take them instead; so are, for the guest, Android's status
 /// bar and three-button navigation bar over Home, where the frame between
-/// their icons is transparent.
+/// their icons is transparent, and Slide Over's panel.
 final class LauncherOverlayView: UIView {
     private weak var launcher: NativeLauncher?
     private var gesture = LauncherGesture()
@@ -94,6 +94,7 @@ final class LauncherOverlayView: UIView {
                          floor: min(placedBar?.frame.minY ?? guest.maxY, gestures ? band.minY : guest.maxY),
                          overCards: overview != nil)
         reserved.append(contentsOf: slideOver.touchRects)
+        reserved.append(contentsOf: slideOver.guestRects)
         if appMenu != nil, barView?.appMenuAnchor == nil { hideAppMenu() }
         if let appMenu, let shade = appMenuShade {
             shade.frame = bounds

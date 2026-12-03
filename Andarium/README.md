@@ -1155,8 +1155,17 @@ address space holds, so this is a fallback.
   not pinned and the App Library's button; PC mode's taskbar stands in for
   it. Home's view offers the launcher's motion its icons' frames and, over an
   app, a tablet's dock floating above the bottom edge
-  (`LauncherHomeAnchoring`). The App Library (`LauncherLibrary`), always the
-  last page and not edited, holds every app: the suggestions (the apps used
+  (`LauncherHomeAnchoring`). A long press lifts an app out of that dock to
+  drag it over the app in front (`LauncherDockDragView`), as on iPadOS: let
+  go near the edge of a side of Android's split screen (left or right, or top
+  or bottom, as the guest says for the screen as it stands) it opens there,
+  beside the app in front or in place of the split screen's app on that side
+  (WM Shell's, for a guest that offers `launcher.split.open`, which opens it
+  full screen where it cannot); over the rest of the screen it opens in Slide
+  Over at that side; back on the dock nothing happens (`LauncherDockDrop`).
+  VoiceOver's actions on the app do the same. The App Library
+  (`LauncherLibrary`), always the last page and not edited, holds every app:
+  the suggestions (the apps used
   most and lately, then those of the recent tasks), the apps installed in the
   last 30 days but not with the system, and a folder for each category, the
   most used first. Its search field, and a pull down on a page, open the list
@@ -1232,7 +1241,11 @@ address space holds, so this is a fallback.
   `launcher.slideover` is asked for Slide Over (`LauncherSlideOver`):
   iDroidLauncher is Android's bubble bar, and an app's bubble is a panel
   Android draws at the left or right of the screen over the apps, the split
-  screen's included. Under the panel the device draws a handle
+  screen's included: narrow and nearly as tall as the screen in either
+  orientation. The apps under the panel stay usable: a touch beside it is
+  theirs, and the focus and the keyboard follow it; one in its frame is the
+  guest's even over Home; and a tap on them, a drag, or an app coming to the
+  front leaves the panel out. Under the panel the device draws a handle
   (`LauncherSlideOverView`): a quick swipe sideways switches between the
   bubbles, a swipe up puts the panel away, and a finger held, or pulled
   slowly, lifts the panel to the side it is let go over
