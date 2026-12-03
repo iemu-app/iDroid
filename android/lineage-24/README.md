@@ -654,10 +654,10 @@ Android never turns its screen off by itself (the SettingsProvider overlay's
 when it sleeps. IDroidHost reports whether something keeps the screen on (an
 app's window or wake lock, PowerManager's screen timeout policy) as
 `screen.keep_on`, and the host keeps its device awake only while it does.
-Android counts "Stay awake" while charging as keeping the screen on, so its
-default is off; once boot completes `kernarium_screen_default` (`overlay/tools`,
-in a core domain of its own) turns it off, once, under its own marker, in a guest
-that an older release created with it on. The side-key keyboard maps
+"Stay awake" while charging is off, as on a phone; once boot completes
+`kernarium_screen_default` (`overlay/tools`, in a core domain of its own) turns
+it off, once, under its own marker, in a guest that an older release created
+with it on. The side-key keyboard maps
 `KEY_WAKEUP` to WAKEUP, which the host sends for a touch on a screen that is
 off.
 

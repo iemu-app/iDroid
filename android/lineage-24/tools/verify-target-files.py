@@ -1079,8 +1079,7 @@ KEYBOARD_DEFAULT_SCRIPT_FORBIDDEN = (
     "--user",
     "svc ",
 )
-# The host keeps its device awake only while something keeps Android's screen on, and Android counts
-# "Stay awake" while charging (Settings.Global.stay_on_while_plugged_in) as keeping it on. The
+# "Stay awake" while charging (Settings.Global.stay_on_while_plugged_in) is off, as on a phone: the
 # product's default is off (the SettingsProvider overlay), and a script of the same shape turns it
 # off once in a guest that an older release created with it on
 # (overlay/tools/kernarium_screen_default.sh, in a core domain of its own).
