@@ -727,6 +727,12 @@ struct LauncherHomeView: View {
             pages(screens, grid: grid, area: area, size: size)
                 // The Today page comes first: Home opens on its first screen.
                 .onAppear { proxy.scrollTo(model.page ?? .screen(0)) }
+                // A scroll that Home's going away cut short, or a new size,
+                // ends on its page.
+                .onChange(of: model.shown) { _, shown in
+                    if shown, !model.dragging { proxy.scrollTo(model.page ?? .screen(0)) }
+                }
+                .onChange(of: size) { proxy.scrollTo(model.page ?? .screen(0)) }
         }
     }
 

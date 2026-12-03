@@ -539,7 +539,10 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     var scale = GuestDisplayScale.points
     @objc private(set) var umlGuestResizeInProgress = false
     private var touchContacts = GuestTouchContacts<ObjectIdentifier>()
-    private var guestContentSize: CGSize?
+    private var guestContentSize: CGSize? {
+        // The views over the display place themselves on the guest's screen.
+        didSet { if guestContentSize != oldValue { subviews.forEach { $0.setNeedsLayout() } } }
+    }
     /// Told, in the transaction that shows each frame with regions, where the
     /// display's regions are.
     var displayLayersDidChange: (@MainActor (GuestMetalView, [GuestDisplayLayer]) -> Void)?
