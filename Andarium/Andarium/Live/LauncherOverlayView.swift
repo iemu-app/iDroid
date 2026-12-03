@@ -379,7 +379,7 @@ final class LauncherOverlayView: UIView {
         }
         switch outcome {
         case .home where launcher.home.visible:
-            launcher.closeHomePanels()
+            launcher.homeAgain()
             settleBack(velocity: velocity)
         case .home:
             if dockStage { launcher.settleDock(shown: false) }

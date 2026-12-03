@@ -1153,7 +1153,8 @@ address space holds, so this is a fallback.
   Android's Back closes the list, a folder of either kind or the widget
   picker, and its Home closes them all (for a guest that names
   `launcher.panels`, `launcher.cards` while one is open; otherwise only the
-  bar the host draws). The
+  bar the host draws); Home over Home with none open goes to the first page
+  of apps. The
   widgets are the host's own: a clock, a search box that opens the App
   Library's search, and the weather (`LauncherWeather`: Open-Meteo's current conditions
   for the location at reduced accuracy rounded to 0.1°, read at most every 30

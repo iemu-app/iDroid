@@ -648,13 +648,16 @@ final class NativeLauncher {
     private func updateShown() {
         let shown = home.visible && active && !overviewShown
         if homeModel.shown != shown { homeModel.shown = shown }
-        // Home has its own dock.
-        if home.visible { homeContainer.settleDock(shown: false) }
+        // Home has its own dock; the cards keep theirs.
+        if home.visible, !overviewShown {
+            homeContainer.settleDock(shown: false)
+            dockShown = false
+        }
     }
 
-    /// Android's Home gesture over Home: its panels close.
-    func closeHomePanels() {
-        homeModel.closePanels()
+    /// Android's Home gesture over Home: its panels close, or the first page comes.
+    func homeAgain() {
+        homeModel.homeAgain()
     }
 
     /// An app's icon, by its component.
@@ -732,10 +735,17 @@ final class NativeLauncher {
         switch action {
         case .show: showOverview()
         case .hide:
-            // Android's Home: the guest let go of Back and Home, and the cards and Home's panels close.
+            // Android's Home: the guest let go of Back and Home, and the cards
+            // and Home's panels close; over Home alone, the first page comes.
             holdsBack = false
-            overlay.hideOverview(animated: true)
-            homeModel.closePanels()
+            if overviewShown {
+                overlay.hideOverview(animated: true)
+                homeModel.closePanels()
+            } else if home.visible {
+                homeModel.homeAgain()
+            } else {
+                homeModel.closePanels()
+            }
             updateHeldBack()
         // As under Launcher3: Recents again switches to the last task.
         case .toggle: if overviewShown { leaveOverview(to: returnTask ?? tasks.tasks.first?.id) } else { showOverview() }
@@ -831,10 +841,14 @@ final class NativeLauncher {
         putDockAway()
         if overviewShown {
             overlay.hideOverview(animated: true)
+            homeModel.closePanels()
         } else if overlay.zoomHome() {
             return
+        } else if home.visible {
+            homeModel.homeAgain()
+        } else {
+            homeModel.closePanels()
         }
-        homeModel.closePanels()
         goHome()
     }
 

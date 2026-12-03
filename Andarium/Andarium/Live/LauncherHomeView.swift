@@ -273,11 +273,22 @@ final class LauncherHomeModel {
     }
 
     /// Home again, as Android's Home gesture over it leaves it.
-    func closePanels() {
+    /// Closes every panel; false when none was open.
+    @discardableResult
+    func closePanels() -> Bool {
+        let open = searchOpen || openFolder != nil || openLibraryFolder != nil || picker != nil
         if searchOpen { closeSearch() }
         if openFolder != nil { closeFolder() }
         if openLibraryFolder != nil { closeLibraryFolder() }
         picker = nil
+        return open
+    }
+
+    /// Home again over Home, as on iOS: the panels close, or with none open
+    /// the first page of apps comes.
+    func homeAgain() {
+        guard !closePanels(), page != .screen(0) else { return }
+        withAnimation(.spring(duration: 0.4)) { page = .screen(0) }
     }
 
     /// Android's Back over Home: the panel in front closes. False when none is open.
