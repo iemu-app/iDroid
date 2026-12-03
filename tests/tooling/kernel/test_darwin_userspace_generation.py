@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Exercise the Darwin port's user-mode return loop each kernel ships.
 
-The loop (userspace() in arch/um/os-Darwin/skas/process.c) is built from the
-series' own patches, in order, so a later topic that changes it is tested too.
+The loop (userspace() in arch/um/os-Darwin/skas/process.c) is built from each
+checked-out kernel submodule, so every commit that changes it is tested too.
 The host keeps one active address-space generation per carrier thread, and the
 guest entry and the fault retry depend on it being the task's own. The driver
 runs the loop as one task whose every sleeping or migrating kernel call lets
@@ -15,9 +15,8 @@ A loop that reads the task's mm once, before its loop, instead of for every entr
 passes every scenario but the one where an exec installs another mm, so the test
 also runs that mutation of the loop and requires it to fail.
 
-The arm64 line's loop is run. The x86_64 slice's loop needs the upstream x86
-sysdep headers, which the series' patches do not carry, so only the order of its
-calls is checked.
+A line's loop is run. A slice's loop needs its x86 sysdep headers, which the
+fixture does not stand in for, so only the order of its calls is checked.
 """
 __import__("sys").dont_write_bytecode = True
 
@@ -28,11 +27,9 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "kernel/common/tooling"))
-import kernel_series  # noqa: E402
+import kernel_checkouts
 
-# The sources and the series' own headers they include. Several topics change them.
+# The sources and the port's own headers they include. Several commits change them.
 FILES = (
     "arch/um/os-Darwin/skas/process.c",
     "arch/um/os-Darwin/bridge.h",
@@ -44,6 +41,7 @@ FILES = (
     "arch/um/os-Darwin/uml_darwin_host.h",
     "arch/um/os-Darwin/uml_darwin_memory.h",
     "arch/um/os-Darwin/uml_darwin_network.h",
+    "arch/um/os-Darwin/uml_darwin_files.h",
     "arch/um/include/shared/darwin-address-space.h",
     "arch/arm64/um/shared/sysdep/archsetjmp.h",
     "arch/arm64/um/shared/sysdep/faultinfo.h",
@@ -54,23 +52,16 @@ FILES = (
 UPSTREAM_HEADERS = (
     "as-layout.h", "kern_util.h", "longjmp.h", "skas.h", "smp.h",
 )
-LINE = ROOT / "kernel/mainline-6.18/patches/metadata.env"
-X86_LINE = ROOT / "kernel/mainline-6.18/slices/x86_64/patches/metadata.env"
-DIFF_HEADER = re.compile(rb"^diff --git a/(\S+) b/(\S+)$", re.MULTILINE)
 
 
 def run(*args, cwd=None, timeout=120):
     subprocess.run(args, cwd=cwd, check=True, timeout=timeout)
 
 
-def materialize(work, line):
-    """Write the files as the line's series leave them."""
-    include = [f"--include={name}" for name in FILES]
-    for series in kernel_series.check(kernel_series.load_line(line)):
-        for patch in series.patches:
-            touched = {name.decode() for pair in DIFF_HEADER.findall(patch.read_bytes()) for name in pair}
-            if touched & set(FILES):
-                run("git", "apply", *include, str(patch), cwd=work)
+def is_slice(checkout):
+    """Whether the submodule is a slice's: its source.env names one."""
+    identity = kernel_checkouts.kernel_source.load(checkout.parent / "source.env")
+    return identity.line is not None
 
 
 def check_call_order(source, label):
@@ -89,14 +80,11 @@ def check_call_order(source, label):
         sys.exit(f"{label}: a fault retry bypasses retry_guest_fault()")
 
 
-def main():
-    if platform.system() != "Darwin":
-        print("Darwin user-mode return loop regression is only applicable on macOS")
-        return
-    fixtures = Path(__file__).with_name("userspace-generation")
+def run_loop(checkout, fixtures, label):
+    """Build the checkout's loop with the fixture, run it, and run the mutation."""
     with tempfile.TemporaryDirectory(prefix="uml-userspace-generation-") as temporary:
         work = Path(temporary)
-        materialize(work, LINE)
+        kernel_checkouts.copy(checkout, work, FILES)
         include = work / "include"
         for name in UPSTREAM_HEADERS:
             (include / name).parent.mkdir(parents=True, exist_ok=True)
@@ -118,16 +106,25 @@ def main():
         text = source.read_text()
         per_entry = "\tfor (;;) {\n\t\tstruct mm_id *mm_id = current_mm_id();\n"
         if text.count(per_entry) != 1:
-            sys.exit("the loop no longer reads the task's mm at the top of each entry")
+            sys.exit(f"{label}: the loop no longer reads the task's mm at the top of each entry")
         cached = source.with_name("process_cached_mm.c")
         cached.write_text(text.replace(per_entry, "\tstruct mm_id *mm_id = current_mm_id();\n\tfor (;;) {\n"))
         if subprocess.run([str(build(cached, "check_cached_mm"))], stdout=subprocess.DEVNULL, timeout=120).returncode == 0:
-            sys.exit("a loop that caches the task's mm passes the test")
-        check_call_order((work / "arch/um/os-Darwin/skas/process.c").read_text(), "arm64 line")
-    with tempfile.TemporaryDirectory(prefix="uml-userspace-generation-x86-") as temporary:
-        work = Path(temporary)
-        materialize(work, X86_LINE)
-        check_call_order((work / "arch/um/os-Darwin/skas/process.c").read_text(), "x86_64 slice")
+            sys.exit(f"{label}: a loop that caches the task's mm passes the test")
+        check_call_order(text, label)
+
+
+def main():
+    if platform.system() != "Darwin":
+        print("Darwin user-mode return loop regression is only applicable on macOS")
+        return
+    fixtures = Path(__file__).with_name("userspace-generation")
+    for checkout in kernel_checkouts.checkouts():
+        label = str(checkout)
+        if is_slice(checkout):
+            check_call_order((checkout / "arch/um/os-Darwin/skas/process.c").read_text(), label)
+        else:
+            run_loop(checkout, fixtures, label)
 
 
 if __name__ == "__main__":

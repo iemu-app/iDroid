@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The kernel interfaces os-Darwin/skas/process.c uses that upstream UML owns
 // (os.h, kern_util.h, as-layout.h, skas.h, smp.h and their neighbours), as the
-// test needs them. The series' own headers come from the series.
+// test needs them. The port's own headers come from the kernel checkout.
 #ifndef FX_OS_H
 #define FX_OS_H
 #include <signal.h>
