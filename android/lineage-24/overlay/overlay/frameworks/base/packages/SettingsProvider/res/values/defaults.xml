@@ -11,8 +11,8 @@
          keyboard is a device that is attached only while it is there. A guest that started with an older
          release, which kept it on, is moved once (kernarium_keyboard_default.sh). -->
     <bool name="def_show_ime_with_hard_keyboard">false</bool>
-    <!-- Off: Android counts it as keeping the screen on, which the host follows. A guest that started
-         with an older release, which kept it on, is moved once (kernarium_screen_default.sh). -->
+    <!-- Off, as on a phone. A guest that started with an older release, which kept it on, is moved
+         once (kernarium_screen_default.sh). -->
     <bool name="def_stay_on_while_plugged_in">false</bool>
     <integer name="def_power_sounds_enabled">0</integer>
     <integer name="def_lockscreen_sounds_enabled">0</integer>

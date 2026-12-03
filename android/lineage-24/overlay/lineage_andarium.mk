@@ -725,10 +725,10 @@ PRODUCT_PACKAGES += kernarium_time_zone_script
 # an older release created with it on. It runs from system_ext in a core domain of its own.
 PRODUCT_PACKAGES += kernarium_keyboard_default_script
 
-# Android counts "Stay awake" while charging as keeping the screen on, which the host follows,
-# so the SettingsProvider overlay turns it off for a new guest; once boot completes this script
-# turns it off, once, for a guest whose settings an older release created with it on. It runs
-# from system_ext in a core domain of its own.
+# "Stay awake" while charging is off, as on a phone: the SettingsProvider overlay turns it off
+# for a new guest, and once boot completes this script turns it off, once, for a guest whose
+# settings an older release created with it on. It runs from system_ext in a core domain of its
+# own.
 PRODUCT_PACKAGES += kernarium_screen_default_script
 
 # Andarium's Add to Home Screen needs the launcher applications with their labels (in the guest's

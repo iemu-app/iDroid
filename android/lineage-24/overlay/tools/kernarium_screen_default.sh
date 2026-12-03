@@ -4,11 +4,9 @@
 # Moves a guest that started with an older release to the product's default for
 # "Stay awake" while charging, once.
 #
-# The host keeps the device it runs on awake only while something keeps
-# Android's screen on (an app's window or wake lock), and Android counts "Stay
-# awake" (Settings.Global.stay_on_while_plugged_in) as keeping it on while the
-# device charges. The product used to turn it on; its default is now off
-# (SettingsProvider overlay). SettingsProvider writes a default when it first
+# The product used to turn "Stay awake" while charging
+# (Settings.Global.stay_on_while_plugged_in) on; its default is now off, as on a
+# phone (SettingsProvider overlay). SettingsProvider writes a default when it first
 # creates a guest's settings and never again, so a guest created earlier still
 # holds it on.
 #
