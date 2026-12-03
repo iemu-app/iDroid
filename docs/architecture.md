@@ -176,8 +176,8 @@ floor is never refused: B is the floor and the launch says the process is likely
 to be ended. [`graphics.md`](graphics.md) owns what B bounds. A live camera
 session holds host memory outside the GPU (the camera device's reserve,
 `device/camera/camera_tiers.hpp`), and the GPU's pool is B less it
-(`gpu_pool_bytes`), taken after the clamp; blocked cameras and none take
-nothing, a reserve that takes all of B refuses the launch (a pool of zero is no
+(`gpu_pool_bytes`), taken after the clamp; blocked cameras that cannot turn
+live in the run and none take nothing, a reserve that takes all of B refuses the launch (a pool of zero is no
 limit to the renderer), and the applications show the pool. The reserve is the
 use the host's cameras compose, which the runtime answers before the boot
 (`plan_camera_reserve`, the next boot's figure while the cameras, the source

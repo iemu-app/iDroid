@@ -182,8 +182,9 @@ struct SessionSettingsSheet: View {
 
     /// The permission rows of Home and the specs page (`PermissionRowState`)
     /// and Haptics. The location, the microphone and the haptics change at
-    /// once; the camera is read when the guest starts, so its change applies
-    /// at the next start.
+    /// once; the camera changes at once only where the run's Android follows a
+    /// change (its release says so to the runtime), and the notes say what
+    /// holds for any other: the change applies at the next start.
     private var permissions: some View {
         Section {
             ForEach(CapabilitiesSection.rows(hapticsAvailable: model.hapticsAvailable), id: \.self) { row in
