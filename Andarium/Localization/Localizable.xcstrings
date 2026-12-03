@@ -10535,6 +10535,98 @@
         }
       }
     },
+    "Split Screen at the Bottom" : {
+      "comment" : "A VoiceOver action of an app in the dock shown over the app in front, on a screen Android's split screen divides top and bottom: opens the app in the bottom half, beside the app in front or in place of the split screen's bottom app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面分割で下に表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分屏显示在下方"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以分割畫面顯示在下方"
+          }
+        }
+      }
+    },
+    "Split Screen at the Top" : {
+      "comment" : "A VoiceOver action of an app in the dock shown over the app in front, on a screen Android's split screen divides top and bottom: opens the app in the top half, beside the app in front or in place of the split screen's top app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面分割で上に表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分屏显示在上方"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以分割畫面顯示在上方"
+          }
+        }
+      }
+    },
+    "Split Screen on the Left" : {
+      "comment" : "A VoiceOver action of an app in the dock shown over the app in front, on a screen Android's split screen divides left and right: opens the app in the left half, beside the app in front or in place of the split screen's left app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面分割で左に表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分屏显示在左侧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以分割畫面顯示在左側"
+          }
+        }
+      }
+    },
+    "Split Screen on the Right" : {
+      "comment" : "A VoiceOver action of an app in the dock shown over the app in front, on a screen Android's split screen divides left and right: opens the app in the right half, beside the app in front or in place of the split screen's right app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面分割で右に表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分屏显示在右侧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以分割畫面顯示在右側"
+          }
+        }
+      }
+    },
     "spoken.of" : {
       "comment" : "What VoiceOver says for a part of a whole, as memory 1.4 GiB of 2.5 GiB; the meters on screen use another key.",
       "localizations" : {
