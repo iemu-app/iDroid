@@ -29,7 +29,6 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.TextureView;
-import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
@@ -74,7 +73,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ScannerActivity extends Activity {
     static final String TAG = "AndariumCamera2Probe";
     private static final String RESULT = "result.json";
-    private static final int STEP_GRACE_MS = 15000;
 
     /** One output of a step. */
     static final class Output {
@@ -352,8 +350,6 @@ public class ScannerActivity extends Activity {
                 }
             });
         }
-        View label = new View(this);
-        root.addView(label, new FrameLayout.LayoutParams(1, 1));
         setContentView(root);
     }
 
