@@ -191,6 +191,7 @@ final class HostServices {
             }
             GuestWebViews.shared.send = capabilities.contains("webview")
                 ? { [weak self] message in self?.stream?.send(.webView(message)) } : nil
+            GuestWebViews.shared.touchCopies.offered = capabilities.contains(WebViewMessage.edgesCapability)
             launcher.connected(capabilities: self.capabilities)
             synchronize()
             deliverShares()

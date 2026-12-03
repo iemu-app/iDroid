@@ -91,6 +91,9 @@ struct GuestLayer: View {
             // The application's views under the regions the guest leaves to
             // it, and the video layers' view for picture in picture.
             displayLayerView: Self.regionView,
+            // A web view's touches that start in Android's back gesture
+            // bands reach the guest too.
+            regionTouchCopy: { GuestWebViews.shared.copiesTouch(region: Int($0), at: $1) },
             videoViewDidChange: { (model.driver as? LiveRuntime)?.videoViewDidChange($0) },
             // The hardware keyboard and mouse: the display takes the
             // keys and the system pointer, except while a sheet or an

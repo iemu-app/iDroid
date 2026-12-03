@@ -1274,7 +1274,8 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5562
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "photos.pick", "camera", "preview",
-        "location", "geocode", "network", "notifications", "share.receive", "webview", "nowplaying", "pip",
+        "location", "geocode", "network", "notifications", "share.receive", "webview", WebViewMessage.edgesCapability,
+        "nowplaying", "pip",
         "speech", "link", "launcher", "screen",
     ]
     public static let maximumPending = 80 * 1024 * 1024

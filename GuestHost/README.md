@@ -158,7 +158,11 @@ no tap or click follows; the guest-side contract is in
 [`Kernarium/README.md`](../Kernarium/README.md#devices-and-display). An
 application that draws controls over the display passes `touchDidBegin`, which
 the display calls after it has sent the contacts of each touch that begins on
-it; Kernarium passes none. An application that passes `accessibility`
+it; Kernarium passes none. A touch on the view of a region the guest leaves to
+the application stays that view's; an application that passes
+`regionTouchCopy` chooses, as a finger begins there, whether the guest's
+touchscreen gets the touch as well, as a contact of its own to its end, while
+the view keeps it (Andarium does it for its web views); Kernarium passes none. An application that passes `accessibility`
 (`GuestDisplayAccessibility`, in its own words) makes the display one VoiceOver
 element with the application's `value`; activating it sends the guest no touch.
 With `directTouch` the display is instead a container of one child element that

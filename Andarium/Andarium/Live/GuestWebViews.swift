@@ -13,13 +13,18 @@ import WebKit
 /// keep their cookies and storage in a data store of their own. What the
 /// application gives its pages (`addJavascriptInterface`'s objects, AndroidX
 /// WebKit's message listeners and document start scripts) goes into each
-/// document as user scripts, in that order (`WebViewInjection`).
+/// document as user scripts, in that order (`WebViewInjection`). A web view
+/// keeps every touch it takes; one that starts in Android's back gesture
+/// bands goes to the guest's touchscreen as well (`WebViewTouchCopies`), so
+/// that SystemUI's back gesture works over a page.
 @MainActor
 final class GuestWebViews: NSObject {
     static let shared = GuestWebViews()
 
     /// Sends a report to the guest; nil while no guest takes them.
     var send: ((WebViewMessage) -> Void)?
+    /// Which touches on the web views go to the guest's touchscreen too.
+    var touchCopies = WebViewTouchCopies()
 
     private final class Entry {
         let id: Int
@@ -122,6 +127,12 @@ final class GuestWebViews: NSObject {
     /// The view of region `id`, if the guest made one.
     func view(for id: Int) -> UIView? {
         entries[id]?.container
+    }
+
+    /// Whether a finger that begins at `point`, in the guest's pixels, on the
+    /// view of region `id` goes to the guest's touchscreen as well.
+    func copiesTouch(region id: Int, at point: CGPoint) -> Bool {
+        entries[id] != nil && touchCopies.copies(id, x: Double(point.x))
     }
 
     func handle(_ message: WebViewMessage) {
@@ -306,6 +317,9 @@ final class GuestWebViews: NSObject {
             Self.discard(opened.view)
         case let .longPressAnswer(request, handled):
             pressAnswers.removeValue(forKey: request)?.resume(returning: handled)
+        case let .edges(id, bands):
+            guard entries[id] != nil else { return }
+            touchCopies.update(id, bands)
         case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel, .message,
              .portMessage, .console, .httpError, .scroll, .auth, .ssl, .certificate, .found, .printed, .window, .close,
              .longPress:
@@ -438,6 +452,7 @@ final class GuestWebViews: NSObject {
     /// The guest went away: so do its web views.
     func removeAll() {
         for id in Array(entries.keys) { destroy(id) }
+        touchCopies = WebViewTouchCopies()
         for (_, waiting) in decisions { waiting.resume(returning: .cancel) }
         decisions.removeAll()
         for (_, waiting) in invocations { waiting.resume(returning: nil) }
@@ -524,6 +539,7 @@ final class GuestWebViews: NSObject {
     }
 
     private func destroy(_ id: Int) {
+        touchCopies.remove(id)
         guard let entry = entries.removeValue(forKey: id) else { return }
         detach(entry)
         entry.container.removeFromSuperview()
