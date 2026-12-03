@@ -81,6 +81,8 @@ final class LauncherHomeModel {
     var insets = UIEdgeInsets.zero
     /// Whether the guest opens an app's details.
     var offersInfo = false
+    /// Whether the guest opens an app in Slide Over (tablet mode, `launcher.slideover`).
+    var offersSlideOver = false
     /// Whether the guest's launcher takes pages, folders and widgets
     /// (`launcher.layout2`); without, Home is one list of apps.
     var rich = false
@@ -154,6 +156,7 @@ final class LauncherHomeModel {
 
     @ObservationIgnored var open: (LauncherApp) -> Void = { _ in }
     @ObservationIgnored var info: (LauncherAppKey) -> Void = { _ in }
+    @ObservationIgnored var slideOver: (LauncherAppKey) -> Void = { _ in }
     /// Applies an edit to Home's layout.
     @ObservationIgnored var edit: ((LauncherLayout) -> LauncherLayout) -> Void = { _ in }
     @ObservationIgnored var search: (String) -> Void = { _ in }

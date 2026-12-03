@@ -122,6 +122,11 @@ struct LauncherSearchView: View {
             if model.offersInfo {
                 Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
             }
+            if model.offersSlideOver {
+                Button(String(localized: "Open in Slide Over"), systemImage: "rectangle.righthalf.inset.filled") {
+                    model.slideOver(app.key)
+                }
+            }
             if !model.onHome(app.key) {
                 Button(String(localized: "Add to Home Screen"), systemImage: "plus.square") { model.addToHome(app.key) }
             }

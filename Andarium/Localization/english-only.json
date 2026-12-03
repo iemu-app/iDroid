@@ -1,6 +1,7 @@
 {
   "identical": [
     { "catalog": "Localizable", "key": "CPU", "reason": "A name every language keeps, as iOS does." },
+    { "catalog": "Localizable", "key": "Slide Over", "reason": "iPadOS's name of the feature, which Japanese iPadOS keeps." },
     { "catalog": "Localizable", "key": "CPU %@", "reason": "A name every language keeps, as iOS does." },
     { "catalog": "Localizable", "key": "VRAM", "reason": "A technical name every language keeps." },
     { "catalog": "Localizable", "key": "120 Hz", "reason": "The unit of a display's refresh rate, kept by every language." },

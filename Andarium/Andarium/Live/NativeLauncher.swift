@@ -24,9 +24,13 @@ final class LauncherHost {
     private var offersBar = false
     private var offersDesktop = false
     private var offersMotion = false
+    private var offersSlideOver = false
     /// The guest's last `launcher.bar`, and the mode last sent for it.
     private var bar: LauncherBar?
     private var sentMode: LauncherMode?
+    /// Whether the guest was last asked for Slide Over, and its bubbles.
+    private var sentSlideOver: Bool?
+    private var bubbles = LauncherBubbles()
     private var active = false
 
     private var defaultsObserver: NSObjectProtocol?
@@ -62,10 +66,15 @@ final class LauncherHost {
         offersBar = capabilities.contains("launcher.bar")
         offersDesktop = capabilities.contains("launcher.desktop")
         offersMotion = capabilities.contains(LauncherMessage.motionCapability)
+        offersSlideOver = capabilities.contains("launcher.slideover")
         // The guest says its bar again, and hears its mode again.
         bar = nil
         sentMode = nil
         launcher?.bar = nil
+        sentSlideOver = nil
+        bubbles = LauncherBubbles()
+        launcher?.bubbles = bubbles
+        launcher?.slideOverEnabled = false
         launcher?.offersInfo = offersInfo
         launcher?.offersCards = offersCards
         launcher?.homeOffers = homeOffers
@@ -94,6 +103,8 @@ final class LauncherHost {
         bar = nil
         sentMode = nil
         offersDesktop = false
+        sentSlideOver = nil
+        bubbles = LauncherBubbles()
         updateChoice()
     }
 
@@ -120,6 +131,7 @@ final class LauncherHost {
                 made.offersSplit = offersSplit
                 made.offersMotion = offersMotion
                 made.bar = bar
+                made.bubbles = bubbles
                 made.start()
                 sendMode()
             } else {
@@ -137,7 +149,11 @@ final class LauncherHost {
             launcher?.bar = state
             sendMode()
             updateChoice()
-        case .open, .task, .split, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search:
+        case let .bubbles(state):
+            bubbles = state
+            launcher?.bubbles = state
+        case .open, .task, .split, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search,
+             .slideOver, .bubble:
             break
         }
     }
@@ -149,13 +165,27 @@ final class LauncherHost {
         let mode = LauncherMode.of(
             smallestWidth: bar.smallestWidth, desktopChosen: UserDefaults.standard.bool(forKey: LauncherMode.desktopKey),
             desktopOffered: offersDesktop)
-        guard mode != sentMode else { return }
-        sentMode = mode
-        send(.mode(mode))
+        if mode != sentMode {
+            sentMode = mode
+            send(.mode(mode))
+        }
+        sendSlideOver(mode)
+    }
+
+    /// Asks a guest that offers Slide Over for it in tablet mode, after the
+    /// mode, and lets it go in any other.
+    private func sendSlideOver(_ mode: LauncherMode) {
+        guard offersSlideOver else { return }
+        let enabled = LauncherSlideOver.enabled(mode: mode, offered: true)
+        guard enabled != sentSlideOver else { return }
+        sentSlideOver = enabled
+        send(.slideOver(enabled: enabled))
+        launcher?.slideOverEnabled = enabled
     }
 
     private func release() {
         sentMode = nil
+        sentSlideOver = nil
         guard let launcher else { return }
         self.launcher = nil
         if NativeLauncher.current === launcher { NativeLauncher.current = nil }
@@ -278,6 +308,21 @@ final class NativeLauncher {
         didSet { if offersSplit != oldValue { overlay.tasksChanged() } }
     }
 
+    /// Slide Over's bubbles, while the guest is Android's bubble bar.
+    var bubbles = LauncherBubbles() {
+        didSet { if bubbles != oldValue { overlay.stateChanged() } }
+    }
+
+    /// The guest was asked for Slide Over (tablet mode): Home's apps open
+    /// in it, and the overlay draws its handle and tab.
+    var slideOverEnabled = false {
+        didSet {
+            guard slideOverEnabled != oldValue else { return }
+            homeModel.offersSlideOver = slideOverEnabled
+            overlay.stateChanged()
+        }
+    }
+
     /// The navigation bar of a large screen, which the host draws
     /// (`LauncherBarView`); nil on a phone's, or before the guest says.
     var bar: LauncherBar? {
@@ -313,6 +358,7 @@ final class NativeLauncher {
         homeModel.open = { [weak self] app in self?.openFromHome(app) }
         homeModel.goHome = { [weak self] in self?.goHome() }
         homeModel.info = { [weak self] key in self?.send(.info(key)) }
+        homeModel.slideOver = { [weak self] key in self?.bubble(.open(key, side: nil)) }
         homeModel.edit = { [weak self] change in self?.edit(change) }
         homeModel.search = { [weak self] query in
             guard self?.homeOffers.search == true else { return }
@@ -891,6 +937,14 @@ final class NativeLauncher {
     func panel(_ panel: LauncherPanel) {
         overlay.hideAppMenu()
         send(.panel(panel))
+    }
+
+    // MARK: Slide Over
+
+    /// A request of Slide Over's bubbles, while the guest is the bubble bar.
+    func bubble(_ command: LauncherBubbleCommand) {
+        guard slideOverEnabled, connectedNow else { return }
+        send(.bubble(command))
     }
 
     var connectedToGuest: Bool { connectedNow }

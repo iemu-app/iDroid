@@ -138,6 +138,11 @@ struct LauncherAppIcon: View {
         if model.offersInfo {
             Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
         }
+        if model.offersSlideOver {
+            Button(String(localized: "Open in Slide Over"), systemImage: "rectangle.righthalf.inset.filled") {
+                model.slideOver(app.key)
+            }
+        }
         switch place {
         case .home, .dock:
             Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {

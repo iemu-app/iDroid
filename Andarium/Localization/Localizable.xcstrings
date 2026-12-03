@@ -3358,6 +3358,29 @@
         }
       }
     },
+    "Full Screen" : {
+      "comment" : "A VoiceOver action of Slide Over's handle: the app leaves the panel and fills the screen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フルスクリーン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全螢幕"
+          }
+        }
+      }
+    },
     "Games" : {
       "comment" : "A folder of the App Library on the native Home, as iOS names it.",
       "localizations" : {
@@ -3531,6 +3554,29 @@
         }
       }
     },
+    "Move to Other Side" : {
+      "comment" : "A VoiceOver action of Slide Over's handle: moves the panel to the other side of the screen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "反対側に移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到另一侧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到另一側"
+          }
+        }
+      }
+    },
     "No Recent Items" : {
       "comment" : "What the multitasking cards show when Android has no recent apps.",
       "localizations" : {
@@ -3577,6 +3623,29 @@
         }
       }
     },
+    "Open in Slide Over" : {
+      "comment" : "A command in the menu of an app on the native Home in tablet mode: opens the app in a panel at the side of the screen, over the other apps (iPadOS's Slide Over, Android's app bubble).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slide Overで開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在侧拉中打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以「滑動顯示」打開"
+          }
+        }
+      }
+    },
     "PC Mode" : {
       "comment" : "The name of the option on a tablet in which Android's apps open as desktop windows over a taskbar the app draws, and the label of its switch.",
       "localizations" : {
@@ -3596,6 +3665,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PC模式"
+          }
+        }
+      }
+    },
+    "Put Away" : {
+      "comment" : "A VoiceOver action of Slide Over's handle: hides the panel at the side of the screen; the tab at the screen's edge brings it back.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隠す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
           }
         }
       }
@@ -10102,6 +10194,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "略過"
+          }
+        }
+      }
+    },
+    "Slide Over" : {
+      "comment" : "What VoiceOver says for the tab at the edge of the screen that brings Slide Over's panel back, and for the panel's handle while it shows no app. iPadOS's name of the feature.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slide Over"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧拉"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滑動顯示"
           }
         }
       }
