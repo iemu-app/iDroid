@@ -1142,12 +1142,12 @@ address space holds, so this is a fallback.
   most used first. Its search field, and a pull down on a page, open the list
   of every app by name (`LauncherDrawer`: its search ignores case, diacritics
   and width), and for a guest that names `launcher.search` a web search
-  Android performs. An app's category is its manifest's; else the answer of
-  Apple's on-device model (Foundation Models' `SystemLanguageModel`, guided
-  into the categories from the app's name, package and what its activities
-  handle; asked off the main thread a batch at a time only while it is
-  available, and kept by package and version code in the application's caches:
-  `LauncherCategorizer`); else what its activities handle; else Other. A guest
+  Android performs. An app's category is its manifest's; else what its activities
+  handle; else the answer of Apple's on-device model (Foundation Models'
+  `SystemLanguageModel`, guided into the categories from the app's name and
+  package, each app in a session of its own; asked off the main thread only
+  while it is available, and kept by package and version code in the
+  application's caches: `LauncherCategorizer`); else Other. A guest
   that names `launcher.library` gives these details, its use statistics and
   install times in the apps file. Nothing about the apps leaves the device.
   Android's Back closes the list, a folder of either kind or the widget

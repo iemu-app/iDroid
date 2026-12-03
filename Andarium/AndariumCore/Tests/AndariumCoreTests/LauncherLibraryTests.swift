@@ -69,13 +69,17 @@ struct LauncherLibraryTests {
 
     // MARK: Categories
 
-    @Test func theManifestComesFirstThenTheModelThenTheIntents() {
+    @Test func theManifestComesFirstThenTheIntentsThenTheModel() {
         let game = LauncherAppDetails(category: "game", handles: ["browser"])
         #expect(LauncherCategory.of(game, answer: .social) == .games)
         let maps = LauncherAppDetails(handles: ["documents", "maps", "share"])
-        #expect(LauncherCategory.of(maps, answer: .shopping) == .shopping)
-        #expect(LauncherCategory.of(maps, answer: .other) == .travel)
+        #expect(LauncherCategory.of(maps, answer: .shopping) == .travel)
         #expect(LauncherCategory.of(maps, answer: nil) == .travel)
+        let settings = LauncherAppDetails(handles: ["settings"])
+        #expect(LauncherCategory.of(settings, answer: .travel) == .utilities)
+        let untagged = LauncherAppDetails(handles: ["share"])
+        #expect(LauncherCategory.of(untagged, answer: .shopping) == .shopping)
+        #expect(LauncherCategory.of(untagged, answer: .other) == .other)
         #expect(LauncherCategory.of(nil, answer: nil) == .other)
         #expect(LauncherCategory.of(LauncherAppDetails(category: "future", handles: ["x"]), answer: nil) == .other)
         let manifest: [String: LauncherCategory] = [
@@ -96,13 +100,14 @@ struct LauncherLibraryTests {
     @Test func theModelIsAskedInBatchesOnlyAboutAppsWithoutAnAnswer() async {
         let apps = (0..<10).map { Self.app("App\($0)", details: LauncherAppDetails(version: 3)) }
             + [Self.app("Game", details: LauncherAppDetails(category: "game", version: 1)),
+               Self.app("Browser", details: LauncherAppDetails(version: 1, handles: ["browser"])),
                Self.app("App0", user: 10, details: LauncherAppDetails(version: 3))]
         var answers: [String: LauncherCategory] = [:]
         for index in 0..<10 { answers["com.example.app\(index)"] = index.isMultiple(of: 2) ? .social : .utilities }
         let model = Model(answers)
         let categorizer = LauncherCategorizer(model: model)
         let cache = await categorizer.categorize(apps)
-        // Two batches, one query a package, none for the app whose manifest says.
+        // Two batches, one query a package, none for the apps whose manifest or intents say.
         #expect(await model.asked.map(\.count) == [8, 2])
         #expect(cache?.answers.count == 10)
         #expect(cache?[LauncherCategoryQuery(apps[1])] == .utilities)
@@ -116,7 +121,7 @@ struct LauncherLibraryTests {
     }
 
     @Test func anUnavailableOrFailingModelLeavesTheRestToTheIntents() async {
-        let apps = [Self.app("Mail", details: LauncherAppDetails(version: 1, handles: ["mail"])),
+        let apps = [Self.app("Mail", details: LauncherAppDetails(version: 1, handles: ["share"])),
                     Self.app("Odd", details: LauncherAppDetails(version: 1))]
         for state in [LauncherCategoryModelAvailability.deviceNotEligible, .intelligenceOff, .notReady, .absent] {
             let model = Model(["com.example.mail": .social], state: state)
@@ -153,9 +158,9 @@ struct LauncherLibraryTests {
         #expect(cache.answers == ["a.b@3": .social, "c.d@9": .games])
         #expect(LauncherCategoryCache.decode(cache.encoded()) == cache)
         #expect(LauncherCategoryCache.decode(Data("{".utf8)) == LauncherCategoryCache())
-        #expect(LauncherCategoryCache.decode(Data(#"{"version":2,"answers":{"a@1":"games"}}"#.utf8))
+        #expect(LauncherCategoryCache.decode(Data(#"{"version":1,"answers":{"a@1":"games"}}"#.utf8))
             == LauncherCategoryCache())
-        #expect(LauncherCategoryCache.decode(Data(#"{"version":1,"answers":{"a@1":"games","b@1":"nope"}}"#.utf8))
+        #expect(LauncherCategoryCache.decode(Data(#"{"version":2,"answers":{"a@1":"games","b@1":"nope"}}"#.utf8))
             == LauncherCategoryCache(answers: ["a@1": .games]))
     }
 

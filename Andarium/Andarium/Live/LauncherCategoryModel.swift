@@ -6,8 +6,8 @@ import FoundationModels
 
 /// The App Library's categories from Apple's on-device model (Foundation
 /// Models' `SystemLanguageModel`, Apple Intelligence): guided generation into
-/// the categories, from an app's name, package, manifest category and what
-/// its activities handle. Nothing leaves the device.
+/// the categories, from an app's name, package and manifest category, an app
+/// at a time. Nothing leaves the device.
 nonisolated struct LauncherSystemCategoryModel: LauncherCategoryModel {
     func availability() async -> LauncherCategoryModelAvailability {
         switch SystemLanguageModel.default.availability {
@@ -19,24 +19,24 @@ nonisolated struct LauncherSystemCategoryModel: LauncherCategoryModel {
         }
     }
 
+    /// Each app is asked on its own, in a session of its own: a list's
+    /// answers drift from its order.
     func categories(for queries: [LauncherCategoryQuery]) async throws -> [LauncherCategory?] {
-        let session = LanguageModelSession(model: SystemLanguageModel(useCase: .contentTagging),
-                                           instructions: Self.instructions)
         let options = GenerationOptions(samplingMode: .greedy)
-        if queries.count == 1 {
+        var answers: [LauncherCategory?] = []
+        for query in queries {
+            let session = LanguageModelSession(model: SystemLanguageModel(useCase: .contentTagging),
+                                               instructions: Self.instructions)
             do {
-                let answer = try await session.respond(to: Self.describe(queries[0]),
+                let answer = try await session.respond(to: Self.describe(query),
                                                        generating: LauncherModelCategory.self, options: options)
-                return [answer.content.category]
+                answers.append(answer.content.category)
             } catch where Self.answerless(error) {
                 // What the app is makes no answer: it is not asked again for this version.
-                return [nil]
+                answers.append(nil)
             }
         }
-        let list = queries.enumerated().map { "\($0.offset + 1). \(Self.describe($0.element))" }.joined(separator: "\n")
-        let prompt = "Give the category of each of these \(queries.count) apps, in this order:\n\(list)"
-        let answer = try await session.respond(to: prompt, generating: LauncherModelAnswer.self, options: options)
-        return answer.content.categories.map(\.category)
+        return answers
     }
 
     /// Whether the model fails for what it was asked, not for now: it
@@ -59,9 +59,20 @@ nonisolated struct LauncherSystemCategoryModel: LauncherCategoryModel {
     }
 
     private static let instructions = """
-        You sort Android apps into the folders of a phone's app library. Pick the one category that fits \
-        each app best from what it is called, its package name, its own declared category and what it \
-        handles. Use other only when no category fits.
+        You sort an Android app into a folder of a phone's app library. Pick the one category that fits \
+        it best from what it is called, its package name and its own declared category:
+        social: messaging, calls, contacts, social networks, dating.
+        entertainment: video, streaming, music, podcasts, comics.
+        games: games of any kind.
+        creativity: camera, photos, editing, drawing, design.
+        productivity: office documents, notes, mail, calendars, tasks, banking, finance.
+        information: news, reading, books, weather, reference.
+        utilities: browsers, settings, files, system tools, security, keyboards, calculators.
+        travel: maps, navigation, transport, rides, hotels, flights.
+        shopping: stores, food delivery, deals.
+        health: fitness, health, sleep, meditation.
+        education: learning, languages, courses, school.
+        other: none of these.
         """
 
     /// One line about an app.
@@ -92,13 +103,6 @@ nonisolated enum LauncherModelCategory: String {
     var category: LauncherCategory {
         LauncherCategory(rawValue: rawValue) ?? .other
     }
-}
-
-/// A batch's answer: a category for each app, in order.
-@Generable
-nonisolated struct LauncherModelAnswer {
-    @Guide(description: "One category for each app, in the order the apps are listed")
-    var categories: [LauncherModelCategory]
 }
 
 /// The model's answers, kept in the application's caches (the device's

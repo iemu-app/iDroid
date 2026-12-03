@@ -48,12 +48,12 @@ public enum LauncherCategory: String, CaseIterable, Sendable {
         return tags.first { handled.contains($0.tag) }?.category
     }
 
-    /// An app's category: its manifest's; else the model's answer (but
-    /// `other`); else from what it handles; else `other`.
+    /// An app's category: its manifest's; else from what it handles; else
+    /// the model's answer; else `other`.
     public static func of(_ details: LauncherAppDetails?, answer: LauncherCategory?) -> LauncherCategory {
         if let category = manifest(details?.category) { return category }
-        if let answer, answer != .other { return answer }
-        return heuristic(details?.handles ?? []) ?? .other
+        if let category = heuristic(details?.handles ?? []) { return category }
+        return answer ?? .other
     }
 }
 
@@ -106,7 +106,7 @@ public protocol LauncherCategoryModel: Sendable {
 /// The model's answers, by package and version code (`LauncherCategoryQuery.key`),
 /// as the host keeps them.
 public struct LauncherCategoryCache: Equatable, Sendable {
-    public static let version = 1
+    public static let version = 2
     public static let maximumEntries = 4000
     public static let maximumBytes = 1 << 20
 
@@ -149,8 +149,8 @@ public struct LauncherCategoryCache: Equatable, Sendable {
 }
 
 /// Asks the model, off the main thread and a batch at a time, about the
-/// apps whose manifest names no category and which it has not answered for
-/// at their version.
+/// apps whose manifest names no category, which handle nothing that names
+/// one, and which it has not answered for at their version.
 public actor LauncherCategorizer {
     public static let batchSize = 8
 
@@ -166,11 +166,12 @@ public actor LauncherCategorizer {
     public var answers: LauncherCategoryCache { cache }
 
     /// The queries the model is asked: one a package, none with a manifest
-    /// category or an answer.
+    /// category, a category from what it handles, or an answer.
     public static func pending(_ apps: [LauncherApp], cache: LauncherCategoryCache) -> [LauncherCategoryQuery] {
         var seen = Set<String>()
         return apps.map(LauncherCategoryQuery.init).filter {
-            LauncherCategory.manifest($0.manifest) == nil && cache[$0] == nil && seen.insert($0.package).inserted
+            LauncherCategory.manifest($0.manifest) == nil && LauncherCategory.heuristic($0.handles) == nil
+                && cache[$0] == nil && seen.insert($0.package).inserted
         }
     }
 
