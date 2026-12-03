@@ -61,10 +61,16 @@ final class LauncherBarView: UIView {
 
     private func update() {
         let buttons = bar?.kind == .buttons
-        let color: UIColor = bar?.dark == true && !overCards ? UIColor(white: 0.24, alpha: 1) : .white
+        let light = bar?.dark != true || overCards
+        let color: UIColor = light ? .white : UIColor(white: 0.24, alpha: 1)
         for button in [back, home, recents] {
             button.isHidden = !buttons
             button.tintColor = color
+            // Light buttons stay legible over an application as light as they are.
+            button.layer.shadowColor = UIColor.black.cgColor
+            button.layer.shadowOffset = .zero
+            button.layer.shadowRadius = 2
+            button.layer.shadowOpacity = light ? 0.45 : 0
         }
         // Back puts the keyboard away while it is up.
         back.setImage(UIImage(systemName: bar?.keyboard == true ? "chevron.down" : "arrowtriangle.backward"),
