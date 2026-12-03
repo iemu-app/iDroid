@@ -33,7 +33,7 @@ struct LauncherHomeTests {
     }
 
     private static func pages(_ pages: [[LauncherItem]], hidden: [LauncherAppKey] = []) -> LauncherLayout {
-        LauncherLayout(pages: pages, hidden: hidden)
+        LauncherLayout(version: 2, pages: pages, hidden: hidden)
     }
 
     private static func apps(_ keys: LauncherAppKey...) -> [LauncherItem] {
@@ -63,7 +63,7 @@ struct LauncherHomeTests {
              .widget(Self.widget("w_3", .weather, 2, 1)), .app(Self.key("Echo", user: 10))],
         ], hidden: [Self.f])
         #expect(try LauncherLayout.decode(layout.encoded()) == layout)
-        #expect(try LauncherLayout.decode(Data(#"{"version":2}"#.utf8)) == LauncherLayout())
+        #expect(try LauncherLayout.decode(Data(#"{"version":2}"#.utf8)) == LauncherLayout(version: 2))
         // A folder may leave out its name; a kind this side does not know is kept.
         let other = try LauncherLayout.decode(Data(#"""
             {"version":2,"pages":[[{"type":"folder","id":"f","apps":[]},
@@ -128,7 +128,7 @@ struct LauncherHomeTests {
             try LauncherLayout.decode(Data(#"{"version":2,"pages":[[{"type":"folder","id":"f","apps":[\#(many)]}]]}"#.utf8))
         }
         #expect(throws: LauncherFileError.unsupportedVersion) {
-            try LauncherLayout.decode(Data(#"{"version":3,"pages":[]}"#.utf8))
+            try LauncherLayout.decode(Data(#"{"version":4,"pages":[]}"#.utf8))
         }
     }
 
@@ -146,7 +146,7 @@ struct LauncherHomeTests {
         let effective = LauncherArrangement.effective(layout, apps: Self.apps)
         #expect(effective == Self.pages([Self.apps(Self.c), [Self.folder("f", Self.a, Self.e), .app(Self.d), .app(Self.f)]],
                                         hidden: [Self.b]))
-        #expect(LauncherArrangement.effective(LauncherLayout(), apps: Array(Self.apps.prefix(2)))
+        #expect(LauncherArrangement.effective(LauncherLayout(version: 2), apps: Array(Self.apps.prefix(2)))
             == Self.pages([Self.apps(Self.a, Self.b)]))
         #expect(LauncherArrangement.effective(effective, apps: Self.apps) == effective)
     }
@@ -323,7 +323,7 @@ struct LauncherHomeTests {
         let big = Self.widget("w", 2, 2)
         #expect(LauncherArrangement.adding(big, page: 0, in: layout, apps: Self.apps, grid: grid)
             == Self.pages([Self.apps(Self.a, Self.b), [.widget(big)], Self.apps(Self.c)]))
-        #expect(LauncherArrangement.adding(big, page: 0, in: LauncherLayout(), apps: Self.apps, grid: grid)
+        #expect(LauncherArrangement.adding(big, page: 0, in: LauncherLayout(version: 2), apps: Self.apps, grid: grid)
             == Self.pages([[.widget(big)]]))
     }
 
@@ -378,7 +378,12 @@ struct LauncherHomeTests {
     @Test func theGuestsHelloSaysWhatItsLauncherTakes() {
         #expect(LauncherHomeOffers() == LauncherHomeOffers(capabilities: ["launcher", "launcher.info"]))
         let offers = LauncherHomeOffers(capabilities: ["launcher", "launcher.layout2", "launcher.search"])
-        #expect(offers.layout2 && offers.search && !offers.panels)
+        #expect(offers.layout2 && offers.search && !offers.panels && !offers.layout3 && !offers.library)
+        #expect(offers.layoutVersion == 2 && LauncherHomeOffers().layoutVersion == 1)
+        let three = LauncherHomeOffers(capabilities: ["launcher.layout2", "launcher.layout3", "launcher.library"])
+        #expect(three.layout3 && three.library && three.layoutVersion == 3)
+        // Version 3 comes with version 2.
+        #expect(!LauncherHomeOffers(capabilities: ["launcher.layout3"]).layout3)
         #expect(LauncherHomeOffers(capabilities: ["launcher", "launcher.cards", "launcher.panels"]).panels)
     }
 

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import UIKit
+
+/// What Home offers the launcher's motion: where an app's icon is on the
+/// page or dock in front, and the dock that a gesture from the bottom edge
+/// shows over an app (a large screen in gesture navigation).
+@MainActor
+protocol LauncherHomeAnchoring: AnyObject {
+    /// The frame of `package`'s icon in `view`'s coordinates when it is on
+    /// the page or the dock in front; nil otherwise.
+    func iconFrame(forPackage package: String, in view: UIView) -> CGRect?
+    /// Shows the dock over the app in front by `progress`, 0 hidden and 1
+    /// shown, following a finger.
+    func revealDock(_ progress: CGFloat)
+    /// Ends a reveal: the dock stays shown or goes, animated.
+    func settleDock(shown: Bool)
+}

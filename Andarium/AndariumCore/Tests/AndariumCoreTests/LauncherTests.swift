@@ -86,8 +86,13 @@ struct LauncherTests {
             .cards(shown: true),
             .cards(shown: false),
             .layout(layout),
-            .layout(LauncherLayout()),
-            .layout(LauncherLayout(pages: [[
+            .layout(LauncherLayout(version: 2)),
+            .layout(LauncherLayout(version: 3, grid: LauncherGrid(columns: 4, rows: 6))),
+            .layout(LauncherLayout(version: 3, pages: [[.app(Self.key(Self.maps))]], grid: LauncherGrid(columns: 6, rows: 5),
+                                   places: [.app(Self.key(Self.maps)): LauncherSlot(column: 5, row: 4)],
+                                   dock: [.app(Self.key(Self.mail))],
+                                   today: [LauncherWidget(id: "t", kind: .weather, span: LauncherSpan(columns: 4, rows: 2))])),
+            .layout(LauncherLayout(version: 2, pages: [[
                 .app(Self.key(Self.mail)),
                 .folder(LauncherFolder(id: "f1", name: "Work", apps: [Self.key(Self.maps), Self.key(Self.notes)])),
                 .widget(LauncherWidget(id: "w1", kind: .clock, span: LauncherSpan(columns: 2, rows: 2))),
@@ -119,7 +124,7 @@ struct LauncherTests {
             == #"{"hidden":[],"items":[{"component":"com.example.mail\/com.example.mail.MainActivity","user":0}],"version":1}"#)
         #expect(HostServicesStream.capabilities.contains("launcher"))
         #expect(try header(.launcher(.search(query: "café"))).0 == #"{"query":"café","t":"launcher.search"}"#)
-        let pages = LauncherLayout(pages: [[
+        let pages = LauncherLayout(version: 2, pages: [[
             .app(Self.key(Self.mail)),
             .folder(LauncherFolder(id: "f1", name: "Work", apps: [Self.key(Self.maps, user: 10)])),
             .widget(LauncherWidget(id: "w1", kind: .android, span: LauncherSpan(columns: 4, rows: 2),
@@ -286,7 +291,7 @@ struct LauncherTests {
             try LauncherLayout.decode(Data(#"{"version":1,"hidden":"all"}"#.utf8))
         }
         #expect(throws: LauncherFileError.unsupportedVersion) {
-            try LauncherLayout.decode(Data(#"{"version":3,"items":[]}"#.utf8))
+            try LauncherLayout.decode(Data(#"{"version":4,"items":[]}"#.utf8))
         }
     }
 

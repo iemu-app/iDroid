@@ -5,11 +5,31 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Where an app's icon is: on Home, in an open folder, in the drawer.
+/// Where an app's icon is: on a page of Home, in an open folder, in the
+/// dock (pinned, or a tablet's recent app), or in the App Library (its page,
+/// a folder of it, its list).
 enum LauncherPlace: Equatable {
     case home
     case folder(String)
-    case drawer
+    case dock
+    case recent
+    case library
+}
+
+/// The pages of Home's pager: the Today page of widgets, Home's screens and
+/// the App Library, always the last.
+enum LauncherPagerPage: Hashable {
+    case today
+    case screen(Int)
+    case library
+}
+
+/// An icon whose frame Home keeps for the launcher's motion
+/// (`LauncherHomeAnchoring`): an item of a screen, or of the dock.
+enum LauncherAnchor: Hashable {
+    case screen(Int, LauncherItemID)
+    case dock(LauncherItemID)
+    case recent(LauncherAppKey)
 }
 
 /// Where Home's parts are, in the home view's coordinate space, as the views
@@ -25,20 +45,30 @@ struct LauncherHomeGeometry {
     var folderGrid = CGRect.zero
     var folderColumns = 3
     static let folderRow: CGFloat = 96
+    /// The dock's bar, and its pinned items by place.
+    var dock = CGRect.zero
+    var dockItems: [Int: CGRect] = [:]
+    /// The Today page's widgets, by id.
+    var today: [String: CGRect] = [:]
+    /// The icons' frames, as they last moved.
+    var anchors: [LauncherAnchor: CGRect] = [:]
 }
 
 /// What the native Home shows and does, which `NativeLauncher` keeps.
 @Observable
 final class LauncherHomeModel {
     /// Every app the launcher lists, in its order.
-    var apps: [LauncherApp] = []
-    /// Home: the layout with the apps it does not place at its end
-    /// (`LauncherArrangement.effective`).
+    var apps: [LauncherApp] = [] {
+        didSet { updateLibrary() }
+    }
+    /// Home: the layout with the apps it does not place
+    /// (`LauncherPlacement.effective`, or for an older launcher
+    /// `LauncherArrangement.effective`).
     var layout = LauncherLayout() {
         didSet {
             updateWeather()
             // A folder that dissolved, or went, closes.
-            if let id = openFolder, LauncherArrangement.folder(id, in: layout) == nil {
+            if let id = openFolder, folderItem(id) == nil {
                 openFolder = nil
                 renaming = false
                 leftFolder = false
@@ -54,41 +84,66 @@ final class LauncherHomeModel {
     /// Whether the guest's launcher takes pages, folders and widgets
     /// (`launcher.layout2`); without, Home is one list of apps.
     var rich = false
+    /// Whether it takes version 3 (`launcher.layout3`): items at cells, the
+    /// dock and the Today page.
+    var placed = false
     /// Whether the guest performs a web search (`launcher.search`).
     var offersSearch = false
+    /// The screen's mode: a phone's Home, a tablet's (with its dock's recent
+    /// apps), or PC mode's (whose taskbar is the dock).
+    var mode = LauncherMode.phone
+    /// Android's recent tasks, most recent first, for the tablet's dock and
+    /// the suggestions.
+    var tasks: [LauncherTask] = [] {
+        didSet { if tasks != oldValue { updateLibrary() } }
+    }
+    /// The on-device model's categories, by package and version.
+    var categories = LauncherCategoryCache() {
+        didSet { if categories != oldValue { updateLibrary() } }
+    }
     /// Whether Home shows, with Andarium in front: the weather is read only then.
     var shown = false {
         didSet { weather?.shown = shown }
     }
 
-    /// The screen the pager shows.
-    var page: Int? = 0
-    var drawerOpen = false {
-        didSet { if drawerOpen != oldValue { panelChanged() } }
+    /// The page the pager shows.
+    var page: LauncherPagerPage? = .screen(0)
+    /// The App Library's list, searched.
+    var searchOpen = false {
+        didSet { if searchOpen != oldValue { panelChanged() } }
     }
     var query = ""
-    /// The drawer's search field takes the keyboard as it opens.
+    /// The search field takes the keyboard as the list opens.
     var searchOnOpen = false
     var openFolder: String? {
         didSet { if (openFolder != nil) != (oldValue != nil) { panelChanged() } }
     }
     var renaming = false
-    var pickerOpen = false {
-        didSet { if pickerOpen != oldValue { panelChanged() } }
+    /// A folder of the App Library that is open.
+    var openLibraryFolder: LauncherLibraryPanel? {
+        didSet { if (openLibraryFolder != nil) != (oldValue != nil) { panelChanged() } }
     }
-    /// Whether a panel is over Home's screens: the drawer, a folder or the widget picker.
-    var panelOpen: Bool { drawerOpen || openFolder != nil || pickerOpen }
+    /// The widget picker, for a page of Home (its layout page) or the Today page (nil).
+    var picker: LauncherWidgetTarget? {
+        didSet { if (picker != nil) != (oldValue != nil) { panelChanged() } }
+    }
+    /// Whether a panel is over Home's pages.
+    var panelOpen: Bool { searchOpen || openFolder != nil || picker != nil || openLibraryFolder != nil }
     /// A drag is over Home: a new page follows the last.
     var dragging = false
     /// The dragged app left the open folder, which hides until the drop.
     var leftFolder = false
-    /// An app dragged out of the drawer: it hides, and closes at the drop.
-    var leftDrawer = false
+    /// An app dragged out of the App Library's list or one of its folders:
+    /// that hides, and closes at the drop.
+    var leftLibrary = false
     /// Where the drag would land now, for the highlight of a folder to be.
     var hover: LauncherDrop?
     /// The weather widget's forecast, while a weather widget is on Home.
     private(set) var weather: LauncherWeatherSource?
+    /// The App Library's suggestions, recently added apps and folders.
+    private(set) var library = LauncherLibrary()
 
+    /// The grid the screen shown is on.
     @ObservationIgnored var grid = LauncherGrid(columns: 4, rows: 6)
     @ObservationIgnored var geometry = LauncherHomeGeometry()
     /// What the drag that started last carries, and from where; the drop
@@ -99,36 +154,70 @@ final class LauncherHomeModel {
 
     @ObservationIgnored var open: (LauncherApp) -> Void = { _ in }
     @ObservationIgnored var info: (LauncherAppKey) -> Void = { _ in }
-    /// Applies an edit to Home's layout (`LauncherArrangement`).
+    /// Applies an edit to Home's layout.
     @ObservationIgnored var edit: ((LauncherLayout) -> LauncherLayout) -> Void = { _ in }
     @ObservationIgnored var search: (String) -> Void = { _ in }
     /// A panel opened over Home, or the last one closed (`panelOpen`).
     @ObservationIgnored var panelChanged: () -> Void = {}
+    /// Android's Home, from the dock over an app.
+    @ObservationIgnored var goHome: () -> Void = {}
+    /// An app opened from the dock over an app: the dock goes.
+    @ObservationIgnored var launched: () -> Void = {}
+
+    /// Home's shape on this screen.
+    var shape: LauncherHomeShape { .of(mode) }
+
+    /// Whether the dock shows: a guest that pins apps, or a tablet's recent
+    /// apps and App Library; PC mode's taskbar stands in for it.
+    var showsDock: Bool { mode != .pc && (placed || mode == .tablet) }
+
+    /// Whether the Today page is there: a guest that keeps its widgets.
+    var showsToday: Bool { placed }
 
     // MARK: What shows
 
     /// Home's screens on `grid`; while a drag is over Home, an empty one after them.
     func screens(on grid: LauncherGrid) -> [LauncherScreen] {
-        var screens = LauncherArrangement.screens(layout, apps: apps, grid: grid)
+        var screens = placed ? LauncherPlacement.screens(layout, apps: apps, grid: grid)
+            : LauncherArrangement.screens(layout, apps: apps, grid: grid)
         if dragging, rich, screens.last?.cells.isEmpty == false {
             screens.append(LauncherScreen(page: layout.pages.count, cells: []))
         }
         return screens
     }
 
-    /// A folder as it shows: the folder and the apps of it that show.
-    func folder(_ id: String) -> (LauncherFolder, [LauncherApp])? {
-        for screen in screens(on: grid) {
-            for cell in screen.cells {
-                if case let .folder(folder, apps) = cell.item, folder.id == id { return (folder, apps) }
-            }
-        }
-        return nil
+    /// The pager's pages, in order.
+    func pages(_ count: Int) -> [LauncherPagerPage] {
+        (showsToday ? [.today] : []) + (0..<count).map(LauncherPagerPage.screen) + [.library]
     }
 
-    /// Whether the app is on Home, alone or in a folder.
+    /// The dock's pinned items, recent apps and App Library button.
+    var dock: LauncherDockContent {
+        LauncherDock.content(layout, apps: apps, tasks: tasks, tablet: mode == .tablet)
+    }
+
+    private func folderItem(_ id: String) -> LauncherFolder? {
+        placed ? LauncherPlacement.folder(id, in: layout) : LauncherArrangement.folder(id, in: layout)
+    }
+
+    /// A folder as it shows: the folder and the apps of it that show.
+    func folder(_ id: String) -> (LauncherFolder, [LauncherApp])? {
+        guard let folder = folderItem(id) else { return nil }
+        let hidden = Set(layout.hidden)
+        let byKey = Dictionary(apps.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let shown = folder.apps.compactMap { hidden.contains($0) ? nil : byKey[$0] }
+        return shown.isEmpty ? nil : (folder, shown)
+    }
+
+    /// Whether the app is on Home, alone or in a folder, on a page or in the dock.
     func onHome(_ key: LauncherAppKey) -> Bool {
-        !layout.hidden.contains(key) && layout.pages.contains { $0.contains { $0.apps.contains(key) } }
+        !layout.hidden.contains(key) && (layout.pages.contains { $0.contains { $0.apps.contains(key) } }
+            || layout.dock.contains { $0.apps.contains(key) })
+    }
+
+    private func updateLibrary() {
+        let made = LauncherLibrary.make(apps, cache: categories, tasks: tasks)
+        if made != library { library = made }
     }
 
     // MARK: Panels
@@ -137,18 +226,27 @@ final class LauncherHomeModel {
         endDrag()
         open(app)
         closePanels()
+        launched()
     }
 
-    func openDrawer(searching: Bool = false) {
+    /// The App Library's list, its search field taking the keyboard when `searching`.
+    func openSearch(searching: Bool = true) {
         searchOnOpen = searching
         openFolder = nil
-        pickerOpen = false
-        withAnimation(.spring(duration: 0.35)) { drawerOpen = true }
+        picker = nil
+        openLibraryFolder = nil
+        withAnimation(.spring(duration: 0.35)) { searchOpen = true }
     }
 
-    func closeDrawer() {
-        withAnimation(.spring(duration: 0.3)) { drawerOpen = false }
+    func closeSearch() {
+        withAnimation(.spring(duration: 0.3)) { searchOpen = false }
         query = ""
+    }
+
+    /// The App Library, the last page.
+    func showLibrary() {
+        closePanels()
+        withAnimation(.spring(duration: 0.4)) { page = .library }
     }
 
     func showFolder(_ id: String, renaming: Bool = false) {
@@ -163,28 +261,39 @@ final class LauncherHomeModel {
         leftFolder = false
     }
 
+    func showLibraryFolder(_ panel: LauncherLibraryPanel) {
+        withAnimation(.spring(duration: 0.3)) { openLibraryFolder = panel }
+    }
+
+    func closeLibraryFolder() {
+        withAnimation(.spring(duration: 0.25)) { openLibraryFolder = nil }
+    }
+
     /// Home again, as Android's Home gesture over it leaves it.
     func closePanels() {
-        if drawerOpen { closeDrawer() }
+        if searchOpen { closeSearch() }
         if openFolder != nil { closeFolder() }
-        pickerOpen = false
+        if openLibraryFolder != nil { closeLibraryFolder() }
+        picker = nil
     }
 
     /// Android's Back over Home: the panel in front closes. False when none is open.
     func closeFrontPanel() -> Bool {
-        if pickerOpen {
-            pickerOpen = false
+        if picker != nil {
+            picker = nil
         } else if openFolder != nil {
             closeFolder()
-        } else if drawerOpen {
-            closeDrawer()
+        } else if openLibraryFolder != nil {
+            closeLibraryFolder()
+        } else if searchOpen {
+            closeSearch()
         } else {
             return false
         }
         return true
     }
 
-    /// The drawer's search, submitted: the first app found, or a web search.
+    /// The search, submitted: the first app found, or a web search.
     func submitSearch() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -205,42 +314,82 @@ final class LauncherHomeModel {
     // MARK: Edits
 
     func remove(_ id: LauncherItemID) {
-        edit { LauncherArrangement.removing(id, in: $0) }
+        if placed {
+            let shape = shape
+            edit { LauncherPlacement.removing(id, in: $0, shape: shape) }
+        } else {
+            edit { LauncherArrangement.removing(id, in: $0) }
+        }
         if case let .folder(folder) = id, folder == openFolder { closeFolder() }
     }
 
     func addToHome(_ key: LauncherAppKey) {
-        let apps = apps, grid = grid
-        edit { LauncherArrangement.adding(key, in: $0, apps: apps, grid: grid) }
+        if placed {
+            let shape = shape
+            edit { LauncherPlacement.adding(key, in: $0, shape: shape) }
+        } else {
+            let apps = apps, grid = grid
+            edit { LauncherArrangement.adding(key, in: $0, apps: apps, grid: grid) }
+        }
     }
 
     func takeOut(_ key: LauncherAppKey, of folder: String) {
-        edit { LauncherArrangement.takingOut(key, of: folder, in: $0) }
+        if placed {
+            let shape = shape
+            edit { LauncherPlacement.takingOut(key, of: folder, in: $0, shape: shape) }
+        } else {
+            edit { LauncherArrangement.takingOut(key, of: folder, in: $0) }
+        }
     }
 
     func rename(_ folder: String, to name: String) {
-        edit { LauncherArrangement.renaming(folder, to: name, in: $0) }
+        if placed {
+            let shape = shape
+            edit { LauncherPlacement.renaming(folder, to: name, in: $0, shape: shape) }
+        } else {
+            edit { LauncherArrangement.renaming(folder, to: name, in: $0) }
+        }
     }
 
-    /// A new widget on the screen shown; the weather widget then asks for
-    /// the location.
-    func addWidget(_ kind: LauncherWidgetKind, span: LauncherSpan) {
-        let apps = apps, grid = grid
-        let screens = screens(on: grid)
-        let page = screens[min(max(self.page ?? 0, 0), screens.count - 1)].page
-        edit { layout in
-            let widget = LauncherWidget(id: layout.newID(), kind: kind, span: span)
-            return LauncherArrangement.adding(widget, page: page, in: layout, apps: apps, grid: grid)
+    /// The widget picker for the page shown: a page of Home, or the Today page.
+    func openPicker() {
+        guard rich else { return }
+        if page == .today {
+            picker = .today
+            return
         }
-        pickerOpen = false
+        let screens = screens(on: grid)
+        guard case let .screen(index) = page ?? .screen(0) else { return }
+        picker = .page(screens[min(max(index, 0), screens.count - 1)].page)
+    }
+
+    /// A new widget where the picker was opened; the weather widget then
+    /// asks for the location.
+    func addWidget(_ kind: LauncherWidgetKind, span: LauncherSpan) {
+        guard let target = picker else { return }
+        if placed {
+            let shape = shape
+            let page: Int? = if case let .page(page) = target { page } else { nil }
+            edit { layout in
+                let widget = LauncherWidget(id: layout.newID(), kind: kind, span: span)
+                return LauncherPlacement.adding(widget, page: page, in: layout, shape: shape)
+            }
+        } else if case let .page(page) = target {
+            let apps = apps, grid = grid
+            edit { layout in
+                let widget = LauncherWidget(id: layout.newID(), kind: kind, span: span)
+                return LauncherArrangement.adding(widget, page: page, in: layout, apps: apps, grid: grid)
+            }
+        }
+        picker = nil
         if kind == .weather { weather?.ask() }
     }
 
     private func updateWeather() {
-        let wanted = layout.pages.contains { $0.contains { item in
+        let wanted = layout.allItems.contains { item in
             if case let .widget(widget) = item { return widget.kind == .weather }
             return false
-        } }
+        }
         if wanted, weather == nil {
             weather = LauncherWeatherSource()
             weather?.shown = shown
@@ -261,15 +410,43 @@ final class LauncherHomeModel {
 
     func dragMoved(to point: CGPoint) {
         if !dragging { dragging = true }
-        if drawerOpen, !leftDrawer, dragged?.place == .drawer { leftDrawer = true }
-        let target = hit(at: point)
-        if case .screen = target, openFolder != nil, !leftFolder { leftFolder = true }
-        var drop: LauncherDrop?
-        if case let .screen(screen, column, row) = target, let dragged, rich {
-            drop = LauncherArrangement.drop(dragged.id, column: column, row: row, on: screen, grid: grid, layout: layout)
+        if dragged?.place == .library || dragged?.place == .recent {
+            // The App Library slides away to Home's last screen, as its list and folders do.
+            if searchOpen || openLibraryFolder != nil, !leftLibrary { leftLibrary = true }
+            if page == .library {
+                let last = max(screens(on: grid).count - 1, 0)
+                withAnimation(.easeInOut(duration: 0.3)) { page = .screen(last) }
+            }
         }
+        let target = hit(at: point)
+        switch target {
+        case .screen, .dock, .today:
+            if openFolder != nil, !leftFolder { leftFolder = true }
+        case .folder, .none:
+            break
+        }
+        let drop = proposal(at: target)
         if hover != drop { hover = drop }
         followEdge(point)
+    }
+
+    /// Where the dragged item would land at `target`.
+    private func proposal(at target: LauncherHomeHit) -> LauncherDrop? {
+        guard let dragged, rich else { return nil }
+        switch target {
+        case let .screen(screen, column, row):
+            return placed
+                ? LauncherPlacement.drop(dragged.id, column: column, row: row, on: screen, grid: grid, layout: layout)
+                : LauncherArrangement.drop(dragged.id, column: column, row: row, on: screen, grid: grid, layout: layout)
+        case let .dock(index, over):
+            guard placed else { return nil }
+            if let over, case .app = dragged.id, over != dragged.id { return .combine(over) }
+            return .dock(index: index)
+        case let .today(index):
+            return placed ? .today(index: index) : nil
+        case .folder, .none:
+            return nil
+        }
     }
 
     func dragExited() {
@@ -281,6 +458,7 @@ final class LauncherHomeModel {
     func drop(_ token: String?, at target: LauncherHomeHit) {
         defer { if leftFolder || openFolder == nil { closeFolder() } }
         guard let token, let id = LauncherDragToken.id(token) else { return }
+        let shape = shape
         switch target {
         case let .folder(folderID, cell):
             guard case let .app(key) = id, let (folder, shown) = self.folder(folderID) else { return }
@@ -288,13 +466,22 @@ final class LauncherHomeModel {
             var index = shown.indices.contains(cell) ? folder.apps.firstIndex(of: shown[cell].key) ?? folder.apps.count
                 : folder.apps.count
             if let at = folder.apps.firstIndex(of: key), at < index { index += 1 }
-            edit { LauncherArrangement.inserting(key, intoFolder: folderID, at: index, in: $0) }
-        case let .screen(screen, column, row):
-            let grid = grid
-            guard var drop = LauncherArrangement.drop(id, column: column, row: row, on: screen, grid: grid, layout: layout)
-            else { return }
-            if !rich, case let .combine(target) = drop { drop = .onto(target) }
-            edit { LauncherArrangement.dropping(id, drop, in: $0, newID: $0.newID()) }
+            if placed {
+                edit { LauncherPlacement.inserting(key, intoFolder: folderID, at: index, in: $0, shape: shape) }
+            } else {
+                edit { LauncherArrangement.inserting(key, intoFolder: folderID, at: index, in: $0) }
+            }
+        case .screen, .dock, .today:
+            let saved = dragged
+            dragged = (id, saved?.place ?? .home)
+            defer { dragged = saved }
+            guard var drop = proposal(at: target) else { return }
+            if placed {
+                edit { LauncherPlacement.dropping(id, drop, in: $0, shape: shape, newID: $0.newID()) }
+            } else {
+                if !rich, case let .combine(target) = drop { drop = .onto(target) }
+                edit { LauncherArrangement.dropping(id, drop, in: $0, newID: $0.newID()) }
+            }
         case .none:
             break
         }
@@ -306,14 +493,16 @@ final class LauncherHomeModel {
         flip?.cancel()
         flip = nil
         edge = 0
-        if leftDrawer {
-            leftDrawer = false
-            closeDrawer()
+        if leftLibrary {
+            leftLibrary = false
+            if searchOpen { closeSearch() }
+            if openLibraryFolder != nil { closeLibraryFolder() }
         }
     }
 
-    /// What a point of the home view is over: a place in the open folder, or
-    /// a cell of the screen shown.
+    /// What a point of the home view is over: a place in the open folder,
+    /// the dock, a widget's place on the Today page, or a cell of the screen
+    /// shown.
     func hit(at point: CGPoint) -> LauncherHomeHit {
         if let id = openFolder, !leftFolder, geometry.folderPanel.contains(point) {
             let grid = geometry.folderGrid
@@ -323,13 +512,51 @@ final class LauncherHomeModel {
             let row = max(Int((point.y - grid.minY) / LauncherHomeGeometry.folderRow), 0)
             return .folder(id, cell: row * columns + column)
         }
-        let screens = screens(on: grid)
-        let area = geometry.grid
-        guard area.width > 0, area.height > 0 else { return .none }
-        let index = min(max(page ?? 0, 0), screens.count - 1)
-        let column = (point.x - area.minX) / (area.width / CGFloat(grid.columns))
-        let row = (point.y - area.minY) / (area.height / CGFloat(grid.rows))
-        return .screen(screens[index], column: Double(column), row: Double(row))
+        if showsDock, page != .today, page != .library, geometry.dock.insetBy(dx: -8, dy: -8).contains(point) {
+            let pinned = dock.pinned
+            let items = pinned.indices.compactMap { geometry.dockItems[$0] }
+            // Over the middle of a pinned icon, on it; else between the ones beside the point.
+            if let index = items.firstIndex(where: { $0.insetBy(dx: $0.width * 0.2, dy: $0.height * 0.2).contains(point) }),
+               pinned.indices.contains(index) {
+                return .dock(index: index, over: pinned[index].id)
+            }
+            return .dock(index: items.filter { $0.midX < point.x }.count, over: nil)
+        }
+        switch page ?? .screen(0) {
+        case .today:
+            let ids = layout.today.map(\.id)
+            let index = ids.firstIndex { id in
+                guard let frame = geometry.today[id] else { return false }
+                return frame.minY > point.y || (frame.minY...frame.maxY).contains(point.y) && frame.midX > point.x
+            } ?? ids.count
+            return .today(index: index)
+        case .library:
+            return .none
+        case let .screen(index):
+            let screens = screens(on: grid)
+            let area = geometry.grid
+            guard area.width > 0, area.height > 0 else { return .none }
+            let column = (point.x - area.minX) / (area.width / CGFloat(grid.columns))
+            let row = (point.y - area.minY) / (area.height / CGFloat(grid.rows))
+            return .screen(screens[min(max(index, 0), screens.count - 1)], column: Double(column), row: Double(row))
+        }
+    }
+
+    /// The page beside `page` that a drag held at a side turns to: Home's
+    /// screens, and the Today page for a widget.
+    private func neighbour(_ step: Int) -> LauncherPagerPage? {
+        let count = screens(on: grid).count
+        switch page ?? .screen(0) {
+        case .today:
+            return step > 0 ? .screen(0) : nil
+        case .library:
+            return nil
+        case let .screen(index):
+            let next = index + step
+            if next >= 0, next < count { return .screen(next) }
+            if next < 0, showsToday, case .widget = dragged?.id { return .today }
+            return nil
+        }
     }
 
     /// Held at a side of Home, the drag turns the page that way.
@@ -348,13 +575,25 @@ final class LauncherHomeModel {
             while true {
                 try? await Task.sleep(for: .milliseconds(650))
                 guard let self, !Task.isCancelled else { return }
-                guard self.dragging, self.edge != 0 else { continue }
-                let count = self.screens(on: self.grid).count
-                let next = min(max((self.page ?? 0) + self.edge, 0), count - 1)
-                if next != self.page { withAnimation(.easeInOut(duration: 0.3)) { self.page = next } }
+                guard self.dragging, self.edge != 0, let next = self.neighbour(self.edge) else { continue }
+                withAnimation(.easeInOut(duration: 0.3)) { self.page = next }
             }
         }
     }
+}
+
+/// Where the widget picker adds a widget.
+enum LauncherWidgetTarget: Equatable {
+    /// A layout page of Home.
+    case page(Int)
+    case today
+}
+
+/// A folder of the App Library that is open: a category's, or the recently
+/// added apps.
+enum LauncherLibraryPanel: Hashable {
+    case category(LauncherCategory)
+    case recentlyAdded
 }
 
 /// What a drop's location is over.
@@ -363,6 +602,10 @@ enum LauncherHomeHit {
     case folder(String, cell: Int)
     /// A point of a screen, in cells from its top left.
     case screen(LauncherScreen, column: Double, row: Double)
+    /// A place of the dock between its pinned items, or the middle of one.
+    case dock(index: Int, over: LauncherItemID?)
+    /// A place among the Today page's widgets.
+    case today(index: Int)
     case none
 }
 
@@ -389,21 +632,206 @@ enum LauncherBackground {
     }
 }
 
+/// The native Home: the Today page of widgets, the screens of the launcher's
+/// apps, folders and widgets on a grid, and the App Library, paged sideways,
+/// with the page dots and the dock below the screens. A pull down on a
+/// screen opens the App Library's list with its search; a long press on an
+/// empty place opens the widget picker. An app dragged onto another makes a
+/// folder with it (on a screen or in the dock), onto a folder joins it;
+/// anything dragged elsewhere goes to the cell, the dock's place or the
+/// Today page's place it is over; held at a side, the drag turns the page.
+struct LauncherHomeView: View {
+    @Bindable var model: LauncherHomeModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let area = LauncherHomeMetrics.gridArea(size, model: model)
+            let grid = model.placed ? model.shape.grid(width: Double(size.width), height: Double(size.height))
+                : LauncherGrid.fitting(width: area.width, height: area.height)
+            let screens = model.screens(on: grid)
+            let onScreen = if case .screen = model.page ?? .screen(0) { true } else { false }
+            ZStack(alignment: .topLeading) {
+                LauncherBackground.view(dark: colorScheme == .dark)
+                pager(screens, grid: grid, area: area, size: size)
+                if onScreen {
+                    LauncherPageDots(model: model, count: screens.count)
+                        .frame(width: size.width, height: LauncherHomeMetrics.dots)
+                        .offset(y: LauncherHomeMetrics.dotsTop(size, model: model))
+                        .transition(.opacity)
+                }
+                if model.showsDock, onScreen {
+                    LauncherDockBar(model: model, floating: false)
+                        .frame(width: size.width, height: LauncherHomeMetrics.dockHeight(model))
+                        .offset(y: size.height - model.insets.bottom - LauncherHomeMetrics.dockHeight(model))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                panels(size: size, grid: grid)
+            }
+            .animation(.easeInOut(duration: 0.25), value: onScreen)
+            .coordinateSpace(.named(LauncherHomeGeometry.space))
+            .onDrop(of: [.text], delegate: LauncherHomeDrop(model: model))
+            .onChange(of: grid, initial: true) { model.grid = grid }
+            .onChange(of: area, initial: true) {
+                model.geometry.grid = area
+                model.geometry.bounds = CGRect(origin: .zero, size: size)
+            }
+            .onChange(of: screens.count) {
+                if case let .screen(index) = model.page, index >= screens.count { model.page = .screen(screens.count - 1) }
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func panels(size: CGSize, grid: LauncherGrid) -> some View {
+        if let id = model.openFolder, let (folder, apps) = model.folder(id) {
+            LauncherFolderPanel(model: model, folder: folder, apps: apps, size: size, grid: grid)
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
+        if let panel = model.openLibraryFolder {
+            LauncherLibraryFolderPanel(model: model, panel: panel, size: size)
+                .opacity(model.leftLibrary ? 0 : 1)
+                .allowsHitTesting(!model.leftLibrary)
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
+        if model.searchOpen {
+            LauncherSearchView(model: model)
+                .opacity(model.leftLibrary ? 0 : 1)
+                .allowsHitTesting(!model.leftLibrary)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+        if model.picker != nil {
+            LauncherWidgetPicker(model: model, size: size)
+                .transition(.opacity)
+        }
+    }
+
+    private func pager(_ screens: [LauncherScreen], grid: LauncherGrid, area: CGRect, size: CGSize) -> some View {
+        ScrollViewReader { proxy in
+            pages(screens, grid: grid, area: area, size: size)
+                // The Today page comes first: Home opens on its first screen.
+                .onAppear { proxy.scrollTo(model.page ?? .screen(0)) }
+        }
+    }
+
+    private func pages(_ screens: [LauncherScreen], grid: LauncherGrid, area: CGRect, size: CGSize) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(model.pages(screens.count), id: \.self) { page in
+                    Group {
+                        switch page {
+                        case .today:
+                            LauncherTodayView(model: model, size: size, grid: grid)
+                        case let .screen(index):
+                            LauncherScreenView(model: model, screen: screens[index], index: index, grid: grid, area: area)
+                        case .library:
+                            LauncherLibraryView(model: model, size: size)
+                        }
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .id(page)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $model.page)
+        .scrollIndicators(.hidden)
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+            // Down on a screen, and more down than sideways: the App Library's search, as Spotlight opens.
+            guard case .screen = model.page ?? .screen(0), !model.dragging else { return }
+            let down = value.translation.height
+            if down > 60, down > abs(value.translation.width) * 1.5 { model.openSearch() }
+        })
+    }
+}
+
+/// Home's measures, in points.
+enum LauncherHomeMetrics {
+    static let dots: CGFloat = 28
+
+    /// The dock's height, with its margin below.
+    static func dockHeight(_ model: LauncherHomeModel) -> CGFloat {
+        guard model.showsDock else { return 0 }
+        return model.mode == .tablet ? 112 : 108
+    }
+
+    static func dockIcon(_ model: LauncherHomeModel) -> CGFloat {
+        model.mode == .tablet ? 64 : 60
+    }
+
+    /// The grid's part of the view: inside Android's bars, above the page
+    /// dots and the dock.
+    static func gridArea(_ size: CGSize, model: LauncherHomeModel) -> CGRect {
+        let top = model.insets.top + (model.mode == .phone ? 4 : 16)
+        let bottom = model.insets.bottom + dockHeight(model) + dots
+        let side: CGFloat = model.mode == .phone ? 12 : max(24, size.width * 0.04)
+        return CGRect(x: side, y: top, width: max(size.width - side * 2, 1), height: max(size.height - top - bottom, 1))
+    }
+
+    static func dotsTop(_ size: CGSize, model: LauncherHomeModel) -> CGFloat {
+        size.height - model.insets.bottom - dockHeight(model) - dots
+    }
+
+    /// An icon's size in a cell of this size.
+    static func icon(cell: CGSize, model: LauncherHomeModel) -> CGFloat {
+        let largest: CGFloat = model.mode == .phone ? 64 : 80
+        return max(40, min(cell.width * 0.66, cell.height * 0.6, largest))
+    }
+}
+
+/// The dots of Home's screens, the one shown bright.
+private struct LauncherPageDots: View {
+    let model: LauncherHomeModel
+    let count: Int
+
+    var body: some View {
+        let current = if case let .screen(index) = model.page ?? .screen(0) { index } else { -1 }
+        HStack(spacing: 8) {
+            if count > 1 {
+                ForEach(0..<count, id: \.self) { index in
+                    Circle()
+                        .fill(.primary.opacity(index == current ? 0.8 : 0.3))
+                        .frame(width: 7, height: 7)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(count > 1 ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: Capsule())
+        .accessibilityHidden(true)
+    }
+}
+
 /// The view in Home's display-layer region: the SwiftUI Home, laid out over
 /// the whole region and told when the region moves or the appearance
-/// changes.
+/// changes. It is what Home offers the launcher's motion
+/// (`LauncherHomeAnchoring`), the floating dock included.
 final class LauncherHomeContainer: UIView {
     private let hosting: UIHostingController<LauncherHomeView>
+    let model: LauncherHomeModel
     private let laidOut: () -> Void
     /// The cards' backdrop over Home while they are open, so the part of the
     /// screen they leave to Android's navigation bar matches them.
     private let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterialDark))
+    /// Where the region was last, for icons asked about while it is off the
+    /// display (an app in front).
+    private weak var lastHost: UIView?
+    private var lastFrame = CGRect.zero
+    /// The view over the guest's display a floating dock goes in, and the
+    /// height at its foot to keep clear.
+    var floatingHost: () -> UIView? = { nil }
+    var floatingBottom: () -> CGFloat = { 0 }
+    var floatingDock: LauncherFloatingDock?
 
     var dimmed = false {
         didSet { backdrop.isHidden = !dimmed }
     }
 
     init(model: LauncherHomeModel, laidOut: @escaping () -> Void) {
+        self.model = model
         hosting = UIHostingController(rootView: LauncherHomeView(model: model))
         self.laidOut = laidOut
         super.init(frame: .zero)
@@ -430,6 +858,10 @@ final class LauncherHomeContainer: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if let superview {
+            lastHost = superview
+            lastFrame = frame
+        }
         laidOut()
     }
 
@@ -437,307 +869,12 @@ final class LauncherHomeContainer: UIView {
         super.didMoveToWindow()
         if window != nil { laidOut() }
     }
-}
 
-/// The native Home: screens of the launcher's apps, folders and widgets in
-/// a grid, paged sideways, with the page dots and the drawer's button below;
-/// a swipe up opens the drawer of every app, and a long press on an empty
-/// place the widget picker. An item dragged onto another app makes a folder
-/// with it, onto a folder joins it, elsewhere moves there; held at a side,
-/// the drag turns the page.
-struct LauncherHomeView: View {
-    @Bindable var model: LauncherHomeModel
-    @Environment(\.colorScheme) private var colorScheme
-    /// The height of the page dots' and the drawer button's bar.
-    private static let bar: CGFloat = 44
-
-    var body: some View {
-        GeometryReader { geometry in
-            let area = gridArea(geometry.size)
-            let grid = LauncherGrid.fitting(width: area.width, height: area.height)
-            let screens = model.screens(on: grid)
-            ZStack(alignment: .topLeading) {
-                LauncherBackground.view(dark: colorScheme == .dark)
-                pager(screens, grid: grid, area: area, size: geometry.size)
-                bottomBar(screens.count, size: geometry.size)
-                if let id = model.openFolder, let (folder, apps) = model.folder(id) {
-                    LauncherFolderPanel(model: model, folder: folder, apps: apps, size: geometry.size, grid: grid)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-                if model.drawerOpen {
-                    LauncherDrawerView(model: model, columns: grid.columns)
-                        .opacity(model.leftDrawer ? 0 : 1)
-                        .allowsHitTesting(!model.leftDrawer)
-                        .transition(.move(edge: .bottom))
-                }
-                if model.pickerOpen {
-                    LauncherWidgetPicker(model: model, size: geometry.size)
-                        .transition(.opacity)
-                }
-            }
-            .coordinateSpace(.named(LauncherHomeGeometry.space))
-            .onDrop(of: [.text], delegate: LauncherHomeDrop(model: model))
-            .onChange(of: grid, initial: true) { model.grid = grid }
-            .onChange(of: area, initial: true) {
-                model.geometry.grid = area
-                model.geometry.bounds = CGRect(origin: .zero, size: geometry.size)
-            }
-            .onChange(of: screens.count) {
-                if let page = model.page, page >= screens.count { model.page = screens.count - 1 }
-            }
-        }
-        .ignoresSafeArea()
-    }
-
-    /// The grid's part of the view: inside Android's bars, above the page dots.
-    private func gridArea(_ size: CGSize) -> CGRect {
-        let top = model.insets.top
-        let bottom = model.insets.bottom + Self.bar
-        return CGRect(x: 8, y: top, width: max(size.width - 16, 1), height: max(size.height - top - bottom, 1))
-    }
-
-    private func pager(_ screens: [LauncherScreen], grid: LauncherGrid, area: CGRect, size: CGSize) -> some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(screens.indices, id: \.self) { index in
-                    LauncherScreenView(model: model, screen: screens[index], grid: grid, area: area)
-                        .frame(width: size.width, height: size.height)
-                        .id(index)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $model.page)
-        .scrollIndicators(.hidden)
-        .scrollDisabled(screens.count < 2)
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-            // Up, and more up than sideways: the drawer.
-            let up = -value.translation.height
-            if up > 60, up > abs(value.translation.width) * 1.5, !model.dragging { model.openDrawer() }
-        })
-    }
-
-    private func bottomBar(_ count: Int, size: CGSize) -> some View {
-        let current = min(max(model.page ?? 0, 0), max(count - 1, 0))
-        return HStack(spacing: 8) {
-            if count > 1 {
-                ForEach(0..<count, id: \.self) { index in
-                    Circle()
-                        .fill(.primary.opacity(index == current ? 0.8 : 0.3))
-                        .frame(width: 7, height: 7)
-                }
-            }
-        }
-        .accessibilityHidden(true)
-        .frame(width: size.width, height: Self.bar)
-        .overlay(alignment: .trailing) {
-            Button { model.openDrawer() } label: {
-                Image(systemName: "square.grid.3x3.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .padding(.trailing, 16)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "All Apps"))
-        }
-        .offset(y: size.height - model.insets.bottom - Self.bar)
-    }
-}
-
-/// One screen of Home: its items at their cells, over a background whose
-/// long press opens the widget picker.
-private struct LauncherScreenView: View {
-    let model: LauncherHomeModel
-    let screen: LauncherScreen
-    let grid: LauncherGrid
-    let area: CGRect
-
-    var body: some View {
-        let width = area.width / CGFloat(grid.columns)
-        let height = area.height / CGFloat(grid.rows)
-        ZStack(alignment: .topLeading) {
-            Color.clear
-                .contentShape(Rectangle())
-                .onLongPressGesture(minimumDuration: 0.5) {
-                    if model.rich { model.pickerOpen = true }
-                }
-            ForEach(screen.cells) { cell in
-                LauncherCellView(model: model, cell: cell)
-                    .frame(width: width * CGFloat(cell.span.columns), height: height * CGFloat(cell.span.rows))
-                    .offset(x: area.minX + width * CGFloat(cell.column), y: area.minY + height * CGFloat(cell.row))
-            }
-        }
-    }
-}
-
-private struct LauncherCellView: View {
-    let model: LauncherHomeModel
-    let cell: LauncherCell
-
-    var body: some View {
-        let target = model.hover == .combine(cell.id)
-        switch cell.item {
-        case let .app(app):
-            LauncherAppIcon(model: model, app: app, place: .home, target: target)
-        case let .folder(folder, apps):
-            LauncherFolderIcon(model: model, folder: folder, apps: apps, target: target)
-        case let .widget(widget):
-            LauncherWidgetView(model: model, widget: widget)
-                .padding(6)
-        }
-    }
-}
-
-/// An app's icon image, or its placeholder.
-struct LauncherIconImage: View {
-    let image: UIImage?
-    let app: LauncherApp
-    var size: CGFloat = LauncherAppIcon.size
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image).resizable().interpolation(.high).scaledToFill()
-            } else {
-                AndroidAppPlaceholder(id: app.component.identifier, label: app.label)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
-        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-        .accessibilityHidden(true)
-    }
-}
-
-/// One app: its icon, its name and its count. A tap opens it; a long press
-/// offers its details and its removal, or in the drawer its place on Home.
-struct LauncherAppIcon: View {
-    let model: LauncherHomeModel
-    let app: LauncherApp
-    let place: LauncherPlace
-    /// An app dragged here would make a folder with it.
-    var target = false
-    static let size: CGFloat = 60
-
-    var body: some View {
-        Button { model.launch(app) } label: {
-            VStack(spacing: 6) {
-                LauncherIconImage(image: model.icons[app.component.identifier], app: app)
-                    .overlay(alignment: .topTrailing) { badge }
-                    .background {
-                        if target {
-                            RoundedRectangle(cornerRadius: Self.size * 0.3, style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .frame(width: Self.size * 1.3, height: Self.size * 1.3)
-                        }
-                    }
-                    .scaleEffect(target ? 1.08 : 1)
-                    .animation(.spring(duration: 0.2), value: target)
-                Text(app.label)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(app.label)
-        .accessibilityValue(app.badge > 0 ? String(localized: "\(app.badge) notifications") : "")
-        .contextMenu { menu }
-        .onDrag { model.provider(.app(app.key), from: place) } preview: {
-            LauncherIconImage(image: model.icons[app.component.identifier], app: app)
-        }
-    }
-
-    @ViewBuilder
-    private var menu: some View {
-        if model.offersInfo {
-            Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
-        }
-        switch place {
-        case .home:
-            Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {
-                model.remove(.app(app.key))
-            }
-        case let .folder(id):
-            Button(String(localized: "Remove from Folder"), systemImage: "folder.badge.minus") {
-                model.takeOut(app.key, of: id)
-            }
-            Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {
-                model.remove(.app(app.key))
-            }
-        case .drawer:
-            if !model.onHome(app.key) {
-                Button(String(localized: "Add to Home Screen"), systemImage: "plus.square") { model.addToHome(app.key) }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var badge: some View {
-        if app.badge > 0 {
-            Text(verbatim: app.badge > 99 ? "99+" : "\(app.badge)")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .frame(minWidth: 20, minHeight: 20)
-                .background(Capsule().fill(.red))
-                .offset(x: 6, y: -6)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-/// A folder on Home: its first apps' icons on a tile, and its name. A tap
-/// opens it; a long press renames it or takes it off Home.
-private struct LauncherFolderIcon: View {
-    let model: LauncherHomeModel
-    let folder: LauncherFolder
-    let apps: [LauncherApp]
-    var target = false
-
-    var body: some View {
-        Button { model.showFolder(folder.id) } label: {
-            VStack(spacing: 6) {
-                tile
-                    .scaleEffect(target ? 1.12 : 1)
-                    .animation(.spring(duration: 0.2), value: target)
-                Text(LauncherFolderPanel.name(of: folder))
-                    .font(.caption)
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(LauncherFolderPanel.name(of: folder))
-        .accessibilityValue(String(localized: "Folder"))
-        .contextMenu {
-            Button(String(localized: "Rename"), systemImage: "pencil") { model.showFolder(folder.id, renaming: true) }
-            Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {
-                model.remove(.folder(folder.id))
-            }
-        }
-        .onDrag { model.provider(.folder(folder.id), from: .home) } preview: { tile }
-    }
-
-    private var tile: some View {
-        let size = LauncherAppIcon.size
-        let small = (size - 18) / 2
-        return LazyVGrid(columns: [GridItem(.fixed(small), spacing: 6), GridItem(.fixed(small), spacing: 6)], spacing: 6) {
-            ForEach(apps.prefix(4)) { app in
-                LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: small)
-            }
-        }
-        .frame(width: size, height: size)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
-        .accessibilityHidden(true)
+    /// A rectangle of the home view in `view`'s coordinates, also while the
+    /// region is off the display.
+    func convertHome(_ rect: CGRect, to view: UIView) -> CGRect? {
+        if window != nil, view.window === window { return convert(rect, to: view) }
+        guard let host = lastHost, host.window != nil, view.window === host.window else { return nil }
+        return host.convert(rect.offsetBy(dx: lastFrame.minX, dy: lastFrame.minY), to: view)
     }
 }

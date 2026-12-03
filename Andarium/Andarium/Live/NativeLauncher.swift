@@ -185,6 +185,14 @@ final class NativeLauncher {
     private var connectedNow = true
     private var apps = LauncherApps(generation: 0, apps: [])
     private var layout = LauncherLayout()
+    /// Where `layout` came from: nothing read yet, no file, or the file.
+    private var layoutSource = LayoutSource.none
+    /// A version 1 or 2 layout went to the guest as version 3; it goes once
+    /// a read, or again on another connection.
+    private var migrationSent = false
+    private var categorizing = false
+    /// The apps changed while the model was asked about the ones before.
+    private var categorizeAgain = false
     private var icons: [String: UIImage] = [:]
     private var thumbnails = LauncherThumbnails<UIImage>()
     private var sentDarkIcons: Bool?
@@ -220,6 +228,7 @@ final class NativeLauncher {
     var tasks: LauncherTaskList {
         didSet {
             guard tasks != oldValue else { return }
+            if homeModel.tasks != tasks.tasks { homeModel.tasks = tasks.tasks }
             thumbnails.retain(Set(tasks.tasks.map(\.id)))
             overlay.tasksChanged()
             updateCapture()
@@ -231,11 +240,14 @@ final class NativeLauncher {
     }
 
     /// What the guest's launcher takes beyond version 1: pages, folders and
-    /// widgets, and the web search.
+    /// widgets, items at cells with the dock and the Today page, the apps'
+    /// details, and the web search.
     var homeOffers = LauncherHomeOffers() {
         didSet {
             homeModel.rich = homeOffers.layout2
+            homeModel.placed = homeOffers.layout3
             homeModel.offersSearch = homeOffers.search
+            if homeOffers != oldValue { arrange() }
         }
     }
 
@@ -254,6 +266,7 @@ final class NativeLauncher {
             guard bar != oldValue else { return }
             overlay.stateChanged()
             updateInsets()
+            updateMode()
         }
     }
 
@@ -277,7 +290,9 @@ final class NativeLauncher {
         self.offersInfo = offersInfo
         self.active = active
         homeModel.offersInfo = offersInfo
+        homeModel.tasks = tasks.tasks
         homeModel.open = { [weak self] app in self?.send(.open(app.key)) }
+        homeModel.goHome = { [weak self] in self?.goHome() }
         homeModel.info = { [weak self] key in self?.send(.info(key)) }
         homeModel.edit = { [weak self] change in self?.edit(change) }
         homeModel.search = { [weak self] query in
@@ -285,8 +300,18 @@ final class NativeLauncher {
             self?.send(.search(query: LauncherArrangement.clip(query, utf16: LauncherMessage.longestQuery)))
         }
         homeModel.panelChanged = { [weak self] in self?.updateHeldBack() }
+        homeContainer.floatingHost = { [weak self] in self?.screen }
+        homeContainer.floatingBottom = { [weak self] in
+            guard let self, let screen = self.screen else { return 0 }
+            let guest = screen.guestScreenRect ?? screen.bounds
+            return screen.bounds.maxY - guest.maxY + self.homeBottomInset
+        }
         updateShown()
     }
+
+    /// What Home offers the launcher's motion: its icons' frames and the
+    /// tablet's dock over an app.
+    var homeAnchoring: LauncherHomeAnchoring { homeContainer }
 
     /// Reads the files, puts Home in its region and the overlay over the display.
     func start() {
@@ -319,6 +344,7 @@ final class NativeLauncher {
     func stop() {
         captureTask?.cancel()
         captureTask = nil
+        homeContainer.settleDock(shown: false)
         overlay.removeFromSuperview()
         screen?.reservedTouchRects = []
         homeContainer.removeFromSuperview()
@@ -328,13 +354,16 @@ final class NativeLauncher {
 
     func connected() {
         connectedNow = true
+        migrationSent = false
         sentDarkIcons = nil
         sendAppearance()
         overlay.stateChanged()
+        arrange()
     }
 
     func disconnected() {
         connectedNow = false
+        homeContainer.settleDock(shown: false)
         overlay.connectionLost()
         overlay.stateChanged()
     }
@@ -362,7 +391,14 @@ final class NativeLauncher {
     private nonisolated struct Read: Sendable {
         var apps: LauncherApps?
         var layout: LauncherLayout?
+        var layoutSource = LayoutSource.none
         var icons: [String: UIImage]?
+    }
+
+    private nonisolated enum LayoutSource: Sendable {
+        case none
+        case missing
+        case file
     }
 
     /// The files' content; a file that is refused or malformed leaves what
@@ -383,8 +419,10 @@ final class NativeLauncher {
             do {
                 read.layout = try LauncherLayout.decode(
                     try LauncherFiles.read([LauncherFiles.layout], in: root, limit: LauncherLayout.maximumBytes))
+                read.layoutSource = .file
             } catch LauncherFileError.missing {
                 read.layout = LauncherLayout()
+                read.layoutSource = .missing
             } catch {
                 print("Andarium: the launcher's layout was not read: \(error)")
             }
@@ -420,18 +458,98 @@ final class NativeLauncher {
             self.apps = apps
             icons = read.icons ?? [:]
         }
-        if layoutRead == layoutReads, let layout = read.layout { self.layout = layout }
+        if layoutRead == layoutReads, let layout = read.layout {
+            self.layout = layout
+            layoutSource = read.layoutSource
+            if layout.version >= 3 { migrationSent = false }
+        }
         arrange()
+        if appsRead == appsReads, read.apps != nil { categorize() }
     }
 
     private func arrange() {
         if homeModel.apps != apps.apps { homeModel.apps = apps.apps }
-        let effective = LauncherArrangement.effective(layout, apps: apps.apps)
+        migrate()
+        let effective = effectiveLayout()
         if homeModel.layout != effective { homeModel.layout = effective }
         if homeModel.icons != icons { homeModel.icons = icons }
         overlay.tasksChanged()
         overlay.appsChanged()
     }
+
+    /// Home as it shows: for a launcher that takes version 3, on the grid of
+    /// the screen's kind.
+    private func effectiveLayout() -> LauncherLayout {
+        homeOffers.layout3 ? LauncherPlacement.effective(layout, apps: apps.apps, shape: homeModel.shape)
+            : LauncherArrangement.effective(layout, apps: apps.apps)
+    }
+
+    /// A version 1 or 2 layout read from the launcher's file goes to a guest
+    /// that takes version 3 as that version, once the screen's kind is known
+    /// (`LauncherPlacement.migrated`); the guest writes it.
+    private func migrate() {
+        guard homeOffers.layout3, connectedNow, layoutSource == .file, layout.version < 3, !migrationSent,
+              modeKnown else { return }
+        let migrated = LauncherPlacement.migrated(layout, shape: homeModel.shape)
+        migrationSent = true
+        layout = migrated
+        send(.layout(migrated))
+    }
+
+    /// Asks the on-device model, off the main thread, for the categories of
+    /// the apps it has not sorted (`LauncherCategorizer`); Home's App Library
+    /// takes its answers.
+    private func categorize() {
+        guard !categorizing else {
+            categorizeAgain = true
+            return
+        }
+        categorizing = true
+        let apps = apps.apps
+        Task.detached(priority: .utility) { [weak self] in
+            let categorizer = LauncherCategoryStore.categorizer
+            let known = await categorizer.answers
+            await self?.categorized(known, done: false)
+            let added = await categorizer.categorize(apps)
+            if let added { LauncherCategoryStore.save(added) }
+            await self?.categorized(added ?? known, done: true)
+        }
+    }
+
+    private func categorized(_ cache: LauncherCategoryCache, done: Bool) {
+        if homeModel.categories != cache { homeModel.categories = cache }
+        guard done else { return }
+        categorizing = false
+        if categorizeAgain {
+            categorizeAgain = false
+            categorize()
+        }
+    }
+
+    /// The screen's kind, which Home's grid and dock follow: PC mode while
+    /// the bar is the taskbar, else a tablet from 600 points of smallest
+    /// width, the guest's when it said it, the region's before.
+    private func updateMode() {
+        let mode: LauncherMode
+        if let bar, bar.kind == .taskbar {
+            mode = .pc
+        } else if let bar, bar.smallestWidth > 0 {
+            mode = bar.smallestWidth >= LauncherMode.largeScreenWidth ? .tablet : .phone
+        } else {
+            let size = homeContainer.bounds.size
+            guard size.width > 0, size.height > 0 else { return }
+            mode = min(size.width, size.height) >= CGFloat(LauncherMode.largeScreenWidth) ? .tablet : .phone
+        }
+        let changed = mode != homeModel.mode || !modeKnown
+        modeKnown = true
+        guard changed else { return }
+        homeModel.mode = mode
+        if mode != .tablet { homeContainer.settleDock(shown: false) }
+        arrange()
+    }
+
+    /// Whether `updateMode` decided the screen's kind.
+    private var modeKnown = false
 
     /// Every app of the launcher's, as PC mode's app menu lists them.
     var allApps: [LauncherApp] { apps.apps }
@@ -439,11 +557,19 @@ final class NativeLauncher {
     /// An edit of Home, from the layout it shows: the guest writes the new
     /// layout, in the version it takes, and Home shows it at once.
     private func edit(_ change: (LauncherLayout) -> LauncherLayout) {
-        let current = LauncherArrangement.effective(layout, apps: apps.apps)
-        var edited = LauncherArrangement.normalized(change(current))
-        if !homeOffers.layout2 { edited = edited.flattened() }
-        edited.version = homeOffers.layout2 ? LauncherLayout.version : 1
-        guard connectedNow, !edited.arranges(like: LauncherArrangement.normalized(current)) else { return }
+        let current = effectiveLayout()
+        var edited: LauncherLayout
+        let before: LauncherLayout
+        if homeOffers.layout3 {
+            edited = LauncherPlacement.normalized(change(current), shape: homeModel.shape)
+            before = current
+        } else {
+            edited = LauncherArrangement.normalized(change(current))
+            if !homeOffers.layout2 { edited = edited.flattened() }
+            edited.version = homeOffers.layoutVersion
+            before = LauncherArrangement.normalized(current)
+        }
+        guard connectedNow, !edited.arranges(like: before) else { return }
         layout = edited
         arrange()
         send(.layout(edited))
@@ -453,6 +579,8 @@ final class NativeLauncher {
     private func updateShown() {
         let shown = home.visible && active && !overviewShown
         if homeModel.shown != shown { homeModel.shown = shown }
+        // Home has its own dock.
+        if home.visible { homeContainer.settleDock(shown: false) }
     }
 
     /// Android's Home gesture over Home: its panels close.
@@ -470,6 +598,7 @@ final class NativeLauncher {
     private func homeLaidOut() {
         updateInsets()
         sendAppearance()
+        if bar == nil { updateMode() }
     }
 
     /// Home keeps clear of Android's status bar and of the navigation bar or
