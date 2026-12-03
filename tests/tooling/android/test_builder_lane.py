@@ -10135,6 +10135,19 @@ def verify_hal_selections(android_root: Path) -> None:
     if command_line.count("virtio_snd.pcm_period_ms_min=5") != 1:
         fail("boot command line does not lower the Virtio sound minimum period to 5 ms once")
 
+    # An idle guest wakes for none of this: the virtual terminal's cursor, which
+    # blinks behind Android's display, the pressure averages of every cgroup
+    # (lmkd reads the system's), proactive compaction for huge pages the kernel
+    # does not have, and vmstat's per-CPU folding more often than every 10 s.
+    for token in (
+        "vt.global_cursor_default=0",
+        "cgroup_disable=pressure",
+        "sysctl.vm.compaction_proactiveness=0",
+        "sysctl.vm.stat_interval=10",
+    ):
+        if command_line.count(token) != 1:
+            fail(f"boot command line does not carry {token} once")
+
 
 def newc_entry(name: str, mode: int, payload: bytes, inode: int) -> bytes:
     fields = (

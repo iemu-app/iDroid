@@ -857,6 +857,13 @@ outcomes are known and not defects of the image:
   ([`../../darwin/device/block/README.md`](../../darwin/device/block/README.md))
   drops the fallback and appends it; the builder and the verifier require the
   one token.
+- The release's command line keeps an idle guest from waking for work nothing
+  reads: the virtual terminal's cursor does not blink behind Android's display
+  (`vt.global_cursor_default=0`), cgroups keep no pressure stall averages
+  (`cgroup_disable=pressure`; lmkd reads the system's in `/proc/pressure`),
+  compaction is not proactive (`sysctl.vm.compaction_proactiveness=0`; the
+  kernel has no huge pages), and vmstat folds per-CPU counters every 10 s
+  (`sysctl.vm.stat_interval=10`).
 - The guest has a compressed swap of half its RAM (one zram entry in
   `fstab.uml`), enabled at `sys.boot_completed`. PinnerService does not lock the
   home app's files, and `kernarium_reclaim_boot_apps.sh` kills only the cached
