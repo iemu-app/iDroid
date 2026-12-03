@@ -10,14 +10,15 @@ GPU no longer composes the video, and its picture in picture can show
 video while the guest's GPU work waits.
 
 Before planning a frame, a layer that SurfaceFlinger asks to compose on
-the device, whose buffer is NV12 or P010 with a known virtio-gpu
-resource and whose frame is not empty, becomes kHostVideo: it is
-planned like a sideband layer, taking neither a plane nor client
-composition, the client target is cleared where it lies, and
+the device, whose buffer the video decoder wrote (the shadow's rule) and
+has a known virtio-gpu resource, and whose frame is not empty, becomes
+kHostVideo: it is planned like a sideband layer, taking neither a plane
+nor client composition, the client target is cleared where it lies, and
 SurfaceFlinger still sees device composition. Its record goes to the
 host with the video flag alone. A layer SurfaceFlinger must draw itself
 (rounded corners, a shadow) comes as client composition and stays the
-guest's; so does every video layer on a host of version 2.
+guest's; so does every video layer on a host of version 2, and every
+other NV12 layer (a camera's preview), whose picture no host has.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -25,10 +26,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  compositor/GenericCompositionPlanner.cpp  |  7 ++-
  compositor/LayerData.h                    |  6 ++-
  compositor/mapper/LeftoverLayerMapper.cpp |  1 +
- hwc/HwcDisplay.cpp                        | 60 +++++++++++++++++++----
+ hwc/HwcDisplay.cpp                        | 59 +++++++++++++++++++----
  hwc/HwcLayer.h                            | 17 +++++--
  hwc3/ComposerClient.cpp                   |  9 +++-
- 7 files changed, 85 insertions(+), 19 deletions(-)
+ 7 files changed, 84 insertions(+), 19 deletions(-)
 
 diff --git a/compositor/CompositionPlanner.cpp b/compositor/CompositionPlanner.cpp
 index 09db3b15a916b31338697cb4987470ec39b30336..2874717c429394a0d81c1931f2b3044d69d2fcca 100644
@@ -100,10 +101,10 @@ index 47edfe8da0e1ccb976125676898cb1207db78fe4..80c3843f697cbfc5d60e7a7d398ccaef
        case CompositionType::kClient:
        // Solid color is not supported right now, assume client composition.
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac40bc7c596 100644
+index bc7f291adcd60ef49936dc566ac240b682653486..cd4ae41d3fb64036ca21b52ec9ac1da8e9d252ee 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
-@@ -83,17 +83,22 @@ namespace {
+@@ -84,17 +84,22 @@ namespace {
  // A host that speaks version 2 of the capset also hears of the layers that
  // show decoded video, with the virtio-gpu resource of their buffer, so that it
  // can find the picture it decoded into that resource. Version 1 records are
@@ -128,7 +129,7 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
    static constexpr uint32_t kFlagVideo = 1U << 0;
    static constexpr uint32_t kFlagShadow = 1U << 1;
    // The resources that the channel remembers, by the buffer's dma-buf.
-@@ -237,7 +242,7 @@ class HostLayerChannel {
+@@ -238,7 +243,7 @@ class HostLayerChannel {
      get_caps.size = sizeof(caps);
      if (drmIoctl(fd_, DRM_IOCTL_VIRTGPU_GET_CAPS, &get_caps) == 0 &&
          caps.version >= 2) {
@@ -137,8 +138,8 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
        if (caps.maximum_layers != 0) {
          max_layers_ = std::min<size_t>(kMaxLayers, caps.maximum_layers);
        }
-@@ -325,6 +330,21 @@ bool IsDecodedVideoLayer(const HwcLayer &layer) {
-          bi->prime_fds[0] > 0;
+@@ -334,6 +339,20 @@ bool IsDecodedVideoLayer(const HwcLayer &layer) {
+   return bi.has_value() && IsDecodedVideoBuffer(*bi);
  }
  
 +// Whether the display could show |layer| itself: SurfaceFlinger asks for
@@ -151,15 +152,14 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
 +    return false;
 +  }
 +  const auto &bi = layer.GetLayerData().bi;
-+  return bi.has_value() &&
-+         (bi->format == DRM_FORMAT_NV12 || bi->format == DRM_FORMAT_P010) &&
-+         bi->prime_fds[0] > 0 && GetHostLayerFrame(layer).has_value();
++  return bi.has_value() && IsDecodedVideoBuffer(*bi) &&
++         GetHostLayerFrame(layer).has_value();
 +}
 +
  // A coordinate of a source crop, in buffer pixels, as a word.
  uint32_t CropWord(float value) {
    constexpr float kMaxCrop = 16777216.F;  // 2^24, far beyond any buffer
-@@ -593,6 +613,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+@@ -602,6 +621,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
      flatcon_->NewFrame();
    }
  
@@ -180,7 +180,7 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
    validated_composition_.emplace(pipeline_->planner->ValidateDisplay(this));
  
    // Iterate through the layers to find which layers actually changed.
-@@ -616,7 +650,8 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+@@ -625,7 +658,8 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
  auto HwcDisplay::GetSidebandLayerIds() const -> std::vector<ILayerId> {
    std::vector<ILayerId> ids;
    for (const auto &[id, layer] : layers_) {
@@ -190,7 +190,7 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
        ids.push_back(id);
      }
    }
-@@ -661,9 +696,8 @@ void HwcDisplay::SendHostLayers() {
+@@ -670,9 +704,8 @@ void HwcDisplay::SendHostLayers() {
    for (const auto &named : sideband) {
      host_layers.push_back(MakeHostLayer(named.id, *named.layer, named.frame));
    }
@@ -202,7 +202,7 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
    for (const auto &named : video) {
      if (host_layers.size() >= HostLayerChannel::kMaxLayers) {
        break;
-@@ -675,8 +709,11 @@ void HwcDisplay::SendHostLayers() {
+@@ -684,8 +717,11 @@ void HwcDisplay::SendHostLayers() {
        continue;
      }
      auto host_layer = MakeHostLayer(named.id, *named.layer, named.frame);
@@ -216,7 +216,7 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
      host_layer.resource_id = *resource_id;
      const auto crop = data.pi.source_crop.f_rect.value_or(
          FRect{0.F, 0.F, static_cast<float>(bi.width),
-@@ -798,6 +835,7 @@ auto HwcDisplay::PresentStagedComposition(
+@@ -807,6 +843,7 @@ auto HwcDisplay::PresentStagedComposition(
          break;
        case CompositionType::kSolidColor:
        case CompositionType::kSideband:
@@ -224,7 +224,7 @@ index bb354e6df3170aeb924719a6f4bc4350cd3dd033..bec780c5c3a67e758d56f52f7cca1ac4
          break;
        case CompositionType::kInvalid:
          ALOGE("Invalid layer type: %d",
-@@ -1513,7 +1551,9 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
+@@ -1522,7 +1559,9 @@ HwcDisplay::CreateLayerToPlaneJoiningPlan(
          // Skip solid color layers
          continue;
        case CompositionType::kSideband:

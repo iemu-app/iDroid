@@ -1245,6 +1245,11 @@ anywhere is a blocker. The candidate must show:
   ([Camera](../android/lineage-24/README.md#camera)). The runner drives
   LineageOS's Aperture, which the image no longer carries, so its live steps
   need that application installed on the guest.
+  `android-camera-scanner-tablet` and `android-camera-scanner-phone` pass with
+  the probe application of `tests/integration/android/camera2` built from the
+  candidate's tree: a preview in part of the screen beside YUV_420_888
+  analysis images, every target of each repeating request fed, and no camera
+  layer reported to the host as decoded video.
 
 `android-oobe`, `android-adb-debugging`, `android-guest-proc` and
 `android-installation-identity` (integration) each register only when
@@ -1586,6 +1591,20 @@ wiring it reads as text, which is a structural check.
 what the series does to the request state, and the rule it uses is the unit row
 `andarium-camera-crop`, which runs the request-to-result round trip through a
 model of the session layer's zoom ratio arithmetic.
+`android-camera-scanner-tablet` and `android-camera-scanner-phone`
+(integration) register when `UML_ANDROID_CAMERA_RELEASE` names the release and
+`UML_ANDROID_CAMERA_SCANNER_PROBE_APK` the APK of
+[`camera2/build-apk.sh`](../tests/integration/android/camera2/README.md): the
+runner boots the release with the synthetic camera's profile and the layout the
+launcher composes, and the probe uses the back camera as a QR code scanner does
+through Camera2 (a preview in part of the screen, YUV_420_888 analysis images
+beside it, a JPEG still, sessions remade while it streams). Every target of each
+repeating request must receive frames, and the launcher's display log
+(`UML_GPU_DISPLAY_ACTIVITY_LOG`, which the runner sets) must name no layer of
+the camera's as decoded video. `android17-camera-scanner-runner` (tooling) runs
+its verdicts without a guest, and `android17-composer-video-layers` (tooling)
+reads what route `p0017`'s topics add: a layer is decoded video only when its
+buffer carries the video decoder's gralloc usage.
 
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only

@@ -361,6 +361,34 @@ if(UML_ANDROID_CAMERA_RELEASE AND TARGET uml-darwin-android17)
         RESOURCE_GROUPS cpus:4)
 endif()
 
+# What a QR code scanner does with a camera, through Camera2: the runner boots
+# Android with the launcher's synthetic camera and the layout the launcher
+# composes, and the probe application (camera2/build-apk.sh) shows a preview in
+# part of its screen beside YUV_420_888 analysis images of 640x480 and 1280x720,
+# with and without a JPEG output, analysis alone, and sessions remade while the
+# camera streams; every target of each repeating request must receive frames, and
+# the guest's composer must report no camera layer to the host as decoded video
+# (the launcher's display log). It boots Android with the macOS launcher, so it is
+# opt-in: it takes the release the camera tests name and the probe application.
+set(UML_ANDROID_CAMERA_SCANNER_PROBE_APK "" CACHE FILEPATH
+    "The Camera2 scanner probe application that the android-camera-scanner test installs")
+if(UML_ANDROID_CAMERA_RELEASE AND UML_ANDROID_CAMERA_SCANNER_PROBE_APK AND TARGET uml-darwin-android17)
+    foreach(profile tablet phone)
+        uml_add_integration_test(
+            NAME android-camera-scanner-${profile}
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/run_android_camera_scanner.py
+                --release ${UML_ANDROID_CAMERA_RELEASE}
+                --emulator $<TARGET_FILE:uml-darwin-android17>
+                --probe-apk ${UML_ANDROID_CAMERA_SCANNER_PROBE_APK}
+                --camera-profile ${profile}
+            LABELS guest;boot;android
+            TIMEOUT 3600
+            PROCESSORS 4
+            RESOURCE_GROUPS cpus:4)
+    endforeach()
+endif()
+
 # The thermal HAL and the 30 fps cap (route p0007's display topic): the runner
 # plays the host application over a vsock forward to the HAL's port and checks
 # the thermal manager, the display manager's vote, SurfaceFlinger's render rate

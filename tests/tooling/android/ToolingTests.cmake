@@ -390,6 +390,26 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 120)
 
+# The scanner camera runner without a guest: its cases against the outputs the
+# Camera2 probe application accepts, its reading of the probe's result and its
+# verdict for each step.
+uml_add_tooling_test(
+    NAME android17-camera-scanner-runner
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_camera_scanner_runner.py
+    LABELS android
+    TIMEOUT 60)
+
+# The guest's composer reports to the host as decoded video only a buffer the
+# video decoder wrote (NV12 or P010 with the decoder's gralloc usage), never a
+# camera's preview: a structural check of what route p0017's topics add.
+uml_add_tooling_test(
+    NAME android17-composer-video-layers
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_composer_video_layers.py
+    LABELS android
+    TIMEOUT 60)
+
 # What the camera HAL does when the host ends the video of a camera (the
 # application left the foreground): the callback path of the sensor is run, the
 # series' own source compiled against stub headers, and the wiring of the rest
