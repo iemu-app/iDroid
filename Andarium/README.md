@@ -1212,7 +1212,11 @@ address space holds, so this is a fallback.
   `launcher.slideover` is asked for Slide Over (`LauncherSlideOver`):
   iDroidLauncher is Android's bubble bar, and an app's bubble is a panel
   Android draws at the left or right of the screen over the apps, the split
-  screen's included. Under the panel the device draws a handle
+  screen's included: narrow and nearly as tall as the screen in either
+  orientation. The apps under the panel stay usable: a touch beside it is
+  theirs, and the focus and the keyboard follow it; and a tap on them, a
+  drag, or an app coming to the front leaves the panel out. Under the panel
+  the device draws a handle
   (`LauncherSlideOverView`): a quick swipe sideways switches between the
   bubbles, a swipe up puts the panel away, and a finger held, or pulled
   slowly, lifts the panel to the side it is let go over

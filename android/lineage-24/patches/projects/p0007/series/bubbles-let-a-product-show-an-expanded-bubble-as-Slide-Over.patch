@@ -1,0 +1,379 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 04:27:30 +0800
+Subject: [PATCH] bubbles: let a product show an expanded bubble as Slide Over
+
+A product can now make an expanded bubble of a large screen's bubble bar a
+side panel over apps that stay usable, as a tablet's Slide Over, through
+config_bubbleBarSlideOver; the default keeps the platform's behaviour. The
+panel is narrow (320 dp, or 375 dp on a screen whose shorter side is at
+least 1000 dp) and nearly as tall as the screen in either orientation.
+While it is expanded, the bubble layer takes touches on the panel and its
+handle only, unless a menu, the user education or a drag of the panel
+needs the whole layer, so a touch beside the panel reaches the app under
+it, which takes the focus and the keyboard. A click that still reaches the
+layer, a drag and drop starting, and a standard app opening or coming to
+the front under the panel leave the bubble expanded; Home and the other
+system activities still collapse it. Collapsing hides the keyboard only
+while the bubble's task holds the focus. A phone's screen and the floating
+bubbles are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/res/res/values/config.xml                |  8 +++++
+ core/res/res/values/symbols.xml               |  1 +
+ .../Shell/res/values-sw1000dp/dimen.xml       | 21 +++++++++++
+ libs/WindowManager/Shell/res/values/dimen.xml |  3 ++
+ .../wm/shell/bubbles/BubbleController.java    | 19 ++++++++--
+ .../wm/shell/bubbles/BubblePositioner.java    | 22 ++++++++++--
+ .../bubbles/BubblesTransitionObserver.java    | 10 ++++++
+ .../bubbles/bar/BubbleBarExpandedView.java    | 15 ++++++++
+ .../shell/bubbles/bar/BubbleBarLayerView.java | 36 +++++++++++++++----
+ 9 files changed, 125 insertions(+), 10 deletions(-)
+ create mode 100644 libs/WindowManager/Shell/res/values-sw1000dp/dimen.xml
+
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 788c4245b3528736fcaa14c8518bbe74dd9a103d..2cc02ad8fc3ee6abbf8babfd60edbbeb2fd5b942 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -4917,6 +4917,14 @@
+     <!-- Indicates whether the device supports bubble notifications or not. -->
+     <bool name="config_supportsBubble">true</bool>
+ 
++    <!-- Whether an expanded bubble of a large screen's bubble bar is a side panel over apps
++         that stay usable, as a tablet's Slide Over: a narrow panel nearly as tall as the screen
++         in either orientation. The apps under it keep their touches, the focus and the
++         keyboard, and the bubble stays expanded when they are tapped, a drag starts or an app
++         comes to the front. A phone's screen and the floating bubbles keep the default
++         behaviour. -->
++    <bool name="config_bubbleBarSlideOver">false</bool>
++
+     <!-- True if the device has no home screen. That is a launcher activity
+          where the user can launch other applications from.  -->
+     <bool name="config_noHomeScreen">false</bool>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index 020e0a9401aa5772e71e651fa6d117068a6f2605..975c00afaed4ee005ac63c4a1d3e823aa1aacbb0 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -439,6 +439,7 @@
+   <java-symbol type="bool" name="config_supportSpeakerNearUltrasound" />
+   <java-symbol type="bool" name="config_supportAudioSourceUnprocessed" />
+   <java-symbol type="bool" name="config_supportsBubble" />
++  <java-symbol type="bool" name="config_bubbleBarSlideOver" />
+   <java-symbol type="bool" name="config_supportsMultiWindow" />
+   <java-symbol type="bool" name="config_supportsSplitScreenMultiWindow" />
+   <java-symbol type="bool" name="config_supportsMultiDisplay" />
+diff --git a/libs/WindowManager/Shell/res/values-sw1000dp/dimen.xml b/libs/WindowManager/Shell/res/values-sw1000dp/dimen.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..692d13637e9b042167b6fdbbf104213059a74c41
+--- /dev/null
++++ b/libs/WindowManager/Shell/res/values-sw1000dp/dimen.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    Copyright (C) 2026 The Android Open Source Project
++
++    Licensed under the Apache License, Version 2.0 (the "License");
++    you may not use this file except in compliance with the License.
++    You may obtain a copy of the License at
++
++         http://www.apache.org/licenses/LICENSE-2.0
++
++    Unless required by applicable law or agreed to in writing, software
++    distributed under the License is distributed on an "AS IS" BASIS,
++    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++    See the License for the specific language governing permissions and
++    limitations under the License.
++-->
++<resources>
++    <!-- Width of the expanded bubble bar view on a Slide Over screen
++         (config_bubbleBarSlideOver) whose shorter side is at least 1000dp. -->
++    <dimen name="bubble_bar_slide_over_width">375dp</dimen>
++</resources>
+diff --git a/libs/WindowManager/Shell/res/values/dimen.xml b/libs/WindowManager/Shell/res/values/dimen.xml
+index 6887d40c273599bf23914c78caed72da141cb64f..9915f1b2f57e756e56b6754f77096197e839ae1c 100644
+--- a/libs/WindowManager/Shell/res/values/dimen.xml
++++ b/libs/WindowManager/Shell/res/values/dimen.xml
+@@ -268,6 +268,9 @@
+     <dimen name="bubble_bar_expanded_view_handle_width">80dp</dimen>
+     <!-- Width of the expanded bubble bar view shown when the bubble is expanded. -->
+     <dimen name="bubble_bar_expanded_view_width">412dp</dimen>
++    <!-- Width of the expanded bubble bar view on a Slide Over screen
++         (config_bubbleBarSlideOver). -->
++    <dimen name="bubble_bar_slide_over_width">320dp</dimen>
+     <!-- Offset of the expanded view when it starts sliding in as part of the switch animation -->
+     <dimen name="bubble_bar_expanded_view_switch_offset">48dp</dimen>
+     <!-- Minimum width of the bubble bar manage menu. -->
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubbleController.java b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubbleController.java
+index f5cf073faadea06cffbe8b91686388cad3c2d32e..54f6d81d8f8177484e707108dc03fa305079233e 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubbleController.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubbleController.java
+@@ -603,7 +603,10 @@ public class BubbleController implements ConfigurationChangeListener,
+         mDragAndDropController.addListener(new DragAndDropController.DragAndDropListener() {
+             @Override
+             public void onDragStarted() {
+-                collapseStack();
++                // In Slide Over a drag goes between the expanded bubble and the apps under it.
++                if (!isSlideOver()) {
++                    collapseStack();
++                }
+             }
+         });
+ 
+@@ -945,6 +948,16 @@ public class BubbleController implements ConfigurationChangeListener,
+                 && mLauncherHasBubbleBar;
+     }
+ 
++    /**
++     * Whether the bubble bar's expanded bubble is a side panel over apps that stay usable, as a
++     * tablet's Slide Over (config_bubbleBarSlideOver, on a large screen): the apps under it keep
++     * their touches, the focus and the keyboard, and a tap on them, a drag and an app coming to
++     * the front leave the bubble expanded.
++     */
++    public boolean isSlideOver() {
++        return isShowingAsBubbleBar() && mBubblePositioner.isSlideOverScreen();
++    }
++
+     /**
+      * Returns current {@link BubbleBarLocation} if bubble bar is being used.
+      * Otherwise returns <code>null</code>
+@@ -2953,7 +2966,9 @@ public class BubbleController implements ConfigurationChangeListener,
+ 
+     private void collapseExpandedViewForBubbleBar() {
+         if (mLayerView != null && mLayerView.isExpanded()) {
+-            if (mBubblePositioner.isImeVisible()) {
++            // In Slide Over the IME may be an app's under the bubble: only the bubble's goes.
++            if (mBubblePositioner.isImeVisible()
++                    && (!isSlideOver() || mLayerView.isExpandedTaskFocused())) {
+                 // If we're collapsing, hide the IME
+                 hideCurrentInputMethod(null);
+             }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblePositioner.java b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblePositioner.java
+index 1ff1c961332491f1263e09998d30958463587b16..5e82c654819acea4ea7059982c9c519d40a17004 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblePositioner.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblePositioner.java
+@@ -114,6 +114,8 @@ public class BubblePositioner implements BubbleDropTargetBoundsProvider {
+     private PointF mRestingStackPosition;
+ 
+     private boolean mShowingInBubbleBar;
++    /** The product's config_bubbleBarSlideOver. */
++    private boolean mSlideOver;
+     private BubbleBarLocation mBubbleBarLocation = BubbleBarLocation.DEFAULT;
+     private int mBubbleBarTopOnScreen;
+     private boolean mPendingBubbleBarTopOnScreenUpdate = false;
+@@ -175,6 +177,7 @@ public class BubblePositioner implements BubbleDropTargetBoundsProvider {
+         mBubbleOffscreenAmount = res.getDimensionPixelSize(R.dimen.bubble_stack_offscreen);
+         mStackOffset = res.getDimensionPixelSize(R.dimen.bubble_stack_offset);
+         mBubbleElevation = res.getDimensionPixelSize(R.dimen.bubble_elevation);
++        mSlideOver = res.getBoolean(com.android.internal.R.bool.config_bubbleBarSlideOver);
+ 
+         if (mShowingInBubbleBar) {
+             mCornerRadius = res.getDimensionPixelSize(
+@@ -191,7 +194,9 @@ public class BubblePositioner implements BubbleDropTargetBoundsProvider {
+         }
+ 
+         mExpandedViewBubbleBarWidth = Math.min(
+-                res.getDimensionPixelSize(R.dimen.bubble_bar_expanded_view_width),
++                res.getDimensionPixelSize(isSlideOverScreen()
++                        ? R.dimen.bubble_bar_slide_over_width
++                        : R.dimen.bubble_bar_expanded_view_width),
+                 mPositionRect.width() - 2 * mExpandedViewPadding
+         );
+         mBarExpViewDropTargetWidth = res.getDimensionPixelSize(
+@@ -337,6 +342,15 @@ public class BubblePositioner implements BubbleDropTargetBoundsProvider {
+         return mDeviceConfig.isLargeScreen();
+     }
+ 
++    /**
++     * Whether a bubble bar's expanded bubble is a side panel over usable apps here: the product
++     * asks for it (config_bubbleBarSlideOver) and the screen is large. A phone's screen keeps
++     * the platform's behaviour.
++     */
++    public boolean isSlideOverScreen() {
++        return mSlideOver && mDeviceConfig.isLargeScreen();
++    }
++
+     /**
+      * Indicates how bubbles appear when expanded.
+      *
+@@ -998,7 +1012,8 @@ public class BubblePositioner implements BubbleDropTargetBoundsProvider {
+     }
+ 
+     /**
+-     * Calculate the height of expanded view in landscape mode regardless current orientation.
++     * Calculate the height of expanded view in landscape mode regardless current orientation
++     * (in the current orientation on a Slide Over screen, see {@link #isSlideOverScreen()}).
+      * Here is an explanation:
+      * ------------------------ mScreenRect.top
+      * |         top inset ↕  |
+@@ -1021,6 +1036,9 @@ public class BubblePositioner implements BubbleDropTargetBoundsProvider {
+         if (Flags.enableBubbleBarOnPhones() && !mDeviceConfig.isLargeScreen()) {
+             // we're on a phone, use the max / height
+             expandedViewHeight = Math.max(mScreenRect.width(), mScreenRect.height());
++        } else if (isSlideOverScreen()) {
++            // a side panel as tall as the screen allows in either orientation
++            expandedViewHeight = mScreenRect.height();
+         } else {
+             // getting landscape height from screen rect
+             expandedViewHeight = Math.min(mScreenRect.width(), mScreenRect.height());
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblesTransitionObserver.java b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblesTransitionObserver.java
+index ab8358b5ce3c9378a43e1bc3eb7b02de7a6ddc3b..46868e112c7d2c3dddc75b1b74f569b241c2542f 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblesTransitionObserver.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/BubblesTransitionObserver.java
+@@ -17,6 +17,7 @@
+ package com.android.wm.shell.bubbles;
+ 
+ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
++import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
+ 
+ import static com.android.wm.shell.bubbles.util.BubbleUtils.getExitBubbleTransaction;
+ import static com.android.wm.shell.bubbles.util.BubbleUtils.isBubbleMovedToAnotherRootTask;
+@@ -90,6 +91,9 @@ public class BubblesTransitionObserver implements Transitions.TransitionObserver
+         }
+ 
+         final int bubbleViewDisplayId = mBubbleController.getCurrentViewDisplayId();
++        // In Slide Over the bubble stays expanded over an app that opens or comes to the front
++        // under it; Home and the other system activities still collapse it.
++        final boolean slideOver = mBubbleController.isSlideOver();
+         for (TransitionInfo.Change change : info.getChanges()) {
+             // We only care about opens / move to fronts.
+             if (!TransitionUtil.isOpeningType(change.getMode())) {
+@@ -117,10 +121,16 @@ public class BubblesTransitionObserver implements Transitions.TransitionObserver
+                                     + "skipping app bubble for taskId=%d", taskInfo.taskId);
+                     continue;
+                 }
++                if (slideOver && taskInfo.getActivityType() == ACTIVITY_TYPE_STANDARD) {
++                    continue;
++                }
+             } else if (activityInfo != null) {  // Activity transition.
+                 if (shouldBypassCollapseForTask(activityInfo.getTaskId(), expandedTaskId)) {
+                     continue;
+                 }
++                if (slideOver) {
++                    continue;
++                }
+             } else {  // Invalid transition.
+                 continue;
+             }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarExpandedView.java b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarExpandedView.java
+index 0662741c3edc4772a7b2855a0fe175a28897decb..2bde9ba1588ccdbd7d598f72e47f68d5804ff228 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarExpandedView.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarExpandedView.java
+@@ -181,6 +181,8 @@ public class BubbleBarExpandedView extends FrameLayout implements BubbleTaskView
+     private boolean mIsClipping = false;
+     private int mBottomClip = 0;
+     private int mImeTop = 0;
++    /** Whether the bubble's task holds the focus, as its task info last said. */
++    private boolean mTaskFocused;
+ 
+     // Ideally this would be package private, but we have to set this in a fake for test and we
+     // don't yet have dagger set up for tests, so have to set manually
+@@ -410,6 +412,9 @@ public class BubbleBarExpandedView extends FrameLayout implements BubbleTaskView
+ 
+     @Override
+     public void onTaskInfoChanged(ActivityManager.RunningTaskInfo taskInfo) {
++        if (taskInfo != null) {
++            mTaskFocused = taskInfo.isFocused;
++        }
+         if (mManager != null && taskInfo != null
+                 && !mBubblePolicyHelper.isValidToBubble(taskInfo)) {
+             // Since the task is no longer valid to be bubbled after a state change (e.g. on fold),
+@@ -581,6 +586,16 @@ public class BubbleBarExpandedView extends FrameLayout implements BubbleTaskView
+         mListener = listener;
+     }
+ 
++    /** Whether a modal view (the handle menu, user education) obscures the view. */
++    boolean isObscured() {
++        return !mObscuredFlags.isEmpty();
++    }
++
++    /** Whether the bubble's task holds the focus. */
++    public boolean isTaskFocused() {
++        return mTaskFocused;
++    }
++
+     /** Sets whether the view is obscured by a modal view, and what that view is. */
+     void setObscured(boolean obscured, ObscuredFlag flag) {
+         if (mTaskView == null || mLayerBoundsSupplier == null) return;
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarLayerView.java b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarLayerView.java
+index 5f3a5f124cbdde50a5a1a41ad2d84d0fe222ba07..3b454a3c491af7020542222e1a01e637ed1c52cd 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarLayerView.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/bubbles/bar/BubbleBarLayerView.java
+@@ -159,7 +159,9 @@ public class BubbleBarLayerView extends FrameLayout
+         setupDragZoneFactory();
+         setOnClickListener(view -> {
+             BubbleLog.d("BubbleBarLayerView.onClick() CLICK outside of bubbles");
+-            hideModalOrCollapse();
++            // In Slide Over a click outside the expanded bubble reaches the apps under it; one
++            // that lands here (beside a modal view, or on the caption) leaves the bubble expanded.
++            hideModalOrCollapse(!mBubbleController.isSlideOver());
+         });
+         mBubbleBarGestureNavSwipeController = new BubbleBarGestureNavSwipeController(mContext,
+                 mBubbleData, mPositioner);
+@@ -419,7 +421,7 @@ public class BubbleBarLayerView extends FrameLayout
+ 
+                 @Override
+                 public void onBackPressed() {
+-                    hideModalOrCollapse();
++                    hideModalOrCollapse(true /* collapse */);
+                 }
+ 
+                 @Override
+@@ -686,8 +688,11 @@ public class BubbleBarLayerView extends FrameLayout
+         addView(mDismissView);
+     }
+ 
+-    /** Hides the current modal education/menu view, IME or collapses the expanded view */
+-    private void hideModalOrCollapse() {
++    /**
++     * Hides the current modal education/menu view, IME or collapses the expanded view; without
++     * {@code collapse}, only a modal view.
++     */
++    private void hideModalOrCollapse(boolean collapse) {
+         ProtoLog.d(WM_SHELL_BUBBLES_NOISY, "hideModalOrCollapse(): expanded=%s",
+                 mExpandedBubble != null ? mExpandedBubble.getKey() : "null");
+         if (mEducationViewController.isEducationVisible()) {
+@@ -696,7 +701,7 @@ public class BubbleBarLayerView extends FrameLayout
+         }
+         if (isExpanded() && mExpandedView != null) {
+             boolean menuHidden = mExpandedView.hideMenuIfVisible();
+-            if (menuHidden) {
++            if (menuHidden || !collapse) {
+                 return;
+             }
+             boolean imeHidden = mExpandedView.hideImeIfVisible();
+@@ -704,7 +709,14 @@ public class BubbleBarLayerView extends FrameLayout
+                 return;
+             }
+         }
+-        mBubbleController.collapseStack();
++        if (collapse) {
++            mBubbleController.collapseStack();
++        }
++    }
++
++    /** Whether the expanded bubble's task holds the focus. */
++    public boolean isExpandedTaskFocused() {
++        return mIsExpanded && mExpandedView != null && mExpandedView.isTaskFocused();
+     }
+ 
+     /** Updates the expanded view size and position. */
+@@ -755,6 +767,18 @@ public class BubbleBarLayerView extends FrameLayout
+      */
+     private void getTouchableRegion(Region outRegion) {
+         mTempRect.setEmpty();
++        if (mIsExpanded && mExpandedView != null && mBubbleController.isSlideOver()
++                && !mEducationViewController.isEducationVisible()
++                && !mExpandedView.isObscured() && !isExpandedViewDragged()) {
++            // Slide Over: the expanded bubble and its handle take touches, and the apps under the
++            // rest of the screen keep theirs. A modal view or a drag takes the whole layer.
++            mExpandedView.getBoundsOnScreen(mTempRect);
++            outRegion.op(mTempRect, Region.Op.UNION);
++            mExpandedView.getHandleView().getBoundsOnScreen(mTempRect);
++            mTempRect.top -= mPositioner.getBubblePaddingTop();
++            outRegion.op(mTempRect, Region.Op.UNION);
++            return;
++        }
+         if (mIsExpanded || mEducationViewController.isEducationVisible()) {
+             getBoundsOnScreen(mTempRect);
+             outRegion.op(mTempRect, Region.Op.UNION);
