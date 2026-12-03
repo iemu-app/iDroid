@@ -828,6 +828,12 @@ blocker in every one of them.
   process of its own; `runtime-release-reselects-aot` (a build with the
   component) boots the test kernel, powers it off, releases its guest, and
   checks that the next session can take the component;
+  `arm64-aot-cross-table` (a build with the component) holds the cross
+  table's lookup to the scan over its entries (every edge of every entry and
+  random addresses, tables of 0 to 128 instances, overlapping and empty
+  entries, and a table rebuilt over the guesses of an older one), its
+  capacity to 128, and the offsets of the table and its entries to what
+  `tools/aot/rewrite.py` reads;
   `emulator-options` holds the `--aot=` and `--aot-release=` parsing and
   `android-release-identity` the launcher's reading of the release identity.
   `aot-archive-switch` (tooling) selects the accepted artifact for each Apple

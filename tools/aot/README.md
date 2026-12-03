@@ -137,7 +137,15 @@ code when no instance of the table holds the target (none covers it, or its
 library has no code there). A hit whose page state is set goes on in the other
 library without saving a register, and a hit with no native code leaves at the
 branch; a miss saves the host ABI's caller-saved state and asks the host,
-which fills the set's first slot and moves what it held to the second. Each executor thread's binder
+which fills the set's first slot and moves what it held to the second. The
+host finds the instance in the table's entries, at most 128 of them (an
+instance past them is left to the engine), sorted by address: a guess per 256
+KiB of address names the entry that last answered there, and a binary search
+answers when the guess is wrong. Every guess is checked against its entry, and
+a table whose entries overlap or are empty is scanned in order, so the answer
+is the first entry of the table that holds the target whatever the guess was.
+The generated code reads none of the entries but the one it is answered with.
+Each executor thread's binder
 keeps a table for each of the last four address spaces it ran, so a switch
 between them keeps their remembered lookups; it builds an address space's table
 again, starting a new version, when one of its instances is made, replaced or
