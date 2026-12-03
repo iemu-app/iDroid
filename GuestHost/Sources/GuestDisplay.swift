@@ -8,6 +8,7 @@ import GuestHostCore
 import MetalKit
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 struct GuestDisplayGeometry {
     let pixelSize: CGSize
@@ -188,6 +189,11 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     /// application's: it is put under the guest's display while the region is
     /// shown and taken out when the region goes.
     var displayLayerView: (@MainActor (UInt32) -> UIView?)?
+    /// Asked as a finger begins on a region's view, with the region's id and
+    /// the point in the guest's pixels, whether the guest's touchscreen gets
+    /// the touch as well, from its start to its end. The view keeps it all
+    /// the same. Nil gives the guest none.
+    var regionTouchCopy: (@MainActor (_ region: UInt32, _ point: CGPoint) -> Bool)?
     /// Told when the view of the largest video layer shown changes, nil when
     /// none is shown, for picture in picture.
     var videoViewDidChange: (@MainActor (GuestVideoView?) -> Void)?
@@ -229,6 +235,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.applyAccessibility(accessibility)
         let controller = GuestDisplayViewController(metalView: view)
         controller.displayLayerView = displayLayerView
+        controller.regionTouchCopy = regionTouchCopy
         controller.videoViewDidChange = videoViewDidChange
         return controller
     }
@@ -239,6 +246,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     ) {
         let view = controller.metalView
         controller.displayLayerView = displayLayerView
+        controller.regionTouchCopy = regionTouchCopy
         controller.videoViewDidChange = videoViewDidChange
         view.touchDidBegin = touchDidBegin
         view.contactDidChange = contactDidChange
@@ -272,6 +280,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
 final class GuestDisplayViewController: UIViewController {
     let metalView: GuestMetalView
     var displayLayerView: (@MainActor (UInt32) -> UIView?)?
+    var regionTouchCopy: (@MainActor (UInt32, CGPoint) -> Bool)?
     var videoViewDidChange: (@MainActor (GuestVideoView?) -> Void)?
     /// The view of the largest video layer shown, last told.
     private weak var primaryVideoView: GuestVideoView?
@@ -305,6 +314,7 @@ final class GuestDisplayViewController: UIViewController {
         metalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(layerHost)
         container.addSubview(metalView)
+        layerHost.addGestureRecognizer(RegionTouchCopier(controller: self))
         view = container
         metalView.displayLayersDidChange = { [weak self] view, layers in
             self?.regions = layers
@@ -386,6 +396,17 @@ final class GuestDisplayViewController: UIViewController {
         }
     }
 
+    /// Whether a finger that begins on a region's view goes to the guest's
+    /// touchscreen as well, as the application says (`regionTouchCopy`).
+    fileprivate func copies(_ touch: UITouch) -> Bool {
+        guard touch.type == .direct, let regionTouchCopy,
+              let point = metalView.guestPoint(forViewPoint: touch.location(in: metalView)) else { return false }
+        var view = touch.view
+        while let current = view, current.superview !== layerHost { view = current.superview }
+        guard let view, let region = layerViews.first(where: { $0.value === view })?.key else { return false }
+        return regionTouchCopy(region, point)
+    }
+
     override func viewWillTransition(
         to size: CGSize,
         with coordinator: UIViewControllerTransitionCoordinator
@@ -423,6 +444,71 @@ final class GuestDisplayViewController: UIViewController {
         case .begin: metalView.beginHostResize()
         case .finish: metalView.finishHostResize()
         }
+    }
+}
+
+/// Follows the touches the views under the display's regions take, and gives
+/// the guest's touchscreen those the application chooses as they begin
+/// (`GuestDisplayView.regionTouchCopy`), each to its end. It never
+/// recognizes, prevents, delays or cancels anything, so the views and their
+/// own gestures get every touch as they would without it, and a touch it
+/// does not choose leaves it at once.
+private final class RegionTouchCopier: UIGestureRecognizer {
+    private weak var controller: GuestDisplayViewController?
+    private var copied = Set<ObjectIdentifier>()
+
+    init(controller: GuestDisplayViewController) {
+        self.controller = controller
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        var chosen: [UITouch] = []
+        for touch in touches {
+            if controller?.copies(touch) == true {
+                chosen.append(touch)
+                copied.insert(ObjectIdentifier(touch))
+            } else {
+                ignore(touch, for: event)
+            }
+        }
+        controller?.metalView.beginContacts(chosen)
+        finishIfDone()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        controller?.metalView.moveContacts(touches.filter { copied.contains(ObjectIdentifier($0)) }, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        let ending = touches.filter { copied.remove(ObjectIdentifier($0)) != nil }
+        controller?.metalView.endContacts(ending)
+        finishIfDone()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        let ending = touches.filter { copied.remove(ObjectIdentifier($0)) != nil }
+        controller?.metalView.cancelContacts(ending.map(ObjectIdentifier.init))
+        finishIfDone()
+    }
+
+    /// Once no copy is under way the recognizer fails, which leaves the rest
+    /// of the sequence alone; while one is, it waits.
+    private func finishIfDone() {
+        if copied.isEmpty, state == .possible { state = .failed }
+    }
+
+    override func reset() {
+        super.reset()
+        // A copy whose touch UIKit stopped reporting ends in the guest as cancelled.
+        controller?.metalView.cancelContacts(copied)
+        copied.removeAll()
     }
 }
 
@@ -672,7 +758,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
 
     /// A point of this view in the guest's pixels, or nil outside the guest's
     /// screen.
-    private func guestPoint(forViewPoint point: CGPoint) -> CGPoint? {
+    fileprivate func guestPoint(forViewPoint point: CGPoint) -> CGPoint? {
         guard let (viewport, scale) = guestViewport, scale > 0,
               bounds.width > 0, bounds.height > 0 else { return nil }
         let drawable = CGPoint(
@@ -832,13 +918,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         for touch in fingers where touch.type == .indirectPointer {
             hardwareInput?.pointerTouchBeganUnrouted()
         }
-        for touch in fingers {
-            sendTouchEvents(touchContacts.begin(
-                ObjectIdentifier(touch),
-                at: touch.location(in: self),
-                geometry: touchGeometry()
-            ))
-        }
+        beginContacts(fingers)
         forward(pointerTouches, .began, event)
         touchDidBegin?()
     }
@@ -847,6 +927,46 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         super.touchesMoved(touches, with: event)
         let touches = stylusInput?.take(touches, .moved, event: event, in: self) ?? touches
         let (pointerTouches, fingers) = split(touches, beginning: false)
+        moveContacts(fingers, with: event)
+        forward(pointerTouches, .moved, event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        let touches = stylusInput?.take(touches, .ended, event: event, in: self) ?? touches
+        let (pointerTouches, fingers) = split(touches, beginning: false)
+        endContacts(fingers)
+        forward(pointerTouches, .ended, event)
+        for touch in touches { pointerTouchIDs.remove(ObjectIdentifier(touch)) }
+    }
+
+    override func touchesCancelled(
+        _ touches: Set<UITouch>,
+        with event: UIEvent?
+    ) {
+        super.touchesCancelled(touches, with: event)
+        let touches = stylusInput?.take(touches, .cancelled, event: event, in: self) ?? touches
+        let (pointerTouches, fingers) = split(touches, beginning: false)
+        cancelContacts(fingers.map(ObjectIdentifier.init))
+        forward(pointerTouches, .cancelled, event)
+        for touch in touches { pointerTouchIDs.remove(ObjectIdentifier(touch)) }
+    }
+
+    // Fingers on the guest's touchscreen, each a contact of its own: the
+    // display's, and the copies of those a region's view takes
+    // (`RegionTouchCopier`), which the display never sees.
+
+    fileprivate func beginContacts(_ fingers: some Sequence<UITouch>) {
+        for touch in fingers {
+            sendTouchEvents(touchContacts.begin(
+                ObjectIdentifier(touch),
+                at: touch.location(in: self),
+                geometry: touchGeometry()
+            ))
+        }
+    }
+
+    fileprivate func moveContacts(_ fingers: some Sequence<UITouch>, with event: UIEvent?) {
         for touch in fingers {
             let coalesced = (event?.coalescedTouches(for: touch) ?? []).map {
                 $0.location(in: self)
@@ -860,13 +980,9 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
                 geometry: touchGeometry()
             ))
         }
-        forward(pointerTouches, .moved, event)
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        let touches = stylusInput?.take(touches, .ended, event: event, in: self) ?? touches
-        let (pointerTouches, fingers) = split(touches, beginning: false)
+    fileprivate func endContacts(_ fingers: some Sequence<UITouch>) {
         for touch in fingers {
             sendTouchEvents(touchContacts.end(
                 ObjectIdentifier(touch),
@@ -874,22 +990,12 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
                 geometry: touchGeometry()
             ))
         }
-        forward(pointerTouches, .ended, event)
-        for touch in touches { pointerTouchIDs.remove(ObjectIdentifier(touch)) }
     }
 
-    override func touchesCancelled(
-        _ touches: Set<UITouch>,
-        with event: UIEvent?
-    ) {
-        super.touchesCancelled(touches, with: event)
-        let touches = stylusInput?.take(touches, .cancelled, event: event, in: self) ?? touches
-        let (pointerTouches, fingers) = split(touches, beginning: false)
-        for touch in fingers {
-            sendTouchEvents(touchContacts.cancel(ObjectIdentifier(touch)))
+    fileprivate func cancelContacts(_ fingers: some Sequence<ObjectIdentifier>) {
+        for finger in fingers {
+            sendTouchEvents(touchContacts.cancel(finger))
         }
-        forward(pointerTouches, .cancelled, event)
-        for touch in touches { pointerTouchIDs.remove(ObjectIdentifier(touch)) }
     }
 
     /// The touches of the system pointer's buttons go to the guest's mouse

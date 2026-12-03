@@ -92,6 +92,10 @@ public enum WebViewMessage: Equatable, Sendable {
     case declineWindow(window: Int)
     /// Whether the application took the long press of `longPress` itself.
     case longPressAnswer(request: Int, handled: Bool)
+    /// Where Android's back gesture starts, as the WebView's window sees it
+    /// (a guest that names `webview.edges`): a touch on the view that starts
+    /// there goes to the guest's touchscreen too (`WebViewTouchCopies`).
+    case edges(id: Int, bands: WebViewBackBands)
 
     // The device's reports.
     case state(WebViewState)
@@ -160,6 +164,10 @@ public enum WebViewMessage: Equatable, Sendable {
     /// `file:///android_asset/index.html`, and `guest-https:` for an origin
     /// the application serves itself (`WebViewClient.shouldInterceptRequest`).
     public static let guestSchemes = ["guest-file", "guest-content", "guest-http", "guest-https"]
+
+    /// The capability of a guest whose WebViews report the back gesture's
+    /// bands (`edges`) and take the touches copied to them.
+    public static let edgesCapability = "webview.edges"
 
     public enum Navigation: String, Sendable {
         case back, forward, reload, stop
@@ -253,6 +261,8 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.window.decline", "window": window], Data())
         case let .longPressAnswer(request, handled):
             return (["t": "webview.longpress.answer", "req": request, "handled": handled], Data())
+        case let .edges(id, bands):
+            return (["t": "webview.edges", "id": id, "left": bands.left, "right": bands.right], Data())
         case let .portMessage(id, port, message):
             return (["t": "webview.port.message", "id": id, "port": port], Data(message.utf8))
         case let .console(id, level, source, line, message):
@@ -403,6 +413,9 @@ public enum WebViewMessage: Equatable, Sendable {
         case "webview.window.decline": return .declineWindow(window: try int("window"))
         case "webview.longpress.answer":
             return .longPressAnswer(request: try int("req"), handled: fields["handled"] as? Bool ?? false)
+        case "webview.edges":
+            return .edges(id: try int("id"), bands: WebViewBackBands(left: fields["left"] as? Int ?? 0,
+                                                                     right: fields["right"] as? Int ?? 0))
         case "webview.port.message":
             return .portMessage(id: try int("id"), port: try string("port"), message: try text())
         case "webview.console":
