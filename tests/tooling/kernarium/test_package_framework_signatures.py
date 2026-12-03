@@ -31,7 +31,6 @@ SCRIPT = "Kernarium/scripts/package-ios-frameworks.sh"
 COPIED = (
     SCRIPT,
     "dependencies/publish-prefix.py",
-    "scripts/check-host-name.py",
     "scripts/check-no-aot-diagnostics.py",
     "scripts/check-no-fexcore.py",
     "scripts/check-privacy-manifests.py",
@@ -41,6 +40,8 @@ COPIED = (
 HEADERS = ("darwin/platform/host_battery.hpp", "darwin/platform/video_encoder.hpp",
            "darwin/platform/video_decoder.hpp")
 RUNTIME = "KRuntime_Android_6_18_4K"
+# The storage and compression cores: each prefix and the framework it publishes.
+STORAGE_FRAMEWORKS = (("ios-storage", "GPTFDisk"), ("ios-zstd", "LibZstd"))
 AOT = "UmlArm64Aot"
 # The setting a Simulator runtime's host code names and a device runtime's must not.
 AUDIO_SETTING = "KERNARIUM_AUDIO_OUTPUT"
@@ -119,10 +120,11 @@ class Fixture:
         for header in HEADERS:
             (self.checkout / header).parent.mkdir(parents=True, exist_ok=True)
             (self.checkout / header).write_text("// fixture header\n")
-        # The GPU prefixes' verification and the encoder archive's build are other tools' work.
-        verifier = self.checkout / "dependencies/build-apple-gpu.sh"
-        verifier.write_text("#!/bin/sh\nexit 0\n")
-        verifier.chmod(0o755)
+        # The GPU and storage prefixes' verification and the encoder archive's build are other tools' work.
+        for tool in ("build-apple-gpu.sh", "build-ios-storage.sh", "build-ios-zstd.sh"):
+            verifier = self.checkout / "dependencies" / tool
+            verifier.write_text("#!/bin/sh\nexit 0\n")
+            verifier.chmod(0o755)
         self.bin = root / "bin"
         self.bin.mkdir()
         cmake = self.bin / "cmake"
@@ -193,6 +195,10 @@ class Fixture:
                 if sdk is SIMULATOR and name == "MesaGallium" else ""
             bundle = self.framework(sdk, gpu / "Frameworks", name, f"{software}int {name.lower()}(void) {{ return 0; }}\n")
             self.make_symbols(bundle, gpu / f"dSYMs/{name}.framework.dSYM")
+        # The storage and compression cores, which the script copies as their builds published them.
+        for prefix, name in STORAGE_FRAMEWORKS:
+            self.framework(sdk, self.checkout / ".build/dependencies" / prefix / f"{name}.xcframework" / sdk.slice,
+                           name, f"int {name.lower()}(void) {{ return 0; }}\n")
         # The two archives the runtime tree makes for the capability tests.
         for archive in ("libuml_host_battery", "libuml_video_encoder"):
             output = tree / "darwin/platform" / f"{archive}.a"
@@ -241,9 +247,10 @@ class PackageFrameworkSignatureTests(unittest.TestCase):
             for sdk in (DEVICE, SIMULATOR)}
 
     def slices(self):
-        # The runtime, MesaEGL, MesaGallium and the AOT framework in each slice, and the device's KosmicKrisp.
+        # The runtime, MesaEGL, MesaGallium, the AOT framework, GPTFDisk and LibZstd in each slice, and the
+        # device's KosmicKrisp.
         found = sorted(self.output.glob("*.xcframework/*/*.framework"))
-        self.assertEqual(len(found), 9, [str(path) for path in found])
+        self.assertEqual(len(found), 13, [str(path) for path in found])
         return found
 
     def test_the_packaged_aot_framework_verifies_as_a_bundle_in_each_slice(self):
