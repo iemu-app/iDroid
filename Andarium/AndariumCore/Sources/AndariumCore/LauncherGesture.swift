@@ -77,7 +77,7 @@ public struct LauncherGesture: Sendable {
     public private(set) var phase = Phase.idle
     /// Whether the finger has paused far enough up to open the cards.
     public private(set) var holding = false
-    /// The last gesture's release, kept after it ends.
+    /// The last gesture's release, kept after it ends; nil for one cancelled.
     public private(set) var release: Release?
     private var start = CGPoint.zero
     /// Where a caught animation had taken the app: sideways, and up.
@@ -119,6 +119,7 @@ public struct LauncherGesture: Sendable {
     public mutating func begin(at point: CGPoint, time: Double, caught: CGPoint? = nil) {
         phase = caught == nil ? .pending : .vertical
         holding = false
+        release = nil
         start = point
         self.caught = caught ?? .zero
         samples = [(point, time)]
@@ -164,9 +165,11 @@ public struct LauncherGesture: Sendable {
         return outcome
     }
 
+    /// The gesture ends with no release: the touch was taken away.
     public mutating func cancel() {
         phase = .idle
         holding = false
+        release = nil
         samples = []
     }
 

@@ -500,6 +500,14 @@ struct LauncherTests {
         #expect(gesture.dock == 0)
         gesture.cancel()
         #expect(gesture.phase == .idle)
+        #expect(gesture.release == nil)
         #expect(gesture.end(at: .zero, time: 1) == .cancel)
+        // A release is kept until the next gesture begins.
+        gesture.begin(at: CGPoint(x: 0, y: 800), time: 2)
+        gesture.move(to: CGPoint(x: 0, y: 700), time: 2.1)
+        #expect(gesture.end(at: CGPoint(x: 0, y: 690), time: 2.12) == .home)
+        #expect(gesture.release?.distance == 110)
+        gesture.begin(at: CGPoint(x: 0, y: 800), time: 3)
+        #expect(gesture.release == nil)
     }
 }

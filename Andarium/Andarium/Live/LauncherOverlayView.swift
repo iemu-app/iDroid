@@ -403,7 +403,7 @@ final class LauncherOverlayView: UIView {
     /// Home: the app goes onto its icon on Home's page or dock in front, for
     /// one app's scene, or shrinks away into the middle of the screen; what
     /// Home showed covers the guest until its Home shows.
-    private func goHome(velocity: CGPoint) {
+    private func goHome(velocity: CGPoint, lentNow: Bool = false) {
         guard let launcher else { return }
         guard let motion = swipeMotion() else {
             launcher.goHome()
@@ -412,7 +412,7 @@ final class LauncherOverlayView: UIView {
         // Home's view is lent and in the window: its icon's frame is now.
         let anchor = launcher.closeAnchor(in: self)
         let target = LauncherZoom.anchor(icon: anchor, in: motion.screen)
-        motion.freezeBehind()
+        motion.freezeBehind(render: lentNow)
         launcher.goHome(hostMotion: true)
         let relative = LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(motion.card.frame.midY),
                                                        to: Double(target.midY))
@@ -451,11 +451,15 @@ final class LauncherOverlayView: UIView {
         if !slid { motionEnded(motion) }
     }
 
-    /// The motion's last frame covers the guest until `ready`, and then fades.
-    private func cover(_ motion: LauncherMotionView?, until ready: @escaping () -> Bool) {
+    /// The motion's last frame covers the guest until `ready`, and then
+    /// fades. `ready` that the guest's own animation (where it plays one)
+    /// begins with is given the time it runs; `readyWhenDone`, one that only
+    /// holds once the guest's change is over, a frame's.
+    private func cover(_ motion: LauncherMotionView?, readyWhenDone: Bool = false, until ready: @escaping () -> Bool) {
         guard let motion, let launcher else { return }
+        let animates = !launcher.offersMotion && !readyWhenDone
         motion.cover(until: ready,
-                     allowance: launcher.offersMotion ? LauncherMotionTiming.frameLag : LauncherMotionTiming.guestAnimation,
+                     allowance: animates ? LauncherMotionTiming.guestAnimation : LauncherMotionTiming.frameLag,
                      longest: LauncherMotionTiming.longestWait, fade: LauncherMotionTiming.fade) {
             [weak self, weak motion] in self?.motionEnded(motion)
         }
@@ -514,7 +518,7 @@ final class LauncherOverlayView: UIView {
             made.card.alpha = 1
             made.card.layoutIfNeeded()
             made.recede(1)
-        }, completion: { [weak self, weak made] in self?.cover(made, until: ready) })
+        }, completion: { [weak self, weak made] in self?.cover(made, readyWhenDone: true, until: ready) })
         return true
     }
 
@@ -528,7 +532,7 @@ final class LauncherOverlayView: UIView {
         shown = copy
         defer { shown = nil }
         guard swipeMotion() != nil else { return false }
-        goHome(velocity: .zero)
+        goHome(velocity: .zero, lentNow: true)
         return true
     }
 }

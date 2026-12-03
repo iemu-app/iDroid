@@ -126,6 +126,7 @@ final class LauncherMotionView: UIView {
         home.transform = .identity
         home.frame = screen
         backdrop.addSubview(home)
+        home.layoutIfNeeded()
         lent = home
     }
 
@@ -136,10 +137,11 @@ final class LauncherMotionView: UIView {
     }
 
     /// What is behind the card stays as it is now while the guest changes
-    /// under the motion: a lent Home is copied and given back.
-    func freezeBehind() {
+    /// under the motion: a lent Home is copied and given back. `render`
+    /// draws a Home lent this moment first.
+    func freezeBehind(render: Bool = false) {
         guard let home = lent, home.superview === backdrop else { return }
-        if let copy = home.snapshotView(afterScreenUpdates: false) {
+        if let copy = home.snapshotView(afterScreenUpdates: render) {
             copy.frame = home.frame
             backdrop.insertSubview(copy, aboveSubview: home)
         }
