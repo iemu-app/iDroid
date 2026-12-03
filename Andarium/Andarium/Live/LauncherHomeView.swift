@@ -847,6 +847,8 @@ final class LauncherHomeContainer: UIView {
     var floatingHost: () -> UIView? = { nil }
     var floatingBottom: () -> CGFloat = { 0 }
     var floatingDock: LauncherFloatingDock?
+    /// Where an app dragged out of the floating dock goes.
+    weak var dockDrops: LauncherDockDropping?
 
     var dimmed = false {
         didSet { backdrop.isHidden = !dimmed }

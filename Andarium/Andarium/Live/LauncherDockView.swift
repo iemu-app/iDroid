@@ -9,10 +9,15 @@ import UIKit
 /// with the pinned ones, a divider, the recent apps and the App Library's
 /// button. Its pinned items take drops (`LauncherHomeModel.hit`). Floating,
 /// over an app, it is the tablet's bar alone: a tap opens an app, a folder
-/// or the App Library on Home.
+/// or the App Library on Home, and a long press lifts an app to drag it
+/// (`LauncherFloatingDock`), which VoiceOver's actions on it stand in for.
 struct LauncherDockBar: View {
     let model: LauncherHomeModel
     let floating: Bool
+    /// The floating bar's: where its apps' icons are, and where VoiceOver's
+    /// actions on them (`actions`) send an app.
+    var icons: LauncherFloatingIcons?
+    var actions = LauncherDockActions()
 
     var body: some View {
         let content = model.dock
@@ -29,6 +34,7 @@ struct LauncherDockBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Dock"))
+        .coordinateSpace(.named(LauncherFloatingDock.space))
     }
 
     private func phone(_ content: LauncherDockContent, icon: CGFloat) -> some View {
@@ -133,6 +139,22 @@ struct LauncherDockBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(app.label)
+        .accessibilityActions { dropActions(app) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LauncherFloatingDock.space)) } action: {
+            [icons] frame in icons?.frames[app.key] = frame
+        }
+    }
+
+    /// Where VoiceOver sends an app of the floating dock, as a drag does.
+    @ViewBuilder
+    private func dropActions(_ app: LauncherApp) -> some View {
+        if let axis = actions.split {
+            Button(LauncherDockActions.name(.first, on: axis)) { icons?.drop(app, .split(.first)) }
+            Button(LauncherDockActions.name(.second, on: axis)) { icons?.drop(app, .split(.second)) }
+        }
+        if actions.slideOver {
+            Button(String(localized: "Open in Slide Over")) { icons?.drop(app, .slideOver(nil)) }
+        }
     }
 }
 
@@ -165,21 +187,41 @@ struct LauncherLibraryButton: View {
 
 /// The tablet's dock over the app in front, from the bottom edge
 /// (`LauncherHomeAnchoring.revealDock`): the bar in the middle above the
-/// display's foot, moved down out of sight as it hides.
+/// display's foot, moved down out of sight as it hides. A long press on one
+/// of its apps lifts it over the app in front (`LauncherDockDragView`), for
+/// Android's split screen or Slide Over (`LauncherDockDrop`), where the
+/// guest offers either.
 final class LauncherFloatingDock: UIView {
+    /// The bar's own coordinate space, which its icons' frames are in.
+    static let space = "launcher.floatingDock"
+    private let model: LauncherHomeModel
+    private weak var drops: LauncherDockDropping?
+    private let icons: LauncherFloatingIcons
+    private var actions = LauncherDockActions()
     private let hosting: UIHostingController<LauncherDockBar>
     private var progress: CGFloat = 0
+    private let press = UILongPressGestureRecognizer()
+    /// The app a finger holds lifted out of the bar.
+    private var drag: LauncherDockDragView?
     /// The gap below the bar.
     private static let gap: CGFloat = 12
 
-    init(model: LauncherHomeModel) {
-        hosting = UIHostingController(rootView: LauncherDockBar(model: model, floating: true))
+    init(model: LauncherHomeModel, drops: LauncherDockDropping?) {
+        self.model = model
+        self.drops = drops
+        let icons = LauncherFloatingIcons()
+        self.icons = icons
+        hosting = UIHostingController(rootView: LauncherDockBar(model: model, floating: true, icons: icons))
         super.init(frame: .zero)
         backgroundColor = .clear
         hosting.safeAreaRegions = []
         hosting.view.backgroundColor = .clear
         hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(hosting.view)
+        icons.drop = { [weak self] app, target in self?.drops?.dockDrop(app, at: target) }
+        press.addTarget(self, action: #selector(pressed(_:)))
+        press.minimumPressDuration = LauncherDockDragView.liftDelay
+        addGestureRecognizer(press)
     }
 
     @available(*, unavailable)
@@ -190,6 +232,11 @@ final class LauncherFloatingDock: UIView {
     /// Sizes the bar to its content and stands it in the middle of `host`,
     /// `bottom` points above its foot.
     func place(in host: UIView, bottom: CGFloat) {
+        let actions = LauncherDockActions(drops?.dockDrop(in: host))
+        if actions != self.actions {
+            self.actions = actions
+            hosting.rootView = LauncherDockBar(model: model, floating: true, icons: icons, actions: actions)
+        }
         let size = hosting.sizeThatFits(in: CGSize(width: host.bounds.width - 32, height: 200))
         let width = min(size.width, host.bounds.width - 32)
         bounds = CGRect(x: 0, y: 0, width: width, height: size.height)
@@ -205,6 +252,70 @@ final class LauncherFloatingDock: UIView {
         transform = CGAffineTransform(translationX: 0, y: (1 - self.progress) * away)
         alpha = min(1, self.progress * 3)
     }
+
+    // MARK: An app dragged out
+
+    /// A long press lifts an app of the bar where something can come of it.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard recognizer === press else { return super.gestureRecognizerShouldBegin(recognizer) }
+        guard drag == nil, let host = superview, drops?.dockDrop(in: host) != nil else { return false }
+        return app(at: recognizer.location(in: hosting.view)) != nil
+    }
+
+    /// The app whose icon is at `point` of the bar.
+    private func app(at point: CGPoint) -> LauncherApp? {
+        let dock = model.dock
+        let apps = dock.pinned.compactMap { item -> LauncherApp? in
+            if case let .app(app) = item { return app }
+            return nil
+        } + dock.recents
+        return apps.first { icons.frames[$0.key]?.contains(point) == true }
+    }
+
+    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+        switch press.state {
+        case .began:
+            lift(at: press.location(in: hosting.view))
+        case .changed:
+            if let drag { drag.move(to: press.location(in: drag)) }
+        case .ended:
+            if let drag { land(drag.move(to: press.location(in: drag))) }
+        case .cancelled, .failed:
+            land(.none)
+        default:
+            break
+        }
+    }
+
+    private func lift(at point: CGPoint) {
+        guard drag == nil, let host = superview, var drop = drops?.dockDrop(in: host), let app = app(at: point),
+              let frame = icons.frames[app.key]
+        else {
+            // Nothing to lift any more: the press ends here.
+            press.isEnabled = false
+            press.isEnabled = true
+            return
+        }
+        drop.dock = self.frame
+        let view = LauncherDockDragView(app: app, icon: model.icons[app.component.identifier],
+                                        from: hosting.view.convert(frame, to: host), drop: drop, host: host, dock: self)
+        drag = view
+        view.lift(to: press.location(in: view))
+    }
+
+    /// The finger let go, at `target`: the app goes there, the dock with it.
+    private func land(_ target: LauncherDockDrop.Target) {
+        guard let drag else { return }
+        self.drag = nil
+        drag.land(target)
+        if target != .none { drops?.dockDrop(drag.app, at: target) }
+    }
+
+    /// A dock taken off the display lets go of the app it lifted.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { land(.none) }
+    }
 }
 
 extension LauncherHomeContainer: LauncherHomeAnchoring {
@@ -218,7 +329,7 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
     func revealDock(_ progress: CGFloat) {
         // Home shows its own dock.
         guard model.mode == .tablet, !model.shown, let host = floatingHost() else { return }
-        let dock = floatingDock ?? LauncherFloatingDock(model: model)
+        let dock = floatingDock ?? LauncherFloatingDock(model: model, drops: dockDrops)
         if dock.superview !== host {
             host.addSubview(dock)
             dock.follow(0)
@@ -233,7 +344,7 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
     /// such dock (not a tablet's).
     func showDock(in host: UIView) -> Bool {
         guard model.mode == .tablet else { return false }
-        let dock = floatingDock ?? LauncherFloatingDock(model: model)
+        let dock = floatingDock ?? LauncherFloatingDock(model: model, drops: dockDrops)
         let fresh = dock.superview == nil
         if dock.superview !== host { host.addSubview(dock) }
         floatingDock = dock

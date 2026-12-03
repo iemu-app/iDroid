@@ -21,6 +21,7 @@ final class LauncherHost {
     private var offersCards = false
     private var homeOffers = LauncherHomeOffers()
     private var offersSplit = false
+    private var offersSplitOpen = false
     private var offersBar = false
     private var offersDesktop = false
     private var offersMotion = false
@@ -63,6 +64,7 @@ final class LauncherHost {
         offersCards = capabilities.contains("launcher.cards")
         homeOffers = LauncherHomeOffers(capabilities: capabilities)
         offersSplit = capabilities.contains("launcher.split")
+        offersSplitOpen = capabilities.contains(LauncherMessage.splitOpenCapability)
         offersBar = capabilities.contains("launcher.bar")
         offersDesktop = capabilities.contains("launcher.desktop")
         offersMotion = capabilities.contains(LauncherMessage.motionCapability)
@@ -79,6 +81,7 @@ final class LauncherHost {
         launcher?.offersCards = offersCards
         launcher?.homeOffers = homeOffers
         launcher?.offersSplit = offersSplit
+        launcher?.offersSplitOpen = offersSplitOpen
         launcher?.offersMotion = offersMotion
         launcher?.connected()
         updateChoice()
@@ -129,6 +132,7 @@ final class LauncherHost {
                 made.offersCards = offersCards
                 made.homeOffers = homeOffers
                 made.offersSplit = offersSplit
+                made.offersSplitOpen = offersSplitOpen
                 made.offersMotion = offersMotion
                 made.bar = bar
                 made.bubbles = bubbles
@@ -152,7 +156,7 @@ final class LauncherHost {
         case let .bubbles(state):
             bubbles = state
             launcher?.bubbles = state
-        case .open, .task, .split, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search,
+        case .open, .task, .split, .splitOpen, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search,
              .slideOver, .bubble:
             break
         }
@@ -308,6 +312,10 @@ final class NativeLauncher {
         didSet { if offersSplit != oldValue { overlay.tasksChanged() } }
     }
 
+    /// The guest opens an app in Android's split screen beside the app in
+    /// front, and says the split's axis (`launcher.split.open`).
+    var offersSplitOpen = false
+
     /// Slide Over's bubbles, while the guest is Android's bubble bar.
     var bubbles = LauncherBubbles() {
         didSet { if bubbles != oldValue { overlay.stateChanged() } }
@@ -366,6 +374,7 @@ final class NativeLauncher {
         }
         homeModel.panelChanged = { [weak self] in self?.updateHeldBack() }
         homeContainer.floatingHost = { [weak self] in self?.screen }
+        homeContainer.dockDrops = self
         homeContainer.floatingBottom = { [weak self] in
             guard let self, let screen = self.screen else { return 0 }
             let guest = screen.guestScreenRect ?? screen.bounds
@@ -937,6 +946,41 @@ final class NativeLauncher {
     /// A touch reached the guest: a dock left out over the app goes.
     func guestTouched() {
         if !overviewShown { putDockAway() }
+    }
+
+    // MARK: An app dragged out of the dock
+
+    /// Where an app dragged out of the dock floating over the app in front
+    /// can go, in `view`'s points (`LauncherDockDrop`, without the dock); nil
+    /// where nothing comes of a drag: no app in front, Home or the cards
+    /// showing, a mode other than tablet's, or a guest that offers neither
+    /// split screen nor Slide Over.
+    func dockDrop(in view: UIView) -> LauncherDockDrop? {
+        guard connectedNow, homeModel.mode == .tablet, bar?.kind != .taskbar, !home.visible, !overviewShown,
+              tasks.foregroundTask != nil, let screen
+        else { return nil }
+        let guest = screen.guestScreenRect ?? screen.bounds
+        let rect = view.convert(guest, from: screen)
+        let floor = view.convert(CGPoint(x: guest.minX, y: guest.maxY - homeBottomInset), from: screen).y
+        let drop = LauncherDockDrop(screen: rect, floor: floor, axis: .of(bar?.split, screen: rect.size),
+                                    splits: offersSplitOpen, slideOver: slideOverEnabled)
+        return drop.offered ? drop : nil
+    }
+
+    /// An app dragged out of the dock let go over the app in front at
+    /// `target`, or sent there by VoiceOver: Android's split screen shows it
+    /// at that side, or Slide Over at its side; the dock goes.
+    func dockDrop(_ app: LauncherApp, at target: LauncherDockDrop.Target) {
+        switch target {
+        case .none:
+            return
+        case let .split(position):
+            guard offersSplitOpen, connectedNow else { return }
+            send(.splitOpen(app.key, position: position))
+        case let .slideOver(side):
+            bubble(.open(app.key, side: side))
+        }
+        putDockAway()
     }
 
     // MARK: PC mode's taskbar
