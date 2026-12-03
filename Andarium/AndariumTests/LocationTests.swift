@@ -172,6 +172,8 @@ struct LocationFlowTests {
     /// guest has positions from iOS's yes on, in the same run.
     @Test func askAsksIOSWhenTheReceiverFirstPowersOnAndTheGuestHasPositionsFromTheYes() {
         let s = setup(chosen: .ask)
+        // The run starts, as `LiveRuntime.updateLocation` starts the session.
+        s.model.location?.refresh()
         #expect(s.system.asked == 0)
         s.receiverPower(true)
         #expect(s.system.asked == 1)
