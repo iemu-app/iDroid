@@ -725,9 +725,9 @@ PRODUCT_PACKAGES += kernarium_time_zone_script
 # an older release created with it on. It runs from system_ext in a core domain of its own.
 PRODUCT_PACKAGES += kernarium_keyboard_default_script
 
-# The screen goes off after Android's minute when nothing keeps it on (the SettingsProvider
-# overlay), and the host then lets the device lock. Once boot completes this script moves a
-# guest whose settings an older release created with the screen on for good, once. It runs
+# Android counts "Stay awake" while charging as keeping the screen on, which the host follows,
+# so the SettingsProvider overlay turns it off for a new guest; once boot completes this script
+# turns it off, once, for a guest whose settings an older release created with it on. It runs
 # from system_ext in a core domain of its own.
 PRODUCT_PACKAGES += kernarium_screen_default_script
 

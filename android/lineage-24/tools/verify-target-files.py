@@ -1079,10 +1079,10 @@ KEYBOARD_DEFAULT_SCRIPT_FORBIDDEN = (
     "--user",
     "svc ",
 )
-# The screen goes off after Android's minute when nothing keeps it on (the SettingsProvider
-# overlay's default), so that the system may suspend and the host lets its device lock. A guest
-# whose settings an older release created kept the screen on for good (INT_MAX, which Android's own
-# settings never offer), and a script of the same shape moves it to the minute once
+# The host keeps its device awake only while something keeps Android's screen on, and Android counts
+# "Stay awake" while charging (Settings.Global.stay_on_while_plugged_in) as keeping it on. The
+# product's default is off (the SettingsProvider overlay), and a script of the same shape turns it
+# off once in a guest that an older release created with it on
 # (overlay/tools/kernarium_screen_default.sh, in a core domain of its own).
 SCREEN_DEFAULT_SERVICE = (
     "kernarium_screen_default", "/system_ext/bin/kernarium_screen_default.sh"
@@ -1090,15 +1090,14 @@ SCREEN_DEFAULT_SERVICE = (
 SCREEN_DEFAULT_MARKER = "persist.sys.kernarium.screen_default"
 SCREEN_DEFAULT_MARKER_TYPE = "kernarium_screen_default_prop"
 SCREEN_DEFAULT_SCRIPT_REQUIRED = (
-    "cmd settings get system screen_off_timeout",
-    "cmd settings put system screen_off_timeout 60000",
-    "2147483647)",
+    "cmd settings get global stay_on_while_plugged_in",
+    "cmd settings put global stay_on_while_plugged_in 0",
     SCREEN_DEFAULT_MARKER,
     'setprop "$marker" 1',
 )
 SCREEN_DEFAULT_SCRIPT_FORBIDDEN = (
     "settings put secure",
-    "settings put global",
+    "settings put system",
     "settings delete",
     "settings reset",
     "--user",
@@ -1147,7 +1146,7 @@ SETTINGS_DEFAULT_SCRIPTS = (
         SCREEN_DEFAULT_MARKER_TYPE,
         SCREEN_DEFAULT_SCRIPT_REQUIRED,
         SCREEN_DEFAULT_SCRIPT_FORBIDDEN,
-        "read the screen timeout and move the old default to a minute, once",
+        "read stay awake while charging and turn it off, once",
         "screen default",
     ),
 )

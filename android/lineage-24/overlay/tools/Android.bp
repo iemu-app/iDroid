@@ -115,8 +115,8 @@ sh_binary {
     init_rc: ["kernarium_keyboard_default.rc"],
 }
 
-// Moves a guest that started with an older release to the product's screen
-// timeout, once. It runs `cmd settings`, so it is installed on system_ext for a
+// Moves a guest that started with an older release to the product's "Stay
+// awake" default, once. It runs `cmd settings`, so it is installed on system_ext for a
 // core domain of its own (kernarium_screen_default).
 sh_binary {
     name: "kernarium_screen_default_script",

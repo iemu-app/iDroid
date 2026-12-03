@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Moves a guest that started with an older release to the product's screen timeout once the
-# system is up (kernarium_screen_default.sh).
+# Moves a guest that started with an older release to the product's "Stay awake" default once
+# the system is up (kernarium_screen_default.sh).
 service kernarium_screen_default /system_ext/bin/kernarium_screen_default.sh
     user root
     group shell

@@ -11,7 +11,7 @@
 # Moves a guest that started with an older release to the on-screen keyboard default, once.
 /(system_ext|system/system_ext)/bin/kernarium_keyboard_default\.sh  u:object_r:kernarium_keyboard_default_exec:s0
 
-# Moves a guest that started with an older release to the screen timeout default, once.
+# Moves a guest that started with an older release to the "Stay awake" default, once.
 /(system_ext|system/system_ext)/bin/kernarium_screen_default\.sh  u:object_r:kernarium_screen_default_exec:s0
 
 # The bootloader message, which the host reads before each start (kernarium_misc.te).

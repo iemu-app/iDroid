@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # After boot completes the product moves a guest that started with an older
-# release to its screen timeout, once (tools/kernarium_screen_default.sh):
-# `cmd settings get system` reads the timeout and `cmd settings put system`
+# release to its "Stay awake" default, once (tools/kernarium_screen_default.sh):
+# `cmd settings get global` reads the setting and `cmd settings put global`
 # writes it. A vendor domain may neither execute /system/bin/cmd nor be the
 # framework's client, so the script runs in a core domain defined here, as the
 # on-screen keyboard script does.

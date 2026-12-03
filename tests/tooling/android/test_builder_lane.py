@@ -2380,7 +2380,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 screen_script = (verifier.parents[1] / "overlay/tools/kernarium_screen_default.sh").read_text()
                 screen_rc = (verifier.parents[1] / "overlay/tools/kernarium_screen_default.rc").read_text()
                 for variant, (old, new) in {
-                    "no-put": ("cmd settings put system screen_off_timeout 60000", "true"),
+                    "no-put": ("cmd settings put global stay_on_while_plugged_in 0", "true"),
                     "writes-another-setting": ("tag=kernarium_screen_default\n",
                                                "tag=kernarium_screen_default\n"
                                                "cmd settings put secure show_ime_with_hard_keyboard 1\n"),
@@ -6588,9 +6588,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("screen-default-missing-rc", {"screen_default_variant": "missing-rc"},
              "required entries are missing: .*SYSTEM_EXT/etc/init/kernarium_screen_default.rc"),
             ("screen-default-no-put", {"screen_default_variant": "no-put"},
-             "does not contain 'cmd settings put system screen_off_timeout 60000'"),
+             "does not contain 'cmd settings put global stay_on_while_plugged_in 0'"),
             ("screen-default-writes-another-setting", {"screen_default_variant": "writes-another-setting"},
-             "contains 'settings put secure': it may only read the screen timeout"),
+             "contains 'settings put secure': it may only read stay awake while charging"),
             ("screen-default-missing-label", {"screen_default_variant": "missing-label"},
              "do not label /system_ext/bin/kernarium_screen_default.sh"),
             ("screen-default-missing-transition", {"screen_default_variant": "missing-transition"},
@@ -9784,11 +9784,11 @@ def verify_keyboard_default(android_root: Path) -> None:
 
 
 def verify_screen_default(android_root: Path) -> None:
-    """A new guest's screen goes off after Android's minute, and a guest that an older release created
-    with the screen on for good is moved to the minute once.
+    """Android never turns its screen off by itself, "Stay awake" while charging is off on a new guest,
+    and a guest that an older release created with it on is moved once.
 
     The script runs with stub tools, as the on-screen keyboard script's test does: getprop and setprop
-    read and write a table of properties, `cmd settings get` prints the stored timeout (nothing while the
+    read and write a table of properties, `cmd settings get` prints the stored value (nothing while the
     service is not up) and `cmd settings put` stores a value or, for the refusal case, does not."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
     tools = android_root / "overlay/tools"
@@ -9797,12 +9797,18 @@ def verify_screen_default(android_root: Path) -> None:
         (android_root / "overlay/overlay/frameworks/base/packages/SettingsProvider/"
          "res/values/defaults.xml").read_text()
     )
-    values = [
+    timeouts = [
         element.text for element in defaults.findall("integer")
         if element.get("name") == "def_screen_off_timeout"
     ]
-    if values != ["60000"]:
-        fail(f"the SettingsProvider overlay must default the screen timeout to a minute: {values}")
+    if timeouts != ["2147483647"]:
+        fail(f"the SettingsProvider overlay must leave the screen on (the host decides): {timeouts}")
+    stay = [
+        element.text for element in defaults.findall("bool")
+        if element.get("name") == "def_stay_on_while_plugged_in"
+    ]
+    if stay != ["false"]:
+        fail(f"the SettingsProvider overlay must default stay awake while charging off: {stay}")
     if not os.access(script, os.X_OK) or not script.read_text().startswith("#!/system/bin/sh\n"):
         fail("kernarium_screen_default.sh must be an executable /system/bin/sh script, as its siblings are")
     policy = (android_root / "overlay/sepolicy/system_ext/private/kernarium_screen_default.te").read_text()
@@ -9853,7 +9859,7 @@ def verify_screen_default(android_root: Path) -> None:
     def run(stored: str | None, applied: str = "", *, refuse: bool = False, silent_reads: int = 0,
             runs: int = 1) -> tuple[subprocess.CompletedProcess, list[str], str | None, str]:
         """Runs the script `runs` times on one guest; returns the last process, every recorded call, the
-        stored timeout (None when there is none) and the marker."""
+        stored setting (None when there is none) and the marker."""
         with tempfile.TemporaryDirectory(prefix="screen-default-script-") as temporary:
             stubs = Path(temporary)
             calls = stubs / "calls"
@@ -9870,14 +9876,14 @@ def verify_screen_default(android_root: Path) -> None:
                 "setprop": f'echo "setprop $*" >> {calls}\necho "$2" > {properties}/"$1"\n',
                 "cmd": (
                     f'echo "cmd $*" >> {calls}\n'
-                    'if [ "$1 $2 $3 $4" = "settings get system screen_off_timeout" ]; then\n'
+                    'if [ "$1 $2 $3 $4" = "settings get global stay_on_while_plugged_in" ]; then\n'
                     f'    silent=$(cat {state}/silent)\n'
                     '    if [ "$silent" -gt 0 ]; then\n'
                     f'        echo $((silent - 1)) > {state}/silent\n'
                     "        exit 1\n"
                     "    fi\n"
                     f'    if [ -f {state}/setting ]; then cat {state}/setting; else echo null; fi\n'
-                    'elif [ "$1 $2 $3 $4 $5" = "settings put system screen_off_timeout $5" ]; then\n'
+                    'elif [ "$1 $2 $3 $4 $5" = "settings put global stay_on_while_plugged_in $5" ]; then\n'
                     + ("    :\n" if refuse else f'    echo "$5" > {state}/setting\n')
                     + "else\n    exit 2\nfi\n"
                 ),
@@ -9905,48 +9911,49 @@ def verify_screen_default(android_root: Path) -> None:
     def notes(recorded: list[str]) -> list[str]:
         return [line for line in recorded if line.startswith("log ")]
 
-    # A guest that an older release created holds INT_MAX: it becomes a minute, once, and the marker
-    # records it.
-    result, recorded, final, marked = run("2147483647")
-    if (
-        result.returncode != 0
-        or final != "60000"
-        or marked != "1"
-        or puts(recorded) != ["cmd settings put system screen_off_timeout 60000"]
-        or len(notes(recorded)) != 1
-    ):
-        fail(f"the screen default script did not move INT_MAX to a minute: {recorded} {final} {marked}")
-    # A timeout a person chose, the product's minute, or no row at all is not written, and the marker
-    # is set.
-    for stored in ("60000", "15000", "1800000", None):
+    # A guest that an older release created holds it on (1, or every charger): it goes off, once, and
+    # the marker records it.
+    for stored in ("1", "15"):
+        result, recorded, final, marked = run(stored)
+        if (
+            result.returncode != 0
+            or final != "0"
+            or marked != "1"
+            or puts(recorded) != ["cmd settings put global stay_on_while_plugged_in 0"]
+            or len(notes(recorded)) != 1
+        ):
+            fail(f"the screen default script did not turn stay awake off ({stored}): {recorded} {final} {marked}")
+    # A guest at the default (0, or no row) is not written, and the marker is set.
+    for stored in ("0", None):
         result, recorded, final, marked = run(stored)
         if result.returncode != 0 or puts(recorded) or final != stored or marked != "1" or len(notes(recorded)) != 1:
-            fail(f"the screen default script touched a guest's own timeout ({stored!r}): "
+            fail(f"the screen default script touched a guest at the default ({stored!r}): "
                  f"{recorded} {final} {marked}")
-    # It acts once: a second run reads and writes nothing.
-    result, recorded, final, marked = run("2147483647", "1")
-    if result.returncode != 0 or recorded or final != "2147483647" or marked != "1":
+    # It acts once: a person who turned it on afterwards keeps it, and a second run reads and writes
+    # nothing.
+    result, recorded, final, marked = run("15", "1")
+    if result.returncode != 0 or recorded or final != "15" or marked != "1":
         fail(f"the screen default script acted again after its marker: {recorded} {final}")
-    result, recorded, final, marked = run("2147483647", runs=2)
-    if result.returncode != 0 or len(puts(recorded)) != 1 or final != "60000" or marked != "1":
+    result, recorded, final, marked = run("1", runs=2)
+    if result.returncode != 0 or len(puts(recorded)) != 1 or final != "0" or marked != "1":
         fail(f"the screen default script is not idempotent: {recorded} {final}")
     # A service that is not up yet is waited for: the script retries, then acts.
-    result, recorded, final, marked = run("2147483647", silent_reads=5)
+    result, recorded, final, marked = run("1", silent_reads=5)
     if (
         result.returncode != 0
-        or final != "60000"
+        or final != "0"
         or marked != "1"
         or len([line for line in recorded if line.startswith("sleep")]) != 5
     ):
         fail(f"the screen default script did not wait for the settings service: {recorded} {final} {marked}")
-    # A timeout that cannot be read at all leaves everything alone, sets no marker and fails the script
+    # A setting that cannot be read at all leaves everything alone, sets no marker and fails the script
     # (not the boot), so the next boot tries again.
-    result, recorded, final, marked = run("2147483647", silent_reads=1000)
-    if result.returncode == 0 or puts(recorded) or final != "2147483647" or marked != "":
-        fail(f"the screen default script acted on an unreadable timeout: {recorded} {final} {marked}")
-    # A write the platform refuses leaves INT_MAX and no marker, and the next boot tries again.
-    result, recorded, final, marked = run("2147483647", refuse=True)
-    if result.returncode == 0 or len(puts(recorded)) != 1 or final != "2147483647" or marked != "":
+    result, recorded, final, marked = run("1", silent_reads=1000)
+    if result.returncode == 0 or puts(recorded) or final != "1" or marked != "":
+        fail(f"the screen default script acted on an unreadable setting: {recorded} {final} {marked}")
+    # A write the platform refuses leaves the setting and no marker, and the next boot tries again.
+    result, recorded, final, marked = run("1", refuse=True)
+    if result.returncode == 0 or len(puts(recorded)) != 1 or final != "1" or marked != "":
         fail(f"the screen default script claimed a write the platform refused: {recorded} {final} {marked}")
 
 def verify_debugging_defaults(android_root: Path) -> None:

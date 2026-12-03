@@ -641,16 +641,17 @@ so a person who turns the setting on afterwards keeps it on. The setting has no
 history that tells the old default from a person's choice of 1, so a 1 chosen
 earlier is turned off once as well.
 
-The screen goes off after Android's minute when nothing keeps it on (the
-SettingsProvider overlay's `def_screen_off_timeout`); an app that keeps the
-screen on holds it on as on a phone. Android may then suspend, and the host
-lets the device it runs on lock. A guest that an older release created kept the
-screen on for good (`INT_MAX`), so once boot completes
-`kernarium_screen_default` (`overlay/tools`, in a core domain of its own) moves
-a stored `INT_MAX` to the minute, once, under its own marker. Android's settings
-offer no timeout above thirty minutes, so `INT_MAX` is never a person's choice.
-The side-key keyboard maps `KEY_WAKEUP` to WAKEUP, which the host sends for a
-touch on a screen that is off.
+Android never turns its screen off by itself (the SettingsProvider overlay's
+`def_screen_off_timeout` is `INT_MAX`): the device the guest runs on decides
+when it sleeps. IDroidHost reports whether something keeps the screen on (an
+app's window or wake lock, PowerManager's screen timeout policy) as
+`screen.keep_on`, and the host keeps its device awake only while it does.
+Android counts "Stay awake" while charging as keeping the screen on, so its
+default is off; once boot completes `kernarium_screen_default` (`overlay/tools`,
+in a core domain of its own) turns it off, once, under its own marker, in a guest
+that an older release created with it on. The side-key keyboard maps
+`KEY_WAKEUP` to WAKEUP, which the host sends for a touch on a screen that is
+off.
 
 While an app holds pointer capture, Android lights the LED_MISC of a cursor
 device that advertises it, and puts it out when the capture ends; the mouse is
