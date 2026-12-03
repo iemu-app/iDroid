@@ -1298,14 +1298,16 @@ final class LiveRuntime: RuntimeDriver {
     /// never started its kernel, and a smaller size is what starts. A bare
     /// out-of-memory status of the library (-2) is not that. Android's rescue
     /// after boots that failed is a result of its own too: the runtime did not
-    /// boot the guest, and waits for the person's answer.
+    /// boot the guest, and waits for the person's answer. So is Android's own
+    /// factory reset, which waits for Andarium to erase the virtual machine.
     static func runEnd(result: Int32, memoryMiB: Int, stoppedByUser: Bool) -> RunEnd {
         RunEnd(
             result: result,
             restartedInALoop: result == Int32(KERNARIUM_RUNTIME_RESULT_RESTART_LOOP),
             stoppedByUser: stoppedByUser,
             memoryRefusedMiB: result == Int32(KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED) ? memoryMiB : nil,
-            rescuePrompt: result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT))
+            rescuePrompt: result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT),
+            factoryReset: result == Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET))
     }
 
     /// The person's answer to Android's rescue (`RunEnd.rescuePrompt`),

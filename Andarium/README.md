@@ -404,15 +404,20 @@ control out.
   VoiceOver's increment and decrement then move to the next labelled one.
 - **Launch and setup.** Without a guest, Home is the specs page
   (`SpecsView`): processors, memory, resolution and the permissions, from the
-  host's defaults (`Guest.fresh`), or after the session's Factory Reset from
-  the choices the guest had; its Start sets the guest up and starts Android.
+  host's defaults (`Guest.fresh`), or after a factory reset (the session's,
+  or Android's own) from the choices the guest had; its Start sets the guest
+  up and starts Android.
   The person's own launch with a guest starts Android at once unless Home has
   something to say first (`Lifecycle.startsAtLaunch`,
   `AppModel.startAtLaunch`); a harness launch starts only as it states
   ([Automation](#automation)). Home shows then, and after Android powers off.
   Factory Reset, last in the session's Settings, asks first, then powers
   Android off, erases the guest as Erase virtual machine does and shows the
-  specs page.
+  specs page. Android's own Erase all data ends the run before the guest boots
+  again (`KERNARIUM_RUNTIME_RESULT_FACTORY_RESET`, `RunEnd.factoryReset`):
+  the guest is released, and Andarium erases it in the same way and shows the
+  specs page; an erase that fails says so, and the next start ends the same
+  way.
 - **Storage.** A guest's files live in `Library/Guest/` of the application's
   container behind `GuestStorage`. The system disk is Android's, read-only, and
   stays in the release directory, whose path the runtime passes to Linux in a
@@ -580,11 +585,8 @@ address space holds, so this is a fallback.
   is released, so the run ends at Home, which asks Try Again, Erase Data or
   Cancel; Cancel leaves the question, which the next start meets again. The
   answer goes to the runtime (`kernarium_runtime_loader_answer_rescue_prompt`)
-  and the guest starts: Erase Data empties both folders but `misc`, as
-  Android's own factory reset does, and keeps the installation's identity and
-  the shared storage in the Files app. Android's own factory reset is the
-  runtime's before the boot that follows, and Home learns of it only from the
-  storage the data takes.
+  and the guest starts: Erase Data empties both folders but `misc` and keeps
+  the installation's identity and the shared storage in the Files app.
 - **Time zone.** Every start gives the guest the host's zone
   (`GuestTimeZone`, the boot request's `android_time_zone`); the system image
   applies it unless the guest's user chose a zone

@@ -73,6 +73,9 @@ public:
     /* The boot numbered this waits for the answer to RescueParty (-1: none
      * does). */
     int promptStart {-1};
+    /* The boot numbered this waits for the application to erase the data
+     * Android's factory reset asked to erase (-1: none does). */
+    int resetStart {-1};
     bool endUnknown {};
     std::atomic_bool stop {};
     std::atomic_bool held {};
@@ -124,6 +127,8 @@ public:
             return kernarium::restart::BootStart::failed;
         if (static_cast<int>(restarts) == promptStart)
             return kernarium::restart::BootStart::rescuePrompt;
+        if (static_cast<int>(restarts) == resetStart)
+            return kernarium::restart::BootStart::factoryReset;
         return kernarium::restart::BootStart::built;
     }
 
@@ -752,6 +757,32 @@ void aBootThatWaitsForTheRescueAnswerEndsTheLaunchWithItsOwnResult()
             "the restart did not get to the next boot");
 }
 
+/* Android's factory reset is not carried out by the loop: the boot that finds
+ * it is not run, and the launch ends with a result of its own, for the
+ * application to erase the data, whether the reset came at a restart (Erase all
+ * data restarts the guest) or before the first boot. */
+void aBootThatWaitsForTheFactoryResetEndsTheLaunchWithItsOwnResult()
+{
+    FakeMachine restarted;
+    restarted.script = {restarts(), powersOff()};
+    restarted.resetStart = 1;
+    require(kernarium::restart::run(restarted, quickly) ==
+                KERNARIUM_RUNTIME_RESULT_FACTORY_RESET,
+            "a restart into a factory reset did not say so");
+    require(restarted.count("enter") == 1U,
+            "the guest booted again over its factory reset");
+    require(restarted.called("stop-services") && restarted.count("start") == 2U,
+            "the restart did not get to the next boot");
+
+    FakeMachine first;
+    first.script = {powersOff()};
+    first.resetStart = 0;
+    require(kernarium::restart::run(first, quickly) ==
+                KERNARIUM_RUNTIME_RESULT_FACTORY_RESET,
+            "a first boot over a factory reset did not say so");
+    require(!first.called("enter"), "a boot over a factory reset ran");
+}
+
 void theBootedEventFollowsTheNewGuestsConsole()
 {
     FakeMachine machine;
@@ -980,6 +1011,8 @@ const uml::testing::NamedTest tests[] {
     {"a-boot-that-cannot-be-built", aBootThatCannotBeBuiltFailsTheLaunch},
     {"a-boot-that-waits-for-the-rescue-answer",
      aBootThatWaitsForTheRescueAnswerEndsTheLaunchWithItsOwnResult},
+    {"a-boot-that-waits-for-the-factory-reset",
+     aBootThatWaitsForTheFactoryResetEndsTheLaunchWithItsOwnResult},
     {"a-run-the-host-refused-for-memory", aRunTheHostRefusedForMemoryHasAResultOfItsOwn},
     {"a-bare-out-of-memory-is-no-refusal", aBareOutOfMemoryIsNotARefusalOfTheGuestsSize},
     {"a-restarted-boot-refused-for-memory", aRestartedBootTheHostRefusedForMemoryEndsTheLaunchWithTheResult},

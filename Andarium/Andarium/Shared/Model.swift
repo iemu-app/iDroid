@@ -1191,23 +1191,46 @@ final class AppModel {
                 self.busy = nil
                 return
             }
-            self.busy = BusyState(
-                title: String(localized: "Erasing virtual machine"),
-                detail: String(localized: "Deleting everything the virtual machine stored."), progress: 0)
-            do {
-                // A choice saved a moment after the last change must not come
-                // back after the files are gone.
-                self.persistTask?.cancel()
-                try await driver.erase { fraction in
-                    Task { @MainActor in self.busy?.progress = fraction }
-                }
-                self.guestErased(prefill: prefill)
-                self.refreshPlan()
-            } catch {
-                self.alert = AppAlert(title: String(localized: "The virtual machine could not be erased"), message: error.localizedDescription)
-            }
-            self.busy = nil
+            await self.eraseForFactoryReset(driver, prefill: prefill)
         }
+    }
+
+    /// Android's own factory reset ended the run (`RunEnd.factoryReset`):
+    /// everything the virtual machine stored is erased as Erase virtual
+    /// machine does, and the specs page shows with the choices the guest had,
+    /// as the session's Factory Reset does. An erase that fails says so, and
+    /// the next start ends the same way and erases again.
+    private func eraseAfterAndroidFactoryReset() {
+        guard let current = guest else { return }
+        let prefill = current.erased.memoryWithinBound(on: host)
+        guard let driver else {
+            guestErased(prefill: prefill)
+            plan = .firstStart
+            return
+        }
+        guard busy == nil else { return }
+        Task { [weak self] in await self?.eraseForFactoryReset(driver, prefill: prefill) }
+    }
+
+    /// The erase of a factory reset, behind the busy overlay, once Android is
+    /// off: the specs page then starts from `prefill`.
+    private func eraseForFactoryReset(_ driver: any RuntimeDriver, prefill: Guest) async {
+        busy = BusyState(
+            title: String(localized: "Erasing virtual machine"),
+            detail: String(localized: "Deleting everything the virtual machine stored."), progress: 0)
+        do {
+            // A choice saved a moment after the last change must not come
+            // back after the files are gone.
+            persistTask?.cancel()
+            try await driver.erase { fraction in
+                Task { @MainActor [weak self] in self?.busy?.progress = fraction }
+            }
+            guestErased(prefill: prefill)
+            refreshPlan()
+        } catch {
+            alert = AppAlert(title: String(localized: "The virtual machine could not be erased"), message: error.localizedDescription)
+        }
+        busy = nil
     }
 
     /// The person's launch: Android starts at once unless Home has something
@@ -2060,6 +2083,7 @@ final class AppModel {
         persistNow()
         refreshPlan()
         if end.rescuePrompt { rescuePrompt = true }
+        if end.factoryReset { eraseAfterAndroidFactoryReset() }
     }
 
     /// The answer to Android's rescue. Try Again clears its request and Erase

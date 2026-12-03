@@ -61,7 +61,10 @@ is no bootloader and no recovery, so:
   factory reset) empties the data folder and every entry of the metadata
   folder but `misc`, with the guest's attributes darwinfs keeps on the folders
   themselves, then zeroes the 2 KiB message; the folders and the installation's
-  identity stay;
+  identity stay. A launcher that erases the instance itself asks for
+  `FactoryReset::leave`: the request is then left in place and reported, and
+  the launcher does not boot until the instance is erased (the Kernarium
+  runtime);
 - `boot-recovery` with `--prompt_and_wipe_data` and no `--wipe_data`
   (RescueParty, after repeated failed boots) is left in place and reported, and
   the launcher does not boot until `answerRescuePrompt` has cleared it (try

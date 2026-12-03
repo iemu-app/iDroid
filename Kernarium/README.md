@@ -117,12 +117,15 @@ or malformed inputs fail at their ordinary file or image boundary. The
 application passes the Android folders with the boot request; the runtime makes
 them when they are absent, attaches exactly the system disk and shares the
 folders ([`darwin/device/block`](../darwin/device/block/README.md)), and acts
-on the guest's bootloader message before every boot: a factory reset empties
-the folders, and RescueParty's request ends the run with
-`KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT` until the application answers it
-(`answer_rescue_prompt`, API 49). Kernarium answers by keeping the data, as
-the macOS launcher does unless told to erase, and its notice says that the next
-launch boots Android again. A folder has no capacity: the guest's data takes
+on the guest's bootloader message before every boot: Android's factory reset
+ends the run with `KERNARIUM_RUNTIME_RESULT_FACTORY_RESET` until the
+application erases the instance (API 51), and RescueParty's request ends it
+with `KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT` until the application answers it
+(`answer_rescue_prompt`, API 49). Kernarium erases a factory reset's data
+through `answer_rescue_prompt`'s erase, which keeps the installation's
+identity, and answers RescueParty by keeping the data, as the macOS launcher
+does unless told to erase; its notice says that the next launch boots Android
+again. A folder has no capacity: the guest's data takes
 the device's free space. Compressed delivery is an application concern:
 `ZstdUtil` publishes its destination only after a complete decode.
 

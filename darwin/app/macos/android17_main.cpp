@@ -424,15 +424,18 @@ void announce_folders(const uml::android::PreparedFolders &prepared)
 			   stderr);
 }
 
-/* Acts on the guest's bootloader message before a boot. RescueParty's request
- * has no person to ask here: it is printed, then cleared, and the guest boots
- * again with its data, unless the launch says to erase it. */
+/* Acts on the guest's bootloader message before a boot. Android's factory
+ * reset erases the folders in place. RescueParty's request has no person to ask
+ * here: it is printed, then cleared, and the guest boots again with its data,
+ * unless the launch says to erase it. */
 void take_bootloader_request(const uml::android::Storage &storage,
 			     bool rescue_erase)
 {
 	using uml::android::BootloaderAction;
-	switch (storage.takeBootloaderRequest()) {
+	switch (storage.takeBootloaderRequest(uml::android::FactoryReset::erase)) {
 	case BootloaderAction::none:
+	/* Only a launcher that leaves the reset to its caller gets it. */
+	case BootloaderAction::factoryReset:
 		break;
 	case BootloaderAction::bootloaderCleared:
 		std::fputs("Android: the guest asked for the bootloader; there is "

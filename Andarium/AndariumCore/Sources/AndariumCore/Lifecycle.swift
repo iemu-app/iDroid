@@ -168,10 +168,15 @@ public struct RunEnd: Equatable, Sendable {
     /// more, and every start ends the same way until the person answers
     /// (`RescueAnswer`). The guest is released, so Home asks.
     public var rescuePrompt: Bool
+    /// Android's own factory reset (Settings › Erase all data, the runtime's
+    /// `KERNARIUM_RUNTIME_RESULT_FACTORY_RESET`): the runtime did not boot the
+    /// guest again, and every start ends the same way until Andarium has
+    /// erased the virtual machine. The guest is released.
+    public var factoryReset: Bool
 
     public init(
         result: Int32, restartedInALoop: Bool = false, startFailure: String? = nil, stoppedByUser: Bool = false,
-        memoryRefusedMiB: Int? = nil, rescuePrompt: Bool = false
+        memoryRefusedMiB: Int? = nil, rescuePrompt: Bool = false, factoryReset: Bool = false
     ) {
         self.result = result
         self.restartedInALoop = restartedInALoop
@@ -179,13 +184,15 @@ public struct RunEnd: Equatable, Sendable {
         self.stoppedByUser = stoppedByUser
         self.memoryRefusedMiB = memoryRefusedMiB
         self.rescuePrompt = rescuePrompt
+        self.factoryReset = factoryReset
     }
 
     public var poweredOff: Bool { result == 0 && !restartedInALoop && startFailure == nil }
 
-    /// The run released the guest: Android powered off, or its rescue waits
-    /// for an answer. Another start may run in this process.
-    public var released: Bool { poweredOff || rescuePrompt }
+    /// The run released the guest: Android powered off, its rescue waits for
+    /// an answer, or its factory reset for the erase. Another start may run in
+    /// this process.
+    public var released: Bool { poweredOff || rescuePrompt || factoryReset }
 
     /// Whether a size below the refused one is offered, so that the advice to
     /// lower the memory can be followed. `leastOfferedMiB` is the bottom of

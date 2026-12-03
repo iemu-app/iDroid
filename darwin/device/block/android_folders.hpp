@@ -109,16 +109,31 @@ enum class BootloaderAction {
 	recoveryCleared,
 	/* Android's factory reset: the folders were erased (eraseFolders). */
 	wiped,
+	/* Android's factory reset, left in place (FactoryReset::leave): the guest
+	 * must not boot until the caller has erased the instance, by removing its
+	 * folders or through answerRescuePrompt's erase. */
+	factoryReset,
 	/* RescueParty's request, left in place: the guest must not boot until
 	 * the person has answered it (answerRescuePrompt). */
 	rescuePrompt,
 };
 
+/* What a launcher does with Android's factory reset. */
+enum class FactoryReset {
+	/* Erases the folders before the boot (eraseFolders): a launcher that
+	 * erases the instance in place. */
+	erase,
+	/* Leaves the request for the caller, which erases the instance itself
+	 * (BootloaderAction::factoryReset). */
+	leave,
+};
+
 /* Makes the misc file again when it is missing or of another size, then acts
  * on the bootloader message: clears a bootloader or other recovery request,
- * erases the folders for a factory reset, and leaves RescueParty's request
- * for the caller to answer. */
-BootloaderAction takeBootloaderRequest(const InstanceFolders &folders);
+ * erases the folders for a factory reset or leaves it for the caller, as
+ * `reset` says, and leaves RescueParty's request for the caller to answer. */
+BootloaderAction takeBootloaderRequest(
+	const InstanceFolders &folders, FactoryReset reset = FactoryReset::erase);
 
 /* The person's answer to RescueParty's request. */
 enum class RescueAnswer {
@@ -129,7 +144,8 @@ enum class RescueAnswer {
 };
 
 /* Carries out `answer`. A host without a person to ask may answer for them.
- * The folders must exist; the request need not be pending. */
+ * The folders must exist; the request need not be pending, and erase also
+ * carries out a factory reset that was left for the caller. */
 void answerRescuePrompt(const InstanceFolders &folders, RescueAnswer answer);
 
 } // namespace uml::android

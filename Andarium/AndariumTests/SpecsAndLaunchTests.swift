@@ -195,6 +195,54 @@ struct SpecsAndLaunchTests {
         #expect(driver.powerOffs == 0 && model.guest != nil && model.busy == nil)
     }
 
+    // MARK: Android's own factory reset
+
+    /// Android's Erase all data ends the run with the runtime's own result:
+    /// the guest is released, and Andarium erases the virtual machine and
+    /// shows the specs page with the choices it had.
+    @Test func androidsEraseAllDataErasesTheVirtualMachineAndShowsTheSpecsPage() async {
+        let end = LiveRuntime.runEnd(
+            result: Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET), memoryMiB: 2560, stoppedByUser: false)
+        #expect(end.factoryReset && end.released && !end.poweredOff && !end.rescuePrompt && end.phase == .home)
+        #expect(!LiveRuntime.runEnd(result: 0, memoryMiB: 2560, stoppedByUser: false).factoryReset)
+        #expect(!LiveRuntime.runEnd(
+            result: Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT), memoryMiB: 2560, stoppedByUser: false).factoryReset)
+
+        var guest = Guest.fresh(on: host)
+        guest.cores = 3
+        guest.microphone = .on
+        guest.camera = .off
+        let (model, driver) = running(guest)
+        model.restart()
+        model.runEnded(end, uptimeSeconds: 40)
+        #expect(model.phase == .home && !model.rescuePrompt)
+        #expect(await eventually { model.guest == nil && model.busy == nil })
+        #expect(driver.erased == 1 && driver.powerOffs == 0 && driver.rescueAnswers.isEmpty)
+        #expect(model.alert == nil)
+        let specs = model.specs
+        #expect(specs.cores == 3 && specs.microphone == .on && specs.camera == .off && specs.usedBytes == 0)
+        // Nothing starts until the specs page's Start.
+        #expect(driver.begun.count == 1)
+    }
+
+    @Test func anEraseAfterAndroidsResetThatFailsKeepsTheGuestAndSaysSo() async {
+        let (model, driver) = running(Guest.fresh(on: host))
+        driver.eraseFails = true
+        model.runEnded(RunEnd(result: Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET), factoryReset: true), uptimeSeconds: 5)
+        #expect(await eventually { model.alert != nil && model.busy == nil })
+        #expect(model.phase == .home && model.guest != nil && model.specsPrefill == nil)
+    }
+
+    @Test func thePreviewPlaysAndroidsResetAtOnce() {
+        var guest = Guest.fresh(on: host)
+        guest.cores = 2
+        let model = AppModel(guest: guest, host: host, system: system, capabilities: .preview, createRequirementBytes: 1)
+        model.phase = .running(.normal)
+        model.runEnded(RunEnd(result: -103, factoryReset: true), uptimeSeconds: 1)
+        #expect(model.guest == nil && model.phase == .home)
+        #expect(model.specs.cores == 2)
+    }
+
     @Test func thePreviewPlaysTheFactoryResetAtOnce() {
         var guest = Guest.fresh(on: host)
         guest.cores = 2

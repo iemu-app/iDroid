@@ -1613,6 +1613,7 @@ void sayBootloaderAction(uml::android::BootloaderAction action)
             stdout);
         break;
     case uml::android::BootloaderAction::none:
+    case uml::android::BootloaderAction::factoryReset:
     case uml::android::BootloaderAction::rescuePrompt:
         break;
     }
@@ -1757,8 +1758,8 @@ public:
         try {
             ignoreBrokenPipes();
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-            if (!chooseAndroidBoot())
-                return kernarium::restart::BootStart::rescuePrompt;
+            if (const auto waits = chooseAndroidBoot())
+                return *waits;
             /* The record says which ramdisk this boot starts with, so that an
              * application reads from it, and not from what it asked for,
              * whether a boot that did not finish was the root ramdisk's. */
@@ -2262,18 +2263,23 @@ private:
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
     /* Every boot, the first and each restart, acts on the guest's bootloader
-     * message first. False, with nothing chosen, when the message holds
-     * RescueParty's request, which the application answers before the guest
-     * boots again. A run that asked for root boots the release's root ramdisk
-     * every time. */
-    [[nodiscard]] bool chooseAndroidBoot()
+     * message first. With nothing chosen, what the boot waits for when the
+     * message holds RescueParty's request, which the application answers, or
+     * Android's factory reset, which the application carries out, before the
+     * guest boots again. A run that asked for root boots the release's root
+     * ramdisk every time. */
+    [[nodiscard]] std::optional<kernarium::restart::BootStart>
+    chooseAndroidBoot()
     {
-        const auto action = request_.androidStorage->takeBootloaderRequest();
+        const auto action = request_.androidStorage->takeBootloaderRequest(
+            uml::android::FactoryReset::leave);
         if (action == uml::android::BootloaderAction::rescuePrompt)
-            return false;
+            return kernarium::restart::BootStart::rescuePrompt;
+        if (action == uml::android::BootloaderAction::factoryReset)
+            return kernarium::restart::BootStart::factoryReset;
         sayBootloaderAction(action);
         androidBoot_ = request_.androidStorage->selectBoot(request_.androidRoot);
-        return true;
+        return std::nullopt;
     }
 
     static uml::runtime::BootRamdisk bootRamdisk(

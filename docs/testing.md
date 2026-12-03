@@ -507,9 +507,10 @@ preview, where a made-up version file is read by the real rules.
 `HomePlainInfoTests` checks that Home's toolbar holds the plain Info button.
 `SpecsAndLaunchTests` check on a fake driver the specs page's Start (set up
 and started with the page's choices), the person's launch that starts Android
-and each thing that keeps Home first, and the session's Factory Reset (power
+and each thing that keeps Home first, the session's Factory Reset (power
 off, erase, the specs page with the choices, and a power-off or erase that
-fails). The permission choices' hosted tests (`CapabilitiesFlowTests`,
+fails), and Android's own (the runtime's factory reset result, then the same
+erase and specs page). The permission choices' hosted tests (`CapabilitiesFlowTests`,
 `LocationFlowTests`, `CameraFlowTests`) play Off, Ask and On against fake iOS
 permissions, Android's first use through the model's entry point
 (`AppModel.guestUses`).

@@ -235,6 +235,10 @@ struct LifecycleTests {
         // Whose choice the end was does not change where it leads.
         #expect(RunEnd(result: -5, stoppedByUser: true).phase == .failed)
         #expect(RunEnd(result: 0, stoppedByUser: true).phase == .home)
+        // Android's rescue and its factory reset release the guest for Home.
+        #expect(RunEnd(result: -102, rescuePrompt: true).phase == .home)
+        let reset = RunEnd(result: -103, factoryReset: true)
+        #expect(reset.released && !reset.poweredOff && reset.phase == .home)
     }
 
     @Test func theFailureReportSaysTheStopWasTheirs() {

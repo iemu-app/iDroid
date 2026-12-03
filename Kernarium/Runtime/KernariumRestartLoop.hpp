@@ -57,6 +57,9 @@ enum class BootStart {
      * again or wipe the data (RescueParty): no boot is built until the
      * application answers. */
     rescuePrompt,
+    /* An Android guest's bootloader message holds Android's factory reset,
+     * which the application carries out: no boot is built until it has. */
+    factoryReset,
 };
 
 /* The delays the loop waits for. The runtime uses the defaults. */
@@ -334,8 +337,9 @@ private:
  * guest's status, a negated uml_emulator error when a run or start-up failed,
  * KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED when the host refused the guest's
  * memory, KERNARIUM_RUNTIME_RESULT_RESTART_LOOP when the loop guard ended it,
- * or KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT when a boot waits for the person's
- * answer to RescueParty. */
+ * KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT when a boot waits for the person's
+ * answer to RescueParty, or KERNARIUM_RUNTIME_RESULT_FACTORY_RESET when it
+ * waits for the application to erase the guest's data. */
 [[nodiscard]] inline int run(Machine& machine, const Timing& timing = {})
 {
     using uml::emulator::RestartLoopGuard;
@@ -355,6 +359,11 @@ private:
                 "the guest asks whether to try again or wipe its data; it "
                 "boots once the application answers");
             return KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT;
+        case BootStart::factoryReset:
+            machine.say(
+                "the guest asked for its data to be erased; it boots once the "
+                "application has erased it");
+            return KERNARIUM_RUNTIME_RESULT_FACTORY_RESET;
         }
         /* The application may have asked for the hold while the boot was
          * built, after the look above: a restarted guest is not run behind a

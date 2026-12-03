@@ -109,10 +109,13 @@ public:
 	bool carriesRoot() const noexcept;
 
 	/* What the bootloader message asks before a boot, acted on
-	 * (takeBootloaderRequest in android_folders.hpp). A launcher calls it
-	 * before each boot and restart, and does not boot on
-	 * BootloaderAction::rescuePrompt until the request is answered. */
-	BootloaderAction takeBootloaderRequest() const;
+	 * (takeBootloaderRequest in android_folders.hpp), a factory reset as
+	 * `reset` says. A launcher calls it before each boot and restart, and
+	 * does not boot on BootloaderAction::rescuePrompt until the request is
+	 * answered, nor on BootloaderAction::factoryReset until the instance is
+	 * erased. */
+	BootloaderAction takeBootloaderRequest(
+		FactoryReset reset = FactoryReset::erase) const;
 
 	/* The ramdisk the guest boots: the system disk's `init_boot`, or with
 	 * RootMode::on the release's root image in its place, on every boot and

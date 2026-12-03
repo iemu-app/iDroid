@@ -133,6 +133,29 @@ struct GuestRunEndTests {
         )
     }
 
+    /// Android's Erase all data: Kernarium erased the data, and the notice
+    /// says so rather than print the runtime's status.
+    @Test
+    func theNoticeTellsAndroidsFactoryResetFromAnError() {
+        let reset = GuestRunEnd(
+            result: Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET)
+        )
+        #expect(reset.factoryReset && !reset.rescuePrompt)
+        #expect(reset.title == "Android erased its data")
+        #expect(!reset.message.contains("returned"))
+        #expect(
+            reset.message.hasSuffix("Relaunch Kernarium to start it again.")
+        )
+        #expect(reset.systemName != GuestRunEnd(result: -5).systemName)
+        #expect(!GuestRunEnd(result: -5).factoryReset)
+        #expect(
+            !GuestRunEnd(
+                result: Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET),
+                requested: true
+            ).factoryReset
+        )
+    }
+
     /// Stops the application's own guest, so it runs once per test process.
     /// The application boots its guest as it launches. The kernel retires a
     /// stop cleanly only once its boot is under way, so the test gives it a

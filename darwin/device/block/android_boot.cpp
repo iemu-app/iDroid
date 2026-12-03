@@ -213,10 +213,10 @@ bool Storage::carriesRoot() const noexcept
 	}
 }
 
-BootloaderAction Storage::takeBootloaderRequest() const
+BootloaderAction Storage::takeBootloaderRequest(FactoryReset reset) const
 {
 	validateSystemDisk(layout_, systemDisk_);
-	return ::uml::android::takeBootloaderRequest(folders_);
+	return ::uml::android::takeBootloaderRequest(folders_, reset);
 }
 
 BootSelection Storage::selectBoot(RootMode root) const

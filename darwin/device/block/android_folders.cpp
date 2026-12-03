@@ -380,8 +380,11 @@ void eraseFolders(const InstanceFolders &folders)
 	clearBootloaderMessage(folders);
 }
 
-BootloaderAction takeBootloaderRequest(const InstanceFolders &folders)
+BootloaderAction takeBootloaderRequest(const InstanceFolders &folders,
+				       FactoryReset reset)
 {
+	if (reset != FactoryReset::erase && reset != FactoryReset::leave)
+		throw std::invalid_argument("unknown factory reset handling");
 	(void)ensureMiscFile(folders);
 	validateFolders(folders);
 	switch (readBootloaderRequest(folders)) {
@@ -395,6 +398,8 @@ BootloaderAction takeBootloaderRequest(const InstanceFolders &folders)
 		clearBootloaderMessage(folders);
 		return BootloaderAction::recoveryCleared;
 	case BootloaderRequest::wipeData:
+		if (reset == FactoryReset::leave)
+			return BootloaderAction::factoryReset;
 		eraseFolders(folders);
 		return BootloaderAction::wiped;
 	case BootloaderRequest::promptAndWipeData:

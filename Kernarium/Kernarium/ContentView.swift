@@ -438,9 +438,17 @@ struct GuestRunEnd: Equatable {
         result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT) && !requested
     }
 
+    /// Android asked to erase all its data (Settings' Erase all data), so the
+    /// runtime did not boot it again. Kernarium erases it
+    /// (`EmulatorLauncher.eraseDataAfterFactoryReset`).
+    var factoryReset: Bool {
+        result == Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET) && !requested
+    }
+
     var title: String {
         if hostRefusedMemory { return "The virtual machine can\u{2019}t start" }
         if rescuePrompt { return "Android could not start" }
+        if factoryReset { return "Android erased its data" }
         if restartedInALoop { return "Guest kept restarting" }
         return shutDown ? "Guest shut down" : "Guest stopped with an error"
     }
@@ -459,6 +467,10 @@ struct GuestRunEnd: Equatable {
                 "whether to erase its data. Kernarium kept the data. " +
                 relaunch
         }
+        if factoryReset {
+            return "Android asked to erase all its data, and Kernarium " +
+                "erased it. " + relaunch
+        }
         if restartedInALoop {
             return "The guest restarted itself again and again within " +
                 "seconds of booting, so Kernarium stopped booting it. " +
@@ -472,6 +484,7 @@ struct GuestRunEnd: Equatable {
     var systemName: String {
         if hostRefusedMemory { return "memorychip" }
         if rescuePrompt { return "arrow.clockwise" }
+        if factoryReset { return "trash" }
         if restartedInALoop { return "arrow.trianglehead.2.clockwise.rotate.90" }
         return shutDown ? "power" : "exclamationmark.triangle"
     }
@@ -1238,6 +1251,16 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
                         "\(answer)"
             )
         }
+        if result == Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET),
+           let bundle = runningBundle {
+            let erased = Self.eraseDataAfterFactoryReset(bundle)
+            print(
+                erased == 0
+                    ? "Kernarium: Android asked to erase its data; the data " +
+                        "is erased and the next launch boots it afresh"
+                    : "Kernarium: cannot erase Android's data: \(erased)"
+            )
+        }
         // The job keeps a guest running in the background. A guest whose run
         // is over has nothing left to keep, whichever way it ended, and a job
         // that went on would hold the application alive for no reason.
@@ -1267,6 +1290,21 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
             bundle.dataFolder.path,
             bundle.metadataFolder.path,
             UInt32(KERNARIUM_RUNTIME_RESCUE_TRY_AGAIN)
+        )
+    }
+
+    /// Carries out Android's factory reset, after a run ended with
+    /// `KERNARIUM_RUNTIME_RESULT_FACTORY_RESET`: both folders are emptied, as
+    /// the macOS launcher does in place, and the installation's identity
+    /// stays, so the next launch boots Android afresh. Returns the loader's
+    /// result.
+    nonisolated static func eraseDataAfterFactoryReset(
+        _ bundle: GuestBundle
+    ) -> Int32 {
+        kernarium_runtime_loader_answer_rescue_prompt(
+            bundle.dataFolder.path,
+            bundle.metadataFolder.path,
+            UInt32(KERNARIUM_RUNTIME_RESCUE_ERASE)
         )
     }
 

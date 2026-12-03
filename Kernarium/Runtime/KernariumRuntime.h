@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 50U
+#define KERNARIUM_RUNTIME_API_VERSION 51U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -113,8 +113,9 @@ enum {
  * Before every boot and every restart the runtime acts on the guest's
  * bootloader message, as a bootloader would: a request for the bootloader or
  * for recovery, which do not exist, is cleared and the guest boots normally;
- * Android's factory reset (`--wipe_data`) empties both folders, but for misc,
- * and the guest boots as a new instance's first boot of the same installation;
+ * Android's factory reset (`--wipe_data`, Settings' Erase all data) stops the
+ * run with KERNARIUM_RUNTIME_RESULT_FACTORY_RESET before the guest boots
+ * again (runtime API 51), for the application to erase the instance;
  * RescueParty's request (`--prompt_and_wipe_data`, after the guest failed to
  * boot several times) stops the run with KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT
  * before the guest boots, for the application to answer
@@ -324,8 +325,8 @@ typedef struct kernarium_runtime_gpu_budget {
  * call returns only when the guest powers off, the application stops it, a run
  * fails, or the restart-loop guard ends the loop. It returns the guest's own
  * status (0 for a power-off or a stop), a negated uml_emulator error constant
- * for a run or start-up that failed, KERNARIUM_RUNTIME_RESULT_MEMORY_REFUSED
- * or KERNARIUM_RUNTIME_RESULT_RESTART_LOOP.
+ * for a run or start-up that failed, or one of the KERNARIUM_RUNTIME_RESULT_
+ * values below.
  * For Android, 0 means the guest powered off cleanly and all its resources have
  * been released: another run may start in this process. A host stop or an
  * unreported shutdown returns an error. */
@@ -363,6 +364,17 @@ enum {
      * answers it (kernarium_runtime_answer_rescue_prompt_function). It is
      * outside the range of the negated uml_emulator errors (-1 through -4). */
     KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT = -102,
+    /* An Android guest's bootloader message holds Android's factory reset
+     * (runtime API 51): the guest asked to erase its data and restarted, and
+     * the runtime did not boot it again, the guest of the boot before it
+     * gone; a first boot that finds the request ends the same way. The
+     * request stays in the metadata folder, and every run returns this until
+     * the application erases the instance: it removes the folders, or answers
+     * with KERNARIUM_RUNTIME_RESCUE_ERASE
+     * (kernarium_runtime_answer_rescue_prompt_function), which keeps the
+     * installation's identity. It is outside the range of the negated
+     * uml_emulator errors (-1 through -4). */
+    KERNARIUM_RUNTIME_RESULT_FACTORY_RESET = -103,
 };
 
 /* The application's answer to KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT. */
@@ -379,7 +391,9 @@ enum {
  * whose folders are `android_data_folder_path` and
  * `android_metadata_folder_path`, as a boot request names them (runtime API
  * 49). The request need not be pending, so an application may also use it to
- * erase an instance. Call it while no run uses the folders, then run again.
+ * erase an instance, and KERNARIUM_RUNTIME_RESCUE_ERASE carries out a factory
+ * reset (KERNARIUM_RUNTIME_RESULT_FACTORY_RESET) as well. Call it while no run
+ * uses the folders, then run again.
  * Returns 0; -EINVAL for a null or invalid path or an unknown answer; -EBUSY
  * while a run of this process is active; -ENOTSUP from a runtime for Linux
  * guests; or a negated errno when the folders or misc cannot be read or

@@ -699,6 +699,49 @@ void testFactoryReset(const Fixture &fixture, const fs::path &directory)
 	(void)storage.selectBoot();
 }
 
+/* A launcher that erases the instance itself is left Android's factory reset:
+ * the request and the data stay, at every look, until the instance is erased,
+ * which the rescue prompt's erase does as well. */
+void testFactoryResetLeft(const Fixture &fixture, const fs::path &directory)
+{
+	using android::BootloaderAction;
+	using android::FactoryReset;
+	const auto folders = newFolders(directory);
+	const android::Storage storage{fixture.release, folders};
+	writeText(folders.data / "kept", "kept");
+	writeText(folders.metadata / "kept", "kept");
+	requestCommand(folders, "boot-recovery",
+		       "recovery\n--wipe_data\n--reason=test\n");
+	const auto requested = miscBytes(folders);
+
+	require(storage.takeBootloaderRequest(FactoryReset::leave) ==
+		BootloaderAction::factoryReset);
+	require(storage.takeBootloaderRequest(FactoryReset::leave) ==
+		BootloaderAction::factoryReset);
+	require(miscBytes(folders) == requested, "the reset did not stay for the caller");
+	require(readText(folders.data / "kept") == "kept", "the data was erased");
+	require(readText(folders.metadata / "kept") == "kept");
+
+	android::answerRescuePrompt(folders, android::RescueAnswer::erase);
+	require(fs::is_empty(folders.data) && entryCount(folders.metadata) == 1);
+	require(messageCleared(folders));
+	require(storage.takeBootloaderRequest(FactoryReset::leave) ==
+		BootloaderAction::none);
+
+	/* Every other request is acted on as an erasing launcher does. */
+	requestCommand(folders, "bootonce-bootloader", "");
+	require(storage.takeBootloaderRequest(FactoryReset::leave) ==
+		BootloaderAction::bootloaderCleared);
+	requestCommand(folders, "boot-recovery",
+		       "recovery\n--prompt_and_wipe_data\n");
+	require(storage.takeBootloaderRequest(FactoryReset::leave) ==
+		BootloaderAction::rescuePrompt);
+	requireThrows([&] {
+		(void)android::takeBootloaderRequest(folders,
+						     static_cast<FactoryReset>(7));
+	});
+}
+
 /* RescueParty's request stops the boot until it is answered: trying again
  * clears it and keeps the data, erasing is the factory reset. */
 void testRescuePrompt(const Fixture &fixture, const fs::path &directory)
@@ -1473,6 +1516,7 @@ int main(int argc, char *argv[])
 	testStorageBoot(fixture, fresh("boot"));
 	testBootloaderMessage(fixture, fresh("message"));
 	testFactoryReset(fixture, fresh("wipe"));
+	testFactoryResetLeft(fixture, fresh("wipe-left"));
 	testRescuePrompt(fixture, fresh("rescue"));
 	testRootBootImage(fixture, fresh("root-image"));
 	testStorageIsExact(fixture, fresh("exact"));
