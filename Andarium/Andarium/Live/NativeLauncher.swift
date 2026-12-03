@@ -846,7 +846,7 @@ final class NativeLauncher {
 
     // MARK: Motion
 
-    /// An app tapped on Home (its page, dock, a folder or the drawer) opens
+    /// An app tapped on Home (its page, dock, a folder or search) opens
     /// out of its icon where Home shows it in front, else out of the
     /// screen's middle; in PC mode it opens as Android's desktop window does.
     private func openFromHome(_ app: LauncherApp) {
@@ -854,8 +854,10 @@ final class NativeLauncher {
         var zoomed = false
         if active, connectedNow, !overviewShown, bar?.kind != .taskbar {
             let package = app.key.component.packageName
-            let anchor = homeModel.drawerOpen || homeModel.pickerOpen
-                ? nil : homeAnchors?.iconFrame(forPackage: package, in: overlay)
+            // Search, the widget picker and an App Library folder cover the
+            // page: the app opens out of the middle.
+            let covered = homeModel.searchOpen || homeModel.picker != nil || homeModel.openLibraryFolder != nil
+            let anchor = covered ? nil : homeAnchors?.iconFrame(forPackage: package, in: overlay)
             let task = tasks.tasks.first { $0.component == app.key.component && $0.user == app.key.user }
             zoomed = overlay.zoomOpen(
                 icon: icons[app.key.component.identifier], anchor: anchor, thumbnail: task.flatMap { thumbnails[$0.id] }
