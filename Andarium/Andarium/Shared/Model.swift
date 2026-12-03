@@ -653,6 +653,9 @@ final class AppModel {
     /// test reads, and Settings carries a text field to take the keys.
     var inputProbe: InputProbe?
     var microphoneState = MicrophoneState.notAsked
+    /// What the guest's recording gets, as the runtime last said
+    /// (`microphoneCaptureChanged`).
+    @ObservationIgnored private(set) var microphoneCapture = MicrophoneCapture.idle
     /// How far iOS lets Andarium use the device's cameras, and `unavailable`
     /// for a device that has none.
     var cameraAccess = CameraAccess.unavailable
@@ -2251,11 +2254,11 @@ final class AppModel {
         }
     }
 
-    /// Android began to use `device`: the guest's GNSS receiver powered on (a
-    /// run's microphone and camera report nothing yet). Under ask, iOS is asked
-    /// now if it has not been asked, and the guest has the device from its yes
-    /// on; under off and on, and once iOS has answered, nothing changes. iOS
-    /// can ask only while Andarium is active.
+    /// Android began to use `device`: the guest's GNSS receiver powered on,
+    /// or it began to record (`microphoneCaptureChanged`). Under ask, iOS is
+    /// asked now if it has not been asked, and the guest has the device from
+    /// its yes on; under off and on, and once iOS has answered, nothing
+    /// changes. iOS can ask only while Andarium is active.
     func guestUses(_ device: GuestDevice) {
         guard let guest, applicationActive else { return }
         switch device {
@@ -2289,6 +2292,16 @@ final class AppModel {
         case .ask?: microphoneState == .granted
         case .on?: microphoneState != .denied
         }
+    }
+
+    /// The runtime says what the guest's recording gets. A recording that
+    /// begins is Android's use of the microphone (`guestUses`): under ask, iOS
+    /// is asked the first time, and the recording hears the microphone from
+    /// its yes on.
+    func microphoneCaptureChanged(_ capture: MicrophoneCapture) {
+        let began = microphoneCapture == .idle && capture != .idle
+        microphoneCapture = capture
+        if began { guestUses(.microphone) }
     }
 
     /// The Microphone row. Choosing on asks iOS for access at once, the first

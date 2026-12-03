@@ -138,6 +138,31 @@ void MicrophoneSwitch::clearWaker(const Waker* expected)
         waker_.reset();
 }
 
+void MicrophoneSwitch::reportCapture(Capture capture)
+{
+    const std::lock_guard lock(captureLock_);
+    if (capture == capture_)
+        return;
+    capture_ = capture;
+    if (captureObserver_)
+        captureObserver_(capture);
+}
+
+MicrophoneSwitch::Capture MicrophoneSwitch::capture() const
+{
+    const std::lock_guard lock(captureLock_);
+    return capture_;
+}
+
+void MicrophoneSwitch::setCaptureObserver(
+    std::function<void(Capture)> observer)
+{
+    const std::lock_guard lock(captureLock_);
+    captureObserver_ = std::move(observer);
+    if (captureObserver_)
+        captureObserver_(capture_);
+}
+
 void MicrophoneSwitch::changed()
 {
     std::shared_ptr<const Waker> waker;
@@ -162,6 +187,19 @@ const char* describe(MicrophoneSwitch::State state) noexcept
         return "denied by the system; the guest records silence";
     case MicrophoneSwitch::State::on:
         return "on";
+    }
+    return "unknown";
+}
+
+const char* describe(MicrophoneSwitch::Capture capture) noexcept
+{
+    switch (capture) {
+    case MicrophoneSwitch::Capture::idle:
+        return "idle";
+    case MicrophoneSwitch::Capture::recording:
+        return "recording";
+    case MicrophoneSwitch::Capture::silenced:
+        return "recording silence";
     }
     return "unknown";
 }

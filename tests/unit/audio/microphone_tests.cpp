@@ -428,6 +428,61 @@ void sourceFollowsTheSettingUnderARecordingGuest()
     require(fixture.input->stops == 2);
 }
 
+/* The source tells the switch what the guest's recording gets, once for each
+ * change: silence while the setting is off, the system has not answered or the
+ * microphone does not start, the microphone once it runs, and idle when the
+ * guest stops or the device goes away under it. A microphone that standby
+ * opened is no recording. A new observer hears the capture in force at once,
+ * and one that was cleared hears nothing more. */
+void sourceReportsWhatTheGuestsRecordingGets()
+{
+    using Capture = MicrophoneSwitch::Capture;
+    Source fixture;
+    std::vector<Capture> heard;
+    fixture.microphone->setCaptureObserver(
+        [&heard](Capture capture) { heard.push_back(capture); });
+    require(heard == std::vector {Capture::idle});
+
+    fixture.microphone->setStandby(true);
+    fixture.allow();
+    require(fixture.input->running, "standby did not open the microphone");
+    require(heard == std::vector {Capture::idle});
+    fixture.microphone->setStandby(false);
+    fixture.microphone->disable();
+    fixture.source->handleEvents();
+
+    // The guest records with the setting off, and then with it on.
+    fixture.source->start();
+    require(heard == std::vector {Capture::idle, Capture::silenced});
+    fixture.source->handleEvents();
+    require(heard.size() == 2U, "a pass that changed nothing was reported");
+    (void)fixture.microphone->restore();
+    fixture.source->handleEvents();
+    require(heard == std::vector {Capture::idle, Capture::silenced, Capture::recording});
+    require(fixture.microphone->capture() == Capture::recording);
+    fixture.source->stop();
+    require(heard.back() == Capture::idle && heard.size() == 4U);
+
+    // A microphone that does not start is silence to the guest.
+    fixture.input->startResult = false;
+    fixture.source->start();
+    require(heard.back() == Capture::silenced && heard.size() == 5U);
+
+    // The observer is told the capture in force when it is set again.
+    std::vector<Capture> later;
+    fixture.microphone->setCaptureObserver(
+        [&later](Capture capture) { later.push_back(capture); });
+    require(later == std::vector {Capture::silenced});
+
+    fixture.source.reset();
+    require(later == std::vector {Capture::silenced, Capture::idle});
+    require(heard.size() == 5U, "a replaced observer was told");
+    fixture.microphone->setCaptureObserver({});
+    fixture.microphone->reportCapture(Capture::recording);
+    require(later.size() == 2U, "a cleared observer was told");
+    require(fixture.microphone->capture() == Capture::recording);
+}
+
 void sourceTriesAgainAfterAStartThatFailed()
 {
     Source fixture;
@@ -874,6 +929,7 @@ int main()
     sourceTouchesNothingWhileTheSettingIsOff();
     sourceRecordsFromTheMicrophoneOnlyWhileTheGuestRecords();
     sourceFollowsTheSettingUnderARecordingGuest();
+    sourceReportsWhatTheGuestsRecordingGets();
     sourceTriesAgainAfterAStartThatFailed();
     sourceAsksARunningMicrophoneToReviveItself();
     standbyOpensTheMicrophoneBeforeTheGuestRecords();

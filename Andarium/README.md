@@ -682,11 +682,13 @@ address space holds, so this is a fallback.
   version stored reads as On where it was on and as Ask where it was off.
   The guest has a device only while its choice is not Off and iOS allows it.
   Choosing On asks iOS at once where it has not been asked; Ask asks it the
-  first time Android uses the device (`AppModel.guestUses`), so far only the
-  location, whose receiver powering on is that use: the microphone and the
-  camera under Ask are On where iOS allows them already and Off elsewhere. A
+  first time Android uses the device (`AppModel.guestUses`): the location
+  receiver powering on, or a recording that begins (the runtime's microphone
+  state, runtime API 51, `AppModel.microphoneCaptureChanged`), while the
+  camera under Ask is On where iOS allows it already and Off elsewhere. A
   refusal, or access taken away, makes On Ask. The microphone and the location
-  change at once in a run.
+  change at once in a run: a recording that began in silence under Ask hears
+  the microphone from iOS's yes on.
 - **Location.** iOS is asked for when-in-use access; Andarium has no
   background or Always access. The position is read only while the choice is
   not Off, iOS allows it, Andarium is in front, a normal run goes on and the

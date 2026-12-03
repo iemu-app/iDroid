@@ -25,6 +25,9 @@ typedef void (^KernariumLocationReceiverHandler)(BOOL powered);
  * KERNARIUM_RUNTIME_CAMERA_STATE_ value), delivered on the main queue in the
  * order the states happened. */
 typedef void (^KernariumCameraStateHandler)(int state);
+/* What the guest's recording gets (a KERNARIUM_RUNTIME_MICROPHONE_STATE_
+ * value), delivered on the main queue in the order the states happened. */
+typedef void (^KernariumMicrophoneStateHandler)(int state);
 /* A level the system's memory pressure reached the host at (a
  * KERNARIUM_RUNTIME_MEMORY_PRESSURE_ value) and what the host does about it
  * (a KERNARIUM_RUNTIME_MEMORY_RESPONSE_ value), delivered on the main queue in
@@ -288,6 +291,11 @@ int kernarium_runtime_loader_debugger_attached(void);
  * KERNARIUM_RUNTIME_MICROPHONE_ value, or -1 when no runtime is loaded. It
  * never asks the system for access; the caller asks first. */
 int kernarium_runtime_loader_set_microphone(int enabled);
+/* Receives the microphone state (see
+ * kernarium_runtime_set_microphone_state_callback_function), or none for a nil
+ * handler. It may be set before a runtime is selected. */
+void kernarium_runtime_loader_set_microphone_state_handler(
+    KernariumMicrophoneStateHandler _Nullable handler);
 void kernarium_runtime_loader_send_touch(
     uint32_t slot,
     uint32_t x,

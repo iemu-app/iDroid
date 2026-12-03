@@ -305,6 +305,12 @@ final class LiveRuntime: RuntimeDriver {
             // itself; a guest records silence while access is out of reach.
             _ = kernarium_runtime_loader_set_microphone($0 ? 1 : 0)
         }
+        // The runtime says what the guest's recording gets, delivered on the
+        // main queue; a recording that begins is Android's use of the
+        // microphone, which under Ask asks iOS the first time.
+        kernarium_runtime_loader_set_microphone_state_handler { @Sendable [weak model] state in
+            MainActor.assumeIsolated { model?.microphoneCaptureChanged(Self.microphoneCapture(runtimeState: state)) }
+        }
         // iOS's denial of the network, from the system's path while a watch is
         // wanted (the model decides when); the path monitor calls back for a
         // change of the path alone.
@@ -963,6 +969,17 @@ final class LiveRuntime: RuntimeDriver {
         switch mode {
         case .blocked: UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED)
         case .live: UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE)
+        }
+    }
+
+    /// What the runtime's microphone state (KernariumRuntime.h) says the
+    /// guest's recording gets. A state this application does not know counts
+    /// as silence: the guest records.
+    nonisolated static func microphoneCapture(runtimeState state: Int32) -> MicrophoneCapture {
+        switch state {
+        case Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_IDLE): .idle
+        case Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_RECORDING): .recording
+        default: .silenced
         }
     }
 

@@ -179,9 +179,13 @@ void tableTests()
     api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
     api.send_stylus = nullptr;
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without send_stylus was taken");
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.set_microphone_state_callback = nullptr;
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX),
+          "a table without set_microphone_state_callback was taken");
 
     api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
-    api.struct_size = offsetof(kernarium_runtime_api, send_stylus);
+    api.struct_size = offsetof(kernarium_runtime_api, set_microphone_state_callback);
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without the last entry was taken");
 
     std::puts("loader table: ok");

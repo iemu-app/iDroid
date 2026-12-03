@@ -53,6 +53,10 @@ KernariumLocationReceiverHandler locationHandler;
 std::mutex cameraStateHandlerMutex;
 std::mutex cameraStateRegistrationMutex;
 KernariumCameraStateHandler cameraStateHandler;
+/* And for the microphone state. */
+std::mutex microphoneStateHandlerMutex;
+std::mutex microphoneStateRegistrationMutex;
+KernariumMicrophoneStateHandler microphoneStateHandler;
 /* And for the memory pressure, with the console handler's lifetime: the pressure
  * queue can still deliver a report while exit() destroys ordinary statics. */
 struct MemoryPressureHandlerState final {
@@ -220,6 +224,34 @@ void updateCameraStateForwarder(const kernarium_runtime_api* runtime)
     }
     runtime->set_camera_state_callback(
         wanted ? forwardCameraState : nullptr, nullptr);
+}
+
+/* Runs on a runtime thread, inside the runtime's call, so it only hands the
+ * state to the main queue. */
+void forwardMicrophoneState(void*, int state)
+{
+    KernariumMicrophoneStateHandler handler;
+    {
+        std::lock_guard lock(microphoneStateHandlerMutex);
+        handler = microphoneStateHandler;
+    }
+    if (handler == nil)
+        return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        handler(state);
+    });
+}
+
+void updateMicrophoneStateForwarder(const kernarium_runtime_api* runtime)
+{
+    std::lock_guard registration(microphoneStateRegistrationMutex);
+    bool wanted;
+    {
+        std::lock_guard lock(microphoneStateHandlerMutex);
+        wanted = microphoneStateHandler != nil;
+    }
+    runtime->set_microphone_state_callback(
+        wanted ? forwardMicrophoneState : nullptr, nullptr);
 }
 
 /* Runs on a runtime thread, inside the runtime's call, so it only hands the
@@ -435,7 +467,8 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
         api->set_video_layers_callback == nullptr ||
         api->set_held_video_layers == nullptr ||
         api->answer_rescue_prompt == nullptr ||
-        api->send_stylus == nullptr) {
+        api->send_stylus == nullptr ||
+        api->set_microphone_state_callback == nullptr) {
         std::fputs("Kernarium: runtime API validation failed\n", stderr);
         return false;
     }
@@ -491,6 +524,7 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
     updateVideoLayers(api);
     updateLocationReceiverForwarder(api);
     updateCameraStateForwarder(api);
+    updateMicrophoneStateForwarder(api);
     updateMemoryPressureForwarder(api);
     updateInputStatusForwarder(api);
     /* Optional: only a runtime built for automation has it. */
@@ -1006,6 +1040,18 @@ extern "C" void kernarium_runtime_loader_set_camera_state_handler(
     const kernarium_runtime_api* runtime = api();
     if (runtime != nullptr)
         updateCameraStateForwarder(runtime);
+}
+
+extern "C" void kernarium_runtime_loader_set_microphone_state_handler(
+    KernariumMicrophoneStateHandler handler)
+{
+    {
+        std::lock_guard lock(microphoneStateHandlerMutex);
+        microphoneStateHandler = [handler copy];
+    }
+    const kernarium_runtime_api* runtime = api();
+    if (runtime != nullptr)
+        updateMicrophoneStateForwarder(runtime);
 }
 
 extern "C" void kernarium_runtime_loader_set_memory_pressure_handler(

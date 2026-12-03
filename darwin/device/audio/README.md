@@ -122,6 +122,13 @@ reads or opens the microphone, and no permission prompt can appear.
   in video mode if it asks for the picture stabilized, as Android's record
   template does; one that records without asking opens the microphone when it
   starts, as before.
+- The source reports to the switch what the guest's recording gets
+  (`MicrophoneSwitch::reportCapture`): idle, the microphone, or silence (the
+  setting off, the permission not granted, a microphone that does not
+  start), once for each change, and idle when it goes away under a recording
+  guest; standby alone is no recording. The switch's one observer
+  (`setCaptureObserver`) hears the capture in force when it is set, which is
+  how the Kernarium runtime's microphone state reaches an application.
 - On iOS the microphone never takes the audio session from an app that plays or
   records, such as a call. The session is shared with the output
   (`audio_session.hpp`); macOS has no audio session.

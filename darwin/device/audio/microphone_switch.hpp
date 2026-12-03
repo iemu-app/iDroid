@@ -38,6 +38,18 @@ public:
         on,
     };
 
+    /* What the guest's recording gets, as its capture source last reported
+     * it (`reportCapture`). */
+    enum class Capture : std::uint8_t {
+        // The guest does not record (standby alone is not recording).
+        idle,
+        // The guest records and hears the microphone.
+        recording,
+        // The guest records and gets silence: the setting is off, the system
+        // has not granted access, or the microphone could not start.
+        silenced,
+    };
+
     explicit MicrophoneSwitch(
         std::shared_ptr<platform::MicrophoneAuthorization> authorization);
 
@@ -66,6 +78,20 @@ public:
     void setWaker(std::shared_ptr<const Waker> waker);
     void clearWaker(const Waker* expected);
 
+    /* The capture source's report of what the guest's recording gets, on the
+     * transport worker: when the guest starts or stops recording, and when
+     * the setting or the permission changes what a recording guest gets. The
+     * observer hears each change once. */
+    void reportCapture(Capture capture);
+    [[nodiscard]] Capture capture() const;
+    /* Sets, or with an empty function clears, the one observer of the
+     * capture: it is told the capture in force at once and each change after,
+     * on the thread that reports it, and returns promptly. It runs with a lock
+     * held, which is what makes replacing it wait for a call in progress: once
+     * this returns no call to the previous observer is running, and the
+     * observer must not call this. */
+    void setCaptureObserver(std::function<void(Capture)> observer);
+
 private:
     void changed();
 
@@ -75,8 +101,14 @@ private:
     bool wanted_ {};
     bool asking_ {};
     bool standby_ {};
+    /* The capture and its observer, apart from the setting's lock: the
+     * observer runs under this one. */
+    mutable std::mutex captureLock_;
+    Capture capture_ {Capture::idle};
+    std::function<void(Capture)> captureObserver_;
 };
 
 [[nodiscard]] const char* describe(MicrophoneSwitch::State state) noexcept;
+[[nodiscard]] const char* describe(MicrophoneSwitch::Capture capture) noexcept;
 
 } // namespace uml::audio

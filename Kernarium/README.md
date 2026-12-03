@@ -406,7 +406,11 @@ opens the microphone. Turning it on is the one place iOS is asked for access
 opens when a camera opens in video mode, ahead of the recording, and closes
 when video mode ends, unless a recording is running, which keeps it open. A
 guest kept running in the background may keep recording under the `audio`
-background mode.
+background mode. What the guest's recording gets (idle, the microphone, or
+silence while the setting is off, access is not granted or the microphone does
+not start) comes back through `set_microphone_state_callback` (runtime API 51),
+for an application that asks iOS when the guest first records; Kernarium sets
+no receiver.
 [`../darwin/device/audio/README.md`](../darwin/device/audio/README.md#microphone)
 owns the device side.
 

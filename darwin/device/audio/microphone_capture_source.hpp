@@ -41,7 +41,9 @@ public:
  * is not lost to the system opening the microphone; it delivers nothing until
  * the guest starts, and then only audio captured after the start. The switch's
  * wake-up reaches the transport worker through `waker`, which calls
- * handleEvents(). */
+ * handleEvents(). The source reports to the switch what the guest's recording
+ * gets (`MicrophoneSwitch::reportCapture`) as it changes, and idle when it goes
+ * away under a recording guest. */
 [[nodiscard]] std::unique_ptr<CaptureSource> makeMicrophoneCaptureSource(
     std::shared_ptr<MicrophoneSwitch> microphone,
     std::unique_ptr<MicrophoneInput> input,

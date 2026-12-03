@@ -14,6 +14,17 @@ protocol MicrophoneAccessSource {
     func request(_ answered: @escaping @MainActor @Sendable (MicrophoneState) -> Void)
 }
 
+/// What the guest's recording gets, as the runtime reports it.
+enum MicrophoneCapture: Equatable {
+    /// Android does not record.
+    case idle
+    /// Android records and hears the microphone.
+    case recording
+    /// Android records and gets silence: the choice is off, or iOS has not
+    /// allowed Andarium to record.
+    case silenced
+}
+
 /// The Microphone setting's conversation with the system, for the device
 /// application and the Simulator preview alike: choosing on asks iOS at once,
 /// the first time, and Android's first use under ask does (`AppModel.guestUses`);

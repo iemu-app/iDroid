@@ -513,7 +513,8 @@ fails), and Android's own (the runtime's factory reset result, then the same
 erase and specs page). The permission choices' hosted tests (`CapabilitiesFlowTests`,
 `LocationFlowTests`, `CameraFlowTests`) play Off, Ask and On against fake iOS
 permissions, Android's first use through the model's entry point
-(`AppModel.guestUses`).
+(`AppModel.guestUses`), the microphone's through the runtime's report of a
+recording that begins (`AppModel.microphoneCaptureChanged`).
 `TranslatedLibrariesRowTests` and `TranslatedLibrariesUITests` (of
 `AndariumPreviewUITests`) check Home's AOT row: there only in a build that
 carries the translated-code framework, below JIT in the same section, on by

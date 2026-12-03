@@ -47,6 +47,9 @@ public:
     {
         microphone_->clearWaker(waker_.get());
         stopInput();
+        // The device goes away: its guest records no more.
+        if (recording_)
+            microphone_->reportCapture(MicrophoneSwitch::Capture::idle);
     }
 
     void configure(const CaptureParameters& parameters) noexcept override
@@ -115,6 +118,10 @@ private:
         } else if (wanted && capturing_) {
             input_->revive();
         }
+        using Capture = MicrophoneSwitch::Capture;
+        microphone_->reportCapture(!recording_ ? Capture::idle
+                : capturing_                   ? Capture::recording
+                                               : Capture::silenced);
     }
 
     void stopInput() noexcept

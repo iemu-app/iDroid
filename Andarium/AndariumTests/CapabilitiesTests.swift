@@ -130,23 +130,47 @@ struct CapabilitiesFlowTests {
 
     // MARK: Ask
 
-    /// Ask asks iOS the first time Android uses the microphone (the runtime's
-    /// report of it comes with runtime API 51; here the model's entry point is
-    /// called as that report will call it), and the guest hears it from iOS's
-    /// yes on.
-    @Test func askAsksIOSWhenAndroidFirstUsesItAndTheGuestHearsFromTheYes() {
+    /// The runtime's report of the guest's recording, as `LiveRuntime` hands
+    /// it to the model.
+    private func recording(_ state: Int32, in s: Setup) {
+        s.model.microphoneCaptureChanged(LiveRuntime.microphoneCapture(runtimeState: state))
+    }
+
+    /// Ask asks iOS the first time Android records (the runtime reports the
+    /// recording, silenced while the guest has no microphone), and the guest
+    /// hears it from iOS's yes on, in the same recording.
+    @Test func askAsksIOSWhenAndroidFirstRecordsAndTheRecordingHearsFromTheYes() {
         let s = setup(chosen: .ask)
         s.model.microphone?.guestStarting()
         #expect(s.guest.told == [false])
-        s.model.guestUses(.microphone)
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_SILENCED), in: s)
         #expect(s.system.asked == 1)
         #expect(s.guest.told == [false, false])
         s.system.answer(.granted)
         #expect(s.guest.told == [false, false, true])
         #expect(s.model.guest?.microphone == .ask && s.model.microphoneOpen)
-        // Asked once: a later use asks nothing.
-        s.model.guestUses(.microphone)
+        // The recording picks the microphone up; nothing more is asked.
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_RECORDING), in: s)
         #expect(s.system.asked == 1)
+        // Asked once: a later recording asks nothing.
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_IDLE), in: s)
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_RECORDING), in: s)
+        #expect(s.system.asked == 1)
+    }
+
+    /// A recording asks only as it begins: the states a recording goes
+    /// through ask nothing more, and a state this application does not know
+    /// is a recording that gets silence.
+    @Test func onlyARecordingThatBeginsIsAUse() {
+        #expect(LiveRuntime.microphoneCapture(runtimeState: Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_IDLE)) == .idle)
+        #expect(LiveRuntime.microphoneCapture(runtimeState: 9) == .silenced)
+        let s = setup(chosen: .ask)
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_SILENCED), in: s)
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_SILENCED), in: s)
+        #expect(s.system.asked == 1, "the question is up once")
+        let off = setup(chosen: .off)
+        recording(Int32(KERNARIUM_RUNTIME_MICROPHONE_STATE_SILENCED), in: off)
+        #expect(off.system.asked == 0)
     }
 
     @Test func askThatIOSRefusesGivesNothingAndStaysAsk() {

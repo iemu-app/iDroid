@@ -651,6 +651,39 @@ enum {
  * runs; a guest that starts later follows it. */
 typedef int (*kernarium_runtime_set_microphone_function)(int enabled);
 
+/* What the guest's recording gets, as the microphone state callback reports
+ * it (runtime API 51). */
+enum {
+    /* The guest does not record. Also the state of a guest that ended. A
+     * microphone that a camera in video mode opened before the guest records
+     * is no recording. */
+    KERNARIUM_RUNTIME_MICROPHONE_STATE_IDLE = 0,
+    /* The guest records and hears the microphone. */
+    KERNARIUM_RUNTIME_MICROPHONE_STATE_RECORDING = 1,
+    /* The guest records and gets silence: the setting is off
+     * (set_microphone), the system has not granted access or refuses it, or
+     * the microphone could not start. An application that asks the system the
+     * first time the guest records asks here, and its set_microphone after the
+     * answer reaches the recording at once. */
+    KERNARIUM_RUNTIME_MICROPHONE_STATE_SILENCED = 2,
+};
+
+/* `state` is a KERNARIUM_RUNTIME_MICROPHONE_STATE_ value. It runs on a runtime
+ * thread and must return promptly. */
+typedef void (*kernarium_runtime_microphone_state_callback)(
+    void* context,
+    int state);
+/* Sets, or with a null callback clears, the one receiver of the microphone
+ * state (runtime API 51). The state in force is reported to a new callback at
+ * once. A state is reported when it changes: the guest's capture stream starts
+ * or stops, or set_microphone or the system's access changes what a recording
+ * guest gets; IDLE when the guest ends or restarts while it records. Once it
+ * returns, no call to the previous callback is running or will start, so its
+ * context may be released; the callback must not call this. */
+typedef void (*kernarium_runtime_set_microphone_state_callback_function)(
+    kernarium_runtime_microphone_state_callback callback,
+    void* context);
+
 /* The host-side figures of the running guest, for an application that shows
  * statistics. Nothing in the runtime measures between calls: a reading is the
  * system's own accounting of the guest's vCPU threads, the display's frame
@@ -1457,6 +1490,8 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_set_held_video_layers_function set_held_video_layers;
     kernarium_runtime_answer_rescue_prompt_function answer_rescue_prompt;
     kernarium_runtime_send_stylus_function send_stylus;
+    kernarium_runtime_set_microphone_state_callback_function
+        set_microphone_state_callback;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

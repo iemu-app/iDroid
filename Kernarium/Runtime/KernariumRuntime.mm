@@ -406,6 +406,21 @@ void ignoreBrokenPipes() noexcept
  * later follows it. It starts off, and creating it touches nothing: no
  * microphone is opened and no permission is asked until the application turns
  * it on and the system has granted access. */
+/* The runtime's value of what the guest's recording gets. */
+[[nodiscard]] constexpr int microphoneStateValue(
+    uml::audio::MicrophoneSwitch::Capture capture) noexcept
+{
+    switch (capture) {
+    case uml::audio::MicrophoneSwitch::Capture::idle:
+        return KERNARIUM_RUNTIME_MICROPHONE_STATE_IDLE;
+    case uml::audio::MicrophoneSwitch::Capture::recording:
+        return KERNARIUM_RUNTIME_MICROPHONE_STATE_RECORDING;
+    case uml::audio::MicrophoneSwitch::Capture::silenced:
+        return KERNARIUM_RUNTIME_MICROPHONE_STATE_SILENCED;
+    }
+    return KERNARIUM_RUNTIME_MICROPHONE_STATE_IDLE;
+}
+
 const std::shared_ptr<uml::audio::MicrophoneSwitch>& microphoneSwitch()
 {
     static const auto& instance = *new std::shared_ptr<uml::audio::MicrophoneSwitch>(
@@ -1843,6 +1858,10 @@ public:
     void stopBoot() noexcept override
     {
         boot_.reset();
+        /* The guest records no more; its sound device is gone, so nothing
+         * reports after this. */
+        microphoneSwitch()->reportCapture(
+            uml::audio::MicrophoneSwitch::Capture::idle);
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* No camera is open any more; the device is gone, so nothing
          * reports after this. */
@@ -3793,6 +3812,20 @@ void runtimeSetLocationReceiverCallback(
         callback(context, 1);
 }
 
+void runtimeSetMicrophoneStateCallback(
+    kernarium_runtime_microphone_state_callback callback,
+    void* context)
+{
+    using Capture = uml::audio::MicrophoneSwitch::Capture;
+    if (callback == nullptr) {
+        microphoneSwitch()->setCaptureObserver({});
+        return;
+    }
+    microphoneSwitch()->setCaptureObserver([callback, context](Capture capture) {
+        callback(context, microphoneStateValue(capture));
+    });
+}
+
 void runtimeSetCameraStateCallback(
     kernarium_runtime_camera_state_callback callback,
     void* context)
@@ -4156,6 +4189,7 @@ const kernarium_runtime_api runtimeApi {
     .set_held_video_layers = runtimeSetHeldVideoLayers,
     .answer_rescue_prompt = runtimeAnswerRescuePrompt,
     .send_stylus = runtimeSendStylus,
+    .set_microphone_state_callback = runtimeSetMicrophoneStateCallback,
 };
 
 } // namespace
