@@ -78,14 +78,16 @@ enum {
 };
 
 /* What the camera does for an Android guest this run (runtime API 37), the
- * value of kernarium_runtime_boot.android_camera_mode. It is fixed at the
- * start of the run and nothing changes it until the guest powers off. */
+ * value of kernarium_runtime_boot.android_camera_mode. The run starts with it,
+ * and only set_camera_mode changes it before the guest powers off (runtime API
+ * 51). */
 enum {
     /* The guest finds the host's cameras and every frame is black: the guest
      * reports Android's hardware camera privacy switch as on (a lens cover),
      * the host opens no capture session, and the system's camera indicator
      * cannot light. This is also what zero, an application that states
-     * nothing, gets. */
+     * nothing, gets. The run holds no memory for a live session, and
+     * set_camera_mode cannot make it live. */
     KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED = 0,
     /* The guest's camera apps see the host's cameras. A capture session opens
      * only while a guest app has a camera open. The application asks the
@@ -93,6 +95,11 @@ enum {
      * when the system has granted it: a session whose access is refused later
      * delivers black frames as an interruption does. */
     KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE = 1,
+    /* Blocked, as BLOCKED, for an application that may make the cameras live
+     * during the run once the system grants access (runtime API 51): the run
+     * holds a live session's memory out of the GPU's pool, as LIVE does, so
+     * set_camera_mode can. */
+    KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE = 2,
 };
 
 /* A boot request. Linux guests supply rootfs_path and overlay_path. Android
@@ -179,7 +186,7 @@ enum {
  * release's command-line file cannot set, and makes the camera device after
  * the GNSS receiver. A host with no camera gets no device and the layout
  * "none". The mode is one of the KERNARIUM_RUNTIME_ANDROID_CAMERA_ values; an
- * unknown value runs as blocked, with a line on stderr, because a camera never
+ * unknown value runs as BLOCKED, with a line on stderr, because a camera never
  * fails a boot. The calibration path is a directory, the one the colour data a
  * Bayer still teaches is kept in (per lens, outside the guest's storage), or null
  * to keep it in memory. The runtime reads both only from a request whose
@@ -1175,12 +1182,13 @@ enum {
     KERNARIUM_RUNTIME_CAMERA_STATE_INTERRUPTED_BY_MULTITASKING = 3,
     /* The same, because the system is under pressure (heat). */
     KERNARIUM_RUNTIME_CAMERA_STATE_INTERRUPTED_BY_SYSTEM_PRESSURE = 4,
-    /* The guest runs blocked (android_camera_mode) and a guest app has a
-     * camera open: no capture session exists and the system's camera
-     * indicator stays off, the guest gets black frames, and the application
-     * can say the camera is off. Reported when the app opens a camera and
-     * again at each later open, IDLE in between; a live guest never reports
-     * it. A runtime before API 39 reports a blocked guest as IDLE. */
+    /* The guest's cameras are blocked (android_camera_mode, set_camera_mode)
+     * and a guest app has a camera open: no capture session exists and the
+     * system's camera indicator stays off, the guest gets black frames, and
+     * the application can say the camera is off, or ask the system for access
+     * and make the cameras live. Reported when the app opens a camera and
+     * again at each later open, IDLE in between; live cameras never report it.
+     * A runtime before API 39 reports a blocked guest as IDLE. */
     KERNARIUM_RUNTIME_CAMERA_STATE_BLOCKED_IN_USE = 5,
 };
 
@@ -1199,6 +1207,34 @@ typedef void (*kernarium_runtime_camera_state_callback)(
 typedef void (*kernarium_runtime_set_camera_state_callback_function)(
     kernarium_runtime_camera_state_callback callback,
     void* context);
+
+/* What set_camera_mode did (runtime API 51). */
+enum {
+    /* The guest's cameras have the mode now, or its next boot of the run
+     * starts with it where none runs. */
+    KERNARIUM_RUNTIME_CAMERA_MODE_NOW = 0,
+    /* The running guest keeps the mode it has until its next boot of the run
+     * (a restart), which starts with the new one: its release does not follow
+     * a change during a boot. */
+    KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT = 1,
+};
+
+/* Changes what the cameras of the run under way do (runtime API 51): `mode` is
+ * KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED or _LIVE, with the meaning they have
+ * in android_camera_mode, and holds for the rest of the run, each boot starting
+ * with it. The application asks the system for access before it makes the
+ * cameras live, as for a boot. A guest whose release carries
+ * androidboot.kernarium.camera_cover=follows on its own command line follows a
+ * change at once: blocked ends every capture and closes the capture session,
+ * live starts the captures its open cameras want, and the guest sees Android's
+ * camera lens cover close or open, which the side keys of such a guest
+ * advertise in every boot that has cameras. Any other guest keeps its mode
+ * until its next boot. The guest's camera privacy control
+ * (V4L2_CID_PRIVACY) keeps the value its boot started with. Returns a
+ * KERNARIUM_RUNTIME_CAMERA_MODE_ value; -EINVAL for another mode; -EPERM for
+ * LIVE in a run that started BLOCKED, which holds no memory for a live
+ * session; -ENODEV with no Android run under way. Any thread. */
+typedef int (*kernarium_runtime_set_camera_mode_function)(uint32_t mode);
 
 /* Tells the cameras how the device body is turned (runtime API 37): the
  * clockwise degrees from portrait, 0, 90, 180 or 270, as the device's user
@@ -1255,7 +1291,8 @@ typedef struct kernarium_runtime_camera_reserve {
 
 /* The host memory a live camera session of this host would hold out of the GPU
  * budget of `gpu_budget_mib` MiB (runtime API 40): the figure the next boot with
- * android_camera_mode LIVE and the same calibration directory takes out of the
+ * android_camera_mode LIVE (or BLOCKED_MAY_GO_LIVE, runtime API 51) and the
+ * same calibration directory takes out of the
  * pool it gives the GPU, while the camera source, the cameras it presents and
  * the calibration data are as they were when the answer was composed. The
  * application asks before the boot, to show the graphics memory the guest would
@@ -1492,6 +1529,7 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_send_stylus_function send_stylus;
     kernarium_runtime_set_microphone_state_callback_function
         set_microphone_state_callback;
+    kernarium_runtime_set_camera_mode_function set_camera_mode;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

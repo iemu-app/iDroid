@@ -2,6 +2,7 @@
 #include "camera_device.hpp"
 
 #include "camera_controls.hpp"
+#include "camera_mode_switch.hpp"
 #include "guest_buffers.hpp"
 #include "jpeg_gap.hpp"
 #include "nv12_transform.hpp"
@@ -364,10 +365,12 @@ public:
         EV_SET(&change, userIdent, EVFILT_USER, EV_ADD | EV_ENABLE | EV_CLEAR, 0, 0, nullptr);
         if (::kevent(queue.get(), &change, 1, nullptr, 0, nullptr) < 0) throw std::runtime_error("Virtio camera wake-up failed");
         if (options.background) options.background->attach([this] { wake(); });
+        if (options.modeSwitch) options.modeSwitch->attach([this] { wake(); });
     }
 
     ~Implementation() override
     {
+        if (options.modeSwitch) options.modeSwitch->detach();
         if (options.background) options.background->detach();
         closeSession();
         reportVideoMode(false);
@@ -1943,9 +1946,48 @@ public:
         options.background->remaining(std::uint32_t(pendingStops.size()));
     }
 
+    /* The application changed the session's mode (`options.modeSwitch`). Turned blocked, every capture and still the
+     * platform holds ends, the platform's session closes and the guest's streams get black frames flagged blocked, as a
+     * session started blocked does; a still the guest waits for fails as a blocked session's does. Turned live, the
+     * cameras the guest runs video on start their capture, which resumes as a live session's does. The guest's privacy
+     * control, which the driver answers from the session it found at its probe, keeps the boot's value. */
+    void changeMode(CameraMode mode)
+    {
+        if (mode == options.mode) return;
+        options.mode = mode;
+        std::fprintf(stderr, "camera: the session is %s now\n", blocked() ? "blocked" : "live");
+        if (blocked()) {
+            for (auto& group : groups) failGroup(group, VIRTIO_VIDEO_DEQUEUE_FLAG_CAMERA_BLOCKED | VIRTIO_VIDEO_DEQUEUE_FLAG_CAMERA_BLACK);
+            for (auto& runtime : runtimes) {
+                if (runtime.videoRunning && session) session->stopVideo(runtime.description.platformIndex);
+                closeFramesOf(runtime.description.platformIndex);
+                runtime.videoRunning = false;
+                runtime.runWidth = runtime.runHeight = runtime.runRate = 0;
+                runtime.interruption = Interruption::none;
+                runtime.failed = false;
+                runtime.resuming = false;
+            }
+            closeSession();
+            groups.clear();
+            armGroupTimer();
+            for (auto& runtime : runtimes) {
+                settle(runtime);
+                updateBlackTimers(runtime);
+            }
+        } else {
+            for (auto& runtime : runtimes) {
+                if (wantsVideo(runtime)) reconfigure(runtime);
+                updateBlackTimers(runtime);
+            }
+        }
+        reportState();
+    }
+
     /* Takes what the platform produced since the last pass. */
     void pump()
     {
+        if (options.modeSwitch)
+            if (const auto mode = options.modeSwitch->take()) changeMode(*mode);
         std::uint64_t request;
         if (options.background && options.background->take(request)) endVideoForBackground(request);
         std::vector<InboxFrame> newest;

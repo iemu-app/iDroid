@@ -735,6 +735,44 @@ void aSwitchIsReportedAheadOfTheKeysAndOnlyForAFixedDevice()
     require(configuration(device).size == 0);
 }
 
+/* The switch's state changes while the guest runs: the change is reported
+ * after what is queued, as a report of its own, the same state again reports
+ * nothing, and a reset reports the state in force. A device without a switch
+ * has none to change. */
+void aSwitchThatChangesIsReportedAfterWhatIsQueued()
+{
+    auto events = std::make_shared<EventQueue>();
+    protocol::InputEvent event {};
+    require(!events->changeSwitch(true), "a device with no switch changed one");
+    require(!events->switchState());
+    events->setSwitch({protocol::switchCameraLensCover, true});
+    while (events->take(event)) {
+    }
+    const protocol::InputEvent key[] = {
+        {protocol::eventKey, protocol::keyBack, 1},
+        {protocol::eventSynchronize, protocol::synchronizeReport, 0},
+    };
+    require(!events->enqueue(key));
+    require(events->changeSwitch(false));
+    require(events->take(event) && event.type == protocol::eventKey);
+    require(events->take(event) && event.type == protocol::eventSynchronize);
+    require(events->take(event) && event.type == protocol::eventSwitch &&
+            event.code == protocol::switchCameraLensCover && event.value == 0);
+    require(events->take(event) && event.type == protocol::eventSynchronize);
+    require(!events->take(event));
+    require(events->changeSwitch(false), "the same state is no failure");
+    require(!events->take(event), "the same state was reported again");
+    require(events->switchState() && !events->switchState()->on);
+
+    events->reset();
+    require(events->take(event) && event.type == protocol::eventSwitch && event.value == 0);
+    require(events->take(event) && event.type == protocol::eventSynchronize);
+    require(!events->take(event));
+
+    auto mouse = std::make_shared<EventQueue>(EventQueue::Attachment::pluggable);
+    require(!mouse->changeSwitch(true));
+}
+
 void keyboardDeliversBackAndHomeAsKeyEvents()
 {
     auto events = std::make_shared<EventQueue>();
@@ -1723,6 +1761,7 @@ int main()
     keyboardDeliversBackAndHomeAsKeyEvents();
     sideKeysReportALensCoverSwitchOnlyWhenTheHostStatesOne();
     aSwitchIsReportedAheadOfTheKeysAndOnlyForAFixedDevice();
+    aSwitchThatChangesIsReportedAfterWhatIsQueued();
     eventQueueDefersAndThenReturnsOneWireEvent();
     everyKindKeepsItsPermanentIdentity();
     hardwareKeyboardAdvertisesExactlyTheTablesKeys();

@@ -9,6 +9,7 @@
 #include "camera_controls.hpp"
 #include "camera_device.hpp"
 #include "camera_layout.hpp"
+#include "camera_mode_switch.hpp"
 #include "camera_orientation.hpp"
 #include "in_process_service.hpp"
 #include "jpeg_gap.hpp"
@@ -337,6 +338,7 @@ struct Rig final {
         options.onCheckpoint = [this](CameraCheckpoint where) { checkpoints.push_back(where); };
         options.onStillFailure = [this](const CameraStillFailure& failure) { stillFailures.push_back(failure); };
         options.background = background;
+        options.modeSwitch = modeSwitch;
         options.onCameraPresentation = [this](const CameraPresentation& presentation) {
             presentations.push_back(presentation);
             if (presentationThrows) throw std::runtime_error("the owner's record failed");
@@ -368,6 +370,8 @@ struct Rig final {
     std::shared_ptr<CalibrationStore> store;
     /* The application's way to end the guest's video when it leaves the foreground (`CameraDeviceOptions::background`). */
     std::shared_ptr<BackgroundVideo> background {std::make_shared<BackgroundVideo>()};
+    /* The application's way to change the mode while the guest runs (`CameraDeviceOptions::modeSwitch`). */
+    std::shared_ptr<CameraModeSwitch> modeSwitch {std::make_shared<CameraModeSwitch>()};
     std::unique_ptr<VirtioCameraDevice> device;
     std::vector<CameraState> states;
     /* What the device told onVideoMode, in order. */
@@ -1188,6 +1192,63 @@ void testBlockedNeverOpensASession()
     rig.device->reset();
     require(rig.camera->sessionsOpened() == 0 && rig.camera->sessionsOpen() == 0,
             "a blocked session never opened a platform capture session");
+}
+
+/* The application changes the mode while the guest runs (`CameraModeSwitch`): turned live, a blocked session starts
+ * the capture the guest's running stream wants and its frames are the camera's; turned blocked again, the capture and a
+ * still the platform holds end, the platform's session closes and the frames are black and blocked. The state follows
+ * each turn, and the same mode again changes nothing. */
+void testTheModeChangesWhileTheGuestRuns()
+{
+    RigOptions options;
+    options.mode = CameraMode::blocked;
+    Rig rig(options);
+    rig.create(1, 0, videoKind);
+    rig.setVideo(1, 640, 480);
+    for (std::uint32_t resource = 1; resource <= 4; ++resource) rig.attach(1, resource, nv12Size(640, 480));
+    rig.create(2, 0, stillKind);
+    require(Rig::type(rig.setParams(2, VIRTIO_VIDEO_FORMAT_CAMERA_JPEG, 1008, 756)) == VIRTIO_VIDEO_RESP_OK_NODATA, "a still size");
+    rig.attach(2, 1, std::uint32_t(rig.params(2).plane_formats[0].plane_size));
+
+    const auto blockedFrame = rig.queue(1, 1);
+    require(rig.waitFor([&] { return rig.done(blockedFrame); }), "a blocked frame flows on the device's timer");
+    require(rig.result(blockedFrame).base.flags == (blackFlag | blockedFlag), "black and blocked");
+    require(rig.states == std::vector<CameraState> {CameraState::blockedInUse});
+
+    rig.modeSwitch->set(CameraMode::live);
+    rig.step();
+    require(rig.camera->sessionsOpened() == 1 && rig.camera->videoRunning(0), "turned live, the running stream's capture starts");
+    require(rig.states == std::vector<CameraState> {CameraState::blockedInUse, CameraState::streaming}, "and the host streams");
+    const auto liveFrame = rig.queue(1, 2);
+    rig.pumpSteps(0, 1);
+    require(rig.done(liveFrame) && rig.result(liveFrame).base.flags == 0, "a frame of the camera's");
+    rig.modeSwitch->set(CameraMode::live);
+    rig.step();
+    require(rig.camera->sessionsOpened() == 1 && rig.states.size() == 2U, "the same mode again changes nothing");
+
+    // A still with the platform when the session turns blocked fails as a blocked session's does.
+    const auto still = rig.queue(2, 1, 77);
+    require(!rig.done(still), "the capture is with the platform");
+    rig.modeSwitch->set(CameraMode::blocked);
+    rig.step();
+    require(rig.done(still) && rig.result(still).base.flags == (errorFlag | blackFlag | blockedFlag) &&
+                rig.result(still).base.timestamp == 77,
+            "the still fails, blocked, with its cookie");
+    require(!rig.camera->videoRunning(0) && rig.camera->sessionsOpen() == 0, "turned blocked, the capture ends and the session closes");
+    require(rig.states.back() == CameraState::blockedInUse, "the guest has a blocked camera open again");
+    const auto blockedAgain = rig.queue(1, 3);
+    require(rig.waitFor([&] { return rig.done(blockedAgain); }), "black frames flow again");
+    require(rig.result(blockedAgain).base.flags == (blackFlag | blockedFlag), "black and blocked again");
+    const auto query = rig.send(virtio_video_camera_query {{VIRTIO_VIDEO_CMD_CAMERA_QUERY, 0}, 0, {}}, 4096);
+    require(load<virtio_video_camera_query_resp>(query.response).session_flags & VIRTIO_VIDEO_CAMERA_SESSION_F_BLOCKED,
+            "a later query says the session is blocked");
+
+    rig.ok(virtio_video_queue_clear {{VIRTIO_VIDEO_CMD_QUEUE_CLEAR, 1}, output, {}});
+    rig.destroy(1);
+    rig.destroy(2);
+    require(rig.states.back() == CameraState::idle, "and idle once the guest closed its cameras");
+    rig.device->reset();
+    require(rig.camera->sessionsOpened() == 1, "only the live stretch opened a session");
 }
 
 /* The application says the camera is off when the guest opens one while the
@@ -4412,6 +4473,7 @@ void testService()
 
 int main()
 {
+    testTheModeChangesWhileTheGuestRuns();
     testThePlatformsPresentationReachesTheOwnerUnderTheGuestsNumber();
     testThePresentationStatesWhatTheGuestIsTold();
     testVideoModeIsWhatTheGuestAsksStabilizationFor();

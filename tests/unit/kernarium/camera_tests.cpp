@@ -68,8 +68,16 @@ void theRequestStatesTheModeAndThePath()
     require(request.calibrationDirectory == directory);
     require(!request.unknownMode && !request.invalidCalibrationPath);
 
+    require(request.mayGoLive, "a live run holds a live session's memory");
+
     boot.android_camera_mode = KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED;
-    require(readRequest(boot).mode == CameraMode::blocked);
+    require(readRequest(boot).mode == CameraMode::blocked && !readRequest(boot).mayGoLive);
+
+    // Blocked, for an application that may make it live in the run.
+    boot.android_camera_mode = KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE;
+    request = readRequest(boot);
+    require(request.mode == CameraMode::blocked && request.mayGoLive && !request.unknownMode);
+    require(!request.coverFollowed, "the request never says the release follows");
 }
 
 void aCameraNeverFailsABoot()
@@ -91,7 +99,9 @@ void aCameraNeverFailsABoot()
 
 void theEnumsAreTheApplicationsWords()
 {
-    require(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED == 0 && KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE == 1);
+    require(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED == 0 && KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE == 1 &&
+            KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE == 2);
+    require(KERNARIUM_RUNTIME_CAMERA_MODE_NOW == 0 && KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT == 1);
     require(KERNARIUM_RUNTIME_CAMERA_STATE_IDLE == 0);
     // Every device state has a distinct runtime value, and the states the
     // application tells apart are not merged.
@@ -282,6 +292,85 @@ void theLensCoverFollowsTheSession()
     require(lensCoverAdvertised(CameraMode::blocked, ""), "an unstated layout counts as having cameras");
     require(uml::camera::layoutHasCameras("front") && uml::camera::layoutHasCameras(""));
     require(!uml::camera::layoutHasCameras("none"));
+
+    // A guest that follows a change has the cover in every session with
+    // cameras, set while blocked.
+    require(lensCoverAdvertised(CameraMode::live, cameras, true), "a live one of a guest that follows");
+    require(lensCoverAdvertised(CameraMode::blocked, cameras, true));
+    require(!lensCoverAdvertised(CameraMode::live, "none", true), "still no cover without cameras");
+}
+
+/* The release says its guest follows a change with its own argument, exactly. */
+void theReleaseSaysItsGuestFollowsAChange()
+{
+    using uml::camera::releaseFollowsCover;
+    const std::vector<std::string> follows {"init=/init", "androidboot.kernarium.camera_cover=follows"};
+    require(releaseFollowsCover(follows));
+    require(!releaseFollowsCover(std::vector<std::string> {"init=/init"}));
+    require(!releaseFollowsCover(std::vector<std::string> {"androidboot.kernarium.camera_cover=followsx"}));
+    require(!releaseFollowsCover(std::vector<std::string> {}));
+}
+
+/* The run's mode: a boot starts with the mode in force; a guest that follows
+ * a change is switched at once through what its boot attached, and any other
+ * keeps its mode until the next boot; a run that holds no memory for a live
+ * session is never made live; nothing is switched once the boot or the run has
+ * ended. */
+void theRunsModeChangesAsTheGuestFollows()
+{
+    using uml::camera::CameraMode;
+    ModeControl control;
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == -ENODEV, "no run");
+
+    Request request;
+    request.mayGoLive = true;
+    request.coverFollowed = true;
+    control.begin(request);
+    require(control.set(7) == -EINVAL && control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE) == -EINVAL,
+            "a mode is blocked or live");
+    std::vector<CameraMode> applied;
+    require(control.bootStarts() == CameraMode::blocked);
+    // A change before the boot attached reaches it as it attaches.
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW);
+    control.attach([&applied](CameraMode mode) { applied.push_back(mode); });
+    require(applied == std::vector {CameraMode::live});
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW);
+    require(applied.size() == 1U, "the same mode again switches nothing");
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW);
+    require(applied == std::vector {CameraMode::live, CameraMode::blocked});
+    control.bootEnds();
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW,
+            "between boots the next one starts with it");
+    require(applied.size() == 2U, "an ended boot was switched");
+    require(control.bootStarts() == CameraMode::live, "the next boot starts live");
+    control.end();
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED) == -ENODEV, "the mode belongs to the run");
+
+    // A guest that does not follow keeps its boot's mode.
+    request.coverFollowed = false;
+    control.begin(request);
+    require(control.bootStarts() == CameraMode::blocked);
+    control.attach({});
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT);
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW,
+            "back to the boot's mode is no change");
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT);
+    control.bootEnds();
+    require(control.bootStarts() == CameraMode::live, "the next boot takes it");
+    control.end();
+
+    // A run that started blocked holds no memory for a live session.
+    request = Request {};
+    control.begin(request);
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == -EPERM);
+    require(control.mode() == CameraMode::blocked);
+    request.mode = CameraMode::live;
+    request.mayGoLive = true;
+    control.begin(request);
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW);
+    require(control.set(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE) == KERNARIUM_RUNTIME_CAMERA_MODE_NOW,
+            "a run that started live may turn live again");
+    control.end();
 }
 
 void aLaterBootComposesTheLayoutAgain()
@@ -744,6 +833,8 @@ int main()
         {"the-planned-reserve-is-the-composed-layouts-figure", thePlannedReserveIsTheComposedLayoutsFigure},
         {"the-colour-data-a-run-teaches-moves-no-figure", theColourDataARunTeachesMovesNoFigure},
         {"the-lens-cover-follows-the-session", theLensCoverFollowsTheSession},
+        {"the-release-says-its-guest-follows-a-change", theReleaseSaysItsGuestFollowsAChange},
+        {"the-runs-mode-changes-as-the-guest-follows", theRunsModeChangesAsTheGuestFollows},
         {"a-later-boot-composes-the-layout-again", aLaterBootComposesTheLayoutAgain},
         {"a-later-boot-is-held-to-the-first-discoverys-reservation", aLaterBootIsHeldToTheFirstDiscoverysReservation},
         {"the-state-receiver-reports-changes", theStateReceiverReportsChanges},

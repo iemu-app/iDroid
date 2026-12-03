@@ -6,8 +6,9 @@ import Testing
 
 /// What a booted guest sees of the cameras the production runtime states: the
 /// vendor SKU the runtime composes from its source, the camera IDs Android
-/// lists, and the camera lens cover on the side-key device, which only a
-/// blocked session with cameras advertises. The runtime's source is the
+/// lists, and the camera lens cover on the side-key device, which a blocked
+/// session with cameras advertises, and a live one too where the release says
+/// its guest follows a change of the mode. The runtime's source is the
 /// synthetic phone (`KERNARIUM_CAMERA_SOURCE=synthetic`), so no real camera is opened, and the fake access source
 /// of the Camera setting's hosted tests stands in for iOS's permission, which
 /// the Simulator cannot grant. The guest boots twice, live and then blocked.
@@ -101,9 +102,11 @@ struct CameraGuestTests {
             let listing = try await operations.shell("getevent -p -l", limit: .seconds(30)).text
             let sideKeys = try #require(Self.sideKeyListing(listing), "getevent lists no \(Self.sideKeyDevice): \(listing)")
             print("CAMERA_GUEST: \(mode): side keys \(sideKeys.replacingOccurrences(of: "\n", with: " / "))")
+            let follows = try await operations.shell("getprop ro.boot.kernarium.camera_cover", limit: .seconds(30)).text
+                .trimmingCharacters(in: .whitespacesAndNewlines) == "follows"
             #expect(
-                sideKeys.contains("SW_CAMERA_LENS_COVER") == (mode == .blocked),
-                "\(mode): only a blocked session with cameras advertises the lens cover")
+                sideKeys.contains("SW_CAMERA_LENS_COVER") == (mode == .blocked || follows),
+                "\(mode): a blocked session with cameras advertises the lens cover, and a live one of a guest that follows")
             let privacy = try? await operations.shell("dumpsys sensor_privacy", limit: .seconds(30)).text
             print("CAMERA_GUEST: \(mode): sensor privacy \(privacy?.replacingOccurrences(of: "\n", with: " / ") ?? "-")")
         }

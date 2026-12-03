@@ -276,6 +276,26 @@ void EventQueue::setSwitch(Switch state) noexcept
     wake();
 }
 
+bool EventQueue::changeSwitch(bool on) noexcept
+{
+    bool wasEmpty {};
+    {
+        std::lock_guard lock(mutex_);
+        if (!switch_ || pluggable_)
+            return false;
+        if (switch_->on == on)
+            return true;
+        switch_->on = on;
+        /* A switch report is two events and comes seldom: it is queued past
+         * the limit a flood of input is held to, never dropped. */
+        wasEmpty = events_.empty();
+        queueSwitchLocked();
+    }
+    if (wasEmpty)
+        wake();
+    return true;
+}
+
 std::optional<EventQueue::Switch> EventQueue::switchState() const noexcept
 {
     std::lock_guard lock(mutex_);

@@ -2255,7 +2255,8 @@ final class AppModel {
     }
 
     /// Android began to use `device`: the guest's GNSS receiver powered on,
-    /// or it began to record (`microphoneCaptureChanged`). Under ask, iOS is
+    /// it began to record (`microphoneCaptureChanged`), or an app opened a
+    /// blocked camera (`cameraStateReported`). Under ask, iOS is
     /// asked now if it has not been asked, and the guest has the device from
     /// its yes on; under off and on, and once iOS has answered, nothing
     /// changes. iOS can ask only while Andarium is active.
@@ -2270,6 +2271,8 @@ final class AppModel {
             if let microphone { microphone.update(asking: true) } else { microphoneAccessChanged(.granted) }
         case .camera:
             guard guest.camera.asksAtUse(notAsked: cameraAccess == .notDetermined) else { return }
+            // The Camera-is-off notice waits while iOS asks.
+            cameraAsking = true
             if let camera { camera.update(asking: true) } else { cameraAccessChanged(.authorized) }
         }
     }
@@ -2469,18 +2472,36 @@ final class AppModel {
         choices.camera != .off && (cameraAccess == .authorized || cameraAccess == .notDetermined)
     }
 
-    /// What the cameras do in the run that starts now: live while the choice
-    /// is not off and iOS lets Andarium capture. The runtime reads it at the
-    /// start and nothing changes it until the guest powers off.
+    /// What the cameras do now: live while the choice is not off and iOS lets
+    /// Andarium capture. A run starts with it and follows it while it goes on
+    /// (`cameraModeChanged`).
     var cameraMode: CameraMode {
         CameraSession.mode(choice: guest?.camera ?? .off, access: cameraAccess)
     }
 
-    /// The Camera row. The choice is read when the guest starts, so a change
-    /// in a run applies at the next start. Choosing on asks iOS for access at
-    /// once, the first time. After a refusal there is nothing to ask: the
-    /// person is told why and, where Settings has the way out, offered
-    /// Andarium's page there.
+    /// Whether a run that starts blocked may turn live while it goes on: the
+    /// choice is not off and iOS has not been asked, so Android's use of a
+    /// camera asks it (`cameraStateReported`). The runtime then holds a live
+    /// session's memory from the start (`CameraSession.mayTurnLive`).
+    var cameraMayTurnLive: Bool {
+        CameraSession.mayTurnLive(choice: guest?.camera ?? .off, access: cameraAccess)
+    }
+
+    /// The choice or iOS's access changed: a run under way follows the mode,
+    /// at once where Android follows a change, else at its next start
+    /// (`RuntimeDriver.setCameraMode`).
+    private func cameraModeChanged() {
+        switch phase {
+        case .booting, .running: driver?.setCameraMode(cameraMode)
+        case .home, .failed: break
+        }
+    }
+
+    /// The Camera row. A change in a run applies at once where Android
+    /// follows it, else at the next start (`cameraModeChanged`). Choosing on
+    /// asks iOS for access at once, the first time. After a refusal there is
+    /// nothing to ask: the person is told why and, where Settings has the way
+    /// out, offered Andarium's page there.
     func setCamera(_ choice: PermissionChoice) {
         guard choice == .on else {
             cameraAwaitsSettings = false
@@ -2488,6 +2509,7 @@ final class AppModel {
             choices.camera = choice
             persistNow()
             refreshCameraReserve()
+            cameraModeChanged()
             return
         }
         switch cameraAccess {
@@ -2508,6 +2530,7 @@ final class AppModel {
             choices.camera = .on
             persistNow()
             refreshCameraReserve()
+            cameraModeChanged()
         }
     }
 
@@ -2547,6 +2570,7 @@ final class AppModel {
         // The cameras a host has can change with the access to them (a
         // Continuity camera that comes or goes).
         refreshCameraReserve()
+        cameraModeChanged()
     }
 
     /// The alert's Open Settings: for a refusal, the row the person tapped
@@ -2554,6 +2578,15 @@ final class AppModel {
     func openCameraSettings() {
         cameraAwaitsSettings = cameraAccess.refuses
         openSettings()
+    }
+
+    /// The runtime says what the host is doing for the guest's cameras. A
+    /// guest app that opens a blocked camera is Android's use of the camera
+    /// (`guestUses`): under ask, iOS is asked the first time, and its yes
+    /// makes the run's cameras live where Android follows a change.
+    func cameraStateReported(_ capture: CameraCapture) {
+        cameraCaptureChanged(capture)
+        if capture == .blockedInUse { guestUses(.camera) }
     }
 
     /// The runtime reports what the host is doing for the guest's cameras.
@@ -2590,7 +2623,10 @@ final class AppModel {
     /// row can be turned on: not on a device with no camera to share, and not
     /// when the choice is on.
     var cameraNoticeKind: CameraNotice? {
-        cameraNotice.showing(canTurnOn: cameraAccess.offered && cameraShown != .on)
+        // While iOS asks the question Android's use raised, its answer is
+        // what the person sees.
+        if cameraAsking { return nil }
+        return cameraNotice.showing(canTurnOn: cameraAccess.offered && cameraShown != .on)
     }
 
     var cameraNoticeShowing: Bool { cameraNoticeKind != nil }

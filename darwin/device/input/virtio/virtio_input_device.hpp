@@ -116,14 +116,19 @@ public:
      * device's configuration, and queued as a report of its own before
      * anything else and again after every reset, so the guest's input core
      * holds the state from the moment it creates the device and a reader that
-     * asks later (EVIOCGSW) finds it. The state is for the guest's whole run:
-     * a fixed device holds one switch, set before the guest probes, and a
-     * second call replaces the first. */
+     * asks later (EVIOCGSW) finds it. A fixed device holds one switch, set
+     * before the guest probes, and a second call replaces the first; its state
+     * changes after that only through changeSwitch. */
     struct Switch final {
         std::uint16_t code {};
         bool on {};
     };
     void setSwitch(Switch state) noexcept;
+    /* Changes the state of the switch the device has while the guest runs:
+     * the new state is queued as a report of its own after what is queued,
+     * and is the one reported again after a reset. False, with nothing
+     * changed, for a device that has no switch. */
+    bool changeSwitch(bool on) noexcept;
     [[nodiscard]] std::optional<Switch> switchState() const noexcept;
     /* Plugs or unplugs a pluggable device and raises a configuration change;
      * nothing happens, and false is returned, when it is in that state

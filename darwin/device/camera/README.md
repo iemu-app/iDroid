@@ -26,6 +26,12 @@ application's statements (the sensor orientation, the rotation that
   metadata stream alone is not use) and `idle` once the guest has closed every
   camera, so each open is reported once and a live session never reports it. A
   host that has not granted access behaves as an interrupted live session.
+  A device given a `CameraModeSwitch` changes mode while the guest runs:
+  turned blocked, every capture and still the platform holds ends (a still the
+  guest waits for fails as a blocked session's does) and the platform's session
+  closes; turned live, the cameras the guest runs video on start their capture,
+  which resumes as a live session's does. The guest's privacy control keeps the
+  value its driver read at the probe.
 - **Cameras.** Wire order is the primary back lens (the wide, else the ultra
   wide, else the telephoto), the front camera, the other back lenses (wide,
   ultra wide, telephoto), then external cameras, at most eight. The device
@@ -341,7 +347,11 @@ layout itself. A release's own command line may not carry the argument. A
 blocked guest also reports Android's camera lens cover on the side-key input
 device (`SW_CAMERA_LENS_COVER`) when its layout has cameras, and a live guest
 does not advertise the switch (`lensCoverAdvertised()`, which the launcher and
-the iOS runtime both ask). A guest whose layout is `none` gets no device. A
+the iOS runtime both ask), unless its release's own command line carries
+`androidboot.kernarium.camera_cover=follows` (`coverFollowedArgument`): such a
+guest follows a change of the mode during a boot, so it has the switch in
+every boot with cameras, set while blocked, and the iOS runtime switches its
+cameras and the cover together. A guest whose layout is `none` gets no device. A
 runtime composes the layout again at each boot, so RAW that a Bayer still
 earned reaches Android's features at the next boot of the same run.
 
@@ -376,7 +386,8 @@ the image's table), and
 `camera-device` drives the device
 over both queues in front of the synthetic camera, including the invariant that
 a blocked session never opens a platform session and reports each open of a
-camera once, a hostile guest, a reset with
+camera once, a mode that changes under a running stream and a still, a hostile
+guest, a reset with
 streams and stills in flight, an event queue that retries and wakes the server,
 a ring disable that resets nothing, a still on one camera while another
 streams, a join over the hardware budget, a capture that fails to start

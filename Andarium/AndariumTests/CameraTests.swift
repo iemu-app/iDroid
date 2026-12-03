@@ -133,8 +133,7 @@ struct CameraFlowTests {
 
     /// A new guest asks: where iOS allows the camera already its session is
     /// live as under On, and where iOS has not been asked it is blocked and
-    /// nothing is asked (the runtime's report of Android's use comes with
-    /// runtime API 51).
+    /// nothing is asked before Android uses a camera.
     @Test func aNewGuestAsksAndIsLiveOnlyWhereIOSAllowsItAlready() {
         let allowed = setup(.authorized, chosen: Guest.fresh(on: host).camera)
         #expect(allowed.model.guest?.camera == .ask && allowed.model.cameraShown == .ask)
@@ -146,26 +145,72 @@ struct CameraFlowTests {
         #expect(off.model.cameraMode == .blocked && off.model.cameraShown == .off)
     }
 
-    /// Android's use of a camera under Ask asks iOS if it has not been asked;
-    /// the answer is the next start's (the camera is read when the guest
-    /// starts). Off and On ask nothing at use.
-    @Test func askAsksIOSWhenAndroidUsesACameraAndTheYesIsTheNextStarts() {
+    /// A guest in a run, as the runtime's reports find it.
+    private func running(_ s: Setup) {
+        s.model.start(.normal)
+        s.model.finishBoot(.normal)
+    }
+
+    /// Android's use of a camera under Ask (an app that opens the blocked
+    /// camera, as the runtime reports it) asks iOS if it has not been asked,
+    /// and the yes makes the run's cameras live; the notice waits while iOS
+    /// asks. Off and On ask nothing at use.
+    @Test func askAsksIOSWhenAndroidOpensABlockedCameraAndTheYesMakesTheRunLive() {
         let s = setup(.notDetermined, chosen: .ask)
-        s.model.guestUses(.camera)
+        running(s)
+        let opened = LiveRuntime.cameraCapture(runtimeState: Int32(KERNARIUM_RUNTIME_CAMERA_STATE_BLOCKED_IN_USE))
+        s.model.cameraStateReported(opened)
         #expect(s.system.asked == 1)
+        #expect(s.model.cameraNoticeKind == nil, "the notice waits for iOS's answer")
         s.system.answer(.authorized)
         #expect(s.model.guest?.camera == .ask && s.model.cameraMode == .live)
-        s.model.guestUses(.camera)
+        #expect(s.driver.cameraModes.last == .live, "the run's cameras turn live")
+        s.model.cameraStateReported(opened)
         #expect(s.system.asked == 1)
         for choice in [PermissionChoice.off, .on] {
             let other = setup(.notDetermined, chosen: choice)
-            other.model.guestUses(.camera)
+            running(other)
+            other.model.cameraStateReported(opened)
             #expect(other.system.asked == 0, "\(choice)")
         }
         let refused = setup(.notDetermined, chosen: .ask)
-        refused.model.guestUses(.camera)
+        running(refused)
+        refused.model.cameraStateReported(opened)
         refused.system.answer(.denied)
         #expect(refused.model.guest?.camera == .ask && refused.model.cameraMode == .blocked)
+        #expect(refused.driver.cameraModes.allSatisfy { $0 == .blocked })
+        #expect(refused.model.cameraNoticeKind == .cameraOff, "after a refusal the notice says how to turn it on")
+    }
+
+    /// A run follows the choice and iOS's access while it goes on; Home has no
+    /// run to tell.
+    @Test func aRunFollowsTheChoiceAndTheAccess() {
+        let s = setup(.authorized, chosen: .on)
+        s.model.setCamera(.off)
+        #expect(s.driver.cameraModes.isEmpty, "no run")
+        running(s)
+        s.model.setCamera(.on)
+        s.model.setCamera(.off)
+        #expect(s.driver.cameraModes == [.live, .blocked])
+        s.model.setCamera(.ask)
+        #expect(s.driver.cameraModes.last == .live, "ask with access is live")
+        s.system.access = .denied
+        s.model.camera?.refresh()
+        #expect(s.driver.cameraModes.last == .blocked, "access taken away blocks the run")
+    }
+
+    /// The mode a start states: live where iOS allows it, blocked where it
+    /// refuses or the choice is off, and blocked with a live session's memory
+    /// held where Android's use may still ask iOS.
+    @Test func aStartThatMayTurnLiveSaysSo() {
+        #expect(LiveRuntime.cameraBootMode(.live, mayTurnLive: false) == UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE))
+        #expect(LiveRuntime.cameraBootMode(.blocked, mayTurnLive: false) == UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED))
+        #expect(LiveRuntime.cameraBootMode(.blocked, mayTurnLive: true)
+            == UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE))
+        #expect(setup(.notDetermined, chosen: .ask).model.cameraMayTurnLive)
+        #expect(!setup(.notDetermined, chosen: .off).model.cameraMayTurnLive)
+        #expect(!setup(.denied, chosen: .ask).model.cameraMayTurnLive)
+        #expect(!setup(.authorized, chosen: .ask).model.cameraMayTurnLive, "live already")
     }
 
     @Test func turningItOnAsksIOSAtOnceAndTheSessionIsLiveOnceItAllows() {

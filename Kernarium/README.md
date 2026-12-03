@@ -259,8 +259,11 @@ Kernarium attaches:
   only while a guest app has a camera open, and blocked lists the same cameras
   with black frames, never opens a session and reports Android's camera lens
   cover on the side keys. The application asks the system for access and states
-  live only when it has it, and nothing changes the mode before the guest powers
-  off. The camera tier follows the launch's GPU budget within the cap (the small
+  live only when it has it. `BLOCKED_MAY_GO_LIVE` (runtime API 51) starts blocked
+  with a live session's memory held, and `set_camera_mode` changes the run's
+  mode (live only in a run that holds that memory): at once for a release whose
+  own command line says its guest follows a change, at the next boot of the run
+  otherwise; Kernarium never changes it. The camera tier follows the launch's GPU budget within the cap (the small
   tier for every host), live cameras take their host-side memory out of the
   GPU's pool (the use the composed layout lets a session hold, which the
   application asks for before the boot with `plan_camera_reserve`, runtime API

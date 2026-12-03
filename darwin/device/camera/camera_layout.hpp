@@ -90,14 +90,31 @@ inline constexpr std::string_view noCameraLayout = "none";
     return layout != noCameraLayout;
 }
 
+/* The argument a release's own command line carries when its guest follows a
+ * change of the camera mode during a boot: Android's lens cover may open and
+ * close under it, and opening it starts nothing. Only for such a release does a
+ * runtime switch a running guest's cameras. */
+inline constexpr std::string_view coverFollowedArgument = "androidboot.kernarium.camera_cover=follows";
+
+/* Whether a release's command line carries coverFollowedArgument. */
+template <class Arguments> [[nodiscard]] bool releaseFollowsCover(const Arguments& arguments)
+{
+    for (const auto& argument : arguments)
+        if (std::string_view(argument) == coverFollowedArgument) return true;
+    return false;
+}
+
 /* Whether the side keys advertise Android's camera lens cover
- * (SW_CAMERA_LENS_COVER) and report it set: a blocked session whose guest has
- * cameras. A live session leaves the switch out, and a host with no cameras
+ * (SW_CAMERA_LENS_COVER), which is set while the session is blocked: a session
+ * whose guest has cameras and is blocked, or, where the guest follows a change
+ * of the mode (`coverFollowed`), any session whose guest has cameras. A live
+ * session of another guest leaves the switch out, and a host with no cameras
  * reports no cover, so the guest shows no blocked camera it does not have. The
  * launcher and the application's runtime both decide it here. */
-[[nodiscard]] constexpr bool lensCoverAdvertised(CameraMode mode, std::string_view layout) noexcept
+[[nodiscard]] constexpr bool lensCoverAdvertised(
+    CameraMode mode, std::string_view layout, bool coverFollowed = false) noexcept
 {
-    return mode == CameraMode::blocked && layoutHasCameras(layout);
+    return (mode == CameraMode::blocked || coverFollowed) && layoutHasCameras(layout);
 }
 
 /* The cameras a layout lets the device run at once (`CameraUse::streams`): two

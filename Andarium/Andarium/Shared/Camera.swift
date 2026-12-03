@@ -18,10 +18,10 @@ protocol CameraAccessSource {
 
 /// The Camera setting's conversation with the system, for the device
 /// application and the Simulator preview alike: choosing on asks iOS at once,
-/// the first time; an answer, or access the person gave or took away in
-/// Settings, goes to the model, which keeps the choice. Unlike the microphone,
-/// nothing tells the guest: the camera is read once, when the guest starts
-/// (`AppModel.cameraMode`).
+/// the first time, and Android's first use under ask does
+/// (`AppModel.guestUses`); an answer, or access the person gave or took away
+/// in Settings, goes to the model, which keeps the choice, and a run follows
+/// the mode it gives (`AppModel.cameraMode`).
 @MainActor
 final class CameraController {
     private weak var model: AppModel?

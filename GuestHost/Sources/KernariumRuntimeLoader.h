@@ -363,6 +363,10 @@ int kernarium_runtime_loader_set_network_notice(int notice);
  * handler. It may be set before a runtime is selected. */
 void kernarium_runtime_loader_set_camera_state_handler(
     KernariumCameraStateHandler _Nullable handler);
+/* Changes what the cameras of the run under way do; see
+ * kernarium_runtime_set_camera_mode_function. Returns its result, or -ENODEV
+ * when no runtime is loaded. */
+int kernarium_runtime_loader_set_camera_mode(uint32_t mode);
 /* Tells the camera how far the host turns the guest's picture; see
  * kernarium_runtime_set_camera_rotation_function. Returns 0, or a negated
  * errno: -ENODEV when no runtime is loaded, -EINVAL for a value the runtime

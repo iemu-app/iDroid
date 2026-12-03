@@ -328,12 +328,12 @@ final class LiveRuntime: RuntimeDriver {
                 if powered { self?.model?.guestUses(.location) }
             }
         }
-        // The camera is read once, when the guest starts; the runtime says
-        // what the host is doing for it (the notice for other apps sharing the
-        // screen), delivered on the main queue.
+        // The runtime says what the host is doing for the camera (the notice
+        // for other apps sharing the screen, Android's use of a blocked
+        // camera), delivered on the main queue.
         model.camera = CameraController(model: model, source: SystemCameraSource())
         kernarium_runtime_loader_set_camera_state_handler { @Sendable [weak model] state in
-            MainActor.assumeIsolated { model?.cameraCaptureChanged(Self.cameraCapture(runtimeState: state)) }
+            MainActor.assumeIsolated { model?.cameraStateReported(Self.cameraCapture(runtimeState: state)) }
         }
         model.hapticsAvailable = hapticsAvailable
         self.keyboardMouse.setPointerAsTouch(model.pointerAsTouch)
@@ -920,10 +920,30 @@ final class LiveRuntime: RuntimeDriver {
 
     /// The camera mode the boot request states. iOS may have changed the
     /// camera's access since Home read it: the mode is what it allows at this
-    /// moment, and it holds until the guest powers off.
+    /// moment, and a run that may turn live holds a live session's memory
+    /// from the start.
     func cameraBootMode() -> UInt32 {
         model?.camera?.refresh()
-        return Self.cameraRuntimeMode(model?.cameraMode ?? .blocked)
+        guard let model else { return UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED) }
+        return Self.cameraBootMode(model.cameraMode, mayTurnLive: model.cameraMayTurnLive)
+    }
+
+    /// The runtime's word for the mode a run starts with (KernariumRuntime.h).
+    nonisolated static func cameraBootMode(_ mode: CameraMode, mayTurnLive: Bool) -> UInt32 {
+        switch mode {
+        case .live: UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE)
+        case .blocked:
+            mayTurnLive
+                ? UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE)
+                : UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED)
+        }
+    }
+
+    func setCameraMode(_ mode: CameraMode) {
+        let result = kernarium_runtime_loader_set_camera_mode(Self.cameraRuntimeMode(mode))
+        if result == Int32(KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT) {
+            print("Andarium: the camera mode applies at the guest's next boot")
+        }
     }
 
     /// Where the colour data a Bayer still teaches is kept. It is derived from

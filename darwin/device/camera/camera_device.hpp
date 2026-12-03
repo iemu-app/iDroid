@@ -19,7 +19,8 @@ namespace uml::camera {
  * UML_VIRTIO_VIDEO_CAMERA_DEVICE_ID. */
 inline constexpr std::uint32_t cameraDeviceId = UML_VIRTIO_VIDEO_CAMERA_DEVICE_ID;
 
-/* How a session treats the host's cameras, fixed when the guest starts.
+/* How a session treats the host's cameras: chosen when the guest starts, and
+ * changed while the guest runs only through the device's `CameraModeSwitch`.
  *
  * Live opens a platform capture session when an application in the guest
  * streams, and closes it when none does.
@@ -29,6 +30,8 @@ inline constexpr std::uint32_t cameraDeviceId = UML_VIRTIO_VIDEO_CAMERA_DEVICE_I
  * completes black and flagged blocked. It reports CameraState::blockedInUse
  * while the guest has a camera open. */
 enum class CameraMode : std::uint8_t { live, blocked };
+
+class CameraModeSwitch;
 
 /* What the host is doing for the guest, for the application's notice. */
 enum class CameraState : std::uint8_t {
@@ -60,7 +63,11 @@ enum class CameraCheckpoint : std::uint8_t {
 };
 
 struct CameraDeviceOptions {
+    /* The mode the device starts in. */
     CameraMode mode {CameraMode::live};
+    /* The application's way to change the mode while the device serves
+     * (camera_mode_switch.hpp); none keeps `mode` for the device's life. */
+    std::shared_ptr<CameraModeSwitch> modeSwitch;
     CameraTier tier {CameraTier::small};
     /* What the device lets the host hold, which the GPU's pool was reduced for
      * (`liveCameraReserveMiB`, with this value): at most `use.streams` cameras

@@ -438,7 +438,9 @@ what the runtime tells an Android guest about the host's cameras (the camera
 fields of the boot request, the composed layout and its recomposition at each
 boot, the lens cover, the host memory a live session reserves (none for a
 host with no cameras), the camera state (a blocked guest's open of a camera
-included) and rotation, and that an unknown or empty
+included) and rotation, the run's mode that the application changes (a release
+that follows a change, one that does not, and a run that holds no memory for a
+live session), and that an unknown or empty
 `KERNARIUM_CAMERA_SOURCE` never reaches the host's camera),
 `camera-layout` (unit) that the layout name composed from a host's cameras is
 one of the image's layouts, `camera-orientation` (unit) the sensor
@@ -451,7 +453,9 @@ around and encoded in the hardware JPEG encoder, from a pixel buffer
 ([Cameras](../darwin/device/camera/README.md)). The Camera setting's hosted
 tests (`CameraFlowTests`, and `CameraOffNoticeBannerTests` for the notice that
 Camera is off, drawn in a window) play iOS's
-permission with a fake and open no camera;
+permission with a fake and open no camera, and check the mode a run is told as
+the choice and the access change and as Android's use of a blocked camera asks
+under Ask;
 the Simulator has no camera and `simctl privacy` cannot grant or revoke one, so
 the denied, restricted and absent states are shown by the preview
 (`-systemCamera` asks the Simulator's own permission).

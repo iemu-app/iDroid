@@ -48,11 +48,13 @@ HID driver's `hid_keyboard[]`), and take the layout from Android.
 captured the pointer.
 
 The side keys carry one switch when the host states it before the guest boots
-(`EventQueue::setSwitch`): `SW_CAMERA_LENS_COVER`, on in a session whose cameras
+(`EventQueue::setSwitch`): `SW_CAMERA_LENS_COVER`, on while the session's cameras
 are blocked, which Android reads as its hardware camera privacy switch
 ([`darwin/device/camera`](../camera/README.md)). It is advertised only then, and
 reported as a report of its own ahead of every other event and again after a
 reset, so the guest's input core holds it from the moment it creates the device.
+A change while the guest runs (`EventQueue::changeSwitch`) is reported after
+what is queued, and a reset reports the state in force.
 
 ## Connected state
 

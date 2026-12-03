@@ -439,6 +439,14 @@ kernarium::camera::StateReceiver& cameraStateReceiver()
     return instance;
 }
 
+/* The camera mode of the run under way, which the application changes
+ * (set_camera_mode). */
+kernarium::camera::ModeControl& cameraModeControl()
+{
+    static auto& instance = *new kernarium::camera::ModeControl;
+    return instance;
+}
+
 kernarium::camera::Rotation& cameraRotation()
 {
     static auto& instance = *new kernarium::camera::Rotation;
@@ -1313,6 +1321,21 @@ const char* selectedGuestHibernation()
 }
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* Whether the release's guest follows a change of the camera mode during a
+ * boot, as its own command line says (uml::camera::coverFollowedArgument). A
+ * command line that cannot be read says nothing; the boot reports it. */
+[[nodiscard]] bool releaseFollowsCameraCover(
+    const uml::android::Storage& storage) noexcept
+{
+    try {
+        return uml::camera::releaseFollowsCover(
+            uml::android::readKernelCommandLine(
+                storage.release() / uml::android::releaseCommandLine, {}));
+    } catch (...) {
+        return false;
+    }
+}
+
 void appendKernelCommandLine(
     std::vector<std::string>& arguments,
     const uml::android::Storage& storage,
@@ -1760,7 +1783,7 @@ public:
 
     kernarium::restart::BootStart startBoot(unsigned restarts) override
     {
-        boot_.reset();
+        dropBoot();
         bootIndex.store(restarts, std::memory_order_release);
         /* What the session record says of this boot: an Android guest's
          * console reports when the boot finished, and the record counts the
@@ -1786,9 +1809,12 @@ public:
             if (restarts != 0)
                 gpu_.startNextConnection();
             boot_ = buildBoot();
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+            attachCameraMode();
+#endif
             return kernarium::restart::BootStart::built;
         } catch (const std::exception& error) {
-            boot_.reset();
+            dropBoot();
             std::fprintf(
                 stderr,
                 restarts == 0 ? "Kernarium: startup failed: %s\n" :
@@ -1796,7 +1822,7 @@ public:
                 error.what());
             return kernarium::restart::BootStart::failed;
         } catch (...) {
-            boot_.reset();
+            dropBoot();
             std::fputs(restarts == 0 ? "Kernarium: startup failed\n" :
                                        "Kernarium: unable to restart the guest\n",
                 stderr);
@@ -1857,7 +1883,7 @@ public:
 
     void stopBoot() noexcept override
     {
-        boot_.reset();
+        dropBoot();
         /* The guest records no more; its sound device is gone, so nothing
          * reports after this. */
         microphoneSwitch()->reportCapture(
@@ -1928,6 +1954,35 @@ public:
     }
 
 private:
+    /* Ends the boot: nothing switches its cameras any more, and its services
+     * stop. */
+    void dropBoot() noexcept
+    {
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        cameraModeControl().bootEnds();
+#endif
+        boot_.reset();
+    }
+
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    /* A boot whose guest follows a change of the camera mode is switched by
+     * the application's set_camera_mode: its cameras and the lens cover of its
+     * side keys. */
+    void attachCameraMode()
+    {
+        if (boot_->cameraModeSwitch == nullptr) {
+            cameraModeControl().attach({});
+            return;
+        }
+        cameraModeControl().attach(
+            [modeSwitch = boot_->cameraModeSwitch,
+             keyboard = boot_->keyboard.get()](uml::camera::CameraMode mode) {
+                modeSwitch->set(mode);
+                (void)keyboard->changeSwitch(mode == uml::camera::CameraMode::blocked);
+            });
+    }
+#endif
+
     struct Boot final {
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* Before the devices whose threads call it, so it outlives them. */
@@ -1946,8 +2001,10 @@ private:
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* The GNSS receiver. */
         std::optional<uml::gnss::InProcessService> gnss;
-        /* The cameras, when the host has any. */
+        /* The cameras, when the host has any, and the way to change their
+         * mode for a guest that follows a change. */
         std::unique_ptr<uml::gpu::InProcessVhostUserService> camera;
+        std::shared_ptr<uml::camera::CameraModeSwitch> cameraModeSwitch;
         /* The hardware keyboard, mouse, pointer and stylus, the last Virtio
          * devices of the boot. */
         std::unique_ptr<uml::input::virtio::InProcessInputService>
@@ -2123,19 +2180,28 @@ private:
          * report Android's camera lens cover; a host with no camera gets no
          * device and no cover. */
         kernarium::camera::recompose(cameras_);
+        /* The boot starts with the run's mode in force, which the application
+         * may have changed since the run began. */
+        const auto cameraMode = cameraModeControl().bootStarts();
         std::printf(
-            "Kernarium: cameras: layout %s, %s, %s, device turned %u degrees\n",
+            "Kernarium: cameras: layout %s, %s, %s%s, device turned %u "
+            "degrees\n",
             cameras_.layout.c_str(),
             cameras_.tier == uml::camera::CameraTier::small
                 ? "small tier" : "large tier",
-            request_.camera.mode == uml::camera::CameraMode::live
-                ? "live" : "blocked",
+            cameraMode == uml::camera::CameraMode::live ? "live" : "blocked",
+            request_.camera.coverFollowed ? ", switched in the boot" : "",
             cameraRotation().degrees());
         if (cameras_.hasCameras()) {
             auto cameraOptions = kernarium::camera::deviceOptions(
-                cameras_, request_.camera.mode,
+                cameras_, cameraMode,
                 cameraStateReceiver(), cameraRotation(),
                 cameraBackgroundVideo());
+            if (request_.camera.coverFollowed) {
+                boot->cameraModeSwitch =
+                    std::make_shared<uml::camera::CameraModeSwitch>();
+                cameraOptions.modeSwitch = boot->cameraModeSwitch;
+            }
             /* A still that does not end in a picture says why in the session
              * record's camera slot, which a bug report carries (numbers and
              * fixed words only). */
@@ -2167,9 +2233,10 @@ private:
                 uml::camera::cameraDeviceId));
         }
         if (uml::camera::lensCoverAdvertised(
-                request_.camera.mode, cameras_.layout))
+                cameraMode, cameras_.layout, request_.camera.coverFollowed))
             boot->keyboard->setSwitch(
-                {uml::input::virtio::protocol::switchCameraLensCover, true});
+                {uml::input::virtio::protocol::switchCameraLensCover,
+                 cameraMode == uml::camera::CameraMode::blocked});
         /* The hardware keyboard, mouse, pointer and stylus come last, in
          * that order, and stay unplugged until the application plugs them;
          * they are found by name, never by the device's index. */
@@ -2769,6 +2836,8 @@ int runtimeRun(
             request.identity = resolved.identity;
             request.androidStorage.emplace(
                 release, folders, request.hostMediaPath);
+            request.camera.coverFollowed =
+                releaseFollowsCameraCover(*request.androidStorage);
             /* The root ramdisk is the release's own file; a release that has
              * none cannot be asked for root. */
             request.androidRoot = kernarium::androidroot::rootMode(*boot);
@@ -2883,8 +2952,11 @@ int runtimeRun(
             request.gpuBudgetBytes = gpuBudget.budget.bytes;
             auto cameras = presentCameras(request);
             cameraReserve = uml::camera::liveCameraReserveMiB(
-                                request.camera.mode, cameras.layout,
-                                cameras.reserved, cameras.tier) *
+                                request.camera.mayGoLive
+                                    ? uml::camera::CameraMode::live
+                                    : uml::camera::CameraMode::blocked,
+                                cameras.layout, cameras.reserved,
+                                cameras.tier) *
                 mebibyte;
 #endif
             /* A pool of zero is no limit to the renderer: a reserve that
@@ -2973,6 +3045,9 @@ int runtimeRun(
 #endif
             request.initrdArgument = initrd.kernelArgument();
 #endif
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+            const auto cameraRequest = request.camera;
+#endif
             /* Every boot's device services end before guest RAM is released. */
             RestartableGuest guest {
                 std::move(request),
@@ -2982,6 +3057,15 @@ int runtimeRun(
                 network};
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
             guest.adoptCameras(std::move(cameras));
+            /* The run's camera mode, which the application may change until
+             * the run ends. */
+            struct CameraModeRun final {
+                explicit CameraModeRun(const kernarium::camera::Request& camera)
+                {
+                    cameraModeControl().begin(camera);
+                }
+                ~CameraModeRun() { cameraModeControl().end(); }
+            } cameraModeRun {cameraRequest};
 #endif
             const uml_emulator_config config {
                 .abi_version = UML_EMULATOR_ABI_VERSION,
@@ -3826,6 +3910,17 @@ void runtimeSetMicrophoneStateCallback(
     });
 }
 
+int runtimeSetCameraMode(uint32_t mode)
+{
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    return cameraModeControl().set(mode);
+#else
+    /* A Linux guest has no cameras. */
+    (void)mode;
+    return -ENODEV;
+#endif
+}
+
 void runtimeSetCameraStateCallback(
     kernarium_runtime_camera_state_callback callback,
     void* context)
@@ -4190,6 +4285,7 @@ const kernarium_runtime_api runtimeApi {
     .answer_rescue_prompt = runtimeAnswerRescuePrompt,
     .send_stylus = runtimeSendStylus,
     .set_microphone_state_callback = runtimeSetMicrophoneStateCallback,
+    .set_camera_mode = runtimeSetCameraMode,
 };
 
 } // namespace

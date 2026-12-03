@@ -66,8 +66,7 @@ public struct CameraReservePlan: Equatable, Sendable {
     }
 }
 
-/// What a session's cameras do, fixed when the guest starts: the guest lists
-/// the same cameras either way.
+/// What a session's cameras do: the guest lists the same cameras either way.
 public enum CameraMode: Equatable, Sendable {
     /// Every frame is black, and the host opens no capture session, so iOS's
     /// camera indicator cannot light.
@@ -77,12 +76,18 @@ public enum CameraMode: Equatable, Sendable {
 }
 
 /// The session's camera mode: live only while Camera is not off and iOS lets
-/// Andarium capture at the moment the guest starts. Off, access that iOS
-/// refuses or has not been asked for, and a device without cameras are all
-/// blocked.
+/// Andarium capture. Off, access that iOS refuses or has not been asked for,
+/// and a device without cameras are all blocked.
 public enum CameraSession {
     public static func mode(choice: PermissionChoice, access: CameraAccess) -> CameraMode {
         choice.gives(allowed: access == .authorized) ? .live : .blocked
+    }
+
+    /// Whether a session that starts blocked may turn live while it runs:
+    /// Camera is not off and iOS has not been asked, so the question Android's
+    /// use asks can let Andarium capture.
+    public static func mayTurnLive(choice: PermissionChoice, access: CameraAccess) -> Bool {
+        choice != .off && access == .notDetermined
     }
 }
 
@@ -110,9 +115,8 @@ public enum CameraNotice: Hashable, Sendable {
     /// then, and the guest gets black frames until they no longer do.
     case pausedForOtherApps
     /// A guest app opened a camera while Camera is off: it got black frames.
-    /// The row decides at the start of the run and nothing changes it until
-    /// the guest powers off, so the notice says to shut the guest down and
-    /// turn it on.
+    /// The notice says where to turn Camera on, which applies at the next
+    /// start where the run holds no live camera.
     case cameraOff
 
     /// What the host's state raises, before the screens decide whether the

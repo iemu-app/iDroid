@@ -683,12 +683,13 @@ address space holds, so this is a fallback.
   The guest has a device only while its choice is not Off and iOS allows it.
   Choosing On asks iOS at once where it has not been asked; Ask asks it the
   first time Android uses the device (`AppModel.guestUses`): the location
-  receiver powering on, or a recording that begins (the runtime's microphone
-  state, runtime API 51, `AppModel.microphoneCaptureChanged`), while the
-  camera under Ask is On where iOS allows it already and Off elsewhere. A
-  refusal, or access taken away, makes On Ask. The microphone and the location
-  change at once in a run: a recording that began in silence under Ask hears
-  the microphone from iOS's yes on.
+  receiver powering on, a recording that begins (the runtime's microphone
+  state, runtime API 51, `AppModel.microphoneCaptureChanged`), or an app that
+  opens a blocked camera (`KERNARIUM_RUNTIME_CAMERA_STATE_BLOCKED_IN_USE`,
+  `AppModel.cameraStateReported`). A refusal, or access taken away, makes On
+  Ask. The microphone and the location change at once in a run: a recording
+  that began in silence under Ask hears the microphone from iOS's yes on. The
+  camera does where Android follows a change (below).
 - **Location.** iOS is asked for when-in-use access; Andarium has no
   background or Always access. The position is read only while the choice is
   not Off, iOS allows it, Andarium is in front, a normal run goes on and the
@@ -724,12 +725,17 @@ address space holds, so this is a fallback.
 - **Camera.** Camera follows Microphone under Permissions. The guest always
   lists the host's cameras (the layout is composed from them, with no
   permission asked), and the choice decides one thing: whether the host
-  captures. It is
-  read once, when the guest starts, as the boot request's
-  `android_camera_mode` (runtime API 37), so a change in a run applies at the
-  next start: live only while it is not Off and iOS allows it, otherwise
+  captures: live only while it is not Off and iOS allows it, otherwise
   blocked, which gives the guest black frames, opens no capture session and
-  reports Android's camera lens cover. The row says why when iOS refuses or the
+  reports Android's camera lens cover. A start states it as the boot request's
+  `android_camera_mode` (runtime API 37), blocked with a live session's memory
+  held (`BLOCKED_MAY_GO_LIVE`, runtime API 51) where the choice is not Off and
+  iOS has not been asked (`AppModel.cameraMayTurnLive`). A change of the
+  choice or of iOS's access in a run is told to the runtime
+  (`set_camera_mode`, `AppModel.cameraModeChanged`): a release whose guest
+  follows it switches the cameras and the lens cover at once, any other at its
+  next boot, and a run that started blocked without that memory turns live
+  only at the next start. The row says why when iOS refuses or the
   device restricts the camera, and choosing On then explains why and, for a
   refusal, offers Settings. A device with no camera shows the row Off and
   disabled with a note and keeps the person's
@@ -743,7 +749,8 @@ address space holds, so this is a fallback.
   opens a camera while the session is blocked, the runtime reports it
   (`KERNARIUM_RUNTIME_CAMERA_STATE_BLOCKED_IN_USE`, runtime API 39) and the
   session shows a notice that Camera is off and can be turned on in Settings,
-  for the next start. A dismissal holds for the run; an undismissed
+  for the next start; while iOS asks the question that use raised under Ask,
+  the notice waits. A dismissal holds for the run; an undismissed
   notice goes shortly after the guest closes the camera and returns at a
   later open; it is not shown on a device with no camera to share. Camera apps
   in the guest save a photo taken

@@ -7,16 +7,19 @@
 #include "camera/camera_device.hpp"
 #include "camera/camera_diagnostics.hpp"
 #include "camera/camera_layout.hpp"
+#include "camera/camera_mode_switch.hpp"
 #include "camera/camera_orientation.hpp"
 #include "camera/camera_source.hpp"
 #include "camera/camera_tiers.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits.h>
 #include <memory>
 #include <mutex>
@@ -29,9 +32,10 @@
 namespace kernarium::camera {
 
 /* The cameras an Android guest is given (runtime API 37): what the boot request
- * says about them, the layout composed from the host's cameras, and the two
+ * says about them, the layout composed from the host's cameras, and the
  * statements the application makes while the guest runs, the camera state it
- * hears and the rotation it gives. darwin/device/camera/README.md owns the
+ * hears, the rotation it gives and the mode it changes (runtime API 51).
+ * darwin/device/camera/README.md owns the
  * device and the layouts. */
 
 /* What a request states before the camera mode and the calibration path were
@@ -44,6 +48,13 @@ inline constexpr std::size_t bootSizeBeforeCalibrationPath =
 /* The camera part of a boot request. */
 struct Request {
     uml::camera::CameraMode mode {uml::camera::CameraMode::blocked};
+    /* The run may be made live (LIVE or BLOCKED_MAY_GO_LIVE): it holds a live
+     * session's memory. */
+    bool mayGoLive {};
+    /* The release's guest follows a change of the mode during a boot
+     * (`uml::camera::coverFollowedArgument`); the runtime finds it in the
+     * release, not in the request. */
+    bool coverFollowed {};
     /* Where the colour data a Bayer still teaches is kept; in memory when
      * empty. */
     std::string calibrationDirectory;
@@ -78,6 +89,10 @@ struct Request {
             break;
         case KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE:
             request.mode = uml::camera::CameraMode::live;
+            request.mayGoLive = true;
+            break;
+        case KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE:
+            request.mayGoLive = true;
             break;
         default:
             request.unknownMode = true;
@@ -270,6 +285,123 @@ private:
     kernarium_runtime_camera_state_callback callback_ {};
     void* context_ {};
     int state_ {KERNARIUM_RUNTIME_CAMERA_STATE_IDLE};
+};
+
+/* The camera mode of the run under way (runtime API 51): the boot request's at
+ * its start and the application's after it (set_camera_mode), each boot
+ * starting with the mode in force. A boot whose guest follows a change
+ * (`Request::coverFollowed`) is switched at once, its cameras and Android's
+ * lens cover, through what it attaches; any other keeps its mode until the
+ * run's next boot. A run that holds no memory for a live session is never made
+ * live. Any thread may call any member; what a boot attaches runs under the
+ * control's lock, so once its boot has ended nothing switches it. */
+class ModeControl final {
+public:
+    using Apply = std::function<void(uml::camera::CameraMode)>;
+
+    /* A run begins with the request's camera part. */
+    void begin(const Request& request)
+    {
+        std::lock_guard lock(mutex_);
+        running_ = true;
+        mode_ = request.mode;
+        mayGoLive_ = request.mayGoLive;
+        follows_ = request.coverFollowed;
+        booted_ = false;
+        apply_ = {};
+    }
+
+    /* The run ended: the mode belongs to it. */
+    void end()
+    {
+        std::lock_guard lock(mutex_);
+        running_ = false;
+        booted_ = false;
+        apply_ = {};
+    }
+
+    /* A boot of the run is built: the mode it starts with. */
+    [[nodiscard]] uml::camera::CameraMode bootStarts()
+    {
+        std::lock_guard lock(mutex_);
+        booted_ = true;
+        bootMode_ = mode_;
+        return mode_;
+    }
+
+    /* The boot is built: `apply` switches its cameras and lens cover, and a
+     * mode set since it started is applied now. A boot that has nothing to
+     * switch attaches nothing. */
+    void attach(Apply apply)
+    {
+        std::lock_guard lock(mutex_);
+        apply_ = std::move(apply);
+        switchBoot();
+    }
+
+    /* The boot ended. */
+    void bootEnds()
+    {
+        std::lock_guard lock(mutex_);
+        booted_ = false;
+        apply_ = {};
+    }
+
+    /* The application's change: `value` is a KERNARIUM_RUNTIME_ANDROID_CAMERA_
+     * mode, and the answer set_camera_mode's. */
+    [[nodiscard]] int set(std::uint32_t value)
+    {
+        uml::camera::CameraMode mode;
+        switch (value) {
+        case KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED:
+            mode = uml::camera::CameraMode::blocked;
+            break;
+        case KERNARIUM_RUNTIME_ANDROID_CAMERA_LIVE:
+            mode = uml::camera::CameraMode::live;
+            break;
+        default:
+            return -EINVAL;
+        }
+        std::lock_guard lock(mutex_);
+        if (!running_)
+            return -ENODEV;
+        if (mode == uml::camera::CameraMode::live && !mayGoLive_)
+            return -EPERM;
+        mode_ = mode;
+        if (!booted_ || mode == bootMode_)
+            return KERNARIUM_RUNTIME_CAMERA_MODE_NOW;
+        if (!follows_)
+            return KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT;
+        switchBoot();
+        return KERNARIUM_RUNTIME_CAMERA_MODE_NOW;
+    }
+
+    /* The mode in force, which the next boot starts with. */
+    [[nodiscard]] uml::camera::CameraMode mode()
+    {
+        std::lock_guard lock(mutex_);
+        return mode_;
+    }
+
+private:
+    void switchBoot()
+    {
+        if (!apply_ || mode_ == bootMode_)
+            return;
+        apply_(mode_);
+        bootMode_ = mode_;
+    }
+
+    std::mutex mutex_;
+    bool running_ {};
+    uml::camera::CameraMode mode_ {uml::camera::CameraMode::blocked};
+    bool mayGoLive_ {};
+    bool follows_ {};
+    /* A boot of the run has started and not ended, and the mode its devices
+     * have. */
+    bool booted_ {};
+    uml::camera::CameraMode bootMode_ {uml::camera::CameraMode::blocked};
+    Apply apply_;
 };
 
 /* The turn of the device body the application states: the clockwise degrees
