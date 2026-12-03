@@ -315,7 +315,8 @@ public enum WebViewMessage: Equatable, Sendable {
         case let .state(state):
             return (["t": "webview.state", "id": state.id, "url": state.url, "title": state.title,
                      "progress": state.progress, "back": state.canGoBack, "forward": state.canGoForward,
-                     "loading": state.loading], Data())
+                     "loading": state.loading, "history": state.history.map(\.fields), "index": state.index],
+                    Data())
         case let .page(id, finished, url):
             return (["t": "webview.page", "id": id, "finished": finished, "url": url], Data())
         case let .result(request, value):
@@ -468,10 +469,13 @@ public enum WebViewMessage: Equatable, Sendable {
             let cookies = (fields["cookies"] as? [[String: Any]] ?? []).compactMap(WebCookie.init(fields:))
             return .cookies(uid: try int("uid"), cookies: cookies)
         case "webview.state":
+            let history = (fields["history"] as? [[String: Any]] ?? []).compactMap(WebHistoryEntry.init(fields:))
+            let index = fields["index"] as? Int ?? -1
             return .state(WebViewState(
                 id: try int("id"), url: fields["url"] as? String ?? "", title: fields["title"] as? String ?? "",
                 progress: fields["progress"] as? Int ?? 0, canGoBack: fields["back"] as? Bool ?? false,
-                canGoForward: fields["forward"] as? Bool ?? false, loading: fields["loading"] as? Bool ?? false))
+                canGoForward: fields["forward"] as? Bool ?? false, loading: fields["loading"] as? Bool ?? false,
+                history: history, index: history.indices.contains(index) ? index : -1))
         case "webview.page":
             return .page(id: try int("id"), finished: fields["finished"] as? Bool ?? false, url: try string("url"))
         case "webview.result":
@@ -499,9 +503,14 @@ public struct WebViewState: Equatable, Sendable {
     public var canGoBack: Bool
     public var canGoForward: Bool
     public var loading: Bool
+    /// The view's back-forward list, oldest first, as `copyBackForwardList`
+    /// gives it: at most `WebHistoryEntry.limit` entries each side of the
+    /// current one, which `index` names (-1 with no page).
+    public var history: [WebHistoryEntry]
+    public var index: Int
 
     public init(id: Int, url: String, title: String, progress: Int, canGoBack: Bool, canGoForward: Bool,
-                loading: Bool) {
+                loading: Bool, history: [WebHistoryEntry] = [], index: Int = -1) {
         self.id = id
         self.url = url
         self.title = title
@@ -509,6 +518,40 @@ public struct WebViewState: Equatable, Sendable {
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         self.loading = loading
+        self.history = history
+        self.index = index
+    }
+}
+
+/// A page of a web view's back-forward list.
+public struct WebHistoryEntry: Equatable, Sendable {
+    /// The entries kept on each side of the current one.
+    public static let limit = 50
+
+    public var url: String
+    public var title: String
+
+    public init(url: String, title: String) {
+        self.url = url
+        self.title = title
+    }
+
+    /// The list WebKit has, its back and forward parts trimmed to `limit`
+    /// nearest the current entry; with no current entry, none.
+    public static func list(back: [WebHistoryEntry], current: WebHistoryEntry?, forward: [WebHistoryEntry])
+        -> (entries: [WebHistoryEntry], index: Int) {
+        guard let current else { return ([], -1) }
+        let back = back.suffix(limit)
+        return (Array(back) + [current] + forward.prefix(limit), back.count)
+    }
+
+    var fields: [String: Any] {
+        ["url": url, "title": title]
+    }
+
+    init?(fields: [String: Any]) {
+        guard let url = fields["url"] as? String else { return nil }
+        self.init(url: url, title: fields["title"] as? String ?? "")
     }
 }
 

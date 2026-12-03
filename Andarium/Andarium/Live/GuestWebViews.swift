@@ -604,10 +604,17 @@ final class GuestWebViews: NSObject {
     private func sendState(_ entry: Entry, title: String? = nil) {
         let view = entry.view
         let shown = view.title ?? ""
+        let pages = view.backForwardList
+        let item: (WKBackForwardListItem) -> WebHistoryEntry = {
+            WebHistoryEntry(url: $0.url.absoluteString, title: $0.title ?? "")
+        }
+        let history = WebHistoryEntry.list(back: pages.backList.map(item), current: pages.currentItem.map(item),
+                                           forward: pages.forwardList.map(item))
         let state = WebViewState(
             id: entry.id, url: view.url?.absoluteString ?? "", title: shown.isEmpty ? title ?? "" : shown,
             progress: Int((view.estimatedProgress * 100).rounded()), canGoBack: view.canGoBack,
-            canGoForward: view.canGoForward, loading: view.isLoading)
+            canGoForward: view.canGoForward, loading: view.isLoading, history: history.entries,
+            index: history.index)
         guard state != entry.sentState else { return }
         entry.sentState = state
         send?(.state(state))
