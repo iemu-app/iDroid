@@ -725,6 +725,12 @@ PRODUCT_PACKAGES += kernarium_time_zone_script
 # an older release created with it on. It runs from system_ext in a core domain of its own.
 PRODUCT_PACKAGES += kernarium_keyboard_default_script
 
+# The screen goes off after Android's minute when nothing keeps it on (the SettingsProvider
+# overlay), and the host then lets the device lock. Once boot completes this script moves a
+# guest whose settings an older release created with the screen on for good, once. It runs
+# from system_ext in a core domain of its own.
+PRODUCT_PACKAGES += kernarium_screen_default_script
+
 # Andarium's Add to Home Screen needs the launcher applications with their labels (in the guest's
 # language) and icons, and a safe way to start one. The adb shell user runs this command: a Java tool
 # started through app_process, so it needs no service and no permission of its own

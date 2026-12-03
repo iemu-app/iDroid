@@ -626,10 +626,11 @@ void keyboardAdvertisesEvdevKeysAndLeds()
     require(bit(leds, 2));
 }
 
-// Android's Generic key layout maps KEY_BACK and KEY_HOMEPAGE to BACK and
-// HOME, and the guest's input core delivers only advertised keys.
-void keyboardAdvertisesBackAndHomeAndNothingElseAbove127()
+// Android's key layouts map KEY_WAKEUP, KEY_BACK and KEY_HOMEPAGE to WAKEUP,
+// BACK and HOME, and the guest's input core delivers only advertised keys.
+void keyboardAdvertisesWakeupBackAndHomeAndNothingElseAbove127()
 {
+    require(protocol::keyWakeup == 143);
     require(protocol::keyBack == 158);
     require(protocol::keyHomepage == 172);
 
@@ -637,6 +638,7 @@ void keyboardAdvertisesBackAndHomeAndNothingElseAbove127()
     VirtioInputDevice device(DeviceKind::keyboard, events);
     select(device, protocol::configEventBits, protocol::eventKey);
     const auto keys = configuration(device);
+    require(bit(keys, protocol::keyWakeup));
     require(bit(keys, protocol::keyBack));
     require(bit(keys, protocol::keyHomepage));
     // The map ends at the highest advertised key.
@@ -645,7 +647,7 @@ void keyboardAdvertisesBackAndHomeAndNothingElseAbove127()
     constexpr std::uint16_t bitmapBits = 128U * 8U;
     for (std::uint16_t code = 0; code < bitmapBits; ++code) {
         const bool expected = (code >= 1U && code <= 127U) ||
-            code == 158U || code == 172U;
+            code == 143U || code == 158U || code == 172U;
         require(bit(keys, code) == expected);
         require(protocol::keyboardAdvertisesKey(code) == expected);
     }
@@ -657,6 +659,7 @@ void keyboardAdvertisesBackAndHomeAndNothingElseAbove127()
     VirtioInputDevice touchscreen(DeviceKind::touchscreen, events);
     select(touchscreen, protocol::configEventBits, protocol::eventKey);
     const auto touchKeys = configuration(touchscreen);
+    require(!bit(touchKeys, protocol::keyWakeup));
     require(!bit(touchKeys, protocol::keyBack));
     require(!bit(touchKeys, protocol::keyHomepage));
 }
@@ -1716,7 +1719,7 @@ int main()
     aReportFitsItsBuffer();
     aCancelReachesTheGuestInOrderAsTwoReports();
     keyboardAdvertisesEvdevKeysAndLeds();
-    keyboardAdvertisesBackAndHomeAndNothingElseAbove127();
+    keyboardAdvertisesWakeupBackAndHomeAndNothingElseAbove127();
     keyboardDeliversBackAndHomeAsKeyEvents();
     sideKeysReportALensCoverSwitchOnlyWhenTheHostStatesOne();
     aSwitchIsReportedAheadOfTheKeysAndOnlyForAFixedDevice();

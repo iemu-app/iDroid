@@ -18,6 +18,7 @@ import zipfile
 import zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -297,6 +298,8 @@ REQUIRED_ENTRIES = {
     "SYSTEM_EXT/etc/init/kernarium_time_zone.rc",
     "SYSTEM_EXT/bin/kernarium_keyboard_default.sh",
     "SYSTEM_EXT/etc/init/kernarium_keyboard_default.rc",
+    "SYSTEM_EXT/bin/kernarium_screen_default.sh",
+    "SYSTEM_EXT/etc/init/kernarium_screen_default.rc",
     "SYSTEM_EXT/bin/kernarium_apps",
     "SYSTEM_EXT/framework/kernarium_apps.jar",
     "VENDOR/usr/keylayout/Vendor_1af4_Product_0002.kl",
@@ -1076,10 +1079,77 @@ KEYBOARD_DEFAULT_SCRIPT_FORBIDDEN = (
     "--user",
     "svc ",
 )
-KEYBOARD_DEFAULT_TRANSITION = re.compile(
-    rb"^\(typetransition init(?:_[0-9]+)? kernarium_keyboard_default_exec process "
-    rb"kernarium_keyboard_default\)$",
-    re.MULTILINE,
+# The screen goes off after Android's minute when nothing keeps it on (the SettingsProvider
+# overlay's default), so that the system may suspend and the host lets its device lock. A guest
+# whose settings an older release created kept the screen on for good (INT_MAX, which Android's own
+# settings never offer), and a script of the same shape moves it to the minute once
+# (overlay/tools/kernarium_screen_default.sh, in a core domain of its own).
+SCREEN_DEFAULT_SERVICE = (
+    "kernarium_screen_default", "/system_ext/bin/kernarium_screen_default.sh"
+)
+SCREEN_DEFAULT_MARKER = "persist.sys.kernarium.screen_default"
+SCREEN_DEFAULT_MARKER_TYPE = "kernarium_screen_default_prop"
+SCREEN_DEFAULT_SCRIPT_REQUIRED = (
+    "cmd settings get system screen_off_timeout",
+    "cmd settings put system screen_off_timeout 60000",
+    "2147483647)",
+    SCREEN_DEFAULT_MARKER,
+    'setprop "$marker" 1',
+)
+SCREEN_DEFAULT_SCRIPT_FORBIDDEN = (
+    "settings put secure",
+    "settings put global",
+    "settings delete",
+    "settings reset",
+    "--user",
+    "svc ",
+)
+
+
+class SettingsDefaultScript(NamedTuple):
+    """A script that moves a guest an older release created to one of the product's defaults, once."""
+
+    service: str
+    executable: str
+    marker: str
+    marker_type: str
+    required: tuple[str, ...]
+    forbidden: tuple[str, ...]
+    # What the script may do, and the name of its domain in messages.
+    allowed: str
+    label: str
+
+    @property
+    def transition(self) -> re.Pattern[bytes]:
+        return re.compile(
+            rb"^\(typetransition init(?:_[0-9]+)? "
+            + re.escape(self.service.encode())
+            + rb"_exec process "
+            + re.escape(self.service.encode())
+            + rb"\)$",
+            re.MULTILINE,
+        )
+
+
+SETTINGS_DEFAULT_SCRIPTS = (
+    SettingsDefaultScript(
+        *KEYBOARD_DEFAULT_SERVICE,
+        KEYBOARD_DEFAULT_MARKER,
+        KEYBOARD_DEFAULT_MARKER_TYPE,
+        KEYBOARD_DEFAULT_SCRIPT_REQUIRED,
+        KEYBOARD_DEFAULT_SCRIPT_FORBIDDEN,
+        "read the on-screen keyboard setting and turn it off, once",
+        "keyboard default",
+    ),
+    SettingsDefaultScript(
+        *SCREEN_DEFAULT_SERVICE,
+        SCREEN_DEFAULT_MARKER,
+        SCREEN_DEFAULT_MARKER_TYPE,
+        SCREEN_DEFAULT_SCRIPT_REQUIRED,
+        SCREEN_DEFAULT_SCRIPT_FORBIDDEN,
+        "read the screen timeout and move the old default to a minute, once",
+        "screen default",
+    ),
 )
 # The launcher-application command of Add to Home Screen (overlay/app_shortcuts) is a Java tool
 # started through app_process: a wrapper script and a jar on system_ext. It keeps no property and no
@@ -1786,12 +1856,14 @@ def check_boot_policy(
         ),
         read_small(archive, infos["SYSTEM_EXT/bin/kernarium_time_zone.sh"]),
     )
-    check_keyboard_default(
-        read_small(archive, infos["SYSTEM_EXT/etc/init/kernarium_keyboard_default.rc"]).decode(
-            "utf-8", errors="strict"
-        ),
-        read_small(archive, infos["SYSTEM_EXT/bin/kernarium_keyboard_default.sh"]),
-    )
+    for script in SETTINGS_DEFAULT_SCRIPTS:
+        check_settings_default(
+            script,
+            read_small(archive, infos[f"SYSTEM_EXT/etc/init/{script.service}.rc"]).decode(
+                "utf-8", errors="strict"
+            ),
+            read_small(archive, infos[f"SYSTEM_EXT/bin/{script.service}.sh"]),
+        )
     check_apps_command(
         read_small(archive, infos[APPS_WRAPPER]),
         read_small(archive, infos[APPS_JAR]),
@@ -4633,13 +4705,15 @@ def check_kernel_policy(
             "utf-8", errors="strict"
         ),
     )
-    check_keyboard_default_policy(
-        system_ext_policy,
-        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
-        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_property_contexts"]).decode(
-            "utf-8", errors="strict"
-        ),
-    )
+    for script in SETTINGS_DEFAULT_SCRIPTS:
+        check_settings_default_policy(
+            script,
+            system_ext_policy,
+            read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
+            read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_property_contexts"]).decode(
+                "utf-8", errors="strict"
+            ),
+        )
     check_property_writers(
         platform_policy,
         vendor_policy,
@@ -5169,9 +5243,9 @@ def check_time_zone_policy(
         fail(f"system_ext property contexts do not label {TIME_ZONE_MARKER}")
 
 
-def check_keyboard_default(rc_payload: str, script: bytes) -> None:
-    """The script that moves an older guest to the on-screen keyboard default runs once after boot."""
-    name, executable = KEYBOARD_DEFAULT_SERVICE
+def check_settings_default(script_spec: SettingsDefaultScript, rc_payload: str, script: bytes) -> None:
+    """A script that moves an older guest to a product default runs once after boot, and does only that."""
+    name, executable = script_spec.service, script_spec.executable
     service = init_services(rc_payload).get(name)
     if service is None or service[0] != executable:
         fail(f"system_ext init policy does not declare the {name} service at {executable}")
@@ -5189,28 +5263,28 @@ def check_keyboard_default(rc_payload: str, script: bytes) -> None:
         for line in script.decode("utf-8", errors="strict").splitlines()
         if not line.lstrip().startswith("#")
     )
-    for token in KEYBOARD_DEFAULT_SCRIPT_REQUIRED:
+    for token in script_spec.required:
         if token not in code:
             fail(f"{executable} does not contain '{token}'")
-    for token in KEYBOARD_DEFAULT_SCRIPT_FORBIDDEN:
+    for token in script_spec.forbidden:
         if token in code:
-            fail(
-                f"{executable} contains '{token}': it may only read the on-screen keyboard setting "
-                "and turn it off, once"
-            )
+            fail(f"{executable} contains '{token}': it may only {script_spec.allowed}")
 
 
-def check_keyboard_default_policy(
-    system_ext_policy: bytes, system_ext_file_contexts: bytes, system_ext_property_contexts: str
+def check_settings_default_policy(
+    script_spec: SettingsDefaultScript,
+    system_ext_policy: bytes,
+    system_ext_file_contexts: bytes,
+    system_ext_property_contexts: str,
 ) -> None:
     """The script runs in its own core domain, uses only the settings service, sets only its marker."""
-    domain = KEYBOARD_DEFAULT_SERVICE[0]
-    if file_context_label(system_ext_file_contexts, KEYBOARD_DEFAULT_SERVICE[1]) != (
+    domain, label = script_spec.service, script_spec.label
+    if file_context_label(system_ext_file_contexts, script_spec.executable) != (
         f"u:object_r:{domain}_exec:s0"
     ):
-        fail(f"system_ext file contexts do not label {KEYBOARD_DEFAULT_SERVICE[1]}")
-    if not KEYBOARD_DEFAULT_TRANSITION.search(system_ext_policy):
-        fail("system_ext policy does not move init into the keyboard default domain")
+        fail(f"system_ext file contexts do not label {script_spec.executable}")
+    if not script_spec.transition.search(system_ext_policy):
+        fail(f"system_ext policy does not move init into the {label} domain")
 
     def has(source: str, target: str, object_class: bytes, permission: bytes) -> bool:
         return any(
@@ -5223,7 +5297,7 @@ def check_keyboard_default_policy(
 
     for source, target, object_class, permission, why in (
         (domain, "settings_service", b"service_manager", b"find",
-         "cmd finds the settings service to read and write the on-screen keyboard setting"),
+         "cmd finds the settings service to read and write the setting"),
         (domain, "system_server", b"binder", b"transfer",
          "cmd hands the service the receiver of its result"),
         ("system_server", domain, b"binder", b"call",
@@ -5238,29 +5312,28 @@ def check_keyboard_default_policy(
                 f"system_ext policy does not allow {source} {target} {object_class.decode()} "
                 f"{permission.decode()}: {why}"
             )
-    if KEYBOARD_DEFAULT_MARKER_TYPE not in cil_attribute_members(
-        system_ext_policy, "system_property_type"
-    ):
-        fail(f"system_ext policy does not define the system-owned {KEYBOARD_DEFAULT_MARKER_TYPE}")
+    marker, marker_type = script_spec.marker, script_spec.marker_type
+    if marker_type not in cil_attribute_members(system_ext_policy, "system_property_type"):
+        fail(f"system_ext policy does not define the system-owned {marker_type}")
     settable = {
         CIL_PLATFORM_VERSION_SUFFIX.sub("", match.group(2).decode())
         for match in CIL_PROPERTY_SET_RULE.finditer(system_ext_policy)
         if CIL_PLATFORM_VERSION_SUFFIX.sub("", match.group(1).decode()) == domain
         and b"set" in match.group(3).split()
     }
-    if KEYBOARD_DEFAULT_MARKER_TYPE not in settable:
-        fail(f"system_ext policy does not let the keyboard default domain set {KEYBOARD_DEFAULT_MARKER}")
-    if settable != {KEYBOARD_DEFAULT_MARKER_TYPE}:
+    if marker_type not in settable:
+        fail(f"system_ext policy does not let the {label} domain set {marker}")
+    if settable != {marker_type}:
         fail(
-            f"system_ext policy lets the keyboard default domain set {sorted(settable)}, not only "
-            f"its own marker {KEYBOARD_DEFAULT_MARKER_TYPE}"
+            f"system_ext policy lets the {label} domain set {sorted(settable)}, not only "
+            f"its own marker {marker_type}"
         )
     if not any(
-        line.split()[:2] == [KEYBOARD_DEFAULT_MARKER, f"u:object_r:{KEYBOARD_DEFAULT_MARKER_TYPE}:s0"]
+        line.split()[:2] == [marker, f"u:object_r:{marker_type}:s0"]
         for line in system_ext_property_contexts.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ):
-        fail(f"system_ext property contexts do not label {KEYBOARD_DEFAULT_MARKER}")
+        fail(f"system_ext property contexts do not label {marker}")
 
 
 def check_apps_command(wrapper: bytes, jar: bytes, packaged: set[str]) -> None:
@@ -5525,14 +5598,17 @@ def check_icons_app(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo],
 
 # The host's keyboard and mouse are virtio-input devices that Android finds by vendor and product
 # (overlay/input, the product makefile). The side-key keyboard (1af4:0002) carries Power, Volume Up
-# and Down, Back and Home, and its key layout holds those five keys alone: Android would otherwise
+# and Down, Back and Home, and the Wakeup the host sends for a touch on a screen that is off, and its
+# key layout holds those six keys alone: Android would otherwise
 # give it Generic.kl, count it as a full keyboard that is always attached, and never hide its
 # on-screen keyboard for a real one. The keyboard (0003) and the mouse (0004) are external, as a USB
 # keyboard and mouse are, so that a key or a click wakes the screen; the absolute pointer (0005)
 # follows the display's orientation and wakes it too. The three have no key layout or character map
 # of their own: Android's keyboard layout choice belongs to the user.
 INPUT_SIDE_KEY_LAYOUT = "VENDOR/usr/keylayout/Vendor_1af4_Product_0002.kl"
-INPUT_SIDE_KEYS = {116: "POWER", 115: "VOLUME_UP", 114: "VOLUME_DOWN", 158: "BACK", 172: "HOME"}
+INPUT_SIDE_KEYS = {
+    116: "POWER", 143: "WAKEUP", 115: "VOLUME_UP", 114: "VOLUME_DOWN", 158: "BACK", 172: "HOME"
+}
 INPUT_DEVICE_CONFIGURATIONS = {
     "VENDOR/usr/idc/Vendor_1af4_Product_0003.idc": {"device.internal": "0"},
     "VENDOR/usr/idc/Vendor_1af4_Product_0004.idc": {"device.internal": "0"},
@@ -5569,7 +5645,7 @@ def check_input_device_configuration(archive: zipfile.ZipFile, infos: dict[str, 
         keys[int(fields[1])] = fields[2]
     if keys != INPUT_SIDE_KEYS:
         fail(
-            f"{INPUT_SIDE_KEY_LAYOUT} must map the five side keys alone ({INPUT_SIDE_KEYS}), so that "
+            f"{INPUT_SIDE_KEY_LAYOUT} must map the side keys alone ({INPUT_SIDE_KEYS}), so that "
             f"Android does not count the side-key keyboard as a full keyboard: {keys}"
         )
     for path, expected in INPUT_DEVICE_CONFIGURATIONS.items():

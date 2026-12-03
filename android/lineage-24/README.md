@@ -626,7 +626,7 @@ key or a click wakes the screen; the pointer follows the display's orientation.
 None of the three has a key layout of its own: Android picks one for the
 keyboard from the language of the input method, asks when it cannot, and keeps
 the user's choice. The side-key keyboard (1af4:0002: Power, Volume Up and Down,
-Back and Home) has a layout of those five keys alone, so Android no longer counts
+Back, Home and Wakeup) has a layout of those six keys alone, so Android no longer counts
 it as a full keyboard that is always attached. The verifier requires each file's
 content.
 
@@ -640,6 +640,17 @@ own) turns a stored 1 off, once; its marker property records that it has looked,
 so a person who turns the setting on afterwards keeps it on. The setting has no
 history that tells the old default from a person's choice of 1, so a 1 chosen
 earlier is turned off once as well.
+
+The screen goes off after Android's minute when nothing keeps it on (the
+SettingsProvider overlay's `def_screen_off_timeout`); an app that keeps the
+screen on holds it on as on a phone. Android may then suspend, and the host
+lets the device it runs on lock. A guest that an older release created kept the
+screen on for good (`INT_MAX`), so once boot completes
+`kernarium_screen_default` (`overlay/tools`, in a core domain of its own) moves
+a stored `INT_MAX` to the minute, once, under its own marker. Android's settings
+offer no timeout above thirty minutes, so `INT_MAX` is never a person's choice.
+The side-key keyboard maps `KEY_WAKEUP` to WAKEUP, which the host sends for a
+touch on a screen that is off.
 
 While an app holds pointer capture, Android lights the LED_MISC of a cursor
 device that advertises it, and puts it out when the capture ends; the mouse is

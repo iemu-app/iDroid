@@ -106,14 +106,18 @@ inline constexpr std::uint32_t pointerAbsoluteMaximum =
 inline constexpr std::uint32_t pointerSlotCount = 10;
 /* Linux's KEY_POWER, which a host forwards as a phone's power button. */
 inline constexpr std::uint16_t keyPower = 116;
+/* Linux's KEY_WAKEUP, which Android maps to WAKEUP: it turns a screen that is
+ * off on and leaves one that is on as it is, so a host can send it for a touch
+ * on a dark display without knowing for certain that the screen is off. */
+inline constexpr std::uint16_t keyWakeup = 143;
 /* Linux's KEY_BACK and KEY_HOMEPAGE, which Android's Generic key layout maps
  * to BACK and HOME, and a host forwards as a phone's Back and Home keys. */
 inline constexpr std::uint16_t keyBack = 158;
 inline constexpr std::uint16_t keyHomepage = 172;
 /* The keyboard advertises the contiguous codes 1..keyboardKeyMaximum, then
- * Back and Homepage. A guest's input core delivers only advertised keys, so
- * the codes in between and above stay unadvertised, and a Linux guest sees two
- * more keys than before and nothing else. */
+ * Wakeup, Back and Homepage. A guest's input core delivers only advertised
+ * keys, so the codes in between and above stay unadvertised, and a Linux guest
+ * sees three more keys than before and nothing else. */
 inline constexpr std::uint16_t keyboardKeyMaximum = 0x7f;
 inline constexpr std::uint16_t keyboardKeyLast = keyHomepage;
 
@@ -121,7 +125,7 @@ inline constexpr std::uint16_t keyboardKeyLast = keyHomepage;
     std::uint16_t code) noexcept
 {
     return (code >= 1U && code <= keyboardKeyMaximum) ||
-        code == keyBack || code == keyHomepage;
+        code == keyWakeup || code == keyBack || code == keyHomepage;
 }
 
 inline constexpr std::uint8_t propertyDirect = 0x01;

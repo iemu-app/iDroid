@@ -1578,6 +1578,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           boot_tuning_variant: str | None = None,
                           time_zone_variant: str | None = None,
                           keyboard_default_variant: str | None = None,
+                          screen_default_variant: str | None = None,
                           appshell_variant: str | None = None,
                           icons_variant: str | None = None,
                           wallpaper_variant: str | None = None,
@@ -2375,6 +2376,23 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         keyboard_rc = keyboard_rc.replace(old, new)
                 if keyboard_default_variant != "missing-rc":
                     archive.writestr("SYSTEM_EXT/etc/init/kernarium_keyboard_default.rc", keyboard_rc)
+                # The script that moves an older guest to the screen timeout default, with its init file.
+                screen_script = (verifier.parents[1] / "overlay/tools/kernarium_screen_default.sh").read_text()
+                screen_rc = (verifier.parents[1] / "overlay/tools/kernarium_screen_default.rc").read_text()
+                for variant, (old, new) in {
+                    "no-put": ("cmd settings put system screen_off_timeout 60000", "true"),
+                    "writes-another-setting": ("tag=kernarium_screen_default\n",
+                                               "tag=kernarium_screen_default\n"
+                                               "cmd settings put secure show_ime_with_hard_keyboard 1\n"),
+                }.items():
+                    if screen_default_variant == variant:
+                        if old not in screen_script:
+                            fail(f"the screen default script lacks '{old}' for the {variant} variant")
+                        screen_script = screen_script.replace(old, new)
+                if screen_default_variant != "missing-script":
+                    archive.writestr("SYSTEM_EXT/bin/kernarium_screen_default.sh", screen_script)
+                if screen_default_variant != "missing-rc":
+                    archive.writestr("SYSTEM_EXT/etc/init/kernarium_screen_default.rc", screen_rc)
                 # The launcher-application shell command of Add to Home Screen: the tracked wrapper script, and
                 # a jar whose code holds the command's class (a build may strip the code into the odex instead).
                 apps_wrapper = (verifier.parents[1] / "overlay/app_shortcuts/kernarium_apps").read_text()
@@ -2443,6 +2461,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         if keyboard_default_variant == "missing-label"
                         else "/(system_ext|system/system_ext)/bin/kernarium_keyboard_default\\.sh  "
                         "u:object_r:kernarium_keyboard_default_exec:s0\n"
+                    )
+                    + (
+                        ""
+                        if screen_default_variant == "missing-label"
+                        else "/(system_ext|system/system_ext)/bin/kernarium_screen_default\\.sh  "
+                        "u:object_r:kernarium_screen_default_exec:s0\n"
                     ),
                 )
                 vsock_policy = vsock_policy_fixture(verifier, vsock_policy_variant)
@@ -2569,6 +2593,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         if keyboard_default_variant == "missing-marker-context"
                         else "persist.sys.kernarium.keyboard_default    "
                         "u:object_r:kernarium_keyboard_default_prop:s0 exact bool\n"
+                    )
+                    + (
+                        ""
+                        if screen_default_variant == "missing-marker-context"
+                        else "persist.sys.kernarium.screen_default    "
+                        "u:object_r:kernarium_screen_default_prop:s0 exact bool\n"
                     ),
                 )
                 archive.writestr(
@@ -2647,6 +2677,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                        else "kernarium_time_zone_prop ")
                     + ("" if keyboard_default_variant == "marker-not-system"
                        else "kernarium_keyboard_default_prop ")
+                    + ("" if screen_default_variant == "marker-not-system"
+                       else "kernarium_screen_default_prop ")
                     + "))\n"
                     + (
                         ""
@@ -2751,6 +2783,33 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         ""
                         if keyboard_default_variant == "missing-marker-rule"
                         else "(allow kernarium_keyboard_default kernarium_keyboard_default_prop "
+                        "(property_service (set)))\n"
+                    )
+                    + "".join(
+                        rule
+                        for variant, rule in (
+                            ("missing-transition",
+                             "(typetransition init kernarium_screen_default_exec process "
+                             "kernarium_screen_default)\n"),
+                            ("missing-settings-find",
+                             "(allow kernarium_screen_default settings_service "
+                             "(service_manager (find)))\n"),
+                            ("missing-transfer",
+                             "(allow kernarium_screen_default system_server (binder (transfer)))\n"),
+                            ("missing-call",
+                             "(allow system_server kernarium_screen_default (binder (call)))\n"),
+                            ("missing-fd",
+                             "(allow system_server kernarium_screen_default (fd (use)))\n"),
+                            ("missing-fifo",
+                             "(allow system_server kernarium_screen_default "
+                             "(fifo_file (read write getattr)))\n"),
+                        )
+                        if screen_default_variant != variant
+                    )
+                    + (
+                        ""
+                        if screen_default_variant == "missing-marker-rule"
+                        else "(allow kernarium_screen_default kernarium_screen_default_prop "
                         "(property_service (set)))\n"
                     )
                     + (
@@ -6524,6 +6583,26 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "lets the keyboard default domain set"),
             ("keyboard-default-missing-marker-context", {"keyboard_default_variant": "missing-marker-context"},
              "do not label persist.sys.kernarium.keyboard_default"),
+            ("screen-default-missing-script", {"screen_default_variant": "missing-script"},
+             "required entries are missing: .*SYSTEM_EXT/bin/kernarium_screen_default.sh"),
+            ("screen-default-missing-rc", {"screen_default_variant": "missing-rc"},
+             "required entries are missing: .*SYSTEM_EXT/etc/init/kernarium_screen_default.rc"),
+            ("screen-default-no-put", {"screen_default_variant": "no-put"},
+             "does not contain 'cmd settings put system screen_off_timeout 60000'"),
+            ("screen-default-writes-another-setting", {"screen_default_variant": "writes-another-setting"},
+             "contains 'settings put secure': it may only read the screen timeout"),
+            ("screen-default-missing-label", {"screen_default_variant": "missing-label"},
+             "do not label /system_ext/bin/kernarium_screen_default.sh"),
+            ("screen-default-missing-transition", {"screen_default_variant": "missing-transition"},
+             "does not move init into the screen default domain"),
+            ("screen-default-missing-fifo", {"screen_default_variant": "missing-fifo"},
+             "does not allow system_server kernarium_screen_default fifo_file write"),
+            ("screen-default-marker-not-system", {"screen_default_variant": "marker-not-system"},
+             "does not define the system-owned kernarium_screen_default_prop"),
+            ("screen-default-missing-marker-rule", {"screen_default_variant": "missing-marker-rule"},
+             "does not let the screen default domain set persist.sys.kernarium.screen_default"),
+            ("screen-default-missing-marker-context", {"screen_default_variant": "missing-marker-context"},
+             "do not label persist.sys.kernarium.screen_default"),
             ("apps-command-missing-wrapper", {"appshell_variant": "missing-wrapper"},
              "required entries are missing: .*SYSTEM_EXT/bin/kernarium_apps"),
             ("apps-command-missing-jar", {"appshell_variant": "missing-jar"},
@@ -6629,17 +6708,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "required entries are missing"),
             ("missing-pointer-configuration", {"entries": {input_device_files["Vendor_1af4_Product_0005.idc"]: None}},
              "required entries are missing"),
-            ("side-key-layout-with-a-sixth-key", {"entries": {
+            ("side-key-layout-with-another-key", {"entries": {
                 input_device_files["Vendor_1af4_Product_0002.kl"]: (side_key_layout + "key 30   A\n").encode()}},
-             "must map the five side keys alone"),
+             "must map the side keys alone"),
             ("side-key-layout-without-home", {"entries": {
                 input_device_files["Vendor_1af4_Product_0002.kl"]: side_key_layout.replace(
                     "key 172   HOME\n", "").encode()}},
-             "must map the five side keys alone"),
+             "must map the side keys alone"),
             ("side-key-layout-with-another-label", {"entries": {
                 input_device_files["Vendor_1af4_Product_0002.kl"]: side_key_layout.replace(
                     "key 172   HOME", "key 172   MOVE_HOME").encode()}},
-             "must map the five side keys alone"),
+             "must map the side keys alone"),
             ("side-key-layout-with-a-flag", {"entries": {
                 input_device_files["Vendor_1af4_Product_0002.kl"]: side_key_layout.replace(
                     "key 116   POWER", "key 116   POWER   WAKE").encode()}},
@@ -9593,7 +9672,10 @@ def verify_keyboard_default(android_root: Path) -> None:
     product = (android_root / "overlay/lineage_andarium.mk").read_text()
     if len(re.findall(r"^PRODUCT_PACKAGES \+= kernarium_keyboard_default_script$", product, re.M)) != 1:
         fail("lineage_andarium.mk does not add the keyboard default script to PRODUCT_PACKAGES exactly once")
-    verifier.check_keyboard_default((tools / "kernarium_keyboard_default.rc").read_text(), script.read_bytes())
+    verifier.check_settings_default(
+        verifier.SETTINGS_DEFAULT_SCRIPTS[0], (tools / "kernarium_keyboard_default.rc").read_text(),
+        script.read_bytes(),
+    )
 
     marker = "persist.sys.kernarium.keyboard_default"
 
@@ -9699,6 +9781,173 @@ def verify_keyboard_default(android_root: Path) -> None:
     if result.returncode == 0 or len(puts(recorded)) != 1 or final != "1" or marked != "":
         fail(f"the keyboard default script claimed a write the platform refused: {recorded} {final} {marked}")
 
+
+
+def verify_screen_default(android_root: Path) -> None:
+    """A new guest's screen goes off after Android's minute, and a guest that an older release created
+    with the screen on for good is moved to the minute once.
+
+    The script runs with stub tools, as the on-screen keyboard script's test does: getprop and setprop
+    read and write a table of properties, `cmd settings get` prints the stored timeout (nothing while the
+    service is not up) and `cmd settings put` stores a value or, for the refusal case, does not."""
+    verifier = load_tool(android_root / "tools/verify-target-files.py")
+    tools = android_root / "overlay/tools"
+    script = tools / "kernarium_screen_default.sh"
+    defaults = ET.fromstring(
+        (android_root / "overlay/overlay/frameworks/base/packages/SettingsProvider/"
+         "res/values/defaults.xml").read_text()
+    )
+    values = [
+        element.text for element in defaults.findall("integer")
+        if element.get("name") == "def_screen_off_timeout"
+    ]
+    if values != ["60000"]:
+        fail(f"the SettingsProvider overlay must default the screen timeout to a minute: {values}")
+    if not os.access(script, os.X_OK) or not script.read_text().startswith("#!/system/bin/sh\n"):
+        fail("kernarium_screen_default.sh must be an executable /system/bin/sh script, as its siblings are")
+    policy = (android_root / "overlay/sepolicy/system_ext/private/kernarium_screen_default.te").read_text()
+    for needle in (
+        "init_daemon_domain(kernarium_screen_default)",
+        "allow kernarium_screen_default settings_service:service_manager find;",
+        "allow kernarium_screen_default system_server:binder transfer;",
+        "allow system_server kernarium_screen_default:binder call;",
+        "allow system_server kernarium_screen_default:fd use;",
+        "allow system_server kernarium_screen_default:fifo_file { getattr read write };",
+        "allow kernarium_screen_default system_file:file execute_no_trans;",
+        "system_internal_prop(kernarium_screen_default_prop)",
+        "set_prop(kernarium_screen_default, kernarium_screen_default_prop)",
+    ):
+        if needle not in policy:
+            fail(f"the screen default domain lacks '{needle}'")
+    if len(re.findall(r"^set_prop\(", policy, re.M)) != 1:
+        fail("the screen default domain sets a property besides its marker")
+    contexts = (android_root / "overlay/sepolicy/system_ext/private/file_contexts").read_text()
+    if (
+        r"/(system_ext|system/system_ext)/bin/kernarium_screen_default\.sh  "
+        "u:object_r:kernarium_screen_default_exec:s0"
+    ) not in contexts:
+        fail("the system_ext file contexts do not label the screen default script")
+    properties = (android_root / "overlay/sepolicy/system_ext/private/property_contexts").read_text()
+    if (
+        "persist.sys.kernarium.screen_default    u:object_r:kernarium_screen_default_prop:s0 exact bool"
+    ) not in properties:
+        fail("the system_ext property contexts do not label the screen default marker")
+    blueprint = (tools / "Android.bp").read_text()
+    for needle in (
+        'name: "kernarium_screen_default_script"',
+        'src: "kernarium_screen_default.sh"',
+        'init_rc: ["kernarium_screen_default.rc"]',
+    ):
+        if needle not in blueprint:
+            fail(f"overlay/tools/Android.bp lacks {needle}")
+    product = (android_root / "overlay/lineage_andarium.mk").read_text()
+    if len(re.findall(r"^PRODUCT_PACKAGES \+= kernarium_screen_default_script$", product, re.M)) != 1:
+        fail("lineage_andarium.mk does not add the screen default script to PRODUCT_PACKAGES exactly once")
+    verifier.check_settings_default(
+        verifier.SETTINGS_DEFAULT_SCRIPTS[1], (tools / "kernarium_screen_default.rc").read_text(),
+        script.read_bytes(),
+    )
+
+    marker = "persist.sys.kernarium.screen_default"
+
+    def run(stored: str | None, applied: str = "", *, refuse: bool = False, silent_reads: int = 0,
+            runs: int = 1) -> tuple[subprocess.CompletedProcess, list[str], str | None, str]:
+        """Runs the script `runs` times on one guest; returns the last process, every recorded call, the
+        stored timeout (None when there is none) and the marker."""
+        with tempfile.TemporaryDirectory(prefix="screen-default-script-") as temporary:
+            stubs = Path(temporary)
+            calls = stubs / "calls"
+            state = stubs / "state"
+            state.mkdir()
+            properties = state / "properties"
+            properties.mkdir()
+            (properties / marker).write_text(applied + "\n")
+            if stored is not None:
+                (state / "setting").write_text(stored + "\n")
+            (state / "silent").write_text(f"{silent_reads}\n")
+            for name, body in {
+                "getprop": f'cat {properties}/"$1" 2>/dev/null || echo\n',
+                "setprop": f'echo "setprop $*" >> {calls}\necho "$2" > {properties}/"$1"\n',
+                "cmd": (
+                    f'echo "cmd $*" >> {calls}\n'
+                    'if [ "$1 $2 $3 $4" = "settings get system screen_off_timeout" ]; then\n'
+                    f'    silent=$(cat {state}/silent)\n'
+                    '    if [ "$silent" -gt 0 ]; then\n'
+                    f'        echo $((silent - 1)) > {state}/silent\n'
+                    "        exit 1\n"
+                    "    fi\n"
+                    f'    if [ -f {state}/setting ]; then cat {state}/setting; else echo null; fi\n'
+                    'elif [ "$1 $2 $3 $4 $5" = "settings put system screen_off_timeout $5" ]; then\n'
+                    + ("    :\n" if refuse else f'    echo "$5" > {state}/setting\n')
+                    + "else\n    exit 2\nfi\n"
+                ),
+                "log": f'echo "log $*" >> {calls}\n',
+                "sleep": f'echo "sleep $*" >> {calls}\n',
+            }.items():
+                (stubs / name).write_text("#!/bin/sh\n" + body)
+                (stubs / name).chmod(0o755)
+            env = {"PATH": f"{stubs}:/usr/bin:/bin"}
+            result = None
+            for _ in range(runs):
+                result = subprocess.run(["/bin/sh", str(script)], env=env, capture_output=True, text=True)
+            assert result is not None
+            recorded = calls.read_text().splitlines() if calls.exists() else []
+            return (
+                result,
+                recorded,
+                (state / "setting").read_text().strip() if (state / "setting").exists() else None,
+                (properties / marker).read_text().strip(),
+            )
+
+    def puts(recorded: list[str]) -> list[str]:
+        return [line for line in recorded if line.startswith("cmd settings put")]
+
+    def notes(recorded: list[str]) -> list[str]:
+        return [line for line in recorded if line.startswith("log ")]
+
+    # A guest that an older release created holds INT_MAX: it becomes a minute, once, and the marker
+    # records it.
+    result, recorded, final, marked = run("2147483647")
+    if (
+        result.returncode != 0
+        or final != "60000"
+        or marked != "1"
+        or puts(recorded) != ["cmd settings put system screen_off_timeout 60000"]
+        or len(notes(recorded)) != 1
+    ):
+        fail(f"the screen default script did not move INT_MAX to a minute: {recorded} {final} {marked}")
+    # A timeout a person chose, the product's minute, or no row at all is not written, and the marker
+    # is set.
+    for stored in ("60000", "15000", "1800000", None):
+        result, recorded, final, marked = run(stored)
+        if result.returncode != 0 or puts(recorded) or final != stored or marked != "1" or len(notes(recorded)) != 1:
+            fail(f"the screen default script touched a guest's own timeout ({stored!r}): "
+                 f"{recorded} {final} {marked}")
+    # It acts once: a second run reads and writes nothing.
+    result, recorded, final, marked = run("2147483647", "1")
+    if result.returncode != 0 or recorded or final != "2147483647" or marked != "1":
+        fail(f"the screen default script acted again after its marker: {recorded} {final}")
+    result, recorded, final, marked = run("2147483647", runs=2)
+    if result.returncode != 0 or len(puts(recorded)) != 1 or final != "60000" or marked != "1":
+        fail(f"the screen default script is not idempotent: {recorded} {final}")
+    # A service that is not up yet is waited for: the script retries, then acts.
+    result, recorded, final, marked = run("2147483647", silent_reads=5)
+    if (
+        result.returncode != 0
+        or final != "60000"
+        or marked != "1"
+        or len([line for line in recorded if line.startswith("sleep")]) != 5
+    ):
+        fail(f"the screen default script did not wait for the settings service: {recorded} {final} {marked}")
+    # A timeout that cannot be read at all leaves everything alone, sets no marker and fails the script
+    # (not the boot), so the next boot tries again.
+    result, recorded, final, marked = run("2147483647", silent_reads=1000)
+    if result.returncode == 0 or puts(recorded) or final != "2147483647" or marked != "":
+        fail(f"the screen default script acted on an unreadable timeout: {recorded} {final} {marked}")
+    # A write the platform refuses leaves INT_MAX and no marker, and the next boot tries again.
+    result, recorded, final, marked = run("2147483647", refuse=True)
+    if result.returncode == 0 or len(puts(recorded)) != 1 or final != "2147483647" or marked != "":
+        fail(f"the screen default script claimed a write the platform refused: {recorded} {final} {marked}")
 
 def verify_debugging_defaults(android_root: Path) -> None:
     """Developer options and USB debugging are off on a fresh data partition."""
@@ -10478,6 +10727,7 @@ def main() -> None:
     verify_reclaim_boot_apps(android_root)
     verify_time_zone(android_root)
     verify_keyboard_default(android_root)
+    verify_screen_default(android_root)
     verify_default_wallpaper(android_root)
     verify_first_boot_provisioning(android_root)
     verify_launcher_layouts(android_root)

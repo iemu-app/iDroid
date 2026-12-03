@@ -4,7 +4,10 @@
     <!-- Inert for the lock screen: nothing reads Settings.System.lockscreen.disabled.
          The lock screen default is ro.lockscreen.disable.default. -->
     <bool name="def_lockscreen_disabled">true</bool>
-    <integer name="def_screen_off_timeout">2147483647</integer>
+    <!-- Android's minute: the screen goes off when nothing keeps it on, and the host then lets the
+         device it runs on lock. A guest that started with an older release, which kept the screen on
+         for good, is moved once (kernarium_screen_default.sh). -->
+    <integer name="def_screen_off_timeout">60000</integer>
     <!-- Off: Android hides its on-screen keyboard while a hardware keyboard is attached, and the host's
          keyboard is a device that is attached only while it is there. A guest that started with an older
          release, which kept it on, is moved once (kernarium_keyboard_default.sh). -->

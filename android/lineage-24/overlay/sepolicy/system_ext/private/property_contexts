@@ -22,3 +22,7 @@ persist.sys.kernarium.timezone_applied    u:object_r:kernarium_time_zone_prop:s0
 # turns it on afterwards keeps it on.
 persist.sys.kernarium.keyboard_default    u:object_r:kernarium_keyboard_default_prop:s0 exact bool
 
+# Set once the product has looked at a guest's screen timeout, so a timeout a person chooses
+# afterwards stays theirs.
+persist.sys.kernarium.screen_default    u:object_r:kernarium_screen_default_prop:s0 exact bool
+
