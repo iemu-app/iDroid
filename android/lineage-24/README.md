@@ -436,10 +436,13 @@ and none declares `android.hardware.camera.level.full`.
 
 A session started with Camera off lists the same cameras and delivers black
 frames. The image expects the always-registered side-key device (1af4:0002) to
-report `SW_CAMERA_LENS_COVER` as 1 for the whole boot of such a session and 0
-otherwise; Android then holds the camera's hardware toggle, and the sensor
-privacy service shows no reminder (dialog or notification) for the blocked
-camera, because the Unblock it would offer cannot lift a hardware toggle. A
+report `SW_CAMERA_LENS_COVER` in every boot that has cameras, as 1 while the
+host blocks them and 0 while they are live, and its command line's
+`androidboot.kernarium.camera_cover=follows` lets the host switch both during a
+boot; opening the cover starts no camera app. While it is 1 Android holds the
+camera's hardware toggle, and the sensor privacy service shows no reminder
+(dialog or notification) for the blocked camera, because the Unblock it would
+offer cannot lift a hardware toggle. A
 combined camera and microphone reminder becomes the microphone's. The service's
 `SensorPrivacyService` topic of route `p0007` does this, the framework overlay
 leaves the `config_sensorUseStartedActivity*` strings at the platform's

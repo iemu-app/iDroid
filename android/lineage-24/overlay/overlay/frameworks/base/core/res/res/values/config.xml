@@ -67,9 +67,11 @@
          p0007). The lookup returns null either way. -->
     <bool name="config_wtfOnMissingSystemService">false</bool>
 
-    <!-- The camera has a hardware switch: a guest that starts with Camera off (or with the host's
-         camera access refused) reports SW_CAMERA_LENS_COVER as 1 for the whole boot, on the side-key
-         device (1af4:0002), the one input device that is always registered. The input manager
+    <!-- The camera has a hardware switch: the side-key device (1af4:0002), the one input device
+         that is always registered, reports SW_CAMERA_LENS_COVER in every boot that has cameras, as
+         1 while the host blocks them (Camera off, or the host's camera access refused) and 0 while
+         they are live, and the host may switch both during a boot (the command line's
+         androidboot.kernarium.camera_cover=follows says the image allows it). The input manager
          hands that switch to the sensor privacy service as the camera's hardware toggle whatever
          this flag says (the service sets it without asking whether it is supported); the camera
          service then mutes every camera, which the host answers with black frames. The flag states
@@ -77,8 +79,10 @@
          service's reminder for a camera under this toggle (a dialog whose Unblock cannot lift it,
          or a notification) is withheld by a SensorPrivacyService topic of route p0007, so the
          config_sensorUseStartedActivity* strings stay at the platform's defaults for the
-         microphone's reminder. A live session reports 0. -->
+         microphone's reminder. -->
     <bool name="config_supportsHardwareCamToggle">true</bool>
+    <!-- Opening the lens cover lifts the toggle and starts no camera app. -->
+    <bool name="config_launchCameraOnCameraLensCoverToggle">false</bool>
     <integer name="config_audio_notif_vol_default">7</integer>
     <integer name="config_audio_ring_vol_default">7</integer>
 
