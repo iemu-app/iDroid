@@ -84,6 +84,16 @@ public struct LauncherHomeState: Equatable, Sendable {
         self.navigation = navigation
         self.gestureInset = gestureInset
     }
+
+    /// The height in guest pixels of the strip at the bottom of a Home that
+    /// shows where three-button navigation's bar is (the inset is the bar's
+    /// height then), which the host reserves for the guest: the frame between
+    /// the buttons is transparent over Home, so a touch there would land on
+    /// the native Home instead. Nil in gesture navigation, whose band the host
+    /// takes itself, and while Home does not show.
+    public var navigationBar: Int? {
+        visible && navigation == .buttons && gestureInset > 0 ? gestureInset : nil
+    }
 }
 
 /// The navigation bar of a large screen, where SystemUI draws none and the

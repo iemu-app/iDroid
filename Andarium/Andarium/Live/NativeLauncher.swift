@@ -490,6 +490,17 @@ final class NativeLauncher {
         home.visible && connectedNow ? homeModel.insets.top : nil
     }
 
+    /// The strip at the bottom of a Home that shows where three-button
+    /// navigation's bar is, in the view's points: Android's buttons take every
+    /// touch there, though the frame between them is transparent over Home
+    /// (`LauncherHomeState.navigationBar`).
+    var navigationBand: CGFloat? {
+        guard let pixels = home.navigationBar,
+              let rect = screen?.viewRect(forGuestPixels: CGRect(x: 0, y: 0, width: 1, height: pixels))
+        else { return nil }
+        return rect.height
+    }
+
     /// What Home's foot keeps clear of: the gesture inset, or on a large
     /// screen the bar the host draws over the display while it shows.
     private var homeBottomInset: CGFloat {

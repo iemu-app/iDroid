@@ -11,7 +11,9 @@ import UIKit
 /// which it draws (`LauncherBarView`). In three-button navigation the cards
 /// leave the navigation bar to Android, or to the bar drawn here. The parts it
 /// takes are reserved on the display, so a region showing through the frame
-/// there does not take them instead.
+/// there does not take them instead; so are, for the guest, Android's status
+/// bar and three-button navigation bar over Home, where the frame between
+/// their icons is transparent.
 final class LauncherOverlayView: UIView {
     private weak var launcher: NativeLauncher?
     private var gesture = LauncherGesture()
@@ -67,6 +69,9 @@ final class LauncherOverlayView: UIView {
         if gestures { reserved.append(band) }
         if let status = launcher.statusBand {
             reserved.append(CGRect(x: guest.minX, y: guest.minY, width: guest.width, height: status))
+        }
+        if let navigation = launcher.navigationBand {
+            reserved.append(CGRect(x: guest.minX, y: guest.maxY - navigation, width: guest.width, height: navigation))
         }
         if let overview { reserved.append(overview.frame) }
         if let bar = placeBar(in: guest, screen: screen), bar.takesTouches { reserved.append(bar.frame) }

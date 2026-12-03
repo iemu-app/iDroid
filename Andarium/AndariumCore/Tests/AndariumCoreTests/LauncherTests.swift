@@ -173,6 +173,20 @@ struct LauncherTests {
         #expect(throws: HostServicesMessage.Failure.malformed) { try decode(#"{"t":"launcher.mode","mode":"watch"}"#) }
     }
 
+    @Test func theThreeButtonBarOverHomeIsTheGuests() {
+        let home = LauncherHomeState(visible: true, region: 0xC000, navigation: .buttons, gestureInset: 126)
+        #expect(home.navigationBar == 126)
+        var gestures = home
+        gestures.navigation = .gestures
+        #expect(gestures.navigationBar == nil)
+        var hidden = home
+        hidden.visible = false
+        #expect(hidden.navigationBar == nil)
+        var none = home
+        none.gestureInset = 0
+        #expect(none.navigationBar == nil)
+    }
+
     @Test func aScreenUnder600dpIsAPhones() {
         #expect(LauncherMode.of(smallestWidth: 393) == .phone)
         #expect(LauncherMode.of(smallestWidth: 599) == .phone)

@@ -1137,7 +1137,9 @@ address space holds, so this is a fallback.
   a card, and Split Screen in the menu of a card's icon has Android's split
   screen show the next card tapped beside it (WM Shell's, for a guest that
   offers `launcher.split`). In three-button navigation Recents opens them and
-  they leave the navigation bar uncovered. In gesture navigation a touch that
+  they leave the navigation bar uncovered. Over Home, every touch on Android's
+  status bar and three-button navigation bar is the guest's, though its frame
+  is transparent between their icons. In gesture navigation a touch that
   starts in the bottom gesture inset is the device's alone (`LauncherGesture`),
   and Android gets only its result: up goes Home, up and a pause opens the
   cards with the frame shrinking into its card, and sideways brings the
