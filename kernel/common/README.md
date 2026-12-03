@@ -210,7 +210,10 @@ it. The bridge fields used below are defined by the comments in
   host-visible blobs use it, and Android's Venus Vulkan HAL needs it.
 - Guest RAM is committed on demand: every chunk of the anonymous root starts
   released, the allocator commits a chunk when it first hands out a page of it,
-  and free-page reporting releases whole reported chunks. Physical iOS wires
+  and free-page reporting releases whole reported chunks. No page of a chunk
+  reaches its caller before the host's commit of the chunk returns, a commit
+  stops at the end of RAM, and a release the host refuses leaves its range to
+  be committed again before use (`guest-ram-commit-order`). Physical iOS wires
   only committed chunks. `page_cache_trim` reclaims inactive page cache above a
   floor (`page_cache_trim.floor_mb`, by default 1/32 of RAM) and only when the
   host asks: the console's `trim on` and `trim off` start and stop periodic
@@ -249,6 +252,15 @@ it. The bridge fields used below are defined by the comments in
   `EINVAL` user-owned ring memory that is neither one folio nor whole aligned
   groups. `guest-kernel-user-shared-memory` and `guest-erofs-lz4` check the
   sharing ([`tests/integration/kernel`](../../tests/integration/kernel)).
+- The host keeps one active address-space generation per carrier thread, which
+  a bridge call that names none resolves its address in. The uaccess path
+  activates the task's before its stale-mapping discard and write-back. The
+  user-mode return loop activates it after the last call that can sleep or
+  migrate the task, ahead of the entry's `PSTATE.SS` and dispatch flags so a
+  failed activation ends the task without them, and again before each fault
+  retry, because another task may have run on the thread, or this one resumed
+  on another, in between. `kernel-darwin-userspace-generation` runs that loop
+  and, for the x86_64 slice, checks the order of its calls.
 - In the x86_64 slice a guest entry carries `DARWIN_UML_DISPATCH_MM_SHARED`
   while another agent may observe the task's `mm` memory: another task may run
   on it (a vfork child does not count its waiting parent), it maps a

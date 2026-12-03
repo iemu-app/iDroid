@@ -73,7 +73,10 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
   application whose native libraries are all 32-bit does not install. The
   kernel runs 4 KiB pages, as every arm64 guest does. ABI support does not lower
   the minimum installable target SDK; test an older APK with
-  `adb install --bypass-low-target-sdk-block`.
+  `adb install --bypass-low-target-sdk-block`. Route `p0048` (bionic) allows the
+  old 32-bit `getdents` system call (ARM 141) in the application seccomp policy,
+  which a 32-bit program an application starts inherits: the one line of the
+  allowlist that Android 17 dropped; nothing else of the policy changes.
 - **Applications.** Settings, a home screen, Files, Package Installer, the LineageOS
   WebView and TalkBack ([Accessibility](#accessibility)). There is no browser, app store or
   install restriction, no microG, and no Google apps, services or closed-source
@@ -281,8 +284,10 @@ used. A fix never sets the clock or the time zone.
 A fix the host marked approximate (iOS's reduced accuracy) is reported as a GNSS
 fix at least 2000 m uncertain with no altitude, speed or bearing, whatever the
 stream carries, and the NMEA sentences an application can listen to are
-rewritten to the same. An application that holds only the coarse permission
-gets Android's own coarse location of the fix.
+rewritten to the same. A listener gets nothing of an epoch the host ended with
+a no-fix sentence after its position sentences had been taken (the host
+withdrew the position half way): none of it was vetted. An application that
+holds only the coarse permission gets Android's own coarse location of the fix.
 
 A session holds a system-suspend wakelock from `start()` to `stop()`. A guest
 that suspends itself with its display off is woken once an epoch while the
@@ -567,7 +572,10 @@ into an ALSA ring of four such periods (route `p0005` and the
 `ro.hardware.audio.tinyalsa.*` vendor properties); the boot command line lowers
 the Virtio sound driver's minimum period to 5 ms for it. The output reports its
 position from its ALSA device, less the frames in the ring and the latency the
-host reports for its output (route `p0005`). The input's ALSA read alone
+host reports for its output (route `p0005`). It counts the frames its ALSA write
+took: a write that fails, as writes do while the host holds the sound, reports
+no frame, so the position never runs ahead of the device; its fast mixer drops
+such a buffer, as before (route `p0005`). The input's ALSA read alone
 paces its I/O thread, and the frames its client takes keep to real time: a read
 waits for its frames until a short slack after the last of them is due and makes
 the missing ones up then, so that a stall of the device leaves the audio of a

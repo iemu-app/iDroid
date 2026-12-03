@@ -165,6 +165,14 @@ phase may fail. A phase with too few judged holds, and a host so busy that an
 echo without a hold is already slow, fail the run. The library is test support
 and nothing in the product loads it.
 
+`guest-ram-commit-order` checks the order of the guest's commits of RAM to the
+host: its runner inserts a library into the launcher that delays each commit
+and, from Darwin's page state, finds a page written before the commit that
+covers it returned, while every vCPU allocates memory the guest has released.
+The same run requires that no commit names memory past the end of a guest RAM
+that is not a whole number of chunks. The library is test support and nothing
+in the product loads it.
+
 ## Integration prerequisites and workflows
 
 Integration needs four local inputs: the accepted kernel bundle below
@@ -1147,13 +1155,20 @@ compiler filter each odex records; the fixtures of
 policy or an odex that one of those checks must refuse.
 `guest-android-disks` (integration) boots the Linux test guest on a release's
 system disk as the library checks it. `gnss-hal-nmea`, `gnss-hal-policy`,
-`gnss-hal-engine`, `gnss-hal-entry` and `gnss-hal-callbacks` (unit) compile the
+`gnss-hal-engine`, `gnss-hal-entry`, `gnss-hal-callbacks` and `gnss-hal-device`
+(unit) compile the
 guest GNSS HAL's headers
 ([Location](../android/lineage-24/README.md#location)) against the host
 writer's own epochs: the reading of the stream, the reporting rules, the
 session and the AIDL entry points, with a pipe for the receiver and a counting
 wakelock, and with a framework callback that does not answer, so that no entry
 point waits for one and what the framework hears is the delivery contract's.
+`gnss-hal-device` reads the host device's own bytes in the driver's 256-byte
+buffers through the parser and the report pacer, while the host withdraws a
+position or steps its clock. `guest-gnss-holds-fix` runs the test-only launcher
+`uml-darwin-gnss-test`, the only one that takes `--location=silent:`
+(`launcher-gnss-test-location`; `launcher-host-device-refusals` shows the
+product launcher refuses it).
 
 A release candidate is qualified on its image, opt-in, on every engine that
 runs Android (the Mac gadgets and JIT engines, the iPad gadgets). A `SIGILL`
