@@ -158,9 +158,9 @@ struct LauncherLibraryTests {
         #expect(cache.answers == ["a.b@3": .social, "c.d@9": .games])
         #expect(LauncherCategoryCache.decode(cache.encoded()) == cache)
         #expect(LauncherCategoryCache.decode(Data("{".utf8)) == LauncherCategoryCache())
-        #expect(LauncherCategoryCache.decode(Data(#"{"version":1,"answers":{"a@1":"games"}}"#.utf8))
+        #expect(LauncherCategoryCache.decode(Data(#"{"version":2,"answers":{"a@1":"games"}}"#.utf8))
             == LauncherCategoryCache())
-        #expect(LauncherCategoryCache.decode(Data(#"{"version":2,"answers":{"a@1":"games","b@1":"nope"}}"#.utf8))
+        #expect(LauncherCategoryCache.decode(Data(#"{"version":3,"answers":{"a@1":"games","b@1":"nope"}}"#.utf8))
             == LauncherCategoryCache(answers: ["a@1": .games]))
     }
 

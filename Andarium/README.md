@@ -1144,8 +1144,9 @@ address space holds, so this is a fallback.
   and width), and for a guest that names `launcher.search` a web search
   Android performs. An app's category is its manifest's; else what its activities
   handle; else the answer of Apple's on-device model (Foundation Models'
-  `SystemLanguageModel`, guided into the categories from the app's name and
-  package, each app in a session of its own; asked off the main thread only
+  `SystemLanguageModel`, guided to say what the app is for and then its
+  category, from the app's name and package, each app in a session of its
+  own; asked off the main thread only
   while it is available, and kept by package and version code in the
   application's caches: `LauncherCategorizer`); else Other. A guest
   that names `launcher.library` gives these details, its use statistics and

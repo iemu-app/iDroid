@@ -106,7 +106,7 @@ public protocol LauncherCategoryModel: Sendable {
 /// The model's answers, by package and version code (`LauncherCategoryQuery.key`),
 /// as the host keeps them.
 public struct LauncherCategoryCache: Equatable, Sendable {
-    public static let version = 2
+    public static let version = 3
     public static let maximumEntries = 4000
     public static let maximumBytes = 1 << 20
 

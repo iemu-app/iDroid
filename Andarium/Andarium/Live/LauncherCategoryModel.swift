@@ -5,9 +5,9 @@ import Foundation
 import FoundationModels
 
 /// The App Library's categories from Apple's on-device model (Foundation
-/// Models' `SystemLanguageModel`, Apple Intelligence): guided generation into
-/// the categories, from an app's name, package and manifest category, an app
-/// at a time. Nothing leaves the device.
+/// Models' `SystemLanguageModel`, Apple Intelligence): guided generation of
+/// what an app is for and then its category, from its name, package and
+/// manifest category, an app at a time. Nothing leaves the device.
 nonisolated struct LauncherSystemCategoryModel: LauncherCategoryModel {
     func availability() async -> LauncherCategoryModelAvailability {
         switch SystemLanguageModel.default.availability {
@@ -25,12 +25,11 @@ nonisolated struct LauncherSystemCategoryModel: LauncherCategoryModel {
         let options = GenerationOptions(samplingMode: .greedy)
         var answers: [LauncherCategory?] = []
         for query in queries {
-            let session = LanguageModelSession(model: SystemLanguageModel(useCase: .contentTagging),
-                                               instructions: Self.instructions)
+            let session = LanguageModelSession(model: .default, instructions: Self.instructions)
             do {
                 let answer = try await session.respond(to: Self.describe(query),
-                                                       generating: LauncherModelCategory.self, options: options)
-                answers.append(answer.content.category)
+                                                       generating: LauncherModelAnswer.self, options: options)
+                answers.append(answer.content.category.category)
             } catch where Self.answerless(error) {
                 // What the app is makes no answer: it is not asked again for this version.
                 answers.append(nil)
@@ -103,6 +102,15 @@ nonisolated enum LauncherModelCategory: String {
     var category: LauncherCategory {
         LauncherCategory(rawValue: rawValue) ?? .other
     }
+}
+
+/// An app's answer: what it is for, then its category, which the model
+/// picks better once it has said what the app does.
+@Generable
+nonisolated struct LauncherModelAnswer {
+    @Guide(description: "What the app is for, in a few words")
+    var purpose: String
+    var category: LauncherModelCategory
 }
 
 /// The model's answers, kept in the application's caches (the device's
