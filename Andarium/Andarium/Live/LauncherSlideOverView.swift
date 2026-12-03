@@ -6,7 +6,9 @@ import UIKit
 /// Slide Over's chrome over the guest's display (`LauncherSlideOver`): the
 /// handle under the panel Android shows for the selected bubble, and the tab
 /// at the edge of the screen while the panel is put away. It covers the
-/// overlay and takes touches only on the handle's room and on the tab. On
+/// overlay and takes touches only on the handle's room and on the tab; the
+/// panel's frame is the guest's, and the rest of the screen the app's under
+/// the panel, which stays usable. On
 /// the handle, a quick swipe sideways switches bubbles, a swipe up puts the
 /// panel away, and a finger held, or pulled slowly, lifts the panel: its
 /// picture follows the finger and goes down at the side it is let go over
@@ -63,6 +65,13 @@ final class LauncherSlideOverView: UIView {
     /// The parts that take touches now, in this view's points.
     var touchRects: [CGRect] {
         [handleArea, tabArea].filter { !$0.isHidden }.map(\.frame)
+    }
+
+    /// The panel's frame while its handle shows, in this view's points: the
+    /// guest's for touches even where the panel's picture is transparent
+    /// (its corners, over Home).
+    var guestRects: [CGRect] {
+        handleArea.isHidden ? [] : [panelFrame]
     }
 
     /// Places the handle or the tab for the guest's bubbles over its screen
