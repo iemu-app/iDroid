@@ -410,6 +410,28 @@ if(UML_ANDROID_WEBVIEW_SERIAL AND UML_ANDROID_WEBVIEW_PROBE_APK)
         TIMEOUT 3600)
 endif()
 
+# Android's captures show what the host draws in and over the display (route
+# p0022's capture topic, with Andarium on iOS or in the iOS Simulator): a
+# screenshot of the native Home, a screenshot and a screen recording of the
+# WebView probe's page when the probe is named, and no request while nothing
+# captures. The guest is not booted here, so the test is opt-in.
+set(UML_ANDROID_CAPTURE_SERIAL "" CACHE STRING
+    "adb serial (host:port) of a running guest whose host draws Home and WebViews, for android-capture")
+if(UML_ANDROID_CAPTURE_SERIAL)
+    set(_uml_capture_probe)
+    if(UML_ANDROID_WEBVIEW_PROBE_APK)
+        set(_uml_capture_probe --probe-apk ${UML_ANDROID_WEBVIEW_PROBE_APK})
+    endif()
+    uml_add_integration_test(
+        NAME android-capture
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/run_android_capture.py
+            --serial ${UML_ANDROID_CAPTURE_SERIAL}
+            ${_uml_capture_probe}
+        LABELS guest;android
+        TIMEOUT 900)
+endif()
+
 # The thermal HAL and the 30 fps cap (route p0007's display topic): the runner
 # plays the host application over a vsock forward to the HAL's port and checks
 # the thermal manager, the display manager's vote, SurfaceFlinger's render rate

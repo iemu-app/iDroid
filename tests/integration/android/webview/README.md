@@ -14,6 +14,9 @@ org.example.andarium.webviewprobe cat files/result.json`. The extras are
 documented on the activity, for example `am start -n
 org.example.andarium.webviewprobe/.ProbeActivity --es cases
 load.intercept,dialog.alert`.
+With `--es show quadrants` it runs no case and holds one page of four colours,
+for the capture runner (`run_android_capture.py`) to look for in a
+screenshot and a screen recording.
 
 The cases need a guest whose WebViews the host shows: iDroid's WebView provider
 with a host that offers the `webview` service (Andarium on iOS or in the iOS
