@@ -10,14 +10,18 @@ import WebKit
 /// one of its WebViews' clients answers requests itself (`WebProxyServer`,
 /// host service capability `webview.proxy`). It starts with the guest's
 /// first such WebView and stops when the guest goes away; its key and
-/// credential live in memory only, from start to stop.
+/// credential live in memory only, from start to stop. A proxy whose
+/// listener iOS took away while Andarium was suspended starts again with
+/// them, and the data stores move to its port.
 @MainActor
 final class GuestWebProxy {
     private var server: WebProxyServer?
     private var starting: Task<WebProxyServer?, Never>?
     private let handler: Handler
-    /// The Linux users whose data stores load through the proxy.
-    private var users: Set<Int> = []
+    private var key: WebProxyKey?
+    private var credential: WebProxyCredential?
+    /// The data stores that load through the proxy, by Linux user.
+    private var attached: [Int: WKWebsiteDataStore] = [:]
 
     init(views: GuestWebViews) {
         handler = Handler(views: views)
@@ -25,12 +29,12 @@ final class GuestWebProxy {
 
     /// Whether the data store of Linux user `uid` loads through the proxy.
     func serves(_ uid: Int) -> Bool {
-        server != nil && users.contains(uid)
+        key != nil && attached[uid] != nil
     }
 
     /// Whether a server certificate is the proxy's leaf for this run.
     func carries(_ trust: SecTrust) -> Bool {
-        server?.key.carries(trust) ?? false
+        key?.carries(trust) ?? false
     }
 
     /// The certificate (DER) of the server of the document at `url`: empty
@@ -43,33 +47,53 @@ final class GuestWebProxy {
     func attach(_ store: WKWebsiteDataStore, uid: Int) async -> Bool {
         guard let server = await running() else { return false }
         store.proxyConfigurations = [server.configuration(uid: uid)]
-        users.insert(uid)
+        attached[uid] = store
         return true
     }
 
     /// The guest went away: the stores load directly again, and the key and
     /// credential are gone.
-    func stop(stores: [Int: WKWebsiteDataStore]) {
-        for uid in users { stores[uid]?.proxyConfigurations = [] }
-        users.removeAll()
+    func stop() {
+        for store in attached.values { store.proxyConfigurations = [] }
+        attached.removeAll()
         starting = nil
         server?.stop()
         server = nil
+        key = nil
+        credential = nil
+    }
+
+    /// The proxy's listener failed: a new proxy with the run's key and
+    /// credential takes the stores; until it does, their loads fail.
+    private func restart(_ failed: WebProxyServer) async {
+        guard server === failed else { return }
+        server = nil
+        guard let server = await running() else { return }
+        for (uid, store) in attached { store.proxyConfigurations = [server.configuration(uid: uid)] }
     }
 
     private func running() async -> WebProxyServer? {
         if let server { return server }
         if let starting { return await starting.value }
-        let handler = self.handler
-        let task = Task<WebProxyServer?, Never> { @MainActor in
-            guard let key = try? WebProxyKey() else { return nil }
-            let server = WebProxyServer(key: key, credential: WebProxyCredential(), handler: handler)
+        if key == nil {
+            key = try? WebProxyKey()
+            credential = WebProxyCredential()
+        }
+        guard let key, let credential else { return nil }
+        let made = WebProxyServer(key: key, credential: credential, handler: handler)
+        made.failed = { [weak self, weak made] in
+            Task { @MainActor in
+                guard let made else { return }
+                await self?.restart(made)
+            }
+        }
+        let task = Task<WebProxyServer?, Never> {
             do {
-                try await server.start()
+                try await made.start()
             } catch {
                 return nil
             }
-            return server
+            return made
         }
         starting = task
         let started = await task.value

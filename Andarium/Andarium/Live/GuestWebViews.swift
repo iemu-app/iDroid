@@ -540,7 +540,7 @@ final class GuestWebViews: NSObject {
         held = nil
         for (_, load) in proxyLoads { load.end(failed: true) }
         proxyLoads.removeAll()
-        proxy.stop(stores: stores)
+        proxy.stop()
     }
 
     private func create(id: Int, uid: Int) {

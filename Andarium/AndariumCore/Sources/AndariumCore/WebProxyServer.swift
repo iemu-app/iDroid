@@ -69,6 +69,10 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     public var addresses: [String: String] = [:]
 
     private weak var handler: (any WebProxyHandler)?
+    /// Called once, on the proxy's queue, when a listener fails, as iOS's
+    /// reclaiming of a suspended application's sockets makes it do; the
+    /// proxy has stopped by then.
+    public var failed: (@Sendable () -> Void)?
     private let queue = DispatchQueue(label: "andarium.web-proxy")
     // The rest is touched on `queue` only.
     private var listener: NWListener?
@@ -120,6 +124,13 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
 
         let port = try await Self.ready(listener, queue)
         let securePort = try await Self.ready(secureListener, queue)
+        for started in [listener, secureListener] {
+            started.stateUpdateHandler = { [weak self] state in
+                guard case .failed = state, let self, !self.stopped else { return }
+                self.halt()
+                self.failed?()
+            }
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -163,17 +174,20 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
 
     /// Stops listening and ends every connection.
     public func stop() {
-        queue.sync {
-            stopped = true
-            listener?.cancel()
-            secureListener?.cancel()
-            listener = nil
-            secureListener = nil
-            for connection in connections.values { connection.cancel() }
-            connections.removeAll()
-            session?.invalidateAndCancel()
-            session = nil
-        }
+        queue.sync { halt() }
+    }
+
+    private func halt() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        stopped = true
+        listener?.cancel()
+        secureListener?.cancel()
+        listener = nil
+        secureListener = nil
+        for connection in connections.values { connection.cancel() }
+        connections.removeAll()
+        session?.invalidateAndCancel()
+        session = nil
     }
 
     /// The proxy configuration of the data store of Linux user `uid`: no
