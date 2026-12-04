@@ -696,7 +696,8 @@ device slice it packages), the application's own touch feedback
 (`andarium-interface-feedback`: no view plays it around the one modifier; that
 a launch silencing haptics silences it, on both model paths of a launch, is
 held by the hosted `LaunchEnvironmentTests` and `CapabilitiesFlowTests`),
-the Acknowledgements resource (`andarium-acknowledgements`), the ignore rule that
+the Acknowledgements resource (`andarium-acknowledgements`), the generated app
+icon and the project's use of it (`andarium-app-icon`), the ignore rule that
 keeps every developer-owned `*.local.xcconfig` of Andarium out of Git
 (`andarium-local-config-ignore`), the copy-mode document pickers
 (`andarium-document-pickers`), what any archive of Release must satisfy
