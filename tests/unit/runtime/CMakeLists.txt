@@ -178,6 +178,7 @@ uml_add_unit_test(
 foreach(_uml_restart_mode IN ITEMS restart power-off halt stopped failed
         another-handle borrowed-view running-thread abort-stop abort-resume
         release-same-handle release-fresh-handle release-halt
+        release-restart-same-handle release-restart-fresh-handle
         release-borrowed-view release-running-thread)
     uml_add_unit_test(
         NAME runtime-restart-${_uml_restart_mode}

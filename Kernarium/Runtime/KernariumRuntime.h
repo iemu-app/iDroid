@@ -335,8 +335,9 @@ typedef struct kernarium_runtime_gpu_budget {
  * for a run or start-up that failed, or one of the KERNARIUM_RUNTIME_RESULT_
  * values below.
  * For Android, 0 means the guest powered off cleanly and all its resources have
- * been released: another run may start in this process. A host stop or an
- * unreported shutdown returns an error. */
+ * been released: another run may start in this process, as it may after
+ * KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT and KERNARIUM_RUNTIME_RESULT_FACTORY_RESET.
+ * A host stop or an unreported shutdown returns an error. */
 typedef int (*kernarium_runtime_run_function)(
     KernariumMetalView view,
     const kernarium_runtime_boot* boot);

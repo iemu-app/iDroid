@@ -44,9 +44,9 @@ library has no process-global network provider.
 A process runs one guest at a time. After a kernel has claimed guest RAM, a
 later run is refused until the guest has been handed back
 (`runtime/guest_hand_back`): automatically by the next run on a handle whose
-guest restarted, or by `uml_emulator_release_guest` after a clean power-off or
-halt. A failed or host-stopped guest cannot be released and requires a fresh
-process. `uml_emulator_get_run_end` says how a run ended: the guest's own report
+guest restarted, or by `uml_emulator_release_guest` after a clean power-off,
+halt or restart. A failed or host-stopped guest cannot be released and requires
+a fresh process. `uml_emulator_get_run_end` says how a run ended: the guest's own report
 (see [guest lifecycle](#guest-lifecycle)), the host's stop request ahead of it,
 or a failure when the kernel said nothing; it also says whether the guest's
 console reported that an Android guest finished booting (`boot_completed`) and
@@ -1332,9 +1332,9 @@ paused or from the moment the application asks for its GPU requests to be held
 closed yet) until it gives them back (and again once the boot is built, so a hold
 that arrives meanwhile also keeps the guest from running), and a restart is
 reported twice so the application can re-apply what belongs to a kernel. After
-Android powers off cleanly the runtime releases the guest through
-`uml_emulator_release_guest` and returns success only once another run can
-start. An application that can be backgrounded holds the guest's GPU requests (`set_gpu_hold`) before it quiesces
+Android powers off cleanly, and after a restart into a factory reset or a rescue
+that the run leaves to the application, the runtime releases the guest through
+`uml_emulator_release_guest` and returns only once another run can start. An application that can be backgrounded holds the guest's GPU requests (`set_gpu_hold`) before it quiesces
 and releases them before it resumes. On an Android guest the hold is preceded by
 the camera's end of the guest's running video: the camera device ends it as the
 platform's notice of the departure would and the hold waits (two seconds at most,

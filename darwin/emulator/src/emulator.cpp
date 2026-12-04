@@ -599,7 +599,9 @@ public:
 		::uml::runtime::RunScope run_scope{runtime_};
 		if (!run_scope.entered())
 			return -UML_EMULATOR_RUNTIME_ERROR;
-		if (!power_off_pending_)
+		/* A restarted guest is handed back as the run that would boot it
+		 * again hands it back, and is then not booted. */
+		if (!power_off_pending_ && !restartable_)
 			return -UML_EMULATOR_UNSUPPORTED;
 		if (!process_admission.enter(runtime_))
 			return -UML_EMULATOR_RUNTIME_ERROR;
