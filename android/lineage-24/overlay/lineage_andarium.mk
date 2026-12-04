@@ -519,6 +519,31 @@ PRODUCT_PACKAGES_EXCLUDE += \
     metrics_helper \
     sleep
 
+# Components that nothing on this machine uses. gpuservice keeps GPU statistics
+# and the updatable driver path; its callers (GraphicsEnv in every process, the
+# system server's GpuService) look it up with checkService and carry on without
+# it. RenderScript's runtime compiler (bcc and ld.mc, which bring libbcc and
+# libLLVM_android) compiles an application's own kernels; the runtime (libRS,
+# libRSCpuRef, libRSDriver) and its intrinsics stay. Cuttlefish's gfxstream
+# guest GLES stack streams GL to a gfxstream host: the EGL loader opens
+# libEGL_<ro.hardware.egl>, which is Mesa's kernarium driver, so the emulation
+# libraries and their encoders are never loaded. The target-files verifier
+# refuses their files.
+KERNARIUM_UNUSED_PACKAGES := \
+    bcc \
+    gpuservice \
+    ld.mc \
+    libEGL_emulation \
+    libGLESv1_CM_emulation \
+    libGLESv1_enc \
+    libGLESv2_emulation \
+    libGLESv2_enc \
+    libOpenglCodecCommon \
+    libOpenglSystemCommon \
+    lib_renderControl_enc \
+    libandroidemu
+PRODUCT_PACKAGES_EXCLUDE += $(KERNARIUM_UNUSED_PACKAGES)
+
 # TalkBack, Android's screen reader, built from source from the pinned tree that
 # prepare-sources.sh materializes at external/talkback (third_party/accessibility).
 PRODUCT_PACKAGES += TalkBack

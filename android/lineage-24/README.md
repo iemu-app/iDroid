@@ -1203,6 +1203,16 @@ under `/product/media/audio` only the defaults stay (`ro.config.ringtone`,
 `ro.config.notification_sound` and `ro.config.alarm_alert`), with every UI
 sound; the verifier requires exactly those three.
 
+`KERNARIUM_UNUSED_PACKAGES` leaves out what nothing on the machine uses:
+gpuservice (its callers find no `gpu` service and carry on, so GPU statistics,
+`dumpsys gpu` and an updatable driver path are gone), RenderScript's runtime
+compiler (`bcc`, `ld.mc`, `libbcc`, `libLLVM_android`; the runtime and its
+intrinsics stay, and a script of an application's own fails to load), and
+Cuttlefish's gfxstream guest GLES stack, which the EGL loader never opens
+because `ro.hardware.egl` names Mesa's driver. `build-aosp.sh` asserts each
+exclusion, and the verifier refuses their files and requires `libRS`,
+`libRSCpuRef` and `libRSDriver`.
+
 The privacy sandbox (AdServices and the SDK sandbox) and on-device
 personalization ship their APIs only. Routes `p0038` and `p0040` keep each
 APEX's framework and system server jars and leave its applications and JNI

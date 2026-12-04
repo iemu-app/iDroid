@@ -665,6 +665,26 @@ for package in \
 	[[ "$PRODUCT_PACKAGES" != *" $package "* ]] ||
 		fail "excluded product package remains resolved: $package"
 done
+# Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES): gpuservice,
+# RenderScript's runtime compiler and the gfxstream guest GLES stack.
+for package in \
+	bcc \
+	gpuservice \
+	ld.mc \
+	libEGL_emulation \
+	libGLESv1_CM_emulation \
+	libGLESv1_enc \
+	libGLESv2_emulation \
+	libGLESv2_enc \
+	libOpenglCodecCommon \
+	libOpenglSystemCommon \
+	lib_renderControl_enc \
+	libandroidemu; do
+	[[ "$PRODUCT_PACKAGES_EXCLUDE" == *" $package "* ]] ||
+		fail "unused product package is not excluded: $package"
+	[[ "$PRODUCT_PACKAGES" != *" $package "* ]] ||
+		fail "excluded product package remains resolved: $package"
+done
 
 [[ -z "$(get_build_var PRODUCT_EXTRA_VNDK_VERSIONS)" ]] ||
 	fail "PRODUCT_EXTRA_VNDK_VERSIONS must be empty for the fixed vendor image"

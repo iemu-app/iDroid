@@ -197,6 +197,12 @@ REQUIRED_SDK_APEX_ENTRIES = {
     "SYSTEM/apex/com.android.virt.apex",
     "SYSTEM/apex/com.android.wifi.apex",
 }
+# RenderScript's runtime, whose intrinsics need no compiler (UNUSED_COMPONENT_ENTRIES).
+RENDERSCRIPT_RUNTIME_ENTRIES = {
+    "SYSTEM/lib64/libRS.so",
+    "SYSTEM/lib64/libRSCpuRef.so",
+    "SYSTEM/lib64/libRSDriver.so",
+}
 
 # The product runs 64-bit code only. The build writes each ABI list per
 # partition (ro.<partition>.product.cpu.abilist*), the 32-bit one empty, and the
@@ -357,6 +363,7 @@ REQUIRED_ENTRIES = {
     *MESA_ELF_ENTRIES,
     *MESA_HAL_ENTRIES,
     *REQUIRED_SDK_APEX_ENTRIES,
+    *RENDERSCRIPT_RUNTIME_ENTRIES,
     # vold executes sgdisk to scan and partition any disk it manages; without
     # it every such operation fails with ENOENT.
     "SYSTEM/bin/sgdisk",
@@ -504,6 +511,31 @@ FORBIDDEN_STATIC_ENTRIES = {
     "SYSTEM/vendor/etc/recovery.img",
     "SYSTEM/vendor/etc/recovery-resource.dat",
     "SYSTEM/vendor/recovery-from-boot.p",
+}
+# Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES in overlay/lineage_andarium.mk):
+# gpuservice with the library and BPF programs only it brings, RenderScript's runtime compiler, and
+# Cuttlefish's gfxstream guest GLES stack, which the EGL loader never opens because ro.hardware.egl
+# names Mesa's driver. RenderScript's runtime stays (RENDERSCRIPT_RUNTIME_ENTRIES), so its
+# intrinsics keep working.
+UNUSED_COMPONENT_ENTRIES = {
+    "SYSTEM/bin/gpuservice",
+    "SYSTEM/etc/init/gpuservice.rc",
+    "SYSTEM/lib64/libgpuwork.so",
+    "SYSTEM/etc/bpf/gpuMem.bpf",
+    "SYSTEM/etc/bpf/gpuWork.bpf",
+    "SYSTEM/bin/bcc",
+    "SYSTEM/bin/ld.mc",
+    "SYSTEM/lib64/libbcc.so",
+    "SYSTEM/lib64/libLLVM_android.so",
+    "VENDOR/lib64/egl/libEGL_emulation.so",
+    "VENDOR/lib64/egl/libGLESv1_CM_emulation.so",
+    "VENDOR/lib64/egl/libGLESv2_emulation.so",
+    "VENDOR/lib64/libGLESv1_enc.so",
+    "VENDOR/lib64/libGLESv2_enc.so",
+    "VENDOR/lib64/libOpenglCodecCommon.so",
+    "VENDOR/lib64/libOpenglSystemCommon.so",
+    "VENDOR/lib64/lib_renderControl_enc.so",
+    "VENDOR/lib64/libandroidemu.so",
 }
 FORBIDDEN_APEX_FILENAMES = {
     # The CTS shim serves only the compatibility suite's update tests.
@@ -1286,6 +1318,8 @@ def reject_nonstatic_payload(path: PurePosixPath) -> None:
         fail(f"system_other payload is forbidden: {path}")
     if canonical in FORBIDDEN_STATIC_ENTRIES:
         fail(f"nonstatic image or metadata is forbidden: {path}")
+    if canonical in UNUSED_COMPONENT_ENTRIES:
+        fail(f"unused component is forbidden: {path}")
     if path.name in FORBIDDEN_APEX_FILENAMES and "apex" in path.parts:
         fail(f"unneeded APEX payload is forbidden: {path}")
     if path.name in FORBIDDEN_EXECUTABLE_FILENAMES:

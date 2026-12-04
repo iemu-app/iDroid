@@ -1836,6 +1836,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"SYSTEM/bin/{tool}",
                         synthetic_aarch64_elf(alignment),
                     )
+                # RenderScript's runtime, without its compiler.
+                for library in ("libRS", "libRSCpuRef", "libRSDriver"):
+                    archive.writestr(f"SYSTEM/lib64/{library}.so", synthetic_aarch64_elf(alignment))
                 # The one zygote, which is 64-bit.
                 archive.writestr("SYSTEM/etc/init/hw/init.zygote64.rc", "service zygote\n")
                 archive.writestr(
@@ -5398,6 +5401,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "nonstatic image or metadata is forbidden: IMAGES/recovery.img"),
             ("recovery-binary-cause", {"entries": {"RECOVERY/RAMDISK/system/bin/recovery": b"recovery"}},
              "nonstatic image or metadata is forbidden: RECOVERY/RAMDISK/system/bin/recovery"),
+            # Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES).
+            ("gpuservice-cause", {"entries": {"SYSTEM/bin/gpuservice": synthetic_aarch64_elf()}},
+             "unused component is forbidden: SYSTEM/bin/gpuservice"),
+            ("renderscript-compiler-cause", {"entries": {"SYSTEM/bin/bcc": synthetic_aarch64_elf()}},
+             "unused component is forbidden: SYSTEM/bin/bcc"),
+            ("gfxstream-encoder-cause", {"entries": {"VENDOR/lib64/libGLESv2_enc.so": synthetic_aarch64_elf()}},
+             "unused component is forbidden: VENDOR/lib64/libGLESv2_enc.so"),
             ("casefolded-storage-cause", {"casefold": "1"},
              re.escape("unexpected vendor external_storage.casefold.enabled: ['1'], expected '0'")),
             ("unstated-casefold-cause", {"casefold": None},
@@ -9581,6 +9591,42 @@ def verify_package_assertions(android_root: Path) -> None:
             fail(f"build-aosp.sh does not assert that {package} is present")
 
 
+def verify_unused_packages(android_root: Path) -> None:
+    """The product leaves out the components nothing on the machine uses, build-aosp.sh asserts each, and the
+    target-files verifier refuses their files while it requires RenderScript's runtime."""
+    product = (android_root / "overlay/lineage_andarium.mk").read_text()
+    block = re.search(
+        r"^KERNARIUM_UNUSED_PACKAGES := \\\n((?:    \S+ \\\n)+    \S+)\nPRODUCT_PACKAGES_EXCLUDE \+= "
+        r"\$\(KERNARIUM_UNUSED_PACKAGES\)$", product, re.MULTILINE
+    )
+    if block is None:
+        fail("lineage_andarium.mk does not exclude a KERNARIUM_UNUSED_PACKAGES list")
+    unused = set(block.group(1).replace("\\", " ").split())
+    expected = {
+        "bcc", "gpuservice", "ld.mc", "libEGL_emulation", "libGLESv1_CM_emulation", "libGLESv1_enc",
+        "libGLESv2_emulation", "libGLESv2_enc", "libOpenglCodecCommon", "libOpenglSystemCommon",
+        "lib_renderControl_enc", "libandroidemu",
+    }
+    if unused != expected:
+        fail(f"KERNARIUM_UNUSED_PACKAGES lists {sorted(unused)}, not {sorted(expected)}")
+    script = (android_root / "build/build-aosp.sh").read_text()
+    asserted = re.search(
+        r"^for package in \\\n((?:\t\S+ \\\n)+\t\S+); do\n\t\[\[ \"\$PRODUCT_PACKAGES_EXCLUDE\" == \*\" "
+        r"\$package \"\* \]\] \|\|\n\t\tfail \"unused product package is not excluded", script, re.MULTILINE
+    )
+    if asserted is None or set(asserted.group(1).replace("\\", " ").split()) != unused:
+        fail("build-aosp.sh does not assert that exactly the KERNARIUM_UNUSED_PACKAGES are excluded")
+    verifier = load_tool(android_root / "tools/verify-target-files.py")
+    for entry in ("SYSTEM/bin/gpuservice", "SYSTEM/bin/bcc", "SYSTEM/bin/ld.mc", "SYSTEM/lib64/libbcc.so",
+                  "SYSTEM/lib64/libLLVM_android.so", "VENDOR/lib64/egl/libEGL_emulation.so",
+                  "VENDOR/lib64/libGLESv2_enc.so", "VENDOR/lib64/libandroidemu.so"):
+        if entry not in verifier.UNUSED_COMPONENT_ENTRIES:
+            fail(f"the target-files verifier does not refuse {entry}")
+    for entry in ("SYSTEM/lib64/libRS.so", "SYSTEM/lib64/libRSCpuRef.so", "SYSTEM/lib64/libRSDriver.so"):
+        if entry not in verifier.REQUIRED_ENTRIES:
+            fail(f"the target-files verifier does not require {entry}: the RenderScript intrinsics need it")
+
+
 def verify_compiler_filters(android_root: Path) -> None:
     """The product compiles its applications verify but for the speed list, which holds every application the
     target-files verifier requires speed of and every application odex the AOT artifact rewrites; no default
@@ -10759,6 +10805,7 @@ def main() -> None:
     verify_stale_build_properties(android_root)
     verify_media_codecs_overlay(android_root)
     verify_package_assertions(android_root)
+    verify_unused_packages(android_root)
     verify_compiler_filters(android_root)
     verify_debugging_defaults(android_root)
     verify_adb_secure_and_lunch_topics(android_root)
