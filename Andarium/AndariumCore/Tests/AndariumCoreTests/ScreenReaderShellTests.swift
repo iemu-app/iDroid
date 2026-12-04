@@ -19,6 +19,10 @@ struct ScreenReaderShellTests {
         let directory: URL
         /// The foreground user's number: each user has a store of its own.
         let user: String
+        /// The stand-ins, as functions of the shell a command runs in: the
+        /// system checks a new executable on its first run, which held every
+        /// test's thread for most of a second.
+        private var tools = ""
 
         init(packages: [String] = ["com.android.talkback"], user: String = "0") throws {
             self.user = user
@@ -26,18 +30,18 @@ struct ScreenReaderShellTests {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try write("packages", packages.map { "package:\($0)" }.joined(separator: "\n"))
             try write("user", user)
-            try tool("am", """
+            tool("am", """
                 case "$1" in
                 get-current-user) cat "$FAKE/user"; [ -e "$FAKE/fail-user" ] && exit 7; exit 0 ;;
                 start) echo "am $*" >>"$FAKE/log"; [ -e "$FAKE/fail-start" ] && exit 1; exit 0 ;;
                 esac
                 """)
-            try tool("pm", """
+            tool("pm", """
                 echo "pm $*" >>"$FAKE/log"
                 [ -e "$FAKE/fail-pm" ] && exit 1
                 cat "$FAKE/packages"
                 """)
-            try tool("settings", """
+            tool("settings", """
                 echo "settings $*" >>"$FAKE/log"
                 u=0
                 [ "$1" = --user ] && { u=$2; shift 2; }
@@ -59,10 +63,11 @@ struct ScreenReaderShellTests {
             try text.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
 
-        func tool(_ name: String, _ body: String) throws {
-            let url = directory.appendingPathComponent(name)
-            try ("#!/bin/sh\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        /// A tool as a function whose body runs in a subshell with the
+        /// splitting and globbing a new process starts with, so its `exit`
+        /// ends the tool alone.
+        func tool(_ name: String, _ body: String) {
+            tools += "\(name)() (\nunset IFS; set +f\n\(body)\n)\n"
         }
 
         /// The list `user` has, as Android's own page left it (the foreground
@@ -103,10 +108,10 @@ struct ScreenReaderShellTests {
         func run(_ command: String) throws -> ShellResult {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", command]
+            process.arguments = ["-c", tools + command]
             // Where a pattern in a value could find files to name.
             process.currentDirectoryURL = directory
-            process.environment = ["PATH": "\(directory.path):/usr/bin:/bin", "FAKE": directory.path]
+            process.environment = ["PATH": "/usr/bin:/bin", "FAKE": directory.path]
             let output = Pipe()
             process.standardOutput = output
             let errors = Pipe()
