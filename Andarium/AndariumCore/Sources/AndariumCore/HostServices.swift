@@ -1214,6 +1214,7 @@ public final class HostServicesStream: @unchecked Sendable {
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", WebViewMessage.edgesCapability,
         WebViewMessage.apiCapability,
+        WebViewMessage.proxyCapability,
         "nowplaying", "pip",
         "speech", "link", "launcher", "screen",
     ]

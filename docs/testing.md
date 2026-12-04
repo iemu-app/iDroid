@@ -1633,6 +1633,17 @@ pass or be skipped (a device without a camera, a guest or host without
 `webview.api`). `android-webview-runner` (tooling) holds the runner's reading
 and verdict to results of the probe's shape.
 
+`run_android_webproxy.py` is not a CTest: it needs the iOS application's web
+views and network access. It installs the probe of
+[`webproxy/build-apk.sh`](../tests/integration/android/webproxy/README.md) on a
+running guest (`--serial`) whose WebView provider answers the device's proxy
+(host services capability `webview.proxy`), and checks that the client is
+asked about the main frame and every sub-resource, that its substituted
+response and its refusal reach the page, that the page is a secure context
+with its cookies and a WebSocket, that `onLoadResource` follows the loads and
+that `getCertificate` is the server's certificate. AndariumCore's
+`WebProxyTests` cover the proxy itself.
+
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only
 disconnects its own serial; the stranger-key step of `android-adb-debugging` is

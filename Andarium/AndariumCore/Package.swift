@@ -49,6 +49,12 @@ let package = Package(
             name: "andarium-gamepad-probe",
             dependencies: ["AndariumCore", "AndariumCoreTestSupport"]
         ),
+        // A measurement-only tool that loads a page in macOS WebKit directly and
+        // through the web proxy (`WebProxyServer`).
+        .executableTarget(
+            name: "andarium-webproxy-bench",
+            dependencies: ["AndariumCore"]
+        ),
         .testTarget(
             name: "AndariumCoreTests",
             dependencies: ["AndariumCore", "AndariumCoreTestSupport", "AndariumFollowXLogic"]

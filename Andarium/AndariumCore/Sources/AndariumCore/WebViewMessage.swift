@@ -96,6 +96,12 @@ public enum WebViewMessage: Equatable, Sendable {
     /// (a guest that names `webview.edges`): a touch on the view that starts
     /// there goes to the guest's touchscreen too (`WebViewTouchCopies`).
     case edges(id: Int, bands: WebViewBackBands)
+    /// Whether the WebView's client answers its pages' requests itself
+    /// (`shouldInterceptRequest`) and follows their loads (`onLoadResource`),
+    /// for a guest that names `webview.proxy`: the application's pages then
+    /// load through the device's proxy, which asks it about each request
+    /// (`request` for an http: or https: URL).
+    case intercept(id: Int, requests: Bool, resources: Bool)
 
     // The device's reports.
     case state(WebViewState)
@@ -157,6 +163,8 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The person long-pressed the page; `type` is one of
     /// `WebView.HitTestResult`'s types, `extra` its value. Answered with `longPressAnswer`.
     case longPress(id: Int, request: Int, type: Int, extra: String, href: String, src: String, title: String)
+    /// The page loads `url` through the proxy (`WebViewClient.onLoadResource`).
+    case resource(id: Int, url: String)
 
     /// A message of the newer API, for a guest and a host that both name `apiCapability`.
     case api(WebViewAPIMessage)
@@ -175,6 +183,11 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The capability of a guest and a host that take the newer messages
     /// (`WebViewAPIMessage`): the guest's relay passes them on as they are.
     public static let apiCapability = "webview.api"
+    /// The capability of a guest whose WebViews say whether their clients
+    /// answer requests (`intercept`) and answer a request for an http: or
+    /// https: URL that the proxy asks about; `end` without `response` leaves
+    /// it to the network.
+    public static let proxyCapability = "webview.proxy"
 
     public enum Navigation: String, Sendable {
         case back, forward, reload, stop
@@ -270,6 +283,8 @@ public enum WebViewMessage: Equatable, Sendable {
             return (["t": "webview.longpress.answer", "req": request, "handled": handled], Data())
         case let .edges(id, bands):
             return (["t": "webview.edges", "id": id, "left": bands.left, "right": bands.right], Data())
+        case let .intercept(id, requests, resources):
+            return (["t": "webview.intercept", "id": id, "requests": requests, "resources": resources], Data())
         case let .portMessage(id, port, message):
             return (["t": "webview.port.message", "id": id, "port": port], Data(message.utf8))
         case let .console(id, level, source, line, message):
@@ -301,6 +316,8 @@ public enum WebViewMessage: Equatable, Sendable {
         case let .longPress(id, request, type, extra, href, src, title):
             return (["t": "webview.longpress", "id": id, "req": request, "type": type, "extra": extra, "href": href,
                      "src": src, "title": title], Data())
+        case let .resource(id, url):
+            return (["t": "webview.resource", "id": id, "url": url], Data())
         case let .message(id, name, origin, mainFrame, reply, message):
             return (["t": "webview.message", "id": id, "name": name, "origin": origin, "main": mainFrame,
                      "reply": reply], Data(message.utf8))
@@ -426,6 +443,10 @@ public enum WebViewMessage: Equatable, Sendable {
         case "webview.edges":
             return .edges(id: try int("id"), bands: WebViewBackBands(left: fields["left"] as? Int ?? 0,
                                                                      right: fields["right"] as? Int ?? 0))
+        case "webview.intercept":
+            return .intercept(id: try int("id"), requests: fields["requests"] as? Bool ?? false,
+                              resources: fields["resources"] as? Bool ?? false)
+        case "webview.resource": return .resource(id: try int("id"), url: try string("url"))
         case "webview.port.message":
             return .portMessage(id: try int("id"), port: try string("port"), message: try text())
         case "webview.console":
