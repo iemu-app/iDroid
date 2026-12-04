@@ -324,6 +324,7 @@ final class GuestDisplayViewController: UIViewController {
             self?.videos = layers
             self?.place(in: view)
         }
+        metalView.shownRegionView = { [weak self] id in self?.layerViews[id] }
         metalView.displayLayerViewsDidReload = { [weak self] view in
             guard let self else { return }
             for (_, region) in self.layerViews { region.removeFromSuperview() }
@@ -555,6 +556,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     private var receivesDisplayLayers = false
     fileprivate var displayLayerViewsDidReload:
         (@MainActor (GuestMetalView) -> Void)?
+    fileprivate var shownRegionView: (@MainActor (UInt32) -> UIView?)?
     /// Parts of the view, in its points, where the application's own views
     /// over the display take touches even where a region shows through the
     /// frame: a gesture area along an edge, say.
@@ -721,6 +723,11 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
             guestVideoLayersCallback,
             Unmanaged.passUnretained(self).toOpaque()
         )
+    }
+
+    /// The view under region `id` while the display shows it there.
+    func shownView(forRegion id: UInt32) -> UIView? {
+        shownRegionView?(id)
     }
 
     /// Asks the application again for the view of each region shown, as

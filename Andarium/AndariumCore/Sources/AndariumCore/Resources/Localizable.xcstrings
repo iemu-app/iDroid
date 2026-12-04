@@ -1376,6 +1376,75 @@
           }
         }
       }
+    },
+    "Quick Look is open on this device" : {
+      "comment" : "A card in an Android screenshot or screen recording, where iOS shows Quick Look over Android.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスでクイックルックを表示しています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备正在显示快速查看"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置正在顯示快速查看"
+          }
+        }
+      }
+    },
+    "The camera is open on this device" : {
+      "comment" : "A card in an Android screenshot or screen recording, where iOS shows its camera over Android.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスでカメラを表示しています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备正在显示相机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置正在顯示相機"
+          }
+        }
+      }
+    },
+    "The photo picker is open on this device" : {
+      "comment" : "A card in an Android screenshot or screen recording, where iOS shows its photo picker over Android.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスで写真の選択画面を表示しています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备正在显示照片选择器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置正在顯示照片選擇器"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

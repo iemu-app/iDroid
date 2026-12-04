@@ -46,6 +46,7 @@ final class PhotoPickerBridge: NSObject, PHPickerViewControllerDelegate {
         self.request = request
         self.picker = picker
         top.present(picker, animated: true)
+        HostScreens.opened(picker, as: .photos)
     }
 
     /// The guest left before the person picked (`request`, or nil when the

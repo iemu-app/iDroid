@@ -42,6 +42,7 @@ final class CameraBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
         self.request = request
         self.picker = picker
         top.present(picker, animated: true)
+        HostScreens.opened(picker, as: .camera)
     }
 
     /// The guest left before answering: close the camera, unanswered.

@@ -95,6 +95,7 @@ final class PreviewBridge: NSObject, QLPreviewControllerDataSource, QLPreviewCon
         open = Open(request: request, url: url, path: preview.path, controller: controller)
         shown.withLock { $0 = (url, preview.path) }
         top.present(controller, animated: true)
+        HostScreens.opened(controller, as: .quickLook)
     }
 
     /// The guest left first: close the preview; its answer then goes unheard.

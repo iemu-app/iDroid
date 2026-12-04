@@ -330,6 +330,36 @@ version 1 submit ("KDL1") is still accepted unchanged.
   kernel does both when the composer imports a buffer to learn its resource
   ID.
 
+### Captures
+
+The guest's own captures (a screenshot, a layer capture such as a task
+snapshot, a mirroring virtual display) see only the guest's layers, so the
+Android image's SurfaceFlinger asks the host for what it draws there. It
+listens on vsock port 5566 and accepts the host alone; the application
+connects once Android has booted (`CaptureStream`, wire `CaptureProtocol` in
+AndariumCore), and a guest without the listener refuses.
+
+- SurfaceFlinger asks only while a capture or a mirroring virtual display
+  shows a region a sideband stream names, or a whole internal display; region
+  sampling never asks. A region's picture is the size of its frame on the
+  panel, scaled down to the capture, and goes where the layer is, in the
+  layer's orientation, under every layer above it. The picture of what the
+  host draws over the display covers the panel and goes over everything, on
+  captures of the whole internal display and on virtual displays that mirror
+  it.
+- A capture of a display waits at most 500 ms for its pictures, a capture of
+  layers 250 ms; one that does not come leaves the capture as it was without
+  it. A mirror never waits: it composes with its newest picture and asks for
+  the next at most every 100 ms, keeps its last picture while the host cannot
+  draw, and gives up on a request unanswered for 1 s.
+- The host answers one request at a time, from what is on screen: the view
+  under the region, and over the display the native launcher's views without
+  an app's opening or closing motion, a drawing of a keyboard where the
+  device's keyboard types into Android, and a card where a screen of the
+  device's own that Android opened (Quick Look, the camera, the photo picker)
+  covers it. Its own controls and the system's are never drawn. While the
+  application is not active it answers that it cannot draw.
+
 ## Vulkan
 
 Every GPU build advertises guest Vulkan except the iOS Simulator's [software

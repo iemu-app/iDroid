@@ -98,6 +98,9 @@ final class HostServices {
     private lazy var speech = SpeechBridge(send: { [weak self] message in self?.stream?.send(message) })
     private var networkPath: NetworkPathWatcher?
     private var sentMetered: Bool?
+    /// What Android's captures show of the device's own drawing.
+    private lazy var capture = GuestCapture(
+        screen: { [weak self] in self?.screen }, keyboard: { [weak self] in self?.guestKeyboardFrame })
     private lazy var preview = PreviewBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         changed: { [weak self] paths in self?.stream?.send(.mediaScan(paths: paths)) })
@@ -139,6 +142,7 @@ final class HostServices {
     func update(running: Bool, active: Bool) {
         let becameActive = active && !self.active
         self.active = active
+        capture.update(running: running, active: active)
         launcher.update(active: active)
         if running, stream == nil {
             generation += 1
@@ -431,6 +435,14 @@ final class HostServices {
     private func endEditing() {
         input.end()
         if input.isFirstResponder { input.resignFirstResponder() }
+    }
+
+    /// The device's keyboard over the guest's screen while it types into
+    /// Android, in the screen view's points.
+    private var guestKeyboardFrame: CGRect? {
+        guard let screen, let keyboardTop, input.isFirstResponder else { return nil }
+        return CGRect(x: screen.bounds.minX, y: keyboardTop, width: screen.bounds.width,
+                      height: max(0, screen.bounds.maxY - keyboardTop))
     }
 
     private func keyboardMoved(to frame: CGRect?) {
