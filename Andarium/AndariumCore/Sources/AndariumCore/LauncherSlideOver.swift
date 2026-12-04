@@ -166,6 +166,68 @@ public enum LauncherSlideOver {
     }
 }
 
+/// Slide Over comes back after Home, as on iPadOS: a panel that Android put
+/// away without the host asking (Home or the cards took the screen) shows
+/// its bubble again when an app is next in front. A panel the person put
+/// away, lifted, closed or sent full screen stays as it is.
+public struct LauncherSlideOverReturn: Sendable {
+    private var previous = LauncherBubbles()
+    private var hostAsked = false
+    private var appWasInFront = true
+    /// An app has just come to the front, and no bubbles came since.
+    private var arrived = false
+    /// The bubble to show again, while one waits.
+    public private(set) var waiting: String?
+
+    public init() {}
+
+    /// The host asked Android to put the panel away or to move, close or
+    /// widen its bubble: the collapse that follows is the person's.
+    public mutating func hostAsks(_ command: LauncherBubbleCommand) {
+        switch command {
+        case .collapse, .drag, .dismiss, .fullscreen: hostAsked = true
+        case .show, .drop, .open: hostAsked = false
+        }
+    }
+
+    /// The guest's bubbles changed. The bubble to show again at once where
+    /// Android put the panel away as an app came to the front.
+    @discardableResult
+    public mutating func bubblesChanged(_ bubbles: LauncherBubbles) -> String? {
+        let arrivedNow = arrived
+        defer {
+            previous = bubbles
+            arrived = false
+        }
+        if bubbles.expanded {
+            waiting = nil
+            hostAsked = false
+            return nil
+        }
+        if let key = waiting, !bubbles.bubbles.contains(where: { $0.key == key }) { waiting = nil }
+        guard previous.expanded, let key = previous.selected else { return nil }
+        if hostAsked {
+            hostAsked = false
+            return nil
+        }
+        guard bubbles.bubbles.contains(where: { $0.key == key }) else { return nil }
+        if arrivedNow { return key }
+        waiting = key
+        return nil
+    }
+
+    /// The screen changed: `appInFront` is an app, not Home or the cards.
+    /// The bubble to show again where an app has just come to the front.
+    public mutating func screenChanged(appInFront: Bool) -> String? {
+        defer { appWasInFront = appInFront }
+        arrived = appInFront && !appWasInFront
+        guard arrived, let key = waiting else { return nil }
+        waiting = nil
+        arrived = false
+        return key
+    }
+}
+
 /// A touch on Slide Over's handle: a quick swipe sideways switches bubbles,
 /// a swipe up puts the panel away, and a finger held still, or pulled
 /// sideways slowly and far, lifts the panel to move it, which goes to the

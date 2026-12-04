@@ -241,7 +241,9 @@ final class NativeLauncher {
     private var layoutReads = 0
     private var captureTask: Task<Void, Never>?
     private var capturing: Int?
-    private(set) var overviewShown = false
+    private(set) var overviewShown = false {
+        didSet { if overviewShown != oldValue { returnSlideOver() } }
+    }
     /// The task in front when the cards opened, which Back over them and the
     /// Recents button return to.
     private var returnTask: Int?
@@ -274,6 +276,7 @@ final class NativeLauncher {
             if home.visible, !oldValue.visible, !overviewShown { putDockAway() }
             updateHeldBack()
             updateShown()
+            returnSlideOver()
         }
     }
 
@@ -285,6 +288,7 @@ final class NativeLauncher {
             thumbnails.retain(Set(tasks.tasks.map(\.id)))
             overlay.tasksChanged()
             updateCapture()
+            returnSlideOver()
         }
     }
 
@@ -318,8 +322,14 @@ final class NativeLauncher {
 
     /// Slide Over's bubbles, while the guest is Android's bubble bar.
     var bubbles = LauncherBubbles() {
-        didSet { if bubbles != oldValue { overlay.stateChanged() } }
+        didSet {
+            guard bubbles != oldValue else { return }
+            overlay.stateChanged()
+            if let key = slideOverReturn.bubblesChanged(bubbles) { bubble(.show(key: key)) }
+        }
     }
+    /// Brings Slide Over back after Home or the cards put it away.
+    private var slideOverReturn = LauncherSlideOverReturn()
 
     /// The guest was asked for Slide Over (tablet mode): Home's apps open
     /// in it, and the overlay draws its handle and tab.
@@ -1012,7 +1022,15 @@ final class NativeLauncher {
     /// A request of Slide Over's bubbles, while the guest is the bubble bar.
     func bubble(_ command: LauncherBubbleCommand) {
         guard slideOverEnabled, connectedNow else { return }
+        slideOverReturn.hostAsks(command)
         send(.bubble(command))
+    }
+
+    /// Shows again the panel Home or the cards put away once an app is in
+    /// front (`LauncherSlideOverReturn`).
+    private func returnSlideOver() {
+        let app = !home.visible && !overviewShown && tasks.foregroundTask != nil
+        if let key = slideOverReturn.screenChanged(appInFront: app) { bubble(.show(key: key)) }
     }
 
     var connectedToGuest: Bool { connectedNow }

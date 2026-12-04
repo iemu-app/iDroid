@@ -258,4 +258,76 @@ struct LauncherSlideOverTests {
         let idle = gesture.end(at: .zero, time: 2)
         #expect(idle == .cancel)
     }
+    @Test func aPanelHomePutAwayComesBackWithTheNextApp() {
+        var back = LauncherSlideOverReturn()
+        var shown = Self.three
+        back.bubblesChanged(shown)
+        #expect(back.screenChanged(appInFront: true) == nil)
+        // Home comes and Android puts the panel away.
+        #expect(back.screenChanged(appInFront: false) == nil)
+        shown.expanded = false
+        shown.panel = nil
+        back.bubblesChanged(shown)
+        #expect(back.waiting == Self.maps.key)
+        #expect(back.screenChanged(appInFront: false) == nil, "Home stays")
+        #expect(back.screenChanged(appInFront: true) == Self.maps.key, "an app comes to the front")
+        #expect(back.screenChanged(appInFront: false) == nil)
+        #expect(back.screenChanged(appInFront: true) == nil, "once")
+    }
+
+    @Test func aPanelThePersonPutAwayOrClosedStaysAway() {
+        for command in [LauncherBubbleCommand.collapse, .drag(key: Self.maps.key), .dismiss(key: Self.maps.key),
+                        .fullscreen(key: Self.maps.key)] {
+            var back = LauncherSlideOverReturn()
+            var shown = Self.three
+            back.bubblesChanged(shown)
+            back.hostAsks(command)
+            shown.expanded = false
+            back.bubblesChanged(shown)
+            #expect(back.waiting == nil, "\(command)")
+            _ = back.screenChanged(appInFront: false)
+            #expect(back.screenChanged(appInFront: true) == nil, "\(command)")
+        }
+    }
+
+    @Test func aWaitingBubbleThatGoesOrShowsAgainIsForgotten() {
+        var back = LauncherSlideOverReturn()
+        var shown = Self.three
+        back.bubblesChanged(shown)
+        _ = back.screenChanged(appInFront: false)
+        shown.expanded = false
+        back.bubblesChanged(shown)
+        #expect(back.waiting == Self.maps.key)
+        shown.bubbles.removeAll { $0.key == Self.maps.key }
+        shown.selected = Self.notes.key
+        back.bubblesChanged(shown)
+        #expect(back.waiting == nil, "its bubble is gone")
+        shown = Self.three
+        back.bubblesChanged(shown)
+        shown.expanded = false
+        back.bubblesChanged(shown)
+        #expect(back.waiting == Self.maps.key)
+        shown.expanded = true
+        back.bubblesChanged(shown)
+        #expect(back.waiting == nil, "the panel shows again by itself")
+        #expect(back.screenChanged(appInFront: true) == nil)
+    }
+
+    @Test func aPanelPutAwayAsAnAppComesFromHomeComesBackAtOnce() {
+        var back = LauncherSlideOverReturn()
+        var shown = Self.three
+        back.bubblesChanged(shown)
+        _ = back.screenChanged(appInFront: false)
+        #expect(back.screenChanged(appInFront: true) == nil)
+        shown.expanded = false
+        #expect(back.bubblesChanged(shown) == Self.maps.key)
+        #expect(back.waiting == nil)
+        // A later collapse in the app is not the arrival's.
+        shown.expanded = true
+        back.bubblesChanged(shown)
+        shown.expanded = false
+        #expect(back.bubblesChanged(shown) == nil)
+        #expect(back.waiting == Self.maps.key)
+    }
 }
+

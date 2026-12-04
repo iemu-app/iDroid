@@ -1257,7 +1257,9 @@ address space holds, so this is a fallback.
   bubbles, a swipe up puts the panel away, and a finger held, or pulled
   slowly, lifts the panel to the side it is let go over
   (`LauncherSlideOverGesture`); while the panel is away a tab at that edge
-  of the screen brings it back. An app's menu on Home opens it in Slide Over.
+  of the screen brings it back. A panel Home or the cards put away shows
+  again when an app is next in front; one the person put away stays away
+  (`LauncherSlideOverReturn`). An app's menu on Home opens it in Slide Over.
 - **Free space.** Free space is the space a write can use (`HostStorage`,
   `statfs(2)`), the one figure the watch, the start and transfer checks and
   every screen use; it leaves out the purgeable space iOS Settings counts, so
