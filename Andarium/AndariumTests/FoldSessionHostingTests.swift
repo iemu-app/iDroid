@@ -169,7 +169,12 @@ struct FoldSessionHostingTests {
             controller.view.frame = holder.bounds
             controller.didMove(toParent: container)
             if withoutGuest { model.guest = nil }
-            if withMachine { model.guest = Guest.fresh(on: model.host) }
+            if withMachine {
+                // The plan is otherwise the stored guest's, which may be an
+                // update that words Start differently.
+                model.guest = Guest.fresh(on: model.host)
+                model.plan = .normal
+            }
             model.phase = phase
             controller.view.layoutIfNeeded()
             guard case .running = phase else {
