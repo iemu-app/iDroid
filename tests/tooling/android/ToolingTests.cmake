@@ -400,6 +400,15 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 60)
 
+# The network runner without a guest: its verdict on results of the probes'
+# shape, its comparison with a baseline, and the two probes' manifests.
+uml_add_tooling_test(
+    NAME android-netshim-runner
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_netshim_runner.py
+    LABELS android
+    TIMEOUT 60)
+
 # The WebView runner without a guest: the probe application's cases, its
 # reading of the probe's result and its verdict.
 uml_add_tooling_test(
