@@ -1619,6 +1619,17 @@ the camera's as decoded video. `android17-camera-scanner-runner` (tooling) runs
 its verdicts without a guest, and `android17-composer-video-layers` (tooling)
 reads what route `p0017`'s topics add: a layer is decoded video only when its
 buffer carries the video decoder's gralloc usage.
+`android-webview` (integration) registers when `UML_ANDROID_WEBVIEW_SERIAL`
+names a running guest whose WebViews the host shows (iDroid's WebView provider
+with Andarium, in the iOS Simulator or on a device) and
+`UML_ANDROID_WEBVIEW_PROBE_APK` the APK of
+[`webview/build-apk.sh`](../tests/integration/android/webview/README.md): the
+runner installs the probe with its runtime permissions and runs its cases, each
+one WebView API or callback with the result an application expects of
+Android's WebView, or a question about the device's web view; every case must
+pass or be skipped (a device without a camera, a guest or host without
+`webview.api`). `android-webview-runner` (tooling) holds the runner's reading
+and verdict to results of the probe's shape.
 
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only
