@@ -17,8 +17,8 @@
 
 # Select the UML-safe branches in the inherited Cuttlefish product before it
 # is evaluated. The Darwin machine has no nested Trusty VM, modem, NFC,
-# Bluetooth, biometric, or secure-element transport, and its Wi-Fi is
-# the kernel's virtual one (kernarium_net_setup). Its GNSS is the host's
+# Bluetooth, biometric, or secure-element transport, and its network is
+# the host's (kernarium_net_setup, config_hostNetwork). Its GNSS is the host's
 # position, behind the kernel's /dev/gnss0 (overlay/gnss).
 TRUSTY_SYSTEM_VM := disabled
 UML_ANDROID_SECURITY_HALS := nonsecure
@@ -310,16 +310,19 @@ PRODUCT_COPY_FILES += \
 # sgdisk: vold executes /system/bin/sgdisk to scan and partition any disk it
 # manages, such as the virtual disk of `sm set-virtual-disk`.
 #
-# The Wi-Fi HAL and the supplicant stay, because the kernel's virt_wifi gives
-# the guest a Wi-Fi station. wificond does not come back: the release
-# configuration retires it (RELEASE_DISABLE_WIFICOND), and the Wi-Fi service
-# then drives nl80211 itself. What Cuttlefish adds around the stack does not
-# stay: com.google.cf.wifi holds Cuttlefish's own network setup tools
-# (rename_netiface, setup_wifi and the mac80211 radios), which
-# kernarium_net_setup replaces, and its feature files, which come from the
-# device tree below. CuttlefishWifiOverlay turns on MAC randomization that
-# virt_wifi cannot do (KernariumWifiOverlay replaces it), and the tethering
-# overlay serves a tethering stack that has no upstream here.
+# The Wi-Fi stack goes: the system server's host network service stands in for
+# the Wi-Fi service (config_hostNetwork, route p0007), so the Wi-Fi HAL and the
+# supplicant (Cuttlefish's two vendor APEXes), wificond and what Cuttlefish adds
+# around the stack have nothing to serve. com.google.cf.wifi holds Cuttlefish's
+# own network setup tools, which kernarium_net_setup replaces, and its feature
+# files, which come from the device tree below; its overlays configure the
+# stack, and the tethering overlay serves a tethering stack that has no
+# upstream here. Every application's traffic leaves through the host's sockets
+# and never through the guest's routes, so a VPN's tunnel would carry none of
+# it: the VPN consent screen is the iDroid overlay's, which declines, and
+# VpnDialogs goes. A network that is never probed shows no captive portal, and
+# nothing sets a proxy auto-configuration, so the captive portal login, the PAC
+# processor and the proxy handler go too.
 #
 # DeviceDiagnostics goes too, to turn Android's trade-in mode off: its boot
 # receiver asks TradeInModeService to start on a first boot that has not been
@@ -428,6 +431,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     com.android.hardware.tetheroffload \
     com.android.hardware.thermal \
     com.android.hardware.usb \
+    com.android.hardware.wifi \
     com.android.hardware.vibrator \
     com.android.vndk.v31 \
     com.android.vndk.v32 \
@@ -444,6 +448,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     com.google.cf.identity \
     com.google.cf.ir \
     com.google.cf.wifi \
+    com.google.cf.wpa_supplicant \
     credstore \
     cuttlefish_telephony_satellite_configs \
     e2fsck \
@@ -476,6 +481,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     Backgrounds \
     BackupRestoreConfirmation \
     BuiltInPrintService \
+    CaptivePortalLogin \
     DisplayCutoutEmulationCornerOverlay \
     DisplayCutoutEmulationDoubleOverlay \
     DisplayCutoutEmulationHoleOverlay \
@@ -491,8 +497,10 @@ KERNARIUM_REMOVED_PACKAGES := \
     ManagedProvisioning \
     MtpService \
     NotesRoleEnabledOverlay \
+    PacProcessor \
     PartnerBookmarksProvider \
     PrintRecommendationService \
+    ProxyHandler \
     SharedStorageBackup \
     odsign \
     Tag \
@@ -506,6 +514,7 @@ KERNARIUM_REMOVED_PACKAGES := \
     cuttlefish_phone_overlay_frameworks_base_core \
     ThemePicker \
     ThemesStub \
+    VpnDialogs \
     WallpaperBackup \
     boringssl_self_test \
     boringssl_self_test_vendor
@@ -550,12 +559,10 @@ endif
 # for absent hardware. This keeps PackageManager truthful for sideloaded apps.
 # The camera features are among them: the host's cameras decide them, and a
 # permission directory of the camera layout (overlay/camera) declares them.
-# The guest declares android.hardware.wifi, which virt_wifi provides, and not
-# android.hardware.ethernet: the framework manages one network device, the
-# virtual Wi-Fi station on the mirrored host network. virt_wifi is a station
-# without peer-to-peer, so android.hardware.wifi.direct stays out, and so do
-# Aware and RTT, which the interface combinations do not offer. Passpoint waits for the
-# first Wi-Fi CTS run.
+# The guest declares android.hardware.wifi, which the host network service
+# answers for, and not android.hardware.ethernet: applications see one network,
+# the host's, as a Wi-Fi station. The station has no peer-to-peer, so
+# android.hardware.wifi.direct stays out, and so do Aware, RTT and Passpoint.
 PRODUCT_COPY_FILES_EXCLUDE += \
     frameworks/native/data/etc/handheld_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
     frameworks/native/data/etc/android.hardware.biometrics.face.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.biometrics.face.xml \
@@ -665,9 +672,11 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += kernarium_vk_present
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_vk_present
 
-# The framework sees the virtual Wi-Fi built on the kernel's mirror of the
-# host's network (hostlink0). This tool creates it before the framework starts
-# (init.vendor.rc runs it at post-fs-data).
+# The kernel mirrors the host's network on hostlink0. This tool names it wlan0
+# before the framework starts (init.vendor.rc runs it at post-fs-data), and the
+# system server's host network service leases the host's address on it and
+# presents it as the guest's one Wi-Fi network (config_hostNetwork in the
+# product's framework values).
 PRODUCT_PACKAGES += kernarium_net_setup
 
 # The host's game controllers become HID devices of the guest through /dev/uhid,
@@ -675,23 +684,11 @@ PRODUCT_PACKAGES += kernarium_net_setup
 # so every device runs the relay; it creates nothing until a controller connects.
 PRODUCT_PACKAGES += kernarium_gamepad
 
-# The Wi-Fi module's resources are overlaid by KernariumWifiOverlay
-# (rro/KernariumWifiOverlay): virt_wifi cannot change its MAC address, so the
-# framework must not randomize it.
-PRODUCT_PACKAGES += KernariumWifiOverlay
-
 # The product has no telephony and no messaging. TelephonyProvider stays as the
 # provider that answers the SMS and carrier queries of applications, with empty
 # results. It requests MANAGE_APP_OPS_MODES itself (route p0034), which
 # TeleService otherwise brings to their shared uid.
 PRODUCT_PACKAGES += TelephonyProvider
-
-# Once boot completes, a script saves the virtual Wi-Fi network (VirtWifi, open)
-# the first time, and saves it again on a boot before the station first joins it
-# that finds Wi-Fi on and nothing joined. It does not turn Wi-Fi on, and a network
-# the user forgets stays forgotten. It runs from system_ext in a core domain of
-# its own.
-PRODUCT_PACKAGES += kernarium_wifi_network_script
 
 # Cached apps the system starts at boot (privacy sandbox, backup, key
 # provisioning, domain verification, Health Connect) keep memory until the low

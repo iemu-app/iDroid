@@ -1007,13 +1007,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     ):
         if tool.CAMERA_HAL_COMPOSER_FENCE.search(b"(type x)\n" + line + b"\n"):
             fail(f"the camera fence check accepts {rejected}")
-    wifi_overlay_entry = tool.WIFI_OVERLAY
     framework_resources_entry = tool.FRAMEWORK_RESOURCES
     platform_sensor_use_activity = tool.SENSOR_USE_ACTIVITY
-    wifi_never = tool.WIFI_NEVER_DISABLED_THRESHOLD
-    wifi_permanent, wifi_temporary = tool.WIFI_NO_INTERNET_THRESHOLDS
-    wifi_poll_name, wifi_poll_ms = tool.WIFI_RSSI_POLL, tool.WIFI_RSSI_POLL_MIN_MS
-    wifi_scans_name, wifi_scan_sec = tool.WIFI_CONNECTED_SCANS, tool.WIFI_CONNECTED_SCAN_MIN_SEC
     statistics_apks = tool.STATISTICS_APKS
     wifi_tracker_apks = tool.WIFI_TRACKER_APKS
     launcher_apps = sorted(tool.LAUNCHER_APPS)
@@ -1139,7 +1134,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
     plain_apks = sorted(
         entry for entry in tool.REQUIRED_ENTRIES
         if entry.endswith(".apk") and entry not in tool.REQUIRED_PREOPT_APKS
-        and entry != wifi_overlay_entry  # written with its own resources
         and entry != tool.ICONS_APK  # written with its own manifest
     )
     uml_fstab = tracked_fstab(verifier.parents[1])
@@ -1155,16 +1149,16 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         kernel = root / "kernel/vmlinux"
         kernel.write_bytes(synthetic_aarch64_elf())
         kernel_config = root / "kernel/config"
-        # The options the virtual Wi-Fi and the EROFS mounts need, and the ways a configuration
+        # The options the host network and the EROFS mounts need, and the ways a configuration
         # can lack one.
-        wifi_kernel_options = {
-            "CONFIG_UML_DARWIN_HOST_NETWORK": "y", "CONFIG_CFG80211": "y", "CONFIG_VIRT_WIFI": "y",
+        required_kernel_options = {
+            "CONFIG_UML_DARWIN_HOST_NETWORK": "y",
             "CONFIG_EROFS_FS": "y", "CONFIG_EROFS_FS_ZIP": "y",
             "CONFIG_EROFS_FS_ZIP_ZSTD": "y",
         }
 
         def kernel_config_text(variant: str | None) -> str:
-            options = dict(wifi_kernel_options)
+            options = dict(required_kernel_options)
             lines = []
             if variant is not None:
                 kind, name = variant.rsplit(":", 1)
@@ -1506,18 +1500,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           net_policy_variant: str | None = None,
                           gamepad_policy_variant: str | None = None,
                           vsock_policy_variant: str | None = None,
-                          wifi_network_variant: str | None = None,
-                          wifi_hal_variant: str | None = None,
-                          wifi_dirs_variant: str | None = None,
-                          supplicant_variant: str | None = None,
                           missing_wifi_feature: bool = False,
                           wifi_feature_file: str | None = None,
-                          missing_wifi_network_script: bool = False,
+                          host_network_variant: str | None = None,
+                          vpn_consent_variant: str | None = None,
                           missing_adb_prop_context: bool = False,
                           missing_adb_prop_policy: bool = False,
                           core_sets_vendor_prop: bool = False,
                           missing_audio_binder_policy: bool = False,
-                          missing_wifi_debug_policy: bool = False,
                           camera_fence_variant: str | None = None,
                           clearkey_memfd_variant: str | None = None,
                           oversize_platform_policy: bool = False,
@@ -1561,7 +1551,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           lmkd_variant: str | None = None,
                           discrete_ops_variant: str | None = None,
                           home_pin_variant: str | None = None,
-                          wifi_overlay_variant: str | None = None,
                           statistics_variant: str | None = None,
                           navigation_variant: str | None = None,
                           launcher_variant: str | None = None,
@@ -1974,18 +1963,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     rcu_restore = rcu_restore + swapon
                 else:
                     rcu_restore = "on property:sys.boot_completed=1\n" + rcu_restore + swapon
-                # The directories the Wi-Fi HAL and the supplicant use.
-                wifi_dirs = (
-                    ""
-                    if wifi_dirs_variant == "missing"
-                    else "    mkdir /data/vendor/wifi 0770 wifi wifi\n"
-                    + (
-                        "    mkdir /data/vendor/wifi/wpa 0770 system system\n"
-                        if wifi_dirs_variant == "wrong-owner"
-                        else "    mkdir /data/vendor/wifi/wpa 0770 wifi wifi\n"
-                    )
-                    + "    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi\n"
-                )
+                boot_extra = ""
                 # The wakelock that keeps the guest awake while an adb host is connected.
                 blocker_rules = ""
                 if blocker_variant != "missing-service":
@@ -2029,9 +2007,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "metadata-partition": "on fs\n    chown system system /dev/block/by-name/metadata\n",
                 }[init_variant if init_variant in ("resize", "metadata-partition") else None]
                 if init_variant == "venus-sync-at-boot":
-                    wifi_dirs += venus_sync
+                    boot_extra += venus_sync
                 elif init_variant == "venus-sync-cleared-at-boot":
-                    wifi_dirs += "    setprop debug.mesa.vn.perf \"\"\n"
+                    boot_extra += "    setprop debug.mesa.vn.perf \"\"\n"
                 archive.writestr(
                     "VENDOR/etc/init/init.kernarium.rc",
                     "on early-init\n" + timeout_copy + graphics + density +
@@ -2049,7 +2027,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + disk_rules +
                     "on boot\n"
                     "    setprop ro.hardware.audio.primary goldfish\n"
-                    + wifi_dirs
+                    + boot_extra
                     + "    setprop service.adb.tcp.port ${ro.boot.kernarium.adb_port:-5555}\n"
                     "    start adbd\n"
                     + rcu_restore + blocker_rules + net_rules
@@ -2148,53 +2126,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     archive.writestr("VENDOR/bin/kernarium_net_setup", b"net setup")
                 if not missing_net_library:
                     archive.writestr("VENDOR/lib64/cuttlefish_net.so", b"net library")
-                # The script that saves VirtWifi once, with its init file and labels.
-                if not missing_wifi_network_script:
-                    script = (
-                        "#!/system/bin/sh\n# cmd wifi set-wifi-enabled in a comment is fine\n"
-                        'marker=persist.sys.kernarium.virtwifi_saved\n'
-                        + (
-                            ""
-                            if wifi_network_variant == "no-add"
-                            else "cmd wifi add-network VirtWifi open\n"
-                        )
-                        + ("" if wifi_network_variant == "no-list" else "cmd wifi list-networks\n")
-                        + ("" if wifi_network_variant == "no-status" else "cmd wifi status\n")
-                        + ('setprop "$marker" 1\n' if wifi_network_variant != "no-marker" else "")
-                        + (
-                            'setprop "$marker" 2\n'
-                            if wifi_network_variant not in ("no-marker", "no-joined-marker")
-                            else ""
-                        )
-                        + {
-                            "enables-wifi": "cmd wifi set-wifi-enabled enabled\n",
-                            "connects": "cmd wifi connect-network VirtWifi open\n",
-                            "settings-put": "settings put global wifi_on 1\n",
-                        }.get(wifi_network_variant or "", "")
-                    )
-                    archive.writestr("SYSTEM_EXT/bin/kernarium_wifi_network.sh", script)
-                if wifi_network_variant != "missing-rc":
-                    wifi_trigger = (
-                        "on boot\n"
-                        if wifi_network_variant == "started-at-boot"
-                        else "on property:sys.boot_completed=1\n"
-                    )
-                    archive.writestr(
-                        "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc",
-                        (
-                            ""
-                            if wifi_network_variant == "missing-service"
-                            else "service kernarium_wifi_network "
-                            "/system_ext/bin/kernarium_wifi_network.sh\n    user root\n"
-                            + ("" if wifi_network_variant == "not-oneshot" else "    oneshot\n")
-                            + ("" if wifi_network_variant == "not-disabled" else "    disabled\n")
-                        )
-                        + (
-                            ""
-                            if wifi_network_variant == "no-start"
-                            else wifi_trigger + "    start kernarium_wifi_network\n"
-                        ),
-                    )
                 # The script that kills the cached processes of the reviewed boot-started apps, with its
                 # init file: the tracked ones, and the ways each can go wrong.
                 reclaim_script = (
@@ -2440,12 +2371,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     }.get(misc_policy_variant, "/metadata/misc  u:object_r:kernarium_misc_file:s0\n")
                     + (
                         ""
-                        if wifi_network_variant == "missing-label"
-                        else "/(system_ext|system/system_ext)/bin/kernarium_wifi_network\\.sh  "
-                        "u:object_r:kernarium_wifi_network_exec:s0\n"
-                    )
-                    + (
-                        ""
                         if reclaim_variant == "missing-label"
                         else "/(system_ext|system/system_ext)/bin/kernarium_reclaim_boot_apps\\.sh  "
                         "u:object_r:kernarium_reclaim_boot_apps_exec:s0\n"
@@ -2573,17 +2498,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     + (
                         ""
-                        if wifi_network_variant == "missing-marker-context"
-                        else "persist.sys.kernarium.virtwifi_saved    "
-                        "u:object_r:kernarium_wifi_network_prop:s0 exact "
-                        + {
-                            "marker-type-bool": "bool",
-                            "marker-type-enum-one": "enum 1",
-                        }.get(wifi_network_variant or "", "enum 1 2")
-                        + "\n"
-                    )
-                    + (
-                        ""
                         if time_zone_variant == "missing-marker-context"
                         else "persist.sys.kernarium.timezone_applied    "
                         "u:object_r:kernarium_time_zone_prop:s0 exact string\n"
@@ -2671,8 +2585,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     + "(typeattributeset system_property_type (apexd_prop "
                     + ("" if adb_prop_not_system else "kernarium_adb_host_prop ")
-                    + ("" if wifi_network_variant == "marker-not-system"
-                       else "kernarium_wifi_network_prop ")
                     + ("" if time_zone_variant == "marker-not-system"
                        else "kernarium_time_zone_prop ")
                     + ("" if keyboard_default_variant == "marker-not-system"
@@ -2680,28 +2592,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + ("" if screen_default_variant == "marker-not-system"
                        else "kernarium_screen_default_prop ")
                     + "))\n"
-                    + (
-                        ""
-                        if wifi_network_variant == "missing-transition"
-                        else "(typetransition init kernarium_wifi_network_exec process "
-                        "kernarium_wifi_network)\n"
-                    )
-                    + (
-                        ""
-                        if wifi_network_variant == "missing-marker-rule"
-                        else "(allow kernarium_wifi_network kernarium_wifi_network_prop "
-                        "(property_service (set)))\n"
-                    )
-                    + (
-                        ""
-                        if wifi_network_variant == "missing-binder-transfer"
-                        else "(allow kernarium_wifi_network system_server (binder (transfer)))\n"
-                    )
-                    + (
-                        ""
-                        if wifi_network_variant == "missing-binder-call"
-                        else "(allow system_server kernarium_wifi_network (binder (call)))\n"
-                    )
                     + "".join(
                         rule
                         for variant, rule in (
@@ -2870,12 +2760,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         ""
                         if missing_audio_binder_policy
                         else "(allow hal_audio_default hal_audio_default (binder (call transfer)))\n"
-                    )
-                    + (
-                        ""
-                        if missing_wifi_debug_policy
-                        else "(allow hal_wifi_default persist_vendor_debug_wifi_prop_202604 "
-                        "(file (read getattr map open)))\n"
                     )
                     + {
                         None: "(allow hal_camera_default hal_graphics_composer (fd (use)))\n",
@@ -3137,45 +3021,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         archive.writestr(entry, payload)
                 if icons["apkcerts"] is not None:
                     archive.writestr("META/apkcerts.txt", icons["apkcerts"])
-                # The Wi-Fi module's overlay: the thresholds that keep the guest's one network
-                # enabled, and the ways the table can lack or lower one.
-                permanent, temporary, never = wifi_permanent, wifi_temporary, wifi_never
-                wifi_thresholds = {
-                    None: [(permanent, never), (temporary, never)],
-                    "compact": [(permanent, never), (temporary, never)],
-                    "missing-permanent": [(temporary, never)],
-                    "missing-temporary": [(permanent, never)],
-                    "missing-both": [],
-                    "no-table": [],
-                    "permanent-one": [(permanent, 1), (temporary, never)],
-                    "temporary-zero": [(permanent, never), (temporary, 0)],
-                    "temporary-large-not-largest": [(permanent, never), (temporary, never - 1)],
-                    "permanent-negative": [(permanent, -1), (temporary, never)],
-                    "qualified-low": [(permanent, never), (temporary, never), (permanent, 1)],
-                }.get(wifi_overlay_variant, [(permanent, never), (temporary, never)])
-                # The signal poll and the joined station's scans, and the ways they can be missing
-                # or come back to the stock frequencies.
-                wifi_poll = {
-                    "poll-missing": [],
-                    "poll-stock": [(wifi_poll_name, 3000)],
-                }.get(wifi_overlay_variant, [(wifi_poll_name, wifi_poll_ms)])
-                wifi_scans = {
-                    "scans-missing": [],
-                    "scans-stock": [(wifi_scans_name, [20, 40, 80, 160])],
-                    "scans-empty": [(wifi_scans_name, [])],
-                }.get(wifi_overlay_variant, [(wifi_scans_name, [wifi_scan_sec])])
-                wifi_overlay = io.BytesIO()
-                with zipfile.ZipFile(wifi_overlay, "w") as overlay:
-                    overlay.writestr("AndroidManifest.xml", release_manifest)
-                    if wifi_overlay_variant != "no-table":
-                        overlay.writestr(
-                            "resources.arsc",
-                            synthetic_resource_table(
-                                [("config_fixture", [])] + wifi_scans,
-                                integers=wifi_thresholds + wifi_poll,
-                                compact=wifi_overlay_variant == "compact"),
-                        )
-                archive.writestr(wifi_overlay_entry, wifi_overlay.getvalue())
                 # The runtime resource overlay Soong generates from the product's
                 # SimpleDeviceConfig overlays. Its string pool holds each DeviceConfig list:
                 # LineageOS's, then the product's, which adds the ops of AOSP's default.
@@ -3391,7 +3236,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             fingerprint_sensor_variant != "framework-owned")]
                         + [("config_supportsHardwareCamToggle", value) for value in toggle_values]
                         # Safety Center, virtual devices and the power-key gestures are left out.
-                        + [(name, False) for name in listing_tool.LEFT_OUT_FRAMEWORK_BOOLEANS],
+                        + [(name, False) for name in listing_tool.LEFT_OUT_FRAMEWORK_BOOLEANS]
+                        # The host network service stands in for the Wi-Fi service.
+                        + ([("config_hostNetwork", host_network_variant != "off")]
+                           if host_network_variant != "missing" else []),
                         # PinnerService locks none of the home app's files.
                         integers=[("config_pinnerHomePinBytes", 56623104 if home_pin_variant == "kept" else 0),
                                   (listing_tool.DOUBLE_TAP_POWER_GESTURE_MODE, 0)],
@@ -3409,6 +3257,19 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         for name, payload in wallpapers.items():
                             framework.writestr(name, payload)
                     archive.writestr(framework_resources_entry, framework_apk.getvalue())
+                    # The iDroid overlay names the VPN consent screen, VpnDialogs being left out.
+                    if vpn_consent_variant != "missing":
+                        consent_apk = io.BytesIO()
+                        with zipfile.ZipFile(consent_apk, "w") as overlay:
+                            overlay.writestr("AndroidManifest.xml", release_manifest)
+                            overlay.writestr("resources.arsc", synthetic_resource_table(
+                                [("config_fixture", [])],
+                                strings=[("config_customVpnConfirmDialogComponent",
+                                          "com.android.vpndialogs/com.android.vpndialogs.ConfirmDialog"
+                                          if vpn_consent_variant == "vpndialogs"
+                                          else "app.iemu.idroid.host/.VpnConsentActivity")]))
+                        archive.writestr("SYSTEM_EXT/overlay/IDroidFrameworkOverlay.apk",
+                                         consent_apk.getvalue())
                     # Settings offers no screen lock.
                     if lock_variant != "settings-overlay-missing":
                         settings_apk = io.BytesIO()
@@ -3810,6 +3671,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                else b"kernarium: no reminder for a camera that the hardware toggle blocks (\x00")
                             + (b"" if services_jar_variant == "no-display-cutout-marker"
                                else b"ro.boot.kernarium.display_cutout\x00")
+                            + (b"" if services_jar_variant == "no-host-network-marker"
+                               else b"Host network: the device's network, as one Wi-Fi station on \x00")
+                            + (b"" if services_jar_variant == "no-host-network-setting"
+                               else b"host_network_metered\x00")
                         )
                     archive.writestr("SYSTEM/framework/services.jar", services_jar.getvalue())
                 # libinputflinger.so holds the p0022 pointer capture LED topic's dump line.
@@ -3860,35 +3725,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         for member in members:
                             bundle.writestr(member, "certificate\n")
                     archive.writestr(ota_name, certificates.getvalue())
-                # The Wi-Fi HAL and the supplicant (with hostapd), packaged the same way.
-                def hal_apex(apex, binary, name, fqname, service, variant):
-                    content = b"\x00" * 8
-                    files = ("etc/init.rc",)
-                    if variant != "no-binary":
-                        files += (f"bin/hw/{binary.decode()}",)
-                    if variant != "no-fragment":
-                        content += (
-                            b'<manifest version="1.0" type="device"><hal format="aidl">'
-                            b"<name>" + name + b"</name><fqname>" + fqname
-                            + b"</fqname></hal></manifest>"
-                        )
-                    if variant != "no-service":
-                        content += (
-                            b"service " + service + b" /apex/" + apex + b"/bin/hw/" + binary
-                            + b" \\\n    -O/data/vendor/wifi/wpa/sockets\n"
-                        )
-                    if variant != "missing-apex":
-                        archive.writestr(
-                            f"VENDOR/apex/{apex.decode()}.apex",
-                            synthetic_apex("erofs", content, files=files),
-                        )
-
-                hal_apex(b"com.android.hardware.wifi", b"android.hardware.wifi-service",
-                         b"android.hardware.wifi", b"IWifi/default", b"vendor.wifi_hal_legacy",
-                         wifi_hal_variant)
-                hal_apex(b"com.google.cf.wpa_supplicant", b"wpa_supplicant",
-                         b"android.hardware.wifi.supplicant", b"ISupplicant/default",
-                         b"wpa_supplicant", supplicant_variant)
                 # The default CAS HAL, packaged the same way, and the ClearKey CAS plugin it loads
                 # from /vendor/lib*/mediacas for both ISAs.
                 cas_binary = b"android.hardware.cas-service.example"
@@ -3936,7 +3772,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         run_tool(verifier, "--target-files", good, *kernel_options, check=True)
         # A recent aapt2 writes a resource that holds one value as a compact entry.
         compact_good = root / "compact-good.zip"
-        write_fixture(compact_good, flip_variant="compact", wifi_overlay_variant="compact")
+        write_fixture(compact_good, flip_variant="compact")
         run_tool(verifier, "--target-files", compact_good, *kernel_options, check=True)
         # Signed target files are checked with --signed: the release certificate alone is trusted,
         # and only a user build is signed. The unsigned fixtures above hold the test certificate's
@@ -4242,11 +4078,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("extra-input-device", {"extra_input_device": True}),
             ("kernel-config", {"wrong_kernel_config": True}),
             ("kernel-no-host-network", {"kernel_config_variant": "missing:CONFIG_UML_DARWIN_HOST_NETWORK"}),
-            ("kernel-no-cfg80211", {"kernel_config_variant": "unset:CONFIG_CFG80211"}),
-            ("kernel-no-virt-wifi", {"kernel_config_variant": "missing:CONFIG_VIRT_WIFI"}),
             ("kernel-host-network-module", {"kernel_config_variant": "module:CONFIG_UML_DARWIN_HOST_NETWORK"}),
-            ("kernel-cfg80211-module", {"kernel_config_variant": "module:CONFIG_CFG80211"}),
-            ("kernel-virt-wifi-module", {"kernel_config_variant": "module:CONFIG_VIRT_WIFI"}),
             ("kernel-no-erofs", {"kernel_config_variant": "missing:CONFIG_EROFS_FS"}),
             ("kernel-no-erofs-zstd",
              {"kernel_config_variant": "unset:CONFIG_EROFS_FS_ZIP_ZSTD"}),
@@ -4268,68 +4100,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("net-library", {"missing_net_library": True}),
             ("net-policy-label", {"net_policy_variant": "missing-label"}),
             ("net-policy-transition", {"net_policy_variant": "missing-transition"}),
-            ("wifi-network-missing-rc", {"wifi_network_variant": "missing-rc"}),
-            ("wifi-network-missing-service", {"wifi_network_variant": "missing-service"}),
-            ("wifi-network-not-oneshot", {"wifi_network_variant": "not-oneshot"}),
-            ("wifi-network-not-disabled", {"wifi_network_variant": "not-disabled"}),
-            ("wifi-network-no-start", {"wifi_network_variant": "no-start"}),
-            ("wifi-network-started-at-boot", {"wifi_network_variant": "started-at-boot"}),
-            ("wifi-network-no-add", {"wifi_network_variant": "no-add"}),
-            ("wifi-network-no-list", {"wifi_network_variant": "no-list"}),
-            ("wifi-network-no-status", {"wifi_network_variant": "no-status"}),
-            ("wifi-network-no-marker", {"wifi_network_variant": "no-marker"}),
-            ("wifi-network-no-joined-marker", {"wifi_network_variant": "no-joined-marker"}),
-            ("wifi-network-enables-wifi", {"wifi_network_variant": "enables-wifi"}),
-            ("wifi-network-connects", {"wifi_network_variant": "connects"}),
-            ("wifi-network-settings-put", {"wifi_network_variant": "settings-put"}),
-            ("wifi-network-missing-label", {"wifi_network_variant": "missing-label"}),
-            ("wifi-network-missing-transition", {"wifi_network_variant": "missing-transition"}),
-            ("wifi-network-marker-not-system", {"wifi_network_variant": "marker-not-system"}),
-            ("wifi-network-missing-marker-rule", {"wifi_network_variant": "missing-marker-rule"}),
-            ("wifi-network-missing-binder-transfer", {"wifi_network_variant": "missing-binder-transfer"}),
-            ("wifi-network-missing-binder-call", {"wifi_network_variant": "missing-binder-call"}),
-            ("wifi-network-missing-marker-context", {"wifi_network_variant": "missing-marker-context"}),
-            ("wifi-network-marker-type-bool", {"wifi_network_variant": "marker-type-bool"}),
-            ("wifi-network-marker-type-enum-one", {"wifi_network_variant": "marker-type-enum-one"}),
-            ("wifi-network-script", {"missing_wifi_network_script": True}),
             ("wificond-present", {"entries": {"SYSTEM/bin/wificond": synthetic_aarch64_elf()}}),
-            ("wifi-dirs-missing", {"wifi_dirs_variant": "missing"}),
-            ("wifi-dirs-wrong-owner", {"wifi_dirs_variant": "wrong-owner"}),
             ("missing-wifi-feature", {"missing_wifi_feature": True}),
-            ("missing-wifi-overlay", {"entries": {"VENDOR/overlay/KernariumWifiOverlay.apk": None}}),
-            ("wifi-overlay-missing-permanent", {"wifi_overlay_variant": "missing-permanent"}),
-            ("wifi-overlay-missing-temporary", {"wifi_overlay_variant": "missing-temporary"}),
-            ("wifi-overlay-missing-both", {"wifi_overlay_variant": "missing-both"}),
-            ("wifi-overlay-permanent-one", {"wifi_overlay_variant": "permanent-one"}),
-            ("wifi-overlay-temporary-zero", {"wifi_overlay_variant": "temporary-zero"}),
-            ("wifi-overlay-temporary-large-not-largest",
-             {"wifi_overlay_variant": "temporary-large-not-largest"}),
-            ("wifi-overlay-permanent-negative", {"wifi_overlay_variant": "permanent-negative"}),
-            ("wifi-overlay-qualified-low", {"wifi_overlay_variant": "qualified-low"}),
-            ("wifi-overlay-poll-missing", {"wifi_overlay_variant": "poll-missing"}),
-            ("wifi-overlay-poll-stock", {"wifi_overlay_variant": "poll-stock"}),
-            ("wifi-overlay-scans-missing", {"wifi_overlay_variant": "scans-missing"}),
-            ("wifi-overlay-scans-stock", {"wifi_overlay_variant": "scans-stock"}),
-            ("wifi-overlay-scans-empty", {"wifi_overlay_variant": "scans-empty"}),
-            ("wifi-overlay-no-table", {"wifi_overlay_variant": "no-table"}),
             ("ethernet-feature", {"wifi_feature_file": "android.hardware.ethernet"}),
             ("wifi-aware-feature", {"wifi_feature_file": "android.hardware.wifi.aware"}),
             ("wifi-rtt-feature", {"wifi_feature_file": "android.hardware.wifi.rtt"}),
             ("wifi-direct-feature", {"wifi_feature_file": "android.hardware.wifi.direct"}),
             ("wifi-passpoint-feature", {"wifi_feature_file": "android.hardware.wifi.passpoint"}),
-            ("missing-wifi-hal-apex", {"wifi_hal_variant": "missing-apex"}),
-            ("wifi-hal-without-binary", {"wifi_hal_variant": "no-binary"}),
-            ("wifi-hal-without-fragment", {"wifi_hal_variant": "no-fragment"}),
-            ("wifi-hal-without-service", {"wifi_hal_variant": "no-service"}),
-            ("missing-supplicant-apex", {"supplicant_variant": "missing-apex"}),
-            ("supplicant-without-binary", {"supplicant_variant": "no-binary"}),
-            ("supplicant-without-fragment", {"supplicant_variant": "no-fragment"}),
-            ("supplicant-without-service", {"supplicant_variant": "no-service"}),
             ("adb-prop-context", {"missing_adb_prop_context": True}),
             ("adb-prop-policy", {"missing_adb_prop_policy": True}),
             ("core-sets-vendor-prop", {"core_sets_vendor_prop": True}),
             ("audio-binder-policy", {"missing_audio_binder_policy": True}),
-            ("wifi-debug-property-policy", {"missing_wifi_debug_policy": True}),
             ("camera-fence-policy", {"camera_fence_variant": "missing"}),
             ("camera-fence-source-other-type", {"camera_fence_variant": "source-other-type"}),
             ("camera-fence-target-other-type", {"camera_fence_variant": "target-other-type"}),
@@ -4446,6 +4227,19 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-adb-root-service", {"adbd_variant": "no-root-service"}),
             ("services-jar-without-the-adb-topics", {"services_jar_variant": "no-marker"}),
             ("services-jar-without-the-display-topic", {"services_jar_variant": "no-display-marker"}),
+            ("services-jar-without-the-host-network-topic", {"services_jar_variant": "no-host-network-marker"}),
+            ("services-jar-without-the-host-network-setting", {"services_jar_variant": "no-host-network-setting"}),
+            ("host-network-off", {"host_network_variant": "off"}),
+            ("host-network-missing", {"host_network_variant": "missing"}),
+            ("vpn-consent-missing", {"vpn_consent_variant": "missing"}),
+            ("vpn-consent-vpndialogs", {"vpn_consent_variant": "vpndialogs"}),
+            ("wifi-hal-apex-present", {"entries": {"VENDOR/apex/com.android.hardware.wifi.apex": b"apex"}}),
+            ("supplicant-apex-present",
+             {"entries": {"VENDOR/apex/com.google.cf.wpa_supplicant.apex": b"apex"}}),
+            ("vpn-dialogs-present", {"entries": {"SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk": b"apk"}}),
+            ("captive-portal-login-present",
+             {"entries": {"SYSTEM/app/CaptivePortalLogin/CaptivePortalLogin.apk": b"apk"}}),
+            ("wifi-network-script-present", {"entries": {"SYSTEM_EXT/bin/kernarium_wifi_network.sh": b"sh"}}),
             ("input-flinger-without-the-pointer-capture-led", {"input_flinger_variant": "no-marker"}),
             ("missing-input-flinger", {"input_flinger_variant": "missing"}),
             ("network-stack-without-the-wifi-topic", {"network_stack_variant": "no-marker"}),
@@ -4997,70 +4791,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "do not label /vendor/bin/kernarium_net_setup"),
             ("net-policy-transition-cause", {"net_policy_variant": "missing-transition"},
              "does not move init into the network setup domain"),
-            ("wifi-network-missing-rc-cause", {"wifi_network_variant": "missing-rc"},
-             "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc"),
-            ("wifi-network-missing-service-cause", {"wifi_network_variant": "missing-service"},
-             "does not declare the kernarium_wifi_network service"),
-            ("wifi-network-not-oneshot-cause", {"wifi_network_variant": "not-oneshot"},
-             "does not declare kernarium_wifi_network as oneshot"),
-            ("wifi-network-not-disabled-cause", {"wifi_network_variant": "not-disabled"},
-             "does not declare kernarium_wifi_network as disabled"),
-            ("wifi-network-no-start-cause", {"wifi_network_variant": "no-start"},
-             "does not start kernarium_wifi_network when boot completes"),
-            ("wifi-network-started-at-boot-cause", {"wifi_network_variant": "started-at-boot"},
-             "starts kernarium_wifi_network under 'boot'"),
-            ("wifi-network-no-add-cause", {"wifi_network_variant": "no-add"},
-             "does not contain 'cmd wifi add-network VirtWifi open'"),
-            ("wifi-network-no-list-cause", {"wifi_network_variant": "no-list"},
-             "does not contain 'cmd wifi list-networks'"),
-            ("wifi-network-no-status-cause", {"wifi_network_variant": "no-status"},
-             "does not contain 'cmd wifi status'"),
-            ("wifi-network-no-marker-cause", {"wifi_network_variant": "no-marker"},
-             re.escape("does not contain 'setprop \"$marker\" 1'")),
-            ("wifi-network-no-joined-marker-cause", {"wifi_network_variant": "no-joined-marker"},
-             re.escape("does not contain 'setprop \"$marker\" 2'")),
-            ("wifi-network-enables-wifi-cause", {"wifi_network_variant": "enables-wifi"},
-             "contains 'set-wifi-enabled'"),
-            ("wifi-network-connects-cause", {"wifi_network_variant": "connects"},
-             "contains 'connect-network'"),
-            ("wifi-network-settings-put-cause", {"wifi_network_variant": "settings-put"},
-             "contains 'settings put'"),
-            ("wifi-network-missing-label-cause", {"wifi_network_variant": "missing-label"},
-             "do not label /system_ext/bin/kernarium_wifi_network.sh"),
-            ("wifi-network-missing-transition-cause", {"wifi_network_variant": "missing-transition"},
-             "does not move init into the Wi-Fi network domain"),
-            ("wifi-network-marker-not-system-cause", {"wifi_network_variant": "marker-not-system"},
-             "does not define the system-owned kernarium_wifi_network_prop"),
-            ("wifi-network-missing-marker-rule-cause", {"wifi_network_variant": "missing-marker-rule"},
-             "does not let the Wi-Fi network domain set persist.sys.kernarium.virtwifi_saved"),
-            ("wifi-network-missing-binder-transfer-cause", {"wifi_network_variant": "missing-binder-transfer"},
-             "does not let the Wi-Fi network domain transfer binders to system_server"),
-            ("wifi-network-missing-binder-call-cause", {"wifi_network_variant": "missing-binder-call"},
-             "does not let system_server call the Wi-Fi network domain's binder"),
-            ("wifi-network-missing-marker-context-cause", {"wifi_network_variant": "missing-marker-context"},
-             "do not label persist.sys.kernarium.virtwifi_saved"),
-            ("wifi-network-marker-type-bool-cause", {"wifi_network_variant": "marker-type-bool"},
-             "type persist.sys.kernarium.virtwifi_saved as 'exact bool', which rejects 2"),
-            ("wifi-network-marker-type-enum-one-cause", {"wifi_network_variant": "marker-type-enum-one"},
-             "type persist.sys.kernarium.virtwifi_saved as 'exact enum 1', which rejects 2"),
-            ("wifi-network-script-cause", {"missing_wifi_network_script": True},
-             "SYSTEM_EXT/bin/kernarium_wifi_network.sh"),
             ("wificond-present-cause", {"entries": {"SYSTEM/bin/wificond": synthetic_aarch64_elf()}},
              "nonstatic image or metadata is forbidden: SYSTEM/bin/wificond"),
             ("kernel-no-host-network-cause",
              {"kernel_config_variant": "missing:CONFIG_UML_DARWIN_HOST_NETWORK"},
              "packaged kernel configuration lacks CONFIG_UML_DARWIN_HOST_NETWORK=y"),
-            ("kernel-no-cfg80211-cause", {"kernel_config_variant": "unset:CONFIG_CFG80211"},
-             "packaged kernel configuration lacks CONFIG_CFG80211=y"),
-            ("kernel-no-virt-wifi-cause", {"kernel_config_variant": "missing:CONFIG_VIRT_WIFI"},
-             "packaged kernel configuration lacks CONFIG_VIRT_WIFI=y"),
             ("kernel-host-network-module-cause",
              {"kernel_config_variant": "module:CONFIG_UML_DARWIN_HOST_NETWORK"},
              "packaged kernel configuration lacks CONFIG_UML_DARWIN_HOST_NETWORK=y"),
-            ("kernel-cfg80211-module-cause", {"kernel_config_variant": "module:CONFIG_CFG80211"},
-             "packaged kernel configuration lacks CONFIG_CFG80211=y"),
-            ("kernel-virt-wifi-module-cause", {"kernel_config_variant": "module:CONFIG_VIRT_WIFI"},
-             "packaged kernel configuration lacks CONFIG_VIRT_WIFI=y"),
             ("kernel-no-erofs-cause", {"kernel_config_variant": "missing:CONFIG_EROFS_FS"},
              "packaged kernel configuration lacks CONFIG_EROFS_FS=y"),
             ("kernel-no-erofs-zstd-cause",
@@ -5069,10 +4807,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("kernel-erofs-zip-module-cause",
              {"kernel_config_variant": "module:CONFIG_EROFS_FS_ZIP"},
              "packaged kernel configuration lacks CONFIG_EROFS_FS_ZIP=y"),
-            ("wifi-dirs-missing-cause", {"wifi_dirs_variant": "missing"},
-             "does not run 'mkdir /data/vendor/wifi 0770 wifi wifi' at boot"),
-            ("wifi-dirs-wrong-owner-cause", {"wifi_dirs_variant": "wrong-owner"},
-             "does not run 'mkdir /data/vendor/wifi/wpa 0770 wifi wifi' at boot"),
             ("missing-wifi-feature-cause", {"missing_wifi_feature": True},
              "required feature is not declared: android.hardware.wifi"),
             ("missing-gles-copy-cause", {"init_variant": "missing-gles-copy"},
@@ -5127,38 +4861,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           b'<permissions><feature name="android.software.vulkan.deqp.level" '
                           b'version="132776705"/></permissions>'}},
              "a Vulkan dEQP level is declared"),
-            ("missing-wifi-overlay-cause",
-             {"entries": {"VENDOR/overlay/KernariumWifiOverlay.apk": None}},
-             "VENDOR/overlay/KernariumWifiOverlay.apk"),
-            ("wifi-overlay-missing-permanent-cause", {"wifi_overlay_variant": "missing-permanent"},
-             "KernariumWifiOverlay.apk does not set config_wifiDisableReasonNoInternetPermanentThreshold: "
-             "the platform would disable the guest's one network"),
-            ("wifi-overlay-missing-temporary-cause", {"wifi_overlay_variant": "missing-temporary"},
-             "KernariumWifiOverlay.apk does not set config_wifiDisableReasonNoInternetTemporaryThreshold"),
-            ("wifi-overlay-missing-both-cause", {"wifi_overlay_variant": "missing-both"},
-             "KernariumWifiOverlay.apk does not set config_wifiDisableReasonNoInternetPermanentThreshold"),
-            ("wifi-overlay-permanent-one-cause", {"wifi_overlay_variant": "permanent-one"},
-             "config_wifiDisableReasonNoInternetPermanentThreshold is not 2147483647 in .*"
-             "KernariumWifiOverlay.apk: a lower threshold is reached by the first failed internet check"),
-            ("wifi-overlay-temporary-zero-cause", {"wifi_overlay_variant": "temporary-zero"},
-             "config_wifiDisableReasonNoInternetTemporaryThreshold is not 2147483647 in .*KernariumWifiOverlay"),
-            ("wifi-overlay-temporary-large-not-largest-cause",
-             {"wifi_overlay_variant": "temporary-large-not-largest"},
-             "config_wifiDisableReasonNoInternetTemporaryThreshold is not 2147483647 in .*KernariumWifiOverlay"),
-            ("wifi-overlay-permanent-negative-cause", {"wifi_overlay_variant": "permanent-negative"},
-             "config_wifiDisableReasonNoInternetPermanentThreshold is not 2147483647 in .*KernariumWifiOverlay"),
-            ("wifi-overlay-qualified-low-cause", {"wifi_overlay_variant": "qualified-low"},
-             "config_wifiDisableReasonNoInternetPermanentThreshold is not 2147483647 in .*KernariumWifiOverlay"),
-            ("wifi-overlay-no-table-cause", {"wifi_overlay_variant": "no-table"},
-             "KernariumWifiOverlay.apk has no readable resource table"),
-            ("wifi-overlay-poll-missing-cause", {"wifi_overlay_variant": "poll-missing"},
-             "KernariumWifiOverlay.apk does not set config_wifiPollRssiIntervalMilliseconds"),
-            ("wifi-overlay-poll-stock-cause", {"wifi_overlay_variant": "poll-stock"},
-             "config_wifiPollRssiIntervalMilliseconds is below 86400000 ms in .*KernariumWifiOverlay"),
-            ("wifi-overlay-scans-missing-cause", {"wifi_overlay_variant": "scans-missing"},
-             "KernariumWifiOverlay.apk does not set config_wifiConnectedScanIntervalScheduleSec"),
-            ("wifi-overlay-scans-stock-cause", {"wifi_overlay_variant": "scans-stock"},
-             "config_wifiConnectedScanIntervalScheduleSec has an interval below 3600 s in .*KernariumWifiOverlay"),
             ("ethernet-feature-cause", {"wifi_feature_file": "android.hardware.ethernet"},
              "VENDOR/etc/permissions/android.hardware.ethernet.xml"),
             ("wifi-aware-feature-cause", {"wifi_feature_file": "android.hardware.wifi.aware"},
@@ -5169,22 +4871,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "absent hardware feature declaration is forbidden"),
             ("wifi-passpoint-feature-cause", {"wifi_feature_file": "android.hardware.wifi.passpoint"},
              "absent hardware feature declaration is forbidden"),
-            ("missing-wifi-hal-apex-cause", {"wifi_hal_variant": "missing-apex"},
-             "com.android.hardware.wifi.apex is missing: the product needs the Wi-Fi HAL"),
-            ("wifi-hal-without-binary-cause", {"wifi_hal_variant": "no-binary"},
-             "does not hold the service binary bin/hw/android.hardware.wifi-service"),
-            ("wifi-hal-without-fragment-cause", {"wifi_hal_variant": "no-fragment"},
-             "does not declare IWifi/default in a VINTF fragment"),
-            ("wifi-hal-without-service-cause", {"wifi_hal_variant": "no-service"},
-             "does not start the vendor.wifi_hal_legacy service"),
-            ("missing-supplicant-apex-cause", {"supplicant_variant": "missing-apex"},
-             "com.google.cf.wpa_supplicant.apex is missing: the product needs the Wi-Fi supplicant"),
-            ("supplicant-without-binary-cause", {"supplicant_variant": "no-binary"},
-             "does not hold the service binary bin/hw/wpa_supplicant"),
-            ("supplicant-without-fragment-cause", {"supplicant_variant": "no-fragment"},
-             "does not declare ISupplicant/default in a VINTF fragment"),
-            ("supplicant-without-service-cause", {"supplicant_variant": "no-service"},
-             "does not start the wpa_supplicant service"),
             ("adb-prop-context-cause", {"missing_adb_prop_context": True},
              "do not label sys.kernarium.adb.host_connected"),
             ("adb-prop-policy-cause", {"missing_adb_prop_policy": True},
@@ -5234,8 +4920,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "SYSTEM/etc/selinux/plat_sepolicy.cil"),
             ("audio-binder-policy-cause", {"missing_audio_binder_policy": True},
              "audio HAL processes call each other's binder"),
-            ("wifi-debug-property-policy-cause", {"missing_wifi_debug_policy": True},
-             "Wi-Fi HAL read persist_vendor_debug_wifi_prop"),
             ("camera-fence-policy-cause", {"camera_fence_variant": "missing"},
              "camera HAL use the display composer's file descriptors"),
             ("camera-fence-source-other-type-cause", {"camera_fence_variant": "source-other-type"},
@@ -5500,6 +5184,36 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "SYSTEM_EXT/priv-app/Settings/Settings.apk lacks the WifiTrackerLib topic of route p0033"),
             ("system-ui-without-the-wifi-tracker-topic-cause", {"wifi_tracker_variant": "systemui-no-marker"},
              "SYSTEM_EXT/priv-app/SystemUI/SystemUI.apk lacks the WifiTrackerLib topic of route p0033"),
+            ("services-jar-without-the-host-network-topic-cause",
+             {"services_jar_variant": "no-host-network-marker"},
+             "lacks the net topic whose host network service stands in for the Wi-Fi service of route p0007"),
+            ("services-jar-without-the-host-network-setting-cause",
+             {"services_jar_variant": "no-host-network-setting"},
+             "lacks the setting through which the host network service learns the host's cost"),
+            ("host-network-off-cause", {"host_network_variant": "off"},
+             "does not set config_hostNetwork true in every definition"),
+            ("host-network-missing-cause", {"host_network_variant": "missing"},
+             "does not set config_hostNetwork true in every definition"),
+            ("vpn-consent-missing-cause", {"vpn_consent_variant": "missing"},
+             "no framework overlay names a config_customVpnConfirmDialogComponent outside "
+             "com.android.vpndialogs"),
+            ("vpn-consent-vpndialogs-cause", {"vpn_consent_variant": "vpndialogs"},
+             "no framework overlay names a config_customVpnConfirmDialogComponent outside "
+             "com.android.vpndialogs"),
+            ("wifi-hal-apex-present-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.wifi.apex": b"apex"}},
+             "unneeded APEX payload is forbidden: VENDOR/apex/com.android.hardware.wifi.apex"),
+            ("supplicant-apex-present-cause",
+             {"entries": {"VENDOR/apex/com.google.cf.wpa_supplicant.apex": b"apex"}},
+             "unneeded APEX payload is forbidden: VENDOR/apex/com.google.cf.wpa_supplicant.apex"),
+            ("vpn-dialogs-present-cause", {"entries": {"SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk": b"apk"}},
+             "nonstatic image or metadata is forbidden: SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk"),
+            ("captive-portal-login-present-cause",
+             {"entries": {"SYSTEM/app/CaptivePortalLogin/CaptivePortalLogin.apk": b"apk"}},
+             "nonstatic image or metadata is forbidden: SYSTEM/app/CaptivePortalLogin/CaptivePortalLogin.apk"),
+            ("wifi-network-script-present-cause",
+             {"entries": {"SYSTEM_EXT/bin/kernarium_wifi_network.sh": b"sh"}},
+             "nonstatic image or metadata is forbidden: SYSTEM_EXT/bin/kernarium_wifi_network.sh"),
             ("missing-network-stack-cause", {"network_stack_variant": "missing"},
              "SYSTEM/priv-app/NetworkStack/NetworkStack.apk is missing"),
             ("adbd-cannot-read-launch-properties-cause", {"adbd_launch_unreadable": True},
@@ -7504,53 +7218,6 @@ def verify_host_cpu_name(root: Path, android_root: Path) -> None:
     expected = load_tool(android_root / "tools/verify-target-files.py").SOC_IDENTITY
     if expected["ro.soc.manufacturer"] + " " + expected["ro.soc.model"] != host:
         fail(f"the verifier expects a CPU other than the host's {host!r}: {expected}")
-
-
-def verify_wifi_network(android_root: Path) -> None:
-    """The tracked Wi-Fi network script, its init file and the module's overlay meet the rules the
-    verifier holds the built image to, and the overlay sets exactly the thresholds it requires."""
-    verifier = load_tool(android_root / "tools/verify-target-files.py")
-    tools = android_root / "overlay/tools"
-    verifier.check_wifi_network(
-        (tools / "kernarium_wifi_network.rc").read_text(encoding="utf-8"),
-        (tools / "kernarium_wifi_network.sh").read_bytes(),
-    )
-    module = android_root / "overlay/rro/KernariumWifiOverlay"
-    thresholds = {
-        element.get("name"): int(element.text)
-        for element in ET.parse(module / "res/values/config.xml").getroot().iter("integer")
-    }
-    for name in verifier.WIFI_NO_INTERNET_THRESHOLDS:
-        if thresholds.get(name) != verifier.WIFI_NEVER_DISABLED_THRESHOLD:
-            fail(
-                f"the Wi-Fi overlay sets {name} to {thresholds.get(name)}, not "
-                f"{verifier.WIFI_NEVER_DISABLED_THRESHOLD}"
-            )
-    # The marker holds 1 and 2: the verifier's reading of a property type accepts both for an
-    # enum that lists them and rejects 2 for the types that cannot hold it.
-    accepts = verifier.property_type_accepts
-    for tokens, value, expected in (
-        (["exact", "enum", "1", "2"], "2", True),
-        (["exact", "enum", "1"], "2", False),
-        (["exact", "bool"], "2", False),
-        (["exact", "bool"], "1", True),
-        (["exact", "string"], "2", True),
-        (["exact", "int"], "2", True),
-        (["exact", "uint"], "-1", False),
-    ):
-        if accepts(tokens, value) is not expected:
-            fail(f"the verifier reads {' '.join(tokens)} as {'not ' * expected}accepting {value}")
-    # The script's waits and loops are bounded: nothing in it waits for ever. This is a presence pin of the
-    # structure. What the script decides, and when it sets the marker, is not judged from its text: the
-    # android17-wifi-network-script test runs this tracked file on a fake Wi-Fi framework, and Soong copies
-    # it into the image unchanged (overlay/tools/Android.bp).
-    script = (tools / "kernarium_wifi_network.sh").read_text(encoding="utf-8")
-    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
-    for needle in ("settle=", "looks=", 'wait_joined "$settle"', '"$waited" -ge "$1"', '"$tries" -lt 30',
-                   '"$seen" -lt "$looks"', 'timeout "$limit" cmd wifi list-networks',
-                   'timeout "$dumplimit" dumpsys -t'):
-        if needle not in code:
-            fail(f"the Wi-Fi network script no longer bounds its wait: {needle!r} is gone")
 
 
 def verify_framework_overlays(android_root: Path) -> None:
@@ -9566,13 +9233,9 @@ def verify_package_assertions(android_root: Path) -> None:
         "kernarium_gamepad",
         "com.android.hardware.cas",
         "libclearkeycasplugin",
-        "com.android.hardware.wifi",
-        "com.google.cf.wpa_supplicant",
-        "KernariumWifiOverlay",
         "TelephonyProvider",
         "SecureElement",
         "kernarium_net_setup",
-        "kernarium_wifi_network_script",
         "kernarium_reclaim_boot_apps_script",
         "kernarium_time_zone_script",
         "kernarium_keyboard_default_script",
@@ -10740,7 +10403,6 @@ def main() -> None:
     verify_hardware_identity(android_root)
     verify_host_cpu_name(root, android_root)
     verify_framework_overlays(android_root)
-    verify_wifi_network(android_root)
     verify_secondary_zygote_topic(android_root)
     verify_decoder_output_delay_topic(android_root)
     verify_secure_element_topic(android_root)

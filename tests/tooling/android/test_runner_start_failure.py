@@ -255,39 +255,6 @@ class CameraStart(Family, unittest.TestCase):
         return self.module.start_guest(options, types.SimpleNamespace(mode="none"), adb, private)
 
 
-class WifiNetworkStart(Family, unittest.TestCase):
-    def setUp(self) -> None:
-        self.module = load("run_android_wifi_network")
-        super().setUp()
-
-    def options(self, adb_port: int) -> types.SimpleNamespace:
-        options = super().options(adb_port)
-        options.forward_port = free_port()
-        return options
-
-    def start(self, options: types.SimpleNamespace, adb: str, private: Path) -> object:
-        return self.module.start_guest(
-            options, adb, private, None, private / "instance", provision=True, watched=False)
-
-    def test_a_capture_that_fails_to_end_does_not_keep_the_emulator_running(self) -> None:
-        # A guest of the release under test is watched: the stop that follows a failed start ends the log
-        # capture first, and the emulator ends whatever that does.
-        boot = self.module.boot_android
-        capture = mock.Mock()
-        capture.stop.side_effect = subprocess.TimeoutExpired("adb logcat", 10)
-        private = self.directory / "guest"
-        private.mkdir()
-        with mock.patch.object(self.module, "LogCapture", return_value=capture), \
-                mock.patch.object(boot, "wait_for_adb"), \
-                mock.patch.object(boot, "wait_for_boot_completed", return_value=False):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                self.module.start_guest(self.options(self.adb_port), str(self.adb), private, None,
-                                        private / "instance", provision=True, watched=True)
-        capture.start_boot.assert_called_once()
-        capture.stop.assert_called_once()
-        self.assert_stopped()
-
-
 class OrientationStart(Family, unittest.TestCase):
     def setUp(self) -> None:
         self.module = load("run_android_orientation")

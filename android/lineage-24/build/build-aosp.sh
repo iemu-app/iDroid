@@ -515,11 +515,9 @@ fi
 [[ "$PRODUCT_PACKAGES" == *" suspend_blocker "* ]] ||
 	fail "the suspend blocker that holds the guest awake for an adb host is absent"
 [[ "$PRODUCT_PACKAGES" == *" kernarium_net_setup "* ]] ||
-	fail "the network setup tool that builds the virtual Wi-Fi on the host network is absent"
+	fail "the network setup tool that names the host network's interface wlan0 is absent"
 [[ "$PRODUCT_PACKAGES" == *" kernarium_gamepad "* ]] ||
 	fail "the gamepad relay that turns the host's game controllers into HID devices is absent"
-[[ "$PRODUCT_PACKAGES" == *" kernarium_wifi_network_script "* ]] ||
-	fail "the script that saves the virtual Wi-Fi network is absent"
 [[ "$PRODUCT_PACKAGES" == *" kernarium_reclaim_boot_apps_script "* ]] ||
 	fail "the script that reclaims the cached boot-started apps is absent"
 [[ "$PRODUCT_PACKAGES" == *" kernarium_time_zone_script "* ]] ||
@@ -530,12 +528,6 @@ fi
 	fail "the shell command that lists the launcher applications with their icons and starts one is absent"
 [[ "$PRODUCT_PACKAGES" == *" KernariumIcons "* ]] ||
 	fail "the application that draws the launcher applications' icons for that command is absent"
-[[ "$PRODUCT_PACKAGES" == *" com.android.hardware.wifi "* ]] ||
-	fail "the Wi-Fi HAL that the virtual Wi-Fi needs is absent"
-[[ "$PRODUCT_PACKAGES" == *" com.google.cf.wpa_supplicant "* ]] ||
-	fail "the Wi-Fi supplicant that the virtual Wi-Fi needs is absent"
-[[ "$PRODUCT_PACKAGES" == *" KernariumWifiOverlay "* ]] ||
-	fail "the Wi-Fi overlay that turns MAC randomization off is absent"
 [[ "$PRODUCT_PACKAGES" == *" TelephonyProvider "* ]] ||
 	fail "the provider that answers applications' SMS and carrier queries is absent"
 [[ "$PRODUCT_PACKAGES" == *" SecureElement "* ]] ||
@@ -592,6 +584,7 @@ for package in \
 	com.android.hardware.thermal \
 	com.android.hardware.usb \
 	com.android.hardware.vibrator \
+	com.android.hardware.wifi \
 	com.android.vndk.v31 \
 	com.android.vndk.v32 \
 	com.android.vndk.v33 \
@@ -602,6 +595,7 @@ for package in \
 	com.google.cf.identity \
 	com.google.cf.ir \
 	com.google.cf.wifi \
+	com.google.cf.wpa_supplicant \
 	credstore \
 	com.google.emulated.camera.provider.hal \
 	com.google.emulated.camera.provider.hal.v4l2 \
@@ -637,6 +631,7 @@ for package in \
 	Backgrounds \
 	BackupRestoreConfirmation \
 	BuiltInPrintService \
+	CaptivePortalLogin \
 	DisplayCutoutEmulationCornerOverlay \
 	DisplayCutoutEmulationDoubleOverlay \
 	DisplayCutoutEmulationHoleOverlay \
@@ -652,13 +647,16 @@ for package in \
 	ManagedProvisioning \
 	MtpService \
 	NotesRoleEnabledOverlay \
+	PacProcessor \
 	PartnerBookmarksProvider \
 	PrintRecommendationService \
+	ProxyHandler \
 	SharedStorageBackup \
 	odsign \
 	Tag \
 	ThemePicker \
 	ThemesStub \
+	VpnDialogs \
 	WallpaperBackup; do
 	[[ "$PRODUCT_PACKAGES_EXCLUDE" == *" $package "* ]] ||
 		fail "unneeded product package is not excluded: $package"

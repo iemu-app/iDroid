@@ -54,17 +54,6 @@ cc_binary {
     cflags: ["-Wextra"],
 }
 
-// Saves the virtual Wi-Fi network once. It runs in a core domain on the
-// system_ext partition because it drives a framework service, which a vendor
-// domain may not.
-sh_binary {
-    name: "kernarium_wifi_network_script",
-    src: "kernarium_wifi_network.sh",
-    system_ext_specific: true,
-    filename_from_src: true,
-    init_rc: ["kernarium_wifi_network.rc"],
-}
-
 // Gives back the memory of the cached apps the system starts at boot, once boot
 // has settled. It runs `cmd activity kill` and `dumpsys activity lru`, so it is
 // installed on system_ext for a core domain of its own (kernarium_reclaim_boot_apps).

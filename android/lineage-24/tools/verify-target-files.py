@@ -288,8 +288,6 @@ REQUIRED_ENTRIES = {
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk",
     "SYSTEM_EXT/priv-app/Provision/Provision.apk",
-    "SYSTEM_EXT/bin/kernarium_wifi_network.sh",
-    "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc",
     "SYSTEM_EXT/bin/kernarium_reclaim_boot_apps.sh",
     "SYSTEM_EXT/etc/init/kernarium_reclaim_boot_apps.rc",
     "SYSTEM_EXT/etc/sysconfig/kernarium_boot_components.xml",
@@ -349,8 +347,6 @@ REQUIRED_ENTRIES = {
     "VENDOR/build.prop",
     # The network setup tool's netlink library (Cuttlefish's).
     "VENDOR/lib64/cuttlefish_net.so",
-    # The Wi-Fi module's overlay: virt_wifi cannot randomize its MAC.
-    "VENDOR/overlay/KernariumWifiOverlay.apk",
     # The application that draws the launcher applications' icons for kernarium_apps (overlay/app_icons).
     "SYSTEM_EXT/app/KernariumIcons/KernariumIcons.apk",
     *ABI_LIST_PROPERTY_FILES,
@@ -366,17 +362,14 @@ REQUIRED_ENTRIES = {
     "SYSTEM/etc/init/hw/init.rc",
 }
 REQUIRED_PREOPT_APKS = {
-    "SYSTEM/app/CaptivePortalLogin/CaptivePortalLogin.apk",
     "SYSTEM/priv-app/BlockedNumberProvider/BlockedNumberProvider.apk",
     "SYSTEM/priv-app/ContactsProvider/ContactsProvider.apk",
     "SYSTEM/priv-app/CredentialManager/CredentialManager.apk",
     "SYSTEM/priv-app/IntentResolver/IntentResolver.apk",
     "SYSTEM/priv-app/PackageInstaller/PackageInstaller.apk",
-    "SYSTEM/priv-app/ProxyHandler/ProxyHandler.apk",
     "SYSTEM/priv-app/Shell/Shell.apk",
     "SYSTEM/priv-app/SoundPicker/SoundPicker.apk",
     "SYSTEM/priv-app/UserDictionaryProvider/UserDictionaryProvider.apk",
-    "SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk",
     "SYSTEM_EXT/priv-app/LineageParts/LineageParts.apk",
     "SYSTEM_EXT/priv-app/Provision/Provision.apk",
     "SYSTEM_EXT/priv-app/Settings/Settings.apk",
@@ -469,6 +462,15 @@ FORBIDDEN_STATIC_ENTRIES = {
     "SYSTEM_EXT/priv-app/ThreadNetworkDemoApp/ThreadNetworkDemoApp.apk",
     "SYSTEM/bin/boringssl_self_test64",
     "SYSTEM/bin/wificond",
+    # The host network service stands in for the Wi-Fi stack (route p0007), VPN consent is the iDroid
+    # overlay's, and nothing is probed for a captive portal or set to a proxy auto-configuration.
+    "SYSTEM/app/CaptivePortalLogin/CaptivePortalLogin.apk",
+    "SYSTEM/app/PacProcessor/PacProcessor.apk",
+    "SYSTEM/priv-app/ProxyHandler/ProxyHandler.apk",
+    "SYSTEM/priv-app/VpnDialogs/VpnDialogs.apk",
+    "SYSTEM_EXT/bin/kernarium_wifi_network.sh",
+    "SYSTEM_EXT/etc/init/kernarium_wifi_network.rc",
+    "VENDOR/overlay/KernariumWifiOverlay.apk",
     "VENDOR/bin/boringssl_self_test64",
     "VENDOR/apex/com.android.hardware.boot.apex",
     "VENDOR/apex/com.android.hardware.contexthub.apex",
@@ -519,6 +521,8 @@ FORBIDDEN_APEX_FILENAMES = {
     "com.android.hardware.security.secretkeeper.apex",
     "com.android.hardware.tetheroffload.apex",
     "com.android.hardware.usb.apex",
+    # The Wi-Fi HAL and the supplicant: the host network service stands in for the Wi-Fi stack.
+    "com.android.hardware.wifi.apex",
     "com.android.vndk.v31.apex",
     "com.android.vndk.v32.apex",
     "com.android.vndk.v33.apex",
@@ -526,6 +530,7 @@ FORBIDDEN_APEX_FILENAMES = {
     "com.google.cf.confirmationui.apex",
     "com.google.cf.identity.apex",
     "com.google.cf.ir.apex",
+    "com.google.cf.wpa_supplicant.apex",
 }
 FORBIDDEN_EXECUTABLE_FILENAMES = {
     "credstore",
@@ -660,10 +665,9 @@ FORBIDDEN_FEATURE_DECLARATIONS = {
 # system_server starts the CompanionDeviceManager service only with
 # android.software.companion_device_setup, which the handheld declaration the
 # product replaces used to carry; the service runs without Bluetooth.
-# The kernel's virt_wifi is a station, which is android.hardware.wifi and no more:
-# there is no peer-to-peer, Aware or RTT, and Passpoint waits for the first Wi-Fi
-# CTS run. android.hardware.ethernet is not declared, because eth0 is the management
-# NIC and the framework must not manage it.
+# The host network service answers for one Wi-Fi station, which is android.hardware.wifi
+# and no more: there is no peer-to-peer, Aware, RTT or Passpoint. android.hardware.ethernet
+# is not declared, because eth0 is the management NIC and the framework must not manage it.
 # system_server starts MidiService only with android.software.midi, which no
 # handheld declaration of the platform carries, and applications call
 # MidiManager without a null check. Virtual MIDI devices (MidiDeviceService)
@@ -779,13 +783,6 @@ AUDIO_HAL_SELF_BINDER = re.compile(
     rb"\(binder \([^)]*\bcall\b[^)]*\)\)\)$",
     re.MULTILINE,
 )
-# The Wi-Fi HAL reads the platform's persist.vendor.debug.wifi.* properties at start-up
-# (overlay/sepolicy/vendor/hal_wifi_default.te).
-WIFI_HAL_DEBUG_PROPERTY_READ = re.compile(
-    rb"^\(allow hal_wifi_default(?:_[0-9]+)? persist_vendor_debug_wifi_prop(?:_[0-9]+)? "
-    rb"\(file \([^)]*\bread\b[^)]*\)\)\)$",
-    re.MULTILINE,
-)
 # The camera HAL uses the display composer's file descriptors: the present fence that a preview buffer
 # comes back with once an activity covers its surface (overlay/sepolicy/vendor/hal_camera_default.te).
 CAMERA_HAL_COMPOSER_FENCE = re.compile(
@@ -872,77 +869,13 @@ PERMISSIVE_DOMAINS = {"user": frozenset(), "userdebug": frozenset({"su"})}
 DEBUG_ONLY_ENTRIES = ("SYSTEM/xbin/su", "SYSTEM/bin/remount", "SYSTEM/bin/procmem")
 DEBUG_REQUIRED_ENTRIES = ("SYSTEM/xbin/su",)
 SUSPEND_BLOCKER_SERVICE = ("suspend_blocker", "/vendor/bin/suspend_blocker")
-# The framework sees the virtual Wi-Fi built on the kernel's mirror of the host's
-# network (hostlink0). The tool that builds it runs at post-fs-data
+# The kernel mirrors the host's network on hostlink0, and the framework's host network service
+# leases the host's address on it as wlan0. The tool that names it runs at post-fs-data
 # (overlay/config/init.vendor.rc, tools/kernarium_net_setup.cpp).
 NET_SETUP_SERVICE = ("kernarium_net_setup", "/vendor/bin/kernarium_net_setup")
 NET_SETUP_TRIGGER = "post-fs-data"
-# The Wi-Fi HAL and the supplicant keep their sockets in these directories, which Cuttlefish's
-# own init script creates and this product's replaces.
-WIFI_DATA_DIRECTORIES = (
-    "mkdir /data/vendor/wifi 0770 wifi wifi",
-    "mkdir /data/vendor/wifi/wpa 0770 wifi wifi",
-    "mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi",
-)
 NET_SETUP_TRANSITION = re.compile(
     rb"^\(typetransition init(?:_[0-9]+)? kernarium_net_setup_exec process kernarium_net_setup\)$",
-    re.MULTILINE,
-)
-# After boot completes a script saves the virtual Wi-Fi network (VirtWifi, open) once, in a
-# core domain of its own on system_ext (overlay/tools/kernarium_wifi_network.sh,
-# overlay/sepolicy/system_ext/private).
-# Until a boot has found the network stored and joined (the marker then reads 2) the saved list
-# decides on every boot: a boot saves the network when the list lacks it, and saves it again when
-# it finds Wi-Fi on and nothing joined after a settle time, which enables a network an earlier
-# release left disabled for lack of internet, unless the dump of the Wi-Fi service shows that the
-# user turned Auto-connect off for it, which is a choice and is left alone. The Wi-Fi service
-# writes its store some time after a save or a join, so a boot that saved leaves the marker at 1. The script never turns Wi-Fi on
-# or connects: the user's switch decides whether the saved network is joined. What it decides is
-# tested on the tracked file (tests/tooling/android/test_wifi_network_script.py); the checks here
-# are presence checks of the image's copy.
-WIFI_NETWORK_SERVICE = ("kernarium_wifi_network", "/system_ext/bin/kernarium_wifi_network.sh")
-WIFI_NETWORK_TRIGGER = "property:sys.boot_completed=1"
-WIFI_NETWORK_MARKER = "persist.sys.kernarium.virtwifi_saved"
-WIFI_NETWORK_MARKER_TYPE = "kernarium_wifi_network_prop"
-# The marker holds 1 (saved, no join seen) and 2 (joined), so its property type must accept both.
-WIFI_NETWORK_MARKER_VALUES = ("1", "2")
-WIFI_NETWORK_SCRIPT_REQUIRED = (
-    "cmd wifi add-network VirtWifi open",
-    "cmd wifi list-networks",
-    "cmd wifi status",
-    WIFI_NETWORK_MARKER,
-    'setprop "$marker" 1',
-    'setprop "$marker" 2',
-)
-# The module's overlay raises both no-internet disable thresholds to the largest value: the
-# platform disables a network when its failure count, which is at least one from the first
-# failure, reaches the threshold, so 0 and 1 disable at once and only a value the count never
-# reaches keeps the guest's one network enabled. A disabled network is never joined again.
-WIFI_OVERLAY = "VENDOR/overlay/KernariumWifiOverlay.apk"
-WIFI_NO_INTERNET_THRESHOLDS = (
-    "config_wifiDisableReasonNoInternetPermanentThreshold",
-    "config_wifiDisableReasonNoInternetTemporaryThreshold",
-)
-WIFI_NEVER_DISABLED_THRESHOLD = (1 << 31) - 1
-# The one network's signal does not change and there is no other network to move to: the
-# station reads the signal when the screen turns on and then at most once a day (the stock value
-# is every 3 s while the screen is on), and a joined station scans at most once an hour (stock:
-# 20 s, doubling to 160 s). The Wi-Fi service adds a margin to the poll interval, so the value
-# stays well below the largest integer.
-WIFI_RSSI_POLL = "config_wifiPollRssiIntervalMilliseconds"
-WIFI_RSSI_POLL_MIN_MS = 86_400_000
-WIFI_CONNECTED_SCANS = "config_wifiConnectedScanIntervalScheduleSec"
-WIFI_CONNECTED_SCAN_MIN_SEC = 3600
-WIFI_NETWORK_SCRIPT_FORBIDDEN = (
-    "set-wifi-enabled",
-    "connect-network",
-    "settings put",
-    "wifi_on",
-    "svc wifi",
-)
-WIFI_NETWORK_TRANSITION = re.compile(
-    rb"^\(typetransition init(?:_[0-9]+)? kernarium_wifi_network_exec process "
-    rb"kernarium_wifi_network\)$",
     re.MULTILINE,
 )
 # Once boot has settled a script kills the cached processes of a reviewed list of apps the
@@ -1518,7 +1451,7 @@ def check_data_storage_properties(
 
 
 def check_network_setup(init_payload: str, actions: dict[str, list[str]]) -> None:
-    """init waits for the tool that builds the Wi-Fi on the mirrored host network."""
+    """init waits for the tool that names the mirrored host network's interface."""
     name, executable = NET_SETUP_SERVICE
     service = init_services(init_payload).get(name)
     if service is None or service[0] != executable:
@@ -1533,10 +1466,6 @@ def check_network_setup(init_payload: str, actions: dict[str, list[str]]) -> Non
     commands = actions.get(NET_SETUP_TRIGGER, [])
     if start not in commands:
         fail(f"UML init policy does not wait for {name} at {NET_SETUP_TRIGGER}")
-    boot = actions.get("boot", [])
-    for directory in WIFI_DATA_DIRECTORIES:
-        if directory not in boot:
-            fail(f"UML init policy does not run '{directory}' at boot")
 
 
 def init_actions(payload: str) -> dict[str, list[str]]:
@@ -1831,12 +1760,6 @@ def check_boot_policy(
     check_init_keychords(init_payload)
     check_suspend_blocker(init_payload, actions)
     check_network_setup(init_payload, actions)
-    check_wifi_network(
-        read_small(archive, infos["SYSTEM_EXT/etc/init/kernarium_wifi_network.rc"]).decode(
-            "utf-8", errors="strict"
-        ),
-        read_small(archive, infos["SYSTEM_EXT/bin/kernarium_wifi_network.sh"]),
-    )
     check_no_odsign(read_small(archive, infos[NO_ODSIGN_RC]).decode("utf-8", errors="strict"))
     check_prefetch(
         read_small(archive, infos[PREFETCH_RC]).decode("utf-8", errors="strict"),
@@ -2812,45 +2735,6 @@ def check_boot_wallpaper_wait(archive: zipfile.ZipFile, infos: dict[str, zipfile
         )
 
 
-def check_wifi_overlay(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """The Wi-Fi module's overlay never lets a failed internet check disable the one network, and
-    polls and scans the one network rarely."""
-    info = infos.get(WIFI_OVERLAY)
-    if info is None:
-        fail(f"{WIFI_OVERLAY} is missing")
-    try:
-        payload = read_small(archive, info, APK_RESOURCES_LIMIT)
-        with zipfile.ZipFile(io.BytesIO(payload)) as overlay:
-            table = overlay.read("resources.arsc")
-        integers = resource_integers(table)
-        integer_arrays = resource_integer_arrays(table)
-    except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as error:
-        fail(f"{WIFI_OVERLAY} has no readable resource table: {error}")
-    if WIFI_RSSI_POLL not in integers:
-        fail(f"{WIFI_OVERLAY} does not set {WIFI_RSSI_POLL}: the station would read the signal every 3 s")
-    if any(value < WIFI_RSSI_POLL_MIN_MS for value in integers[WIFI_RSSI_POLL]):
-        fail(f"{WIFI_RSSI_POLL} is below {WIFI_RSSI_POLL_MIN_MS} ms in {WIFI_OVERLAY}: {integers[WIFI_RSSI_POLL]}")
-    if WIFI_CONNECTED_SCANS not in integer_arrays:
-        fail(f"{WIFI_OVERLAY} does not set {WIFI_CONNECTED_SCANS}: a joined station would scan every 160 s")
-    if any(not items or min(items) < WIFI_CONNECTED_SCAN_MIN_SEC for items in integer_arrays[WIFI_CONNECTED_SCANS]):
-        fail(
-            f"{WIFI_CONNECTED_SCANS} has an interval below {WIFI_CONNECTED_SCAN_MIN_SEC} s in "
-            f"{WIFI_OVERLAY}: {integer_arrays[WIFI_CONNECTED_SCANS]}"
-        )
-    for name in WIFI_NO_INTERNET_THRESHOLDS:
-        if name not in integers:
-            fail(
-                f"{WIFI_OVERLAY} does not set {name}: the platform would disable the guest's one "
-                "network at its first failed internet check, and never join it again"
-            )
-        if any(value != WIFI_NEVER_DISABLED_THRESHOLD for value in integers[name]):
-            fail(
-                f"{name} is not {WIFI_NEVER_DISABLED_THRESHOLD} in {WIFI_OVERLAY}: a lower "
-                "threshold is reached by the first failed internet check and disables the guest's "
-                "one network"
-            )
-
-
 # PinnerService locks the home app's APK and compiled code into memory, about 54 MiB at idle. The
 # product's framework resources set the home pin size to zero; the WebView pin stays.
 HOME_PIN_BYTES = "config_pinnerHomePinBytes"
@@ -3084,31 +2968,6 @@ CAS_HAL = {
     "service": "vendor.cas-default",
     "need": "the default CAS HAL",
 }
-# The virtual Wi-Fi needs the Wi-Fi HAL and the supplicant, which Cuttlefish packages as vendor
-# APEXes (the supplicant one holds hostapd too). The HAL APEX's init script names the binary
-# below /apex/com.android.hardware.wifi.
-WIFI_HAL = {
-    "apex": "VENDOR/apex/com.android.hardware.wifi.apex",
-    "binary": b"android.hardware.wifi-service",
-    "fragment": (
-        b"<name>android.hardware.wifi</name>",
-        b"<fqname>IWifi/default</fqname>",
-    ),
-    "interface": "IWifi/default",
-    "service": "vendor.wifi_hal_legacy",
-    "need": "the Wi-Fi HAL",
-}
-WIFI_SUPPLICANT = {
-    "apex": "VENDOR/apex/com.google.cf.wpa_supplicant.apex",
-    "binary": b"wpa_supplicant",
-    "fragment": (
-        b"<name>android.hardware.wifi.supplicant</name>",
-        b"<fqname>ISupplicant/default</fqname>",
-    ),
-    "interface": "ISupplicant/default",
-    "service": "wpa_supplicant",
-    "need": "the Wi-Fi supplicant",
-}
 CAS_PLUGINS = ("VENDOR/lib64/mediacas/libclearkeycasplugin.so",)
 
 
@@ -3184,6 +3043,11 @@ SERVICES_JAR_MARKERS = (
         DISPLAY_CUTOUT_PROPERTY.encode(),
         "the display topic that takes the built-in display's cutout and corners from the launch",
     ),
+    (
+        b"Host network: the device's network, as one Wi-Fi station on ",
+        "the net topic whose host network service stands in for the Wi-Fi service",
+    ),
+    (b"host_network_metered", "the setting through which the host network service learns the host's cost"),
 )
 SERVICES_JAR_LIMIT = 48 << 20
 
@@ -3207,6 +3071,44 @@ def check_services_jar(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
                     )
     except (OSError, zipfile.BadZipFile) as problem:
         fail(f"cannot inspect {SERVICES_JAR}: {problem}")
+
+
+# The network is the host's: with config_hostNetwork the system server starts the host network
+# service in the Wi-Fi service's place (route p0007), which leases the host's address on wlan0 and
+# answers WifiManager. Without it the system server would start the Wi-Fi service, whose stack the
+# image no longer carries, and applications would have no network. VpnDialogs is left out, so an
+# overlay of the framework names the VPN consent screen of another package (the iDroid overlay's,
+# which declines): VpnService.prepare hands applications that component, and one that does not
+# resolve makes an application's startActivityForResult throw.
+HOST_NETWORK_CONFIG = "config_hostNetwork"
+VPN_CONSENT_COMPONENT = "config_customVpnConfirmDialogComponent"
+VPN_DIALOGS_PACKAGE = "com.android.vpndialogs"
+OVERLAY_DIRECTORIES = ("SYSTEM/overlay/", "SYSTEM_EXT/overlay/", "PRODUCT/overlay/", "VENDOR/overlay/")
+
+
+def check_host_network(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    framework = overlay_booleans(archive, infos, FRAMEWORK_RESOURCES)
+    if not framework.get(HOST_NETWORK_CONFIG) or not all(framework[HOST_NETWORK_CONFIG]):
+        fail(
+            f"{FRAMEWORK_RESOURCES} does not set {HOST_NETWORK_CONFIG} true in every definition: the "
+            "system server would start the Wi-Fi service, whose stack the image does not carry"
+        )
+    components = []
+    for entry in sorted(infos):
+        if not (entry == FRAMEWORK_RESOURCES or (entry.startswith(OVERLAY_DIRECTORIES) and entry.endswith(".apk"))):
+            continue
+        try:
+            with zipfile.ZipFile(io.BytesIO(read_small(archive, infos[entry], APK_RESOURCES_LIMIT))) as apk:
+                strings = resource_strings(apk.read("resources.arsc"))
+        except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile):
+            continue
+        components += [(entry, value) for _, value in strings.get(VPN_CONSENT_COMPONENT, []) if value]
+    if not any(value.split("/", 1)[0] != VPN_DIALOGS_PACKAGE for _, value in components):
+        fail(
+            f"no framework overlay names a {VPN_CONSENT_COMPONENT} outside {VPN_DIALOGS_PACKAGE}, "
+            f"which the image leaves out ({components or 'no definition found'}): VpnService.prepare "
+            "would hand applications a component that does not resolve"
+        )
 
 
 # The p0029 topic makes NetworkMonitor validate the virtual Wi-Fi before it checks it, so a blocked
@@ -3396,11 +3298,6 @@ def check_example_hal(
     service = f"service {hal['service']} /apex/{apex_dir}/bin/hw/".encode() + binary
     if service not in payload:
         fail(f"{apex_name} does not start the {hal['service']} service")
-
-
-def check_wifi_hals(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    check_example_hal(archive, infos, WIFI_HAL)
-    check_example_hal(archive, infos, WIFI_SUPPLICANT)
 
 
 # The privacy sandbox, on-device personalization, Bluetooth, UWB, device lock and NFC ship their
@@ -4607,12 +4504,9 @@ def check_compiler_filters(archive: zipfile.ZipFile, infos: dict[str, zipfile.Zi
                  "(PRODUCT_DEXPREOPT_SPEED_APPS and the default filter, overlay/lineage_andarium.mk)")
 
 
-# The virtual Wi-Fi needs these built in: the kernel mirrors the host's network on hostlink0,
-# kernarium_net_setup stacks a virt_wifi device on it, and a kernel without them leaves the
-# framework no network at all.
-WIFI_KERNEL_OPTIONS = (
-    "CONFIG_UML_DARWIN_HOST_NETWORK=y", "CONFIG_CFG80211=y", "CONFIG_VIRT_WIFI=y"
-)
+# The guest's network needs the kernel's mirror of the host's network (hostlink0) built in: a
+# kernel without it leaves the framework no network at all.
+HOST_NETWORK_KERNEL_OPTIONS = ("CONFIG_UML_DARWIN_HOST_NETWORK=y",)
 # First-stage init mounts the five read-only partitions as compressed EROFS before any module
 # could load, so the kernel needs the file system and the product's decompressor built in.
 EROFS_KERNEL_OPTIONS = (
@@ -4635,10 +4529,10 @@ def check_kernel_policy(
     packaged_options = {
         line.strip() for line in packaged_config.decode("utf-8", errors="replace").splitlines()
     }
-    for option in WIFI_KERNEL_OPTIONS:
+    for option in HOST_NETWORK_KERNEL_OPTIONS:
         if option not in packaged_options:
             fail(
-                f"packaged kernel configuration lacks {option}: the virtual Wi-Fi needs it, "
+                f"packaged kernel configuration lacks {option}: the guest's network needs it, "
                 "and without it apps have no network"
             )
     for option in EROFS_KERNEL_OPTIONS:
@@ -4668,8 +4562,6 @@ def check_kernel_policy(
         fail("vendor policy does not let applications read vendor_security_patch_level_prop")
     if not AUDIO_HAL_SELF_BINDER.search(vendor_policy):
         fail("vendor policy does not let the audio HAL processes call each other's binder")
-    if not WIFI_HAL_DEBUG_PROPERTY_READ.search(vendor_policy):
-        fail("vendor policy does not let the Wi-Fi HAL read persist_vendor_debug_wifi_prop")
     if not CAMERA_HAL_COMPOSER_FENCE.search(vendor_policy):
         fail("vendor policy does not let the camera HAL use the display composer's file descriptors")
     check_clearkey_memfd_policy(vendor_policy)
@@ -4684,13 +4576,6 @@ def check_kernel_policy(
     check_misc_policy(
         (platform_policy, system_ext_policy, vendor_policy),
         read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
-    )
-    check_wifi_network_policy(
-        system_ext_policy,
-        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
-        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_property_contexts"]).decode(
-            "utf-8", errors="strict"
-        ),
     )
     check_reclaim_boot_apps_policy(
         system_ext_policy,
@@ -4908,119 +4793,6 @@ def check_network_setup_policy(vendor_policy: bytes, vendor_file_contexts: bytes
         fail("vendor file contexts do not label /vendor/bin/kernarium_net_setup")
     if not NET_SETUP_TRANSITION.search(vendor_policy):
         fail("vendor policy does not move init into the network setup domain")
-
-
-def check_wifi_network(rc_payload: str, script: bytes) -> None:
-    """The script that saves VirtWifi runs once, after boot, and leaves the Wi-Fi switch alone."""
-    name, executable = WIFI_NETWORK_SERVICE
-    service = init_services(rc_payload).get(name)
-    if service is None or service[0] != executable:
-        fail(f"system_ext init policy does not declare the {name} service at {executable}")
-    for option in ("oneshot", "disabled"):
-        if option not in service[1]:
-            fail(f"system_ext init policy does not declare {name} as {option}")
-    actions = init_actions(rc_payload)
-    for trigger, commands in actions.items():
-        if f"start {name}" in commands and trigger != WIFI_NETWORK_TRIGGER:
-            fail(f"system_ext init policy starts {name} under '{trigger}'")
-    if f"start {name}" not in actions.get(WIFI_NETWORK_TRIGGER, []):
-        fail(f"system_ext init policy does not start {name} when boot completes")
-    code = "\n".join(
-        line
-        for line in script.decode("utf-8", errors="strict").splitlines()
-        if not line.lstrip().startswith("#")
-    )
-    for token in WIFI_NETWORK_SCRIPT_REQUIRED:
-        if token not in code:
-            fail(f"{executable} does not contain '{token}'")
-    for token in WIFI_NETWORK_SCRIPT_FORBIDDEN:
-        if token in code:
-            fail(f"{executable} contains '{token}': the user's Wi-Fi switch is not the product's")
-
-
-def property_type_accepts(type_tokens: list[str], value: str) -> bool:
-    """Whether a property_contexts type (`exact enum 1 2`, `exact bool`...) lets init store value."""
-    tokens = type_tokens[1:] if type_tokens[:1] in (["exact"], ["prefix"]) else type_tokens
-    if not tokens:
-        return True
-    kind, arguments = tokens[0], tokens[1:]
-    if kind == "string":
-        return True
-    if kind == "bool":
-        return value in ("true", "false", "1", "0")
-    if kind == "enum":
-        return value in arguments
-    if kind in ("int", "double"):
-        return re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value) is not None
-    if kind == "uint":
-        return re.fullmatch(r"[0-9]+", value) is not None
-    return False
-
-
-def check_wifi_network_policy(
-    system_ext_policy: bytes, system_ext_file_contexts: bytes, system_ext_property_contexts: str
-) -> None:
-    """The script runs in its own core domain and may set only its own marker."""
-    if file_context_label(system_ext_file_contexts, WIFI_NETWORK_SERVICE[1]) != (
-        "u:object_r:kernarium_wifi_network_exec:s0"
-    ):
-        fail(f"system_ext file contexts do not label {WIFI_NETWORK_SERVICE[1]}")
-    if not WIFI_NETWORK_TRANSITION.search(system_ext_policy):
-        fail("system_ext policy does not move init into the Wi-Fi network domain")
-    if WIFI_NETWORK_MARKER_TYPE not in cil_attribute_members(
-        system_ext_policy, "system_property_type"
-    ):
-        fail(f"system_ext policy does not define the system-owned {WIFI_NETWORK_MARKER_TYPE}")
-    if not any(
-        match.group(1) == b"kernarium_wifi_network"
-        and match.group(2).decode() == WIFI_NETWORK_MARKER_TYPE
-        and b"set" in match.group(3).split()
-        for match in CIL_PROPERTY_SET_RULE.finditer(system_ext_policy)
-    ):
-        fail(f"system_ext policy does not let the Wi-Fi network domain set {WIFI_NETWORK_MARKER}")
-    if not any(
-        CIL_PLATFORM_VERSION_SUFFIX.sub("", match.group(1).decode()) == "kernarium_wifi_network"
-        and CIL_PLATFORM_VERSION_SUFFIX.sub("", match.group(2).decode()) == "system_server"
-        and match.group(3) == b"binder"
-        and b"transfer" in match.group(4).split()
-        for match in CIL_ALLOW_RULE.finditer(system_ext_policy)
-    ):
-        fail(
-            "system_ext policy does not let the Wi-Fi network domain transfer binders to "
-            "system_server: cmd hands the Wi-Fi service the receiver of its result, and "
-            "without the rule the network is never saved"
-        )
-    if not any(
-        CIL_PLATFORM_VERSION_SUFFIX.sub("", match.group(1).decode()) == "system_server"
-        and CIL_PLATFORM_VERSION_SUFFIX.sub("", match.group(2).decode()) == "kernarium_wifi_network"
-        and match.group(3) == b"binder"
-        and b"call" in match.group(4).split()
-        for match in CIL_ALLOW_RULE.finditer(system_ext_policy)
-    ):
-        fail(
-            "system_ext policy does not let system_server call the Wi-Fi network domain's "
-            "binder: cmd waits for the receiver of its result, so without the rule it never "
-            "returns and the script never sets its marker"
-        )
-    entries = [
-        line.split()
-        for line in system_ext_property_contexts.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
-    marker = [
-        tokens
-        for tokens in entries
-        if tokens[:2] == [WIFI_NETWORK_MARKER, f"u:object_r:{WIFI_NETWORK_MARKER_TYPE}:s0"]
-    ]
-    if not marker:
-        fail(f"system_ext property contexts do not label {WIFI_NETWORK_MARKER}")
-    for value in WIFI_NETWORK_MARKER_VALUES:
-        if not property_type_accepts(marker[0][2:], value):
-            fail(
-                f"system_ext property contexts type {WIFI_NETWORK_MARKER} as "
-                f"'{' '.join(marker[0][2:])}', which rejects {value}: init refuses the "
-                "setprop, so the script's repair would run at every boot"
-            )
 
 
 def check_no_odsign(rc_payload: str) -> None:
@@ -7231,7 +7003,6 @@ def main() -> None:
         check_flip_to_screen_off(archive, infos)
         check_lock_screen(archive, infos)
         check_boot_wallpaper_wait(archive, infos)
-        check_wifi_overlay(archive, infos)
         check_input_device_configuration(archive, infos)
         check_home_pin(archive, infos)
         check_application_manifests(archive, infos, build_variant)
@@ -7239,7 +7010,6 @@ def main() -> None:
         check_camera(archive, infos)
         check_gamepad_relay(archive, infos)
         check_cas_hal(archive, infos)
-        check_wifi_hals(archive, infos)
         check_adbd_launch_properties(archive, infos)
         check_adb_root_service(archive, infos)
         check_lmkd_gpu_reclaim(archive, infos)
@@ -7255,6 +7025,7 @@ def main() -> None:
         check_notification_cooldown(archive, infos)
         check_dexopt_filters(archive, infos)
         check_services_jar(archive, infos)
+        check_host_network(archive, infos)
         check_input_flinger(archive, infos)
         check_network_stack(archive, infos)
         check_wifi_tracker_users(archive, infos)

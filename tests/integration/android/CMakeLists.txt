@@ -229,40 +229,6 @@ if(UML_ANDROID_VIDEO_SUSPEND_RELEASE AND TARGET uml-darwin-android17)
         RESOURCE_GROUPS cpus:4)
 endif()
 
-# The guest's one Wi-Fi network (the Wi-Fi module's overlay and the boot script
-# of android/lineage-24, and the validation of routes p0029 and p0033): with the
-# internet checks failing, the network stays enabled and joined, validated, and
-# shows only Android's Wi-Fi mark, also when a sign-in or block page answers the
-# probe; a suspend keeps the station and a restart joins it again; a joined network
-# keeps its settings, a forgotten one stays forgotten and Wi-Fi that is off
-# stays off. With previous releases named, the data of each is booted by the
-# release under test: one that a release left with the network disabled is
-# repaired once, and one that never disables it is left alone, and a failed check
-# shows only the warning on both. It boots Android with the macOS launcher, so
-# it is opt-in: name the release under test, and the previous releases (a
-# ;-separated list) for the upgrade sections.
-set(UML_ANDROID_WIFI_NETWORK_RELEASE "" CACHE PATH
-    "Installed Android release directory that the android-wifi-network test boots")
-set(UML_ANDROID_WIFI_NETWORK_PREVIOUS_RELEASE "" CACHE STRING
-    "Installed Android release directories (a ;-separated list) whose data the android-wifi-network test upgrades (empty: no upgrade section)")
-if(UML_ANDROID_WIFI_NETWORK_RELEASE AND TARGET uml-darwin-android17)
-    set(wifi_network_previous)
-    foreach(previous_release IN LISTS UML_ANDROID_WIFI_NETWORK_PREVIOUS_RELEASE)
-        list(APPEND wifi_network_previous --previous-release ${previous_release})
-    endforeach()
-    uml_add_integration_test(
-        NAME android-wifi-network
-        COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/run_android_wifi_network.py
-            --release ${UML_ANDROID_WIFI_NETWORK_RELEASE}
-            --emulator $<TARGET_FILE:uml-darwin-android17>
-            ${wifi_network_previous}
-        LABELS guest;boot;android
-        TIMEOUT 9000
-        PROCESSORS 4
-        RESOURCE_GROUPS cpus:4)
-endif()
-
 # The launcher's restart-loop guard on an Android guest: a guest restarted after
 # the launcher's 15 s window but before its boot finishes ends the launch with
 # status 3 after eight boots, and restarts after finished boots (a reboot

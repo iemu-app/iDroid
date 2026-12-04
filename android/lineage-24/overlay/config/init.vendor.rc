@@ -56,10 +56,6 @@ on late-fs
 
 on boot
     setprop ro.hardware.audio.primary goldfish
-    # The Wi-Fi HAL and the supplicant keep their sockets and configuration here.
-    mkdir /data/vendor/wifi 0770 wifi wifi
-    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
-    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
     # The host's sockets carry adbd's listener to the same port of the host,
     # which a launch may name.
     setprop service.adb.tcp.port ${ro.boot.kernarium.adb_port:-5555}
@@ -75,8 +71,9 @@ on property:init.svc.adbd=stopped
     start adbd
 
 # The kernel mirrors the host's network on hostlink0, and the guest's sockets
-# are the host's. The tool builds the virtual Wi-Fi interface the framework
-# sees on it; init waits for the tool, so the framework finds wlan0 in place.
+# are the host's. The tool names it wlan0, the interface the framework's host
+# network service leases the host's address on; init waits for the tool, so the
+# framework finds wlan0 in place.
 service kernarium_net_setup /vendor/bin/kernarium_net_setup
     user root
     oneshot

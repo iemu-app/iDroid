@@ -16,21 +16,20 @@
  */
 
 /*
- * Builds the virtual Wi-Fi interface the framework sees, the way Cuttlefish
- * does with its setup_wifi tool.
+ * Names the interface the framework sees.
  *
  * The kernel mirrors the host's network on hostlink0: it answers DHCP with
  * the address of the host's primary interface and ARP for every other
  * address, and the guest's sockets are the host's own, so no frame leaves the
- * guest. The tool stacks a virt_wifi device named wlan0 on hostlink0 and
- * brings hostlink0 up; the framework's DHCP client then leases the host's
- * address on wlan0.
+ * guest. The tool renames hostlink0 to wlan0 and brings it up; the system
+ * server's host network service then leases the host's address on it and
+ * presents it as Wi-Fi (config_hostNetwork).
  *
  * The kernel gives hostlink0 a random MAC at every boot and turns its IPv6
- * off, so no address built from a MAC is on it. The guest's IPv6 is wlan0's,
- * which the framework enables once Wi-Fi is up.
+ * off, so no address built from a MAC is on it until the framework enables
+ * IPv6 as it leases the address.
  *
- * Without hostlink0 (a launch that runs no mirrored network) the tool creates
+ * Without hostlink0 (a launch that runs no mirrored network) the tool renames
  * nothing.
  */
 
@@ -50,7 +49,7 @@
 
 namespace {
 
-constexpr char kLowerName[] = "hostlink0";
+constexpr char kHostLinkName[] = "hostlink0";
 constexpr char kWifiName[] = "wlan0";
 
 constexpr int kInterfaceWaitMs = 5000;
@@ -74,19 +73,14 @@ bool WaitForInterface(const char* name) {
   return true;
 }
 
-// The creation request leaves ifi_change at 0. A flag mask would replace the new link's flags with
-// ifi_flags, and with none given that clears IFF_MULTICAST, which ether_setup() sets.
-bool AddVirtWifi(cuttlefish::NetlinkClient& netlink, uint32_t lower_index) {
-  cuttlefish::NetlinkRequest request(RTM_NEWLINK, NLM_F_CREATE | NLM_F_EXCL);
+// The request leaves ifi_change at 0, so the link's flags stay as they are.
+bool Rename(cuttlefish::NetlinkClient& netlink, uint32_t index, const char* name) {
+  cuttlefish::NetlinkRequest request(RTM_SETLINK, 0);
   ifinfomsg info = {};
+  info.ifi_family = AF_UNSPEC;
+  info.ifi_index = static_cast<int>(index);
   request.Append(info);
-  request.AddString(IFLA_IFNAME, kWifiName);
-  request.AddInt<uint32_t>(IFLA_LINK, lower_index);
-  request.PushList(IFLA_LINKINFO);
-  request.AddString(IFLA_INFO_KIND, "virt_wifi");
-  request.PushList(IFLA_INFO_DATA);
-  request.PopList();
-  request.PopList();
+  request.AddString(IFLA_IFNAME, name);
   return netlink.Send(request);
 }
 
@@ -97,23 +91,24 @@ bool BringUp(cuttlefish::NetlinkClient& netlink, uint32_t index) {
 }
 
 int Run() {
-  if (!WaitForInterface(kLowerName)) return 1;
-  const uint32_t lower_index = if_nametoindex(kLowerName);
+  if (!WaitForInterface(kHostLinkName)) return 1;
+  const uint32_t index = if_nametoindex(kHostLinkName);
   auto netlink =
       cuttlefish::NetlinkClientFactory::Default()->New(NETLINK_ROUTE);
   if (!netlink) {
     LOG(ERROR) << "cannot open a netlink socket";
     return 1;
   }
-  if (!AddVirtWifi(*netlink, lower_index)) {
-    LOG(ERROR) << "cannot add " << kWifiName;
+  // A link is renamed only while it is down, as hostlink0 is until here.
+  if (!Rename(*netlink, index, kWifiName)) {
+    LOG(ERROR) << "cannot rename " << kHostLinkName << " to " << kWifiName;
     return 1;
   }
-  if (!BringUp(*netlink, lower_index)) {
-    LOG(ERROR) << "cannot bring up " << kLowerName;
+  if (!BringUp(*netlink, index)) {
+    LOG(ERROR) << "cannot bring up " << kWifiName;
     return 1;
   }
-  LOG(INFO) << kWifiName << " is ready on " << kLowerName;
+  LOG(INFO) << kHostLinkName << " is " << kWifiName;
   return 0;
 }
 
