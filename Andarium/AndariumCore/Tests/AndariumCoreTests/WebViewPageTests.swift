@@ -39,6 +39,16 @@ final class WebViewPageTests: XCTestCase {
         XCTAssertEqual(WebViewPage.reasonPhrase(599), "Server Error")
     }
 
+    func testTheMediaTypeIsTheOneTheServerSent() {
+        XCTAssertEqual(WebViewPage.mediaType(contentType: "Application/Octet-Stream; charset=binary",
+                                             guessed: "application/macbinary"), "application/octet-stream")
+        XCTAssertEqual(WebViewPage.mediaType(contentType: nil, guessed: "image/png"), "image/png")
+        XCTAssertEqual(WebViewPage.mediaType(contentType: " ; x=1", guessed: nil), "")
+        let response = HTTPURLResponse(url: URL(string: "https://a.test/f.bin")!, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/octet-stream"])!
+        XCTAssertEqual(WebViewPage.mediaType(response), "application/octet-stream")
+    }
+
     func testConsoleMessagesNeedAKnownLevel() {
         let message = WebViewPage.consoleMessage(["level": "warn", "message": "注意", "source": "a.js",
                                                   "line": NSNumber(value: 3)])

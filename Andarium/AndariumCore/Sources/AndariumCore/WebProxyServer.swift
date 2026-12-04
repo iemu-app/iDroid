@@ -85,6 +85,8 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     private var hsts = WebProxyHSTS()
     private var certificates: [WebProxyAuthority: Data] = [:]
     private var served: [String] = []
+    /// Why the network failed the last load of a document, by its URL (at most 64).
+    private var failures: [(url: String, code: URLError.Code)] = []
     private var session: URLSession?
     private var forwardings: [Int: Forwarding] = [:]
     private var stopped = false
@@ -212,6 +214,33 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Why the network failed the last load of the document at `url`,
+    /// which WebKit sees only as a closed connection: nil when it answered,
+    /// the application did, or the proxy has not loaded it.
+    public func failure(for url: String) -> URLError.Code? {
+        queue.sync { failures.last { $0.url == url }?.code }
+    }
+
+    /// The URL error code for a failure to reach a server.
+    static func failure(of error: any Error) -> URLError.Code {
+        if let error = error as? URLError { return error.code }
+        guard let error = error as? NWError else { return .cannotConnectToHost }
+        switch error {
+        case .dns: return .cannotFindHost
+        case let .posix(code) where code == .ETIMEDOUT: return .timedOut
+        case .tls: return .secureConnectionFailed
+        default: return .cannotConnectToHost
+        }
+    }
+
+    /// On `queue`.
+    private func note(failure code: URLError.Code?, for url: String) {
+        failures.removeAll { $0.url == url }
+        guard let code else { return }
+        failures.append((url, code))
+        if failures.count > 64 { failures.removeFirst() }
+    }
+
     // MARK: Connections
 
     private func track(_ connection: NWConnection) -> Bool {
@@ -331,6 +360,7 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
                 let url = head.target.hasPrefix("/") ? authority.origin(secure: secure) + head.target : head.target
                 let fields = head.fields.filter { $0.name.caseInsensitiveCompare("Expect") != .orderedSame }
                 let request = WebProxyRequest(uid: uid, url: url, method: head.method, fields: fields)
+                if request.document { queue.sync { note(failure: nil, for: url) } }
                 if !secure, queue.sync(execute: { hsts.upgrades(host: authority.host) }) {
                     let secureURL = WebProxyAuthority(host: authority.host, port: authority.port == 80 ? 443 : authority.port)
                         .origin(secure: true) + head.target
@@ -361,8 +391,15 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
                         tries += 1
                         if upstream == nil || upstream?.closed == true || tries > 1 {
                             upstream?.close()
-                            upstream = try await WebProxyUpstream.open(authority, secure: secure, server: self,
-                                                                       request: request)
+                            do {
+                                upstream = try await WebProxyUpstream.open(authority, secure: secure, server: self,
+                                                                           request: request)
+                            } catch {
+                                if request.document {
+                                    queue.sync { note(failure: Self.failure(of: error), for: url) }
+                                }
+                                throw error
+                            }
                             tries = max(tries, 2)
                         }
                         outcome = try await upstream!.exchange(head, body: body, request: request, to: stream,
@@ -579,7 +616,11 @@ extension WebProxyServer: URLSessionDataDelegate {
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let forwarding = forwardings.removeValue(forKey: task.taskIdentifier) else { return }
         if let error = error as? URLError {
-            forwarding.finish(!forwarding.began && Self.retried.contains(error.code) ? .refused : .broken)
+            let refused = !forwarding.began && Self.retried.contains(error.code)
+            if !forwarding.began, !refused, forwarding.request.document {
+                note(failure: error.code, for: forwarding.request.url)
+            }
+            forwarding.finish(refused ? .refused : .broken)
             return
         }
         if error != nil {

@@ -43,6 +43,12 @@ final class GuestWebProxy {
         server?.certificate(for: url)
     }
 
+    /// Why the network failed the last load of the document at `url`
+    /// through the proxy (WebKit sees a closed connection).
+    func failure(for url: String) -> URLError.Code? {
+        server?.failure(for: url)
+    }
+
     /// Has `store`, of Linux user `uid`, load through the proxy; false when it cannot start.
     func attach(_ store: WKWebsiteDataStore, uid: Int) async -> Bool {
         guard let server = await running() else { return false }

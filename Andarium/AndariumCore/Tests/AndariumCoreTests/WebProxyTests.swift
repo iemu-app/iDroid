@@ -402,6 +402,23 @@ struct WebProxyServerTests {
         #expect(handler.lock.withLock { handler.asked.isEmpty })
     }
 
+    @Test func theProxyKnowsWhyADocumentsServerFailed() async throws {
+        let server = try await started(Handler(), addresses: ["refused.test": "127.0.0.1"])
+        defer { server.stop() }
+        // Nothing listens on the discard port.
+        let document = "http://refused.test:9/page"
+        var request = URLRequest(url: URL(string: document)!)
+        request.setValue("document", forHTTPHeaderField: "Sec-Fetch-Dest")
+        #expect((try? await session(server).data(for: request)) == nil)
+        #expect(server.failure(for: document) == .cannotConnectToHost)
+        let image = "http://refused.test:9/image.png"
+        #expect((try? await session(server).data(from: URL(string: image)!)) == nil)
+        #expect(server.failure(for: image) == nil)
+        #expect(WebProxyServer.failure(of: NWError.dns(-65554)) == .cannotFindHost)
+        #expect(WebProxyServer.failure(of: NWError.posix(.ETIMEDOUT)) == .timedOut)
+        #expect(WebProxyServer.failure(of: URLError(.cannotFindHost)) == .cannotFindHost)
+    }
+
     @Test func aStoppedProxyCarriesNothing() async throws {
         let server = try await started(Handler())
         let client = session(server)

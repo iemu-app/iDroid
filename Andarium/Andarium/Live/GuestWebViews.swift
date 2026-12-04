@@ -854,6 +854,12 @@ final class GuestWebViews: NSObject {
         if error.domain == "WebKitErrorDomain", error.code == 102 { return }
         guard let entry = entry(of: view) else { return }
         let url = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? view.url?.absoluteString ?? ""
+        // Through the proxy, a server the network could not reach is a closed connection; the proxy knows why.
+        if error.domain == NSURLErrorDomain, proxy.serves(entry.uid), let code = proxy.failure(for: url) {
+            let upstream = URLError(code) as NSError
+            send?(.error(id: entry.id, url: url, code: Self.androidError(upstream), description: upstream.localizedDescription))
+            return
+        }
         send?(.error(id: entry.id, url: url, code: Self.androidError(error), description: error.localizedDescription))
     }
 }
@@ -924,12 +930,12 @@ extension GuestWebViews: WKNavigationDelegate {
             for (name, value) in http.allHeaderFields { headers["\(name)"] = "\(value)" }
             send(.httpError(id: entry.id, url: url.absoluteString, mainFrame: navigationResponse.isForMainFrame,
                             status: http.statusCode, reason: WebViewPage.reasonPhrase(http.statusCode),
-                            mime: http.mimeType ?? "", headers: headers))
+                            mime: WebViewPage.mediaType(http), headers: headers))
         }
         let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         let attachment = disposition?.lowercased().hasPrefix("attachment") ?? false
         guard attachment || !navigationResponse.canShowMIMEType else { return .allow }
-        send(.download(id: entry.id, url: response.url?.absoluteString ?? "", mime: response.mimeType ?? "",
+        send(.download(id: entry.id, url: response.url?.absoluteString ?? "", mime: WebViewPage.mediaType(response),
                        length: Int(response.expectedContentLength), disposition: disposition))
         return .cancel
     }
@@ -1551,11 +1557,13 @@ extension GuestWebViews {
         }
     }
 
-    /// The page's touch icon and its icon, which the device reads as the page does (the guest's schemes) or
-    /// from the web, as a PNG of at most 192 points a side.
+    /// The page's touch icon and its icon, which the device reads as the page does (the guest's schemes, and
+    /// every icon of a page that loads through the proxy, which the application may serve) or from the web, as
+    /// a PNG of at most 192 points a side.
     private func reportIcons(_ entry: Entry) {
         let id = entry.id
         let view = entry.view
+        let proxied = proxy.serves(entry.uid)
         view.callAsyncJavaScript(WebViewPageAPI.icons, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.entries[id]?.view === view, let send = self.send else { return }
             let declared = WebViewPageAPI.declared(try? result.get())
@@ -1568,7 +1576,7 @@ extension GuestWebViews {
                 return
             }
             Task { @MainActor [weak self] in
-                guard let data = await Self.iconData(icon, in: view), let png = Self.png(data),
+                guard let data = await Self.iconData(icon, in: view, proxied: proxied), let png = Self.png(data),
                       let self, let entry = self.entries[id], entry.view === view else { return }
                 entry.icon = (icon, png)
                 self.send?(.api(.icon(id: id, url: icon.absoluteString, png: png)))
@@ -1576,16 +1584,21 @@ extension GuestWebViews {
         }
     }
 
-    private static func iconData(_ url: URL, in view: WKWebView) async -> Data? {
-        if url.scheme == "http" || url.scheme == "https" {
-            let request = URLRequest(url: url, timeoutInterval: 10)
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode ?? 200 < 400, data.count <= 1 << 20 else { return nil }
-            return data
+    /// An icon's bytes: read by the page when its scheme is the guest's or the page loads through the proxy
+    /// (an icon of another origin that the page may not read then comes from the web).
+    private static func iconData(_ url: URL, in view: WKWebView, proxied: Bool) async -> Data? {
+        let web = url.scheme == "http" || url.scheme == "https"
+        if !web || proxied {
+            let fetched = try? await view.callAsyncJavaScript(WebViewPageAPI.fetchBase64,
+                                                              arguments: ["url": url.absoluteString],
+                                                              in: nil, contentWorld: .defaultClient)
+            if let data = (fetched as? String).flatMap({ Data(base64Encoded: $0) }) { return data }
+            guard web else { return nil }
         }
-        let fetched = try? await view.callAsyncJavaScript(WebViewPageAPI.fetchBase64, arguments: ["url": url.absoluteString],
-                                                          in: nil, contentWorld: .defaultClient)
-        return (fetched as? String).flatMap { Data(base64Encoded: $0) }
+        let request = URLRequest(url: url, timeoutInterval: 10)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400, data.count <= 1 << 20 else { return nil }
+        return data
     }
 
     private static func png(_ data: Data) -> Data? {

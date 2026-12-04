@@ -228,6 +228,21 @@ public enum WebViewPage {
         }
     }
 
+    /// The media type of a response as its server sent it, which Android
+    /// reports: Foundation's `mimeType` may be one it guessed from the name
+    /// instead (`application/macbinary` for a `.bin` sent as
+    /// `application/octet-stream`).
+    public static func mediaType(_ response: URLResponse) -> String {
+        mediaType(contentType: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type"),
+                  guessed: response.mimeType)
+    }
+
+    public static func mediaType(contentType: String?, guessed: String?) -> String {
+        let type = contentType?.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        return type.isEmpty ? guessed ?? "" : type
+    }
+
     /// The reason phrase Android's WebResourceResponse needs (never empty) for an HTTP status.
     public static func reasonPhrase(_ status: Int) -> String {
         let phrases = [400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden",
