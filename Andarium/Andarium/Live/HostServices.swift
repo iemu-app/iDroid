@@ -91,6 +91,8 @@ final class HostServices {
     private let notifications = GuestNotifications()
     /// The guest's playing media session on the device's Now Playing.
     let nowPlaying = GuestNowPlaying()
+    /// The guest's adb keys, which Settings lists and edits.
+    let adbKeys = GuestAdbKeys()
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var geocoder = GeocodeBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var speech = SpeechBridge(send: { [weak self] message in self?.stream?.send(message) })
@@ -158,6 +160,7 @@ final class HostServices {
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
             launcher.end()
+            adbKeys.disconnect()
             watcher?.stop()
             watcher = nil
             export?.stop()
@@ -193,6 +196,9 @@ final class HostServices {
             GuestWebViews.shared.apiOffered = capabilities.contains(WebViewMessage.apiCapability)
             GuestWebViews.shared.proxyOffered = capabilities.contains(WebViewMessage.proxyCapability)
             launcher.connected(capabilities: self.capabilities)
+            if capabilities.contains(AdbKeysRequest.capability) {
+                adbKeys.connect { [weak self] message in self?.stream?.send(message) }
+            }
             synchronize()
             deliverShares()
         case .disconnected:
@@ -215,6 +221,7 @@ final class HostServices {
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
             launcher.disconnected()
+            adbKeys.disconnect()
             screenKeptOnChanged(nil)
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
@@ -302,6 +309,8 @@ final class HostServices {
             speech.taken(id, bytes: bytes)
         case let .message(.speechStop(id)):
             speech.stop(id)
+        case let .message(.adbKeysReply(request, reply)):
+            adbKeys.answer(request, reply)
         case .message:
             break
         }

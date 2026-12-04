@@ -1316,6 +1316,28 @@
         }
       }
     },
+    "ADB Keys" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ADBキー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ADB密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ADB金鑰"
+          }
+        }
+      }
+    },
     "ADB over network" : {
       "localizations" : {
         "ja" : {
@@ -1360,6 +1382,28 @@
         }
       }
     },
+    "Add" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入"
+          }
+        }
+      }
+    },
     "Add a name" : {
       "localizations" : {
         "ja" : {
@@ -1378,6 +1422,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增名稱"
+          }
+        }
+      }
+    },
+    "Add Key" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーを追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入金鑰"
           }
         }
       }
@@ -3150,6 +3216,50 @@
         }
       }
     },
+    "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの“USBデバッグを許可しますか？”で許可したコンピュータもここに表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虚拟机的“要允许USB调试吗？”中允许的电脑也会列在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虛擬機器的「要允許USB偵錯嗎？」中允許的電腦也會列在這裡。"
+          }
+        }
+      }
+    },
+    "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too. Android removes a key whose computer hasn’t connected for %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの“USBデバッグを許可しますか？”で許可したコンピュータもここに表示されます。%@以上接続していないコンピュータのキーは、Androidが削除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虚拟机的“要允许USB调试吗？”中允许的电脑也会列在这里。电脑超过%@没有连接时，Android会移除它的密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虛擬機器的「要允許USB偵錯嗎？」中允許的電腦也會列在這裡。電腦超過%@沒有連線時，Android會移除它的金鑰。"
+          }
+        }
+      }
+    },
     "Creativity" : {
       "comment" : "A folder of the App Library on the native Home, as iOS names it.",
       "localizations" : {
@@ -3192,6 +3302,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dock"
+          }
+        }
+      }
+    },
+    "Doesn’t expire" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "期限なし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不会过期"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不會過期"
           }
         }
       }
@@ -3261,6 +3393,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "娛樂"
+          }
+        }
+      }
+    },
+    "Expires %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に期限切れ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@到期"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@到期"
+          }
+        }
+      }
+    },
+    "Fingerprint" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィンガープリント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指纹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指紋"
           }
         }
       }
@@ -3599,6 +3775,28 @@
         }
       }
     },
+    "No keys" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーはありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有金鑰"
+          }
+        }
+      }
+    },
     "No Recent Items" : {
       "comment" : "What the multitasking cards show when Android has no recent apps.",
       "localizations" : {
@@ -3668,6 +3866,28 @@
         }
       }
     },
+    "Paste adbkey.pub from the computer: %@ on macOS and Linux, %@ on Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータのadbkey.pubを貼り付けてください。macOSとLinuxでは%1$@、Windowsでは%2$@にあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴电脑上的adbkey.pub：macOS和Linux在%1$@，Windows在%2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上電腦上的adbkey.pub：macOS和Linux在%1$@，Windows在%2$@。"
+          }
+        }
+      }
+    },
     "PC Mode" : {
       "comment" : "The name of the option on a tablet in which Android's apps open as desktop windows over a taskbar the app draws, and the label of its switch.",
       "localizations" : {
@@ -3687,6 +3907,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PC模式"
+          }
+        }
+      }
+    },
+    "Public Key" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開鍵"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開金鑰"
           }
         }
       }
@@ -12102,6 +12344,28 @@
         }
       }
     },
+    "The virtual machine didn’t answer." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンから応答がありませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机没有回应。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬機器沒有回應。"
+          }
+        }
+      }
+    },
     "The virtual machine didn’t answer. Try again." : {
       "comment" : "Shown on the Add to Home Screen page when the list of Android’s apps could not be read; the button below it is \"Try again\".",
       "localizations" : {
@@ -12390,6 +12654,28 @@
         }
       }
     },
+    "The virtual machine lists its keys once it has started." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンが起動すると、ここにキーが表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机启动后，这里会列出它的密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬機器啟動後，這裡會列出它的金鑰。"
+          }
+        }
+      }
+    },
     "The virtual machine needs %@ free to start. Free up space in Settings › General › %@ Storage, or delete snapshots." : {
       "localizations" : {
         "en" : {
@@ -12464,6 +12750,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬機器啟動需要%1$@的可用空間，供其寫入資料。此%2$@目前有%3$@可用。"
+          }
+        }
+      }
+    },
+    "The virtual machine refused the key." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンがこのキーを受け付けませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机拒绝了这个密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬機器拒絕了這個金鑰。"
           }
         }
       }
@@ -13453,6 +13761,28 @@
         }
       }
     },
+    "This isn’t an adb public key." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "adbの公開鍵ではありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这不是adb公钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這不是adb公開金鑰。"
+          }
+        }
+      }
+    },
     "This isn’t an Android app that %@ can open." : {
       "localizations" : {
         "ja" : {
@@ -14242,6 +14572,28 @@
         }
       }
     },
+    "Unnamed key" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前のないキー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名的密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名的金鑰"
+          }
+        }
+      }
+    },
     "Update and start" : {
       "comment" : "Button of the first start after an update.",
       "localizations" : {
@@ -14349,6 +14701,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在更新到%@。應用程式和檔案都會保留。"
+          }
+        }
+      }
+    },
+    "USB debugging is off in the virtual machine, so it trusts none of these keys." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンのUSBデバッグがオフのため、これらのキーはどれも使えません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机的USB调试已关闭，所以这些密钥都不会生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬機器的USB偵錯已關閉，所以這些金鑰都不會生效。"
           }
         }
       }

@@ -152,6 +152,11 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// A text message, call or email an Android application asked for, for
     /// the device's Messages, Phone or Mail.
     case link(GuestLink)
+    /// The host asks for the guest's adb keys or changes them; answered with
+    /// `adbKeysReply`.
+    case adbKeys(request: Int, AdbKeysRequest)
+    /// The guest's adb keys after a request.
+    case adbKeysReply(request: Int, AdbKeysReply)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -711,6 +716,10 @@ public enum HostServicesMessage: Equatable, Sendable {
             if !link.to.isEmpty { header["to"] = link.to }
             if !link.cc.isEmpty { header["cc"] = link.cc }
             if !link.bcc.isEmpty { header["bcc"] = link.bcc }
+        case let .adbKeys(request, keys):
+            header = keys.header(request: request)
+        case let .adbKeysReply(request, reply):
+            header = reply.header(request: request)
         case let .unknown(type):
             header = ["t": type]
         }
@@ -994,6 +1003,16 @@ public enum HostServicesMessage: Equatable, Sendable {
             return .link(GuestLink(url: url, body: fields["body"] as? String, subject: fields["subject"] as? String,
                                    to: fields["to"] as? [String] ?? [], cc: fields["cc"] as? [String] ?? [],
                                    bcc: fields["bcc"] as? [String] ?? []))
+        case "adb.keys", "adb.keys.add", "adb.keys.remove":
+            guard let request = fields["req"] as? Int, let keys = AdbKeysRequest.decode(type, fields) else {
+                throw Failure.malformed
+            }
+            return .adbKeys(request: request, keys)
+        case "adb.keys.reply":
+            guard let request = fields["req"] as? Int, let reply = AdbKeysReply.decode(fields) else {
+                throw Failure.malformed
+            }
+            return .adbKeysReply(request: request, reply)
         default:
             if type.hasPrefix("webview."), let message = try WebViewMessage.decode(type, fields, body) {
                 return .webView(message)

@@ -1585,6 +1585,14 @@ is on. `AndariumCore/Adb` speaks the protocol.
   switch goes off and says why.
   iOS asks for Local Network access once, through
   `NSLocalNetworkUsageDescription`. Nothing listens before the toggle.
+- **ADB Keys**, under the switch, are the lines of the guest's adb_keys,
+  their authority, whoever added them: the page or Android's "Always allow"
+  ([`android/lineage-24/README.md`](../android/lineage-24/README.md#debugging-and-adb)).
+  While the guest runs and its host services offer `adb.keys`, the page lists
+  them, without the application's own key, asking again every 3 s; adds the
+  keys pasted from an `adbkey.pub`; and removes one, which ends its sessions.
+  A key leaves the list when Android stops trusting it. The keys live in the
+  guest's /data, so Factory Reset removes them.
 - **Privacy.** The adb features add no required-reason API beyond the
   disk-space API with reason E174.1 (the start's own space check already uses
   it) and, for the file browser, the file-timestamp API: an import reads the
