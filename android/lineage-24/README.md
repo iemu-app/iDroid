@@ -594,7 +594,10 @@ leaves a gap of its own. The input's position keeps its client's count and
 reports the time its last frame was due, or the time of the reply when that is
 too old (route `p0005`). A low-latency AAudio stream with a data callback that
 leaves its capacity unspecified starts with a two-burst buffer and grows it by
-one burst per underrun until the app sets a size (route `p0028`). A Virtio
+one burst per underrun until the app sets a size (route `p0028`). The default
+audio HAL's APEX holds every effect but the sound eraser, whose library,
+TensorFlow Lite runtime and models it leaves out, and the effects configuration
+does not list it (route `p0005`; the verifier checks both). A Virtio
 battery device reports the Apple host's percentage and charging state; on iOS
 the percentage is `UIDevice.batteryLevel`, which moves in 5% steps, so the
 guest's does too, and the Mac's is exact.

@@ -3499,6 +3499,36 @@ def check_slim_apexes(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
             fail(f"{SERVICE_SWITCHES_FILE} lacks {key}={value}: {properties.get(key)!r}")
 
 
+# The default audio HAL's APEX keeps both services and every effect but the sound eraser (route p0005):
+# neither its library, nor the TensorFlow Lite runtime it links, nor its models, and the effects
+# configuration does not list it.
+AUDIO_HAL_APEX = "VENDOR/apex/com.android.hardware.audio.apex"
+AUDIO_HAL_SERVICES = (
+    "bin/hw/android.hardware.audio.service-aidl.example",
+    "bin/hw/android.hardware.audio.effect.service-aidl.example",
+)
+AUDIO_HAL_ERASER_FILES = ("lib64/soundfx/liberaser.so", "lib64/libtflite.so", "etc/models")
+AUDIO_EFFECTS_CONFIG = "VENDOR/etc/audio_effects_config.xml"
+AUDIO_EFFECTS_ERASER = (b"liberaser.so", b'name="eraser"')
+
+
+def check_audio_hal(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    payload = read_apex_payload(archive, infos, AUDIO_HAL_APEX, "the default audio HAL",
+                                limit=APEX_PAYLOAD_READ_LIMIT)
+    for service in AUDIO_HAL_SERVICES:
+        check_payload_regular_file(payload, service, AUDIO_HAL_APEX, "the service binary")
+    try:
+        for path in AUDIO_HAL_ERASER_FILES:
+            if android_image.erofs_file_type(payload, path, AUDIO_HAL_APEX, error) is not None:
+                fail(f"{AUDIO_HAL_APEX} holds {path}: the product leaves the sound eraser out")
+    except (struct.error, ValueError) as parse_error:
+        fail(f"cannot read the directories of {AUDIO_HAL_APEX}: {parse_error}")
+    config = read_small(archive, infos[AUDIO_EFFECTS_CONFIG])
+    for marker in AUDIO_EFFECTS_ERASER:
+        if marker in config:
+            fail(f"{AUDIO_EFFECTS_CONFIG} names {marker.decode()}: the product leaves the sound eraser out")
+
+
 def check_cas_hal(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     check_example_hal(archive, infos, CAS_HAL)
     for plugin in CAS_PLUGINS:
@@ -7273,6 +7303,7 @@ def main() -> None:
         check_camera(archive, infos)
         check_gamepad_relay(archive, infos)
         check_cas_hal(archive, infos)
+        check_audio_hal(archive, infos)
         check_wifi_hals(archive, infos)
         check_adbd_launch_properties(archive, infos)
         check_adb_root_service(archive, infos)

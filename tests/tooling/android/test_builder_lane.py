@@ -828,6 +828,14 @@ SLIM_APEX_JARS = {
 }
 
 
+# The default audio HAL's APEX: both services and an effect, without the sound eraser.
+AUDIO_HAL_APEX_FILES = (
+    "bin/hw/android.hardware.audio.service-aidl.example",
+    "bin/hw/android.hardware.audio.effect.service-aidl.example",
+    "lib64/soundfx/libbundleaidl.so",
+)
+
+
 def synthetic_apex(filesystem: str = "erofs", content: bytes = b"", **superblock) -> bytes:
     """An APEX container whose payload has the superblock of `filesystem` and then `content`."""
     if filesystem == "ext4":
@@ -3915,6 +3923,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "VENDOR/apex/com.android.hardware.cas.apex",
                         synthetic_apex("erofs", cas_content, files=cas_files),
                     )
+                # The default audio HAL without the sound eraser (route p0005).
+                archive.writestr(
+                    "VENDOR/apex/com.android.hardware.audio.apex",
+                    synthetic_apex("erofs", files=AUDIO_HAL_APEX_FILES),
+                )
                 if cas_hal_variant != "no-plugin64":
                     archive.writestr(
                         "VENDOR/lib64/mediacas/libclearkeycasplugin.so",
@@ -5401,6 +5414,26 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "nonstatic image or metadata is forbidden: IMAGES/recovery.img"),
             ("recovery-binary-cause", {"entries": {"RECOVERY/RAMDISK/system/bin/recovery": b"recovery"}},
              "nonstatic image or metadata is forbidden: RECOVERY/RAMDISK/system/bin/recovery"),
+            # The sound eraser stays out of the audio HAL (route p0005).
+            ("audio-eraser-library-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.audio.apex": synthetic_apex(
+                 "erofs", files=AUDIO_HAL_APEX_FILES + ("lib64/soundfx/liberaser.so",))}},
+             "com.android.hardware.audio.apex holds lib64/soundfx/liberaser.so: the product leaves the sound "
+             "eraser out"),
+            ("audio-eraser-models-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.audio.apex": synthetic_apex(
+                 "erofs", files=AUDIO_HAL_APEX_FILES + ("etc/models/separator.tflite",))}},
+             "com.android.hardware.audio.apex holds etc/models"),
+            ("audio-effect-service-missing-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.audio.apex": synthetic_apex(
+                 "erofs", files=AUDIO_HAL_APEX_FILES[:1])}},
+             "com.android.hardware.audio.apex does not hold the service binary "
+             "bin/hw/android.hardware.audio.effect.service-aidl.example"),
+            ("audio-eraser-config-cause",
+             {"entries": {"VENDOR/etc/audio_effects_config.xml":
+                          b'<audio_effects_conf><libraries><library name="eraser" path="liberaser.so"/>'
+                          b"</libraries></audio_effects_conf>"}},
+             "audio_effects_config.xml names liberaser.so"),
             # Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES).
             ("gpuservice-cause", {"entries": {"SYSTEM/bin/gpuservice": synthetic_aarch64_elf()}},
              "unused component is forbidden: SYSTEM/bin/gpuservice"),
