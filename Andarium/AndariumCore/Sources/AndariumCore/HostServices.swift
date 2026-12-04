@@ -57,12 +57,10 @@ public enum HostServicesMessage: Equatable, Sendable {
     case shareCancel(session: Int)
     /// Android ended the share first; the sheet goes away.
     case shareDismiss(session: Int)
-    /// A request of the guest's photo provider.
+    /// A request for the device's photo picker or for a file it lent.
     case photos(request: Int, PhotoRequest)
-    /// The device's answer to one.
+    /// The device's answer to one, or to a camera capture.
     case photosReply(request: Int, PhotoReply)
-    /// The device's photo library changed.
-    case photosChanged
     /// An application in the guest asks for a photo or a video; answered
     /// with `photosReply`.
     case cameraCapture(request: Int, video: Bool, seconds: Int)
@@ -558,29 +556,12 @@ public enum HostServicesMessage: Equatable, Sendable {
         case let .photosReply(request, reply):
             header = ["t": "photos.reply", "req": request]
             switch reply {
-            case let .info(collection, generation):
-                header["collection"] = collection
-                header["generation"] = generation
-            case let .media(collection, generation, next, items):
-                header["collection"] = collection
-                header["generation"] = generation
-                if let next { header["next"] = next }
-                header["items"] = items.map {
-                    ["id": $0.id, "taken": $0.takenMilliseconds, "gen": $0.generation, "mime": $0.mime,
-                     "w": $0.width, "h": $0.height, "ms": $0.durationMilliseconds, "fav": $0.favorite,
-                     "bytes": $0.bytes]
-                }
-            case let .deleted(collection, ids):
-                header["collection"] = collection
-                header["ids"] = ids
-            case let .preview(jpeg):
+            case let .photo(jpeg):
                 header["kind"] = "preview"
                 body = jpeg
-            case .previewIsVideo:
-                header["video"] = true
             case let .picked(files):
                 header["picked"] = files.map { ["handle": $0.handle, "size": $0.size, "mime": $0.mime, "name": $0.name] }
-            case let .opened(handle, size, mime):
+            case let .video(handle, size, mime):
                 header["handle"] = handle
                 header["size"] = size
                 header["mime"] = mime
@@ -590,8 +571,6 @@ public enum HostServicesMessage: Equatable, Sendable {
             case let .error(message):
                 header["error"] = message
             }
-        case .photosChanged:
-            header = ["t": "photos.changed"]
         case let .cameraCapture(request, video, seconds):
             header = ["t": "camera.capture", "req": request, "video": video, "seconds": seconds]
         case let .preview(request, preview):
@@ -832,15 +811,12 @@ public enum HostServicesMessage: Equatable, Sendable {
             return .shareSheet(ShareSheet(
                 session: session, title: fields["title"] as? String, text: fields["text"] as? String,
                 subject: fields["subject"] as? String, files: files, targets: targets))
-        case "photos.info", "photos.media", "photos.deleted", "photos.preview", "photos.open", "photos.read",
-             "photos.close", "photos.pick":
+        case "photos.read", "photos.close", "photos.pick":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .photos(request: request, try photoRequest(type, fields))
         case "photos.reply":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .photosReply(request: request, try photoReply(fields, body))
-        case "photos.changed":
-            return .photosChanged
         case "camera.capture":
             guard let request = fields["req"] as? Int else { throw Failure.malformed }
             return .cameraCapture(request: request, video: fields["video"] as? Bool ?? false,
@@ -1031,14 +1007,6 @@ public enum HostServicesMessage: Equatable, Sendable {
 
     private static func header(_ request: PhotoRequest) -> [String: Any] {
         switch request {
-        case .info: ["t": "photos.info"]
-        case let .media(since, page, size):
-            page.map { ["t": "photos.media", "since": since, "size": size, "page": $0] }
-                ?? ["t": "photos.media", "since": since, "size": size]
-        case let .deleted(since): ["t": "photos.deleted", "since": since]
-        case let .preview(id, width, height, thumbnail):
-            ["t": "photos.preview", "id": id, "w": width, "h": height, "thumb": thumbnail]
-        case let .open(id): ["t": "photos.open", "id": id]
         case let .read(handle, offset, length):
             ["t": "photos.read", "handle": handle, "offset": offset, "length": length]
         case let .close(handle): ["t": "photos.close", "handle": handle]
@@ -1051,20 +1019,7 @@ public enum HostServicesMessage: Equatable, Sendable {
             guard let value = fields[key] as? Int else { throw Failure.malformed }
             return value
         }
-        func string(_ key: String) throws -> String {
-            guard let value = fields[key] as? String else { throw Failure.malformed }
-            return value
-        }
         switch type {
-        case "photos.info": return .info
-        case "photos.media":
-            return .media(since: fields["since"] as? Int ?? 0, page: fields["page"] as? String,
-                          size: max(1, fields["size"] as? Int ?? 500))
-        case "photos.deleted": return .deleted(since: fields["since"] as? Int ?? 0)
-        case "photos.preview":
-            return .preview(id: try string("id"), width: try int("w"), height: try int("h"),
-                            thumbnail: fields["thumb"] as? Bool ?? false)
-        case "photos.open": return .open(id: try string("id"))
         case "photos.read": return .read(handle: try int("handle"), offset: try int("offset"), length: try int("length"))
         case "photos.pick":
             return .pick(maximum: max(0, fields["max"] as? Int ?? 1),
@@ -1083,31 +1038,14 @@ public enum HostServicesMessage: Equatable, Sendable {
                                    name: file["name"] as? String ?? "file")
             })
         }
-        if fields["video"] as? Bool == true { return .previewIsVideo }
         if let handle = fields["handle"] as? Int {
-            return .opened(handle: handle, size: fields["size"] as? Int ?? 0, mime: fields["mime"] as? String ?? "")
+            return .video(handle: handle, size: fields["size"] as? Int ?? 0, mime: fields["mime"] as? String ?? "")
         }
         switch fields["kind"] as? String {
-        case "preview": return .preview(jpeg: body)
+        case "preview": return .photo(jpeg: body)
         case "data": return .data(body)
-        default: break
+        default: throw Failure.malformed
         }
-        guard let collection = fields["collection"] as? String else { throw Failure.malformed }
-        if let ids = fields["ids"] as? [String] { return .deleted(collection: collection, ids: ids) }
-        let generation = fields["generation"] as? Int ?? 0
-        guard let items = fields["items"] as? [[String: Any]] else {
-            return .info(collection: collection, generation: generation)
-        }
-        return .media(collection: collection, generation: generation, next: fields["next"] as? String,
-                      items: try items.map { item in
-                          guard let id = item["id"] as? String else { throw Failure.malformed }
-                          return PhotoItem(
-                              id: id, takenMilliseconds: item["taken"] as? Int ?? 0,
-                              generation: item["gen"] as? Int ?? 0, mime: item["mime"] as? String ?? "",
-                              width: item["w"] as? Int ?? 0, height: item["h"] as? Int ?? 0,
-                              durationMilliseconds: item["ms"] as? Int ?? 0, favorite: item["fav"] as? Bool ?? false,
-                              bytes: item["bytes"] as? Int ?? 0)
-                      })
     }
 
     private static func header(_ event: GuestKeyboardEvent) -> [String: Any] {
@@ -1273,7 +1211,7 @@ public struct HostServicesDecoder: Sendable {
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5562
     public static let capabilities = [
-        "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos", "photos.pick", "camera", "preview",
+        "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", WebViewMessage.edgesCapability,
         "nowplaying", "pip",
         "speech", "link", "launcher", "screen",

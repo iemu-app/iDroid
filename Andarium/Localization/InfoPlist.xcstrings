@@ -224,34 +224,6 @@
           }
         }
       }
-    },
-    "NSPhotoLibraryUsageDescription" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apps in the virtual machine can pick your photos and videos in Android’s photo picker."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシン内のアプリは、Androidの写真ピッカーで写真やビデオを選択できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虚拟机中的应用可以在Android的照片选择器中选取你的照片和视频。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虛擬機器中的應用程式可以在Android的照片挑選器中選取你的照片和影片。"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

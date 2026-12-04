@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// The device's camera for the guest's photo and video requests
 /// (`camera.capture`): a photo comes back as JPEG, a video as a file the
-/// guest reads through the photo bridge's handles. A device without a
+/// guest reads through `LentFiles`. A device without a
 /// camera, a Mac's included, or the person cancelling, answers with an error.
 @MainActor
 final class CameraBridge: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
@@ -68,13 +68,13 @@ final class CameraBridge: NSObject, UIImagePickerControllerDelegate, UINavigatio
                     try FileManager.default.copyItem(at: movie, to: url)
                     let size = try lend(url, request)
                     let mime = UTType(filenameExtension: movie.pathExtension)?.preferredMIMEType ?? "video/quicktime"
-                    send(.photosReply(request: request, .opened(handle: request, size: size, mime: mime)))
+                    send(.photosReply(request: request, .video(handle: request, size: size, mime: mime)))
                 } catch {
                     try? FileManager.default.removeItem(at: url)
                     send(.photosReply(request: request, .error(error.localizedDescription)))
                 }
             } else if let jpeg = image?.jpegData(compressionQuality: 0.9) {
-                send(.photosReply(request: request, .preview(jpeg: jpeg)))
+                send(.photosReply(request: request, .photo(jpeg: jpeg)))
             } else {
                 send(.photosReply(request: request, .error("no photo")))
             }

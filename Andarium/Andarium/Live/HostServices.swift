@@ -72,20 +72,18 @@ final class HostServices {
         made.choiceChanged = { [weak self] offered in self?.pcModeChoiceChanged(offered) }
         return made
     }()
-    private lazy var photos = PhotoLibraryBridge(
-        send: { [weak self] message in self?.stream?.send(message) },
-        isActive: { [weak self] in self?.active ?? false })
+    private lazy var lentFiles = LentFiles(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var camera = CameraBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         lend: { [weak self] url, handle in
             guard let self else { throw CancellationError() }
-            return try self.photos.lend(url, handle: handle)
+            return try self.lentFiles.lend(url, handle: handle)
         })
     private lazy var photoPicker = PhotoPickerBridge(
         send: { [weak self] message in self?.stream?.send(message) },
         lend: { [weak self] url, handle in
             guard let self else { throw CancellationError() }
-            return try self.photos.lend(url, handle: handle)
+            return try self.lentFiles.lend(url, handle: handle)
         })
     private let shares = ShareReceiver()
     private var delivering = false
@@ -203,7 +201,7 @@ final class HostServices {
             export?.stop()
             export = nil
             photoPicker.dismiss()
-            photos.stop()
+            lentFiles.stop()
             preview.reset()
             location.stop()
             geocoder.stop()
@@ -243,7 +241,7 @@ final class HostServices {
                 stream?.send(.photosReply(request: request, .error("not active")))
             }
         case let .message(.photos(request, photo)):
-            photos.handle(request, photo)
+            lentFiles.handle(request, photo)
         case let .message(.photosDismiss(request)):
             photoPicker.dismiss(request)
         case let .message(.cameraDismiss(request)):

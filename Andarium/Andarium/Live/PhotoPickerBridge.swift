@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// The device's photo picker for an Android application that asks for photos
 /// or videos (`photos.pick`). The picker needs no access to the library: what
 /// the person picks is copied out in the most compatible form (JPEG and H.264
-/// rather than HEIC and HEVC) and lent to the guest like an opened item, which
+/// rather than HEIC and HEVC) and lent to the guest (`LentFiles`), which
 /// reads it with `photos.read` and closes it with `photos.close`. Cancelling
 /// picks nothing.
 @MainActor
