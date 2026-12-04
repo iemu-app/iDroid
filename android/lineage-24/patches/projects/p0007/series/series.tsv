@@ -10,7 +10,7 @@ patch	webkit-check-provider-availability-as-the-system.patch
 patch	packageupdate-start-the-placeholder-in-every-updating-task.patch
 patch	media-let-the-legacy-device-route-set-the-music-volume.patch
 patch	settings-let-apps-read-uids_allowed_on_restricted_networks.patch
-patch	zygote-preload-the-secondary-zygote-only-when-a-package-needs-it.patch
+patch	zygote-start-the-secondary-zygote-only-when-a-32-bit-process-needs-i.patch
 patch	adb-record-the-USB-debugging-setting-in-persist.sys.usb.config.patch
 patch	adb-restart-adbd-instead-of-stopping-it-when-debugging-is-turned-off.patch
 patch	storage-report-exact-virtual-filesystem-sizes.patch

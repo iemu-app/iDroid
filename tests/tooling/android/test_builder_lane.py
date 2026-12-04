@@ -7609,12 +7609,14 @@ def verify_framework_overlays(android_root: Path) -> None:
         fail(f"the manifest reader accepts a {label} manifest")
 
 
-def secondary_zygote_preloader_problems(added: str) -> list[str]:
-    """What is wrong with the added text of the topic that preloads the secondary zygote on demand.
+def secondary_zygote_topic_problems(added: str) -> list[str]:
+    """What is wrong with the added text of the topic that starts the secondary zygote on demand.
 
-    system_server waits for the preload task, and the stock task catches everything, so a failure
-    of the package lookup must fall back to the preload instead of reaching the task's future:
-    that rethrows into startOtherServices and restarts system_server."""
+    The system server stops the zygote only while no process it forked is left, looked at again
+    under the lock every process start holds, and waits for init to have killed it; it starts the
+    zygote only for a 32-bit ABI and waits for init a bounded time; it gives a zygote it starts the
+    configuration both zygotes had before it ran; and nothing at boot starts it: not the preload,
+    the WebView RELRO files or the USAP pool status."""
 
     def body(signature: str) -> str:
         start = added.find(signature)
@@ -7629,40 +7631,68 @@ def secondary_zygote_preloader_problems(added: str) -> list[str]:
         return ""
 
     problems = []
-    run, check, preload = body("void run()"), body("private void check("), body("private void preload()")
-    for name, text in (("run", run), ("check", check), ("preload", preload)):
+    stop = body("public boolean stopSecondaryZygoteIfIdle()")
+    start = body("private ZygoteState startSecondaryZygote()")
+    configure = body("private void configureSecondaryZygoteStartedOnDemand(")
+    for name, text in (("stopSecondaryZygoteIfIdle", stop), ("startSecondaryZygote", start),
+                       ("configureSecondaryZygoteStartedOnDemand", configure)):
         if not text:
             problems.append(f"the topic has no {name}()")
-    if run and not re.search(r"catch \(Exception \w+\) \{[^}]*\bpreload\(\);", run):
-        problems.append("run() does not fall back to the preload when the package lookup throws")
-    if check:
-        if not re.search(r"catch \(Exception \w+\) \{[^}]*\bneeded = true;", check):
-            problems.append("check() does not fall back to the preload when the lookup throws")
-        if "getPackageStateInternal(" not in check or "getPackageStates(" in check:
-            problems.append("check() must read the one package's state, not copy every state")
-    if preload and not re.search(r"try \{\s*mPackageManager\.removePackageListObserver\(this\);\s*\} catch \(Exception", preload):
-        problems.append("preload() lets a failure to remove the package observer skip the preload")
+    if stop:
+        locked = stop[stop.rfind("synchronized (mLock)"):]
+        stopping = locked.find('"ctl.stop"')
+        if stopping < 0 or "hasLiveChildren(pid)" not in locked[:stopping]:
+            problems.append("the zygote is stopped without looking at its children under the lock")
+        if not re.search(r'while \(new File\("/proc/" \+ pid\)\.exists\(\) && SystemClock\.uptimeMillis\(\) < deadline\)',
+                         locked[stopping:]):
+            problems.append("the stop does not wait for init to have killed the zygote")
+    if start and not re.search(r'"ctl\.start"[\s\S]*deadline[\s\S]*throw new IOException', start):
+        problems.append("the start does not bound its wait for init")
+    if configure:
+        for call in ("maybeSetApiDenylistExemptions", "maybeSetHiddenApiAccessLogSampleRate",
+                     "maybeSetHiddenApiAccessStatslogSampleRate", "tellBootCompleted"):
+            if call not in configure:
+                problems.append(f"a zygote started on demand misses {call}")
+    if "Arrays.asList(Build.SUPPORTED_32_BIT_ABIS).contains(abi)" not in added:
+        problems.append("an ABI the secondary zygote does not serve would start it")
+    if "if (mZygoteSecondarySocketAddress != null && !secondaryOnDemand()) {" not in added:
+        problems.append("the USAP pool status would start the secondary zygote")
+    if not re.search(r"abis32\.length == 0 \|\| ZygoteProcess\.secondaryZygoteStartsOnDemand\(\)\) \{\s*return;", added):
+        problems.append("the system server would preload the secondary zygote at boot")
+    if not re.search(r"SUPPORTED_32_BIT_ABIS\.length > 0\s*&& !ZygoteProcess\.secondaryZygoteStartsOnDemand\(\)", added):
+        problems.append("the 32-bit WebView RELRO file would start the secondary zygote at boot")
     return problems
 
 
 def verify_secondary_zygote_topic(android_root: Path) -> None:
-    """The frameworks/base topic that preloads the secondary zygote on demand cannot fail system_server."""
-    patches = sorted((android_root / "patches/projects/p0007/series").glob("zygote-preload-the-secondary-zygote-*.patch"))
+    """The frameworks/base topic that starts the secondary zygote on demand starts nothing at boot
+    and stops the zygote only when no process it forked is left."""
+    patches = sorted((android_root / "patches/projects/p0007/series").glob("zygote-start-the-secondary-zygote-*.patch"))
     if len(patches) != 1:
-        fail(f"p0007 has {len(patches)} secondary zygote preload patches, not one")
+        fail(f"p0007 has {len(patches)} secondary zygote patches, not one")
     text = patches[0].read_text()
     added = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
-    problems = secondary_zygote_preloader_problems(added)
+    problems = secondary_zygote_topic_problems(added)
     if problems:
-        fail("the secondary zygote preload topic: " + "; ".join(problems))
+        fail("the secondary zygote topic: " + "; ".join(problems))
     for label, edited in (
-        ("run() without its catch", re.sub(r"\} catch \(Exception ex\) \{\n\s*Slog\.e\(TAG, \"Unable to tell whether a package", "} finally { Slog.e(TAG, \"Unable to tell whether a package", added, count=1)),
-        ("check() that copies every state", added.replace("getPackageStateInternal(packageName)", "getPackageStates().get(packageName)")),
-        ("check() without its fallback", added.replace("needed = true;", "needed = false;")),
-        ("preload() that skips on a failed removal", added.replace("try {\n                mPackageManager.removePackageListObserver(this);\n            } catch (Exception ex) {", "{\n                mPackageManager.removePackageListObserver(this);\n            } if (false) {")),
+        ("a stop that does not look again under the lock",
+         added.replace("if (secondaryZygotePid() != pid || hasLiveChildren(pid)) {",
+                       "if (secondaryZygotePid() != pid) {")),
+        ("a stop that does not wait for init", added.replace(
+            "while (new File(\"/proc/\" + pid).exists() && SystemClock.uptimeMillis() < deadline) {",
+            "while (false) {")),
+        ("an unbounded start", added.replace(
+            'throw new IOException("The secondary zygote did not start", ex);', "continue;")),
+        ("a zygote that misses the statslog rate",
+         added.replace("        maybeSetHiddenApiAccessStatslogSampleRate(state);\n", "")),
+        ("a start for any ABI", added.replace("Arrays.asList(Build.SUPPORTED_32_BIT_ABIS).contains(abi)", "true")),
+        ("a USAP status that starts it", added.replace(
+            "if (mZygoteSecondarySocketAddress != null && !secondaryOnDemand()) {",
+            "if (mZygoteSecondarySocketAddress != null) {")),
     ):
-        if edited == added or not secondary_zygote_preloader_problems(edited):
-            fail(f"the secondary zygote preload check accepts {label}")
+        if edited == added or not secondary_zygote_topic_problems(edited):
+            fail(f"the secondary zygote topic check accepts {label}")
 
 
 DECODE_DELAYS_HEADER = "components/include/v4l2_codec2/components/DecodeDelays.h"
