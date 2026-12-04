@@ -1213,6 +1213,7 @@ public final class HostServicesStream: @unchecked Sendable {
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", WebViewMessage.edgesCapability,
+        WebViewMessage.proxyCapability,
         "nowplaying", "pip",
         "speech", "link", "launcher", "screen",
     ]

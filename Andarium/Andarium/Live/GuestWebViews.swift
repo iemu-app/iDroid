@@ -56,6 +56,13 @@ final class GuestWebViews: NSObject {
         var replies: [Int: Reply] = [:]
         var replyNumbers: [String: Int] = [:]
         var replyOrder: [Int] = []
+        /// Whether the client answers the pages' requests and follows their
+        /// loads, through the proxy (`intercept`).
+        var requests = false
+        var resources = false
+        /// The main frame's navigation under way, and when the view last navigated.
+        var pending: String?
+        var used = 0
 
         init(id: Int, uid: Int, view: WKWebView) {
             self.id = id
@@ -124,6 +131,50 @@ final class GuestWebViews: NSObject {
 
     private var loads: [Int: Load] = [:]
 
+    /// Whether the guest's WebViews say which clients answer requests
+    /// (`webview.proxy`): their pages then load through the proxy.
+    var proxyOffered = false
+    private lazy var proxy = GuestWebProxy(views: self)
+    /// The guest's messages while the proxy starts, in order.
+    private var held: [WebViewMessage]?
+    private var navigations = 0
+
+    /// A request through the proxy that the application is asked about, by
+    /// the number the guest answers it with.
+    private final class ProxyLoad {
+        let id: Int
+        var head: CheckedContinuation<WebProxyAnswer?, Never>?
+        let body: AsyncThrowingStream<Data, any Error>
+        let sink: AsyncThrowingStream<Data, any Error>.Continuation
+
+        init(id: Int, head: CheckedContinuation<WebProxyAnswer?, Never>,
+             body: (AsyncThrowingStream<Data, any Error>, AsyncThrowingStream<Data, any Error>.Continuation)) {
+            self.id = id
+            self.head = head
+            self.body = body.0
+            sink = body.1
+        }
+
+        /// No answer, or no more of it.
+        func end(failed: Bool) {
+            if let head {
+                self.head = nil
+                head.resume(returning: nil)
+            } else if failed {
+                sink.finish(throwing: URLError(.networkConnectionLost))
+            } else {
+                sink.finish()
+            }
+        }
+    }
+
+    private var proxyLoads: [Int: ProxyLoad] = [:]
+    /// How long a request through the proxy waits for the application
+    /// before the network answers it.
+    private static let proxyTimeout: Duration = .seconds(30)
+    /// The application's word on an untrusted server certificate, asked once at a time.
+    private var trustQuestions: [String: Task<Bool, Never>] = [:]
+
     /// The view of region `id`, if the guest made one.
     func view(for id: Int) -> UIView? {
         entries[id]?.container
@@ -136,6 +187,11 @@ final class GuestWebViews: NSObject {
     }
 
     func handle(_ message: WebViewMessage) {
+        if held != nil {
+            held?.append(message)
+            return
+        }
+        if proxyAnswered(message) { return }
         switch message {
         case let .create(id, uid):
             create(id: id, uid: uid)
@@ -320,9 +376,23 @@ final class GuestWebViews: NSObject {
         case let .edges(id, bands):
             guard entries[id] != nil else { return }
             touchCopies.update(id, bands)
+        case let .intercept(id, requests, resources):
+            guard let entry = entries[id] else { return }
+            entry.requests = requests && proxyOffered
+            entry.resources = resources && proxyOffered
+            guard entry.requests, !proxy.serves(entry.uid) else { return }
+            // The store loads through the proxy before the guest's next message.
+            held = []
+            let store = store(entry.uid)
+            Task {
+                _ = await proxy.attach(store, uid: entry.uid)
+                let waiting = held ?? []
+                held = nil
+                for message in waiting { handle(message) }
+            }
         case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel, .message,
              .portMessage, .console, .httpError, .scroll, .auth, .ssl, .certificate, .found, .printed, .window, .close,
-             .longPress:
+             .longPress, .resource:
             break
         }
     }
@@ -467,6 +537,10 @@ final class GuestWebViews: NSObject {
         windows.removeAll()
         for (uid, watcher) in cookieWatchers { store(uid).httpCookieStore.remove(watcher) }
         cookieWatchers.removeAll()
+        held = nil
+        for (_, load) in proxyLoads { load.end(failed: true) }
+        proxyLoads.removeAll()
+        proxy.stop(stores: stores)
     }
 
     private func create(id: Int, uid: Int) {
@@ -540,6 +614,10 @@ final class GuestWebViews: NSObject {
 
     private func destroy(_ id: Int) {
         touchCopies.remove(id)
+        for (number, load) in proxyLoads where load.id == id {
+            proxyLoads[number] = nil
+            load.end(failed: true)
+        }
         guard let entry = entries.removeValue(forKey: id) else { return }
         detach(entry)
         entry.container.removeFromSuperview()
@@ -578,7 +656,10 @@ final class GuestWebViews: NSObject {
     /// The main frame's certificate, when it changed.
     private func sendCertificate(_ entry: Entry) {
         var certificate = Data()
-        if let trust = entry.view.serverTrust,
+        if let trust = entry.view.serverTrust, proxy.carries(trust) {
+            // The proxy's own leaf: the server's certificate as the proxy met it.
+            certificate = proxy.certificate(for: entry.view.url?.absoluteString ?? "") ?? Data()
+        } else if let trust = entry.view.serverTrust,
            let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first {
             certificate = SecCertificateCopyData(leaf) as Data
         }
@@ -691,6 +772,7 @@ extension GuestWebViews: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
         -> WKNavigationActionPolicy {
+        noteNavigation(webView, navigationAction)
         let decided = await policy(webView, navigationAction)
         return decided == .allow ? Self.allowInPage : decided
     }
@@ -756,6 +838,7 @@ extension GuestWebViews: WKNavigationDelegate {
     /// evaluateJavascript, which must reach the new document, not the old.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let entry = entry(of: webView) else { return }
+        entry.pending = nil
         sendState(entry)
         sendCertificate(entry)
         send?(.page(id: entry.id, finished: false, url: webView.url?.absoluteString ?? ""))
@@ -792,6 +875,13 @@ extension GuestWebViews: WKNavigationDelegate {
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
+        // The proxy's own credential is in the data store; the application never answers for it.
+        if space.isProxy() { return (.cancelAuthenticationChallenge, nil) }
+        // The proxy's leaf, of this run's key, for a view whose data store loads through it.
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
+           let uid = uid(of: webView), proxy.serves(uid), proxy.carries(trust) {
+            return (.useCredential, URLCredential(trust: trust))
+        }
         guard let entry = entry(of: webView), let send else { return (.performDefaultHandling, nil) }
         switch space.authenticationMethod {
         case NSURLAuthenticationMethodServerTrust:
@@ -1038,6 +1128,117 @@ extension GuestWebViews: WKURLSchemeHandler {
         guard let number = loads.first(where: { $0.value.task === urlSchemeTask })?.key else { return }
         loads.removeValue(forKey: number)
         send?(.cancel(request: number))
+    }
+}
+
+/// The requests of pages that load through the proxy (`GuestWebProxy`):
+/// the application whose client answers requests is asked about each, as
+/// Android's WebView asks it (`shouldInterceptRequest`), and what it leaves
+/// goes to the network.
+extension GuestWebViews {
+    /// The Linux user of a web view: an application's, or of the page that opened a window.
+    private func uid(of webView: WKWebView) -> Int? {
+        if let entry = entry(of: webView) { return entry.uid }
+        guard let opener = windows.values.first(where: { $0.view === webView })?.opener else { return nil }
+        return entries[opener]?.uid
+    }
+
+    /// Where a view's main frame is going, for the requests the proxy carries.
+    private func noteNavigation(_ webView: WKWebView, _ action: WKNavigationAction) {
+        guard action.targetFrame?.isMainFrame ?? true, let entry = entry(of: webView) else { return }
+        navigations += 1
+        entry.pending = action.request.url?.absoluteString
+        entry.used = navigations
+    }
+
+    /// The view of Linux user `uid` that a request belongs to.
+    private func route(_ request: WebProxyRequest) -> Entry? {
+        let views = entries.values.filter { $0.uid == request.uid }.map {
+            WebProxyRoute.View(id: $0.id, page: $0.view.url?.absoluteString, pending: $0.pending, used: $0.used)
+        }
+        return WebProxyRoute.view(url: request.url, document: request.document, referrer: request.referrer,
+                                  among: views).flatMap { entries[$0] }
+    }
+
+    /// The application's answer to a request through the proxy; nil leaves it to the network.
+    func proxied(_ request: WebProxyRequest) async -> WebProxyAnswer? {
+        guard let entry = route(request), let send else { return nil }
+        if entry.resources { send(.resource(id: entry.id, url: request.url)) }
+        guard entry.requests else { return nil }
+        let number = self.request()
+        let body = AsyncThrowingStream<Data, any Error>.makeStream()
+        body.continuation.onTermination = { [weak self] termination in
+            guard case .cancelled = termination else { return }
+            Task { @MainActor in
+                guard self?.proxyLoads.removeValue(forKey: number) != nil else { return }
+                self?.send?(.cancel(request: number))
+            }
+        }
+        send(.request(id: entry.id, request: number, url: request.url, method: request.method,
+                      headers: WebProxyFields.application(request.fields),
+                      mainFrame: request.document || entry.pending == request.url))
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.proxyTimeout)
+            guard let self, let load = self.proxyLoads[number], load.head != nil else { return }
+            self.proxyLoads[number] = nil
+            load.end(failed: false)
+            self.send?(.cancel(request: number))
+        }
+        return await withCheckedContinuation { proxyLoads[number] = ProxyLoad(id: entry.id, head: $0, body: body) }
+    }
+
+    /// The guest's answer to a request through the proxy; false for a message of anything else.
+    private func proxyAnswered(_ message: WebViewMessage) -> Bool {
+        switch message {
+        case let .response(request, status, mime, encoding, headers):
+            guard let load = proxyLoads[request] else { return false }
+            guard let head = load.head else { return true }
+            load.head = nil
+            var fields = headers.filter { $0.key.caseInsensitiveCompare("Content-Type") != .orderedSame }
+                .map { WebProxyHead.Field($0.key, $0.value) }
+            if !mime.isEmpty { fields.append(.init("Content-Type", encoding.map { "\(mime); charset=\($0)" } ?? mime)) }
+            head.resume(returning: WebProxyAnswer(status: status, fields: fields, body: load.body))
+            return true
+        case let .data(request, bytes):
+            guard let load = proxyLoads[request] else { return false }
+            if load.head == nil { load.sink.yield(bytes) }
+            return true
+        case let .end(request, failed):
+            guard let load = proxyLoads.removeValue(forKey: request) else { return false }
+            // Without a response, the network answers.
+            load.end(failed: failed)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Whether the proxy goes on with a server certificate the device does
+    /// not trust: the application says (`onReceivedSslError`), once for each
+    /// certificate of a host and port, until it clears its answers.
+    func proceed(_ request: WebProxyRequest, certificate: Data, error: Int) async -> Bool {
+        guard let components = URLComponents(string: request.url), let host = components.host else { return false }
+        let digest = SHA256.hash(data: certificate).map { String(format: "%02x", $0) }.joined()
+        let key = "\(host):\(components.port ?? 443)|\(digest)"
+        if allowedCertificates[request.uid]?.contains(key) == true { return true }
+        if let asking = trustQuestions[key] { return await asking.value }
+        guard let entry = route(request), let send else { return false }
+        let number = self.request()
+        let asking = Task { @MainActor [weak self] () -> Bool in
+            send(.ssl(id: entry.id, request: number, url: request.url, error: WebViewPage.sslError(error),
+                      certificate: certificate))
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.questionTimeout)
+                self?.certificateAnswers.removeValue(forKey: number)?.resume(returning: false)
+            }
+            guard let self else { return false }
+            return await withCheckedContinuation { self.certificateAnswers[number] = $0 }
+        }
+        trustQuestions[key] = asking
+        let proceed = await asking.value
+        trustQuestions[key] = nil
+        if proceed { allowedCertificates[request.uid, default: []].insert(key) }
+        return proceed
     }
 }
 

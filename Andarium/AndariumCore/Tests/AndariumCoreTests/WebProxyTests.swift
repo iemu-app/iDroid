@@ -143,6 +143,15 @@ struct WebProxyTests {
         #expect(!hsts.upgrades(host: "a.test", now: now))
     }
 
+    @Test func theProxysMessagesRoundTrip() throws {
+        for message in [WebViewMessage.intercept(id: 0x10001, requests: true, resources: false),
+                        .resource(id: 0x10001, url: "https://a.test/s.js")] {
+            let (header, body) = message.encoded()
+            #expect(try WebViewMessage.decode(try #require(header["t"] as? String), header, body) == message)
+        }
+        #expect(HostServicesStream.capabilities.contains(WebViewMessage.proxyCapability))
+    }
+
     @Test func requestsGoToTheViewTheyBelongTo() {
         let views: [WebProxyRoute.View] = [
             .init(id: 1, page: "https://a.test/", pending: nil, used: 1),
