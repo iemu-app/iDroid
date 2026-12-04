@@ -71,6 +71,14 @@ int main() {
     check(mirrorShouldAsk(slot, 1'001, PictureSize{50, 100}), "at once for another size");
     check(mirrorNextAsk(slot) == 1'000 + kMirrorPeriodNs, "the next ask is a period after the answer");
     check(kMirrorPeriodNs == 100'000'000, "mirrors ask 10 times a second");
+    // A host slower than the period is asked half as often as it can answer.
+    slot.roundTrip = 220'000'000;
+    check(mirrorInterval(slot) == 440'000'000, "twice the round trip of a slow host");
+    check(!mirrorShouldAsk(slot, 1'000 + 439'999'999, size), "not before twice the round trip");
+    check(mirrorShouldAsk(slot, 1'000 + 440'000'000, size), "after twice the round trip");
+    check(mirrorNextAsk(slot) == 1'000 + 440'000'000, "the next ask waits as long");
+    slot.roundTrip = 10'000'000;
+    check(mirrorInterval(slot) == kMirrorPeriodNs, "a fast host is asked once a period");
 
     if (failures == 0) std::puts("host capture protocol: ok");
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

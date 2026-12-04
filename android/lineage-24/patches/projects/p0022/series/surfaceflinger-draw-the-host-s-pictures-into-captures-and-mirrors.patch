@@ -18,9 +18,9 @@ composition state); every other output, and region sampling, asks nothing.
 A capture asks for all of its pictures at once and waits at most 500 ms
 (250 ms for a capture of layers); a picture that does not come leaves the
 capture as it was. A mirror never waits: it composes with its newest picture
-and asks for the next at most every 100 ms, the stream waking it to compose
-again when the next one comes or is due. With no host connected nothing is
-asked.
+and asks for the next 100 ms after the last answer, or twice as long as that
+answer took if longer, the stream waking it to compose again when the next
+one comes or is due. With no host connected nothing is asked.
 
 While the host shows only its picture in picture (sys.idroid.drawing is
 false), the GPU is the host's and nothing the guest renders finishes until it
@@ -31,14 +31,14 @@ returns, so a capture fails at once with WOULD_BLOCK instead of waiting.
  .../include/compositionengine/LayerFE.h       |   6 +
  .../impl/OutputCompositionState.h             |  11 +
  .../CompositionEngine/src/Output.cpp          |   9 +-
- services/surfaceflinger/HostCapture.cpp       | 632 ++++++++++++++++++
+ services/surfaceflinger/HostCapture.cpp       | 633 ++++++++++++++++++
  services/surfaceflinger/HostCapture.h         | 223 ++++++
- services/surfaceflinger/HostCaptureProtocol.h | 206 ++++++
+ services/surfaceflinger/HostCaptureProtocol.h | 214 ++++++
  services/surfaceflinger/LayerFE.cpp           |  36 +
  services/surfaceflinger/LayerFE.h             |   5 +
  services/surfaceflinger/SurfaceFlinger.cpp    | 117 +++-
  services/surfaceflinger/SurfaceFlinger.h      |  13 +
- 12 files changed, 1313 insertions(+), 2 deletions(-)
+ 12 files changed, 1322 insertions(+), 2 deletions(-)
  create mode 100644 services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h
  create mode 100644 services/surfaceflinger/HostCapture.cpp
  create mode 100644 services/surfaceflinger/HostCapture.h
@@ -214,10 +214,10 @@ index 28250e0b07fc0c4c6ac1797420c9a6b4b3174f37..a7a074e6854245defba95ea6be8e0ccf
  
 diff --git a/services/surfaceflinger/HostCapture.cpp b/services/surfaceflinger/HostCapture.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4997de50b344148d0bc20040271f8acc9310eafd
+index 0000000000000000000000000000000000000000..e6f7d96ef716c627880a0d962540cadddf22b35a
 --- /dev/null
 +++ b/services/surfaceflinger/HostCapture.cpp
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,633 @@
 +/*
 + * Copyright 2026 The Android Open Source Project
 + *
@@ -794,6 +794,7 @@ index 0000000000000000000000000000000000000000..4997de50b344148d0bc20040271f8acc
 +    if (slot.inFlight != 0) {
 +        if (auto reply = mStream.take(slot.inFlight)) {
 +            slot.inFlight = 0;
++            slot.state.roundTrip = time - slot.state.askedAt;
 +            slot.state.askedAt = -1;
 +            slot.state.answeredAt = time;
 +            slot.state.size = reply->size;
@@ -1081,10 +1082,10 @@ index 0000000000000000000000000000000000000000..f8b5a72979a3cf11e119d3c6aec22eeb
 +} // namespace android::hostcapture
 diff --git a/services/surfaceflinger/HostCaptureProtocol.h b/services/surfaceflinger/HostCaptureProtocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c6f202241a1bb3f550500e2761b5b02b1438ccad
+index 0000000000000000000000000000000000000000..14c5d5b757619b19e1fa2a320f18f974b55eecae
 --- /dev/null
 +++ b/services/surfaceflinger/HostCaptureProtocol.h
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,214 @@
 +/*
 + * Copyright 2026 The Android Open Source Project
 + *
@@ -1141,8 +1142,9 @@ index 0000000000000000000000000000000000000000..c6f202241a1bb3f550500e2761b5b02b
 +constexpr int64_t kDisplayCaptureBudgetNs = 500'000'000;
 +constexpr int64_t kLayerCaptureBudgetNs = 250'000'000;
 +// A mirror never waits: it shows its newest picture and asks for the next one
-+// at most this often (10 per second), and gives up on a request unanswered
-+// this long.
++// at most this often (10 per second), or twice as long after an answer as the
++// answer took to come, so the host spends at most about a third of its time
++// drawing for a mirror; it gives up on a request unanswered this long.
 +constexpr int64_t kMirrorPeriodNs = 100'000'000;
 +constexpr int64_t kMirrorGiveUpNs = 1'000'000'000;
 +
@@ -1272,22 +1274,29 @@ index 0000000000000000000000000000000000000000..c6f202241a1bb3f550500e2761b5b02b
 +    int64_t askedAt = -1;
 +    // The size the newest answer was for.
 +    PictureSize size{0, 0};
++    // How long the newest answer took to come.
++    int64_t roundTrip = 0;
 +};
++
++// How long after an answer a mirror waits before it asks again.
++inline int64_t mirrorInterval(const MirrorSlot& slot) {
++    return std::max(kMirrorPeriodNs, 2 * slot.roundTrip);
++}
 +
 +// Whether a mirror asks for a new picture of `wanted` size at `now`: none is
 +// in flight (one unanswered for kMirrorGiveUpNs no longer counts), and it has
-+// no answer yet, or its answer is for another size, or kMirrorPeriodNs passed
++// no answer yet, or its answer is for another size, or mirrorInterval passed
 +// since it came.
 +inline bool mirrorShouldAsk(const MirrorSlot& slot, int64_t now, PictureSize wanted) {
 +    if (slot.askedAt >= 0 && now - slot.askedAt < kMirrorGiveUpNs) return false;
 +    if (slot.answeredAt < 0 || !(slot.size == wanted)) return true;
-+    return now - slot.answeredAt >= kMirrorPeriodNs;
++    return now - slot.answeredAt >= mirrorInterval(slot);
 +}
 +
 +// When a mirror that just showed its newest answer should compose again to
-+// ask for the next: kMirrorPeriodNs after that answer came.
++// ask for the next: mirrorInterval after that answer came.
 +inline int64_t mirrorNextAsk(const MirrorSlot& slot) {
-+    return slot.answeredAt < 0 ? 0 : slot.answeredAt + kMirrorPeriodNs;
++    return slot.answeredAt < 0 ? 0 : slot.answeredAt + mirrorInterval(slot);
 +}
 +
 +} // namespace android::hostcapture

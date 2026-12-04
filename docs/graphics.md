@@ -350,8 +350,9 @@ AndariumCore), and a guest without the listener refuses.
 - A capture of a display waits at most 500 ms for its pictures, a capture of
   layers 250 ms; one that does not come leaves the capture as it was without
   it. A mirror never waits: it composes with its newest picture and asks for
-  the next at most every 100 ms, keeps its last picture while the host cannot
-  draw, and gives up on a request unanswered for 1 s.
+  the next 100 ms after the last answer came, or twice as long as that answer
+  took if longer, keeps its last picture while the host cannot draw, and gives
+  up on a request unanswered for 1 s.
 - While the host shows only its picture in picture (`sys.idroid.drawing`
   false), nothing the guest renders finishes, so a capture fails at once.
 - The host answers one request at a time, from what is on screen: the view
