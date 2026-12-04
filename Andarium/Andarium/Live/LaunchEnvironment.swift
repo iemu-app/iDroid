@@ -232,3 +232,14 @@ extension AppEntry {
         }
     }
 }
+
+/// A test's launch turns the bridge to Android's accessibility tree on
+/// (`ANDARIUM_ACCESSIBILITY_BRIDGE=1`) where no assistive technology runs,
+/// as in the Simulator, which has no VoiceOver (`GuestAccessibility`).
+nonisolated enum AccessibilityBridgeLaunch {
+    static let environmentName = "ANDARIUM_ACCESSIBILITY_BRIDGE"
+
+    static func forced(in environment: [String: String]) -> Bool {
+        environment[environmentName] == "1"
+    }
+}

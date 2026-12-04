@@ -48,7 +48,11 @@ struct SessionSettingsSheet: View {
                     if let probe = model.inputProbe { inputProbe(probe) }
                     if normalSession, model.capabilities.adbOverNetwork { adbOverNetwork(session) }
                     if normalSession, model.capabilities.bugReport { diagnostics }
-                    if normalSession, model.capabilities.screenReader { accessibility(session) }
+                    if normalSession, model.offersAccessibilityBridge {
+                        accessibilityBridge(session)
+                    } else if normalSession, model.capabilities.screenReader {
+                        accessibility(session)
+                    }
                     if normalSession { factoryReset }
                 }
                 .task {
@@ -301,6 +305,53 @@ struct SessionSettingsSheet: View {
             Text(ScreenReaderWords.section)
         } footer: {
             Text(unavailable ? ScreenReaderWords.footerUnavailable : ScreenReaderWords.footer(session.keysEdge))
+        }
+        .id("accessibility")
+    }
+
+    /// For a guest whose accessibility tree VoiceOver reads itself: the
+    /// bridge without VoiceOver or Switch Control, which the system does not
+    /// say Voice Control and Full Keyboard Access are; direct touch while it
+    /// is on; and Android's own Accessibility page.
+    private func accessibilityBridge(_ session: SessionState) -> some View {
+        Section {
+            Toggle(isOn: Binding(get: { model.accessibilityAlwaysOn }, set: { model.setAccessibilityAlwaysOn($0) })) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "accessibility")
+                    Text(AccessibilityBridgeWords.alwaysOn)
+                }
+            }
+            .accessibilityIdentifier("settings-accessibility-always-on")
+            if session.accessibilityBridgeOn {
+                Toggle(isOn: Binding(get: { session.directTouch }, set: { model.setDirectTouch($0) })) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "hand.point.up.left", color: .orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(AccessibilityBridgeWords.directTouch)
+                            Text(AccessibilityBridgeWords.directTouchFooter)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("settings-direct-touch")
+            }
+            Button {
+                // Android's page opens on the virtual machine's screen, behind the sheet.
+                dismiss()
+                model.openAndroidAccessibilitySettings()
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "slider.horizontal.3")
+                    Text(ScreenReaderWords.androidSettings)
+                    Spacer()
+                }
+            }
+            .accessibilityIdentifier("settings-accessibility-settings")
+        } header: {
+            Text(ScreenReaderWords.section)
+        } footer: {
+            Text(AccessibilityBridgeWords.alwaysOnFooter)
         }
         .id("accessibility")
     }

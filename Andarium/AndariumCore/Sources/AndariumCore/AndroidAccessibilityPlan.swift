@@ -216,6 +216,28 @@ extension AndroidAccessibilityTree {
         return nil
     }
 
+    /// Which rows of a list show, for what VoiceOver says after a scroll:
+    /// the first and last row of the node's visible items, as their
+    /// collection item info numbers them from 0, and the rows the list holds;
+    /// nil where the node or its items say none.
+    public func shownRows(of id: Int) -> (first: Int, last: Int, count: Int)? {
+        guard let node = self[id], let collection = node.collection, collection.rows > 0 else { return nil }
+        var rows: [Int] = []
+        var pending = children(of: node)
+        var seen: Set<Int> = [id]
+        while let child = pending.popLast() {
+            guard seen.insert(child.id).inserted, child.isVisible else { continue }
+            if let item = child.item {
+                rows.append(item.row)
+                rows.append(item.row + max(1, item.rowSpan) - 1)
+            } else {
+                pending.append(contentsOf: children(of: child))
+            }
+        }
+        guard let first = rows.min(), let last = rows.max() else { return nil }
+        return (first, last, collection.rows)
+    }
+
     /// What raises (or lowers) a slider's value: its scroll forward (back),
     /// as Android's seek bars take it, or else a twentieth of its range set.
     public func adjustment(of id: Int, increment: Bool) -> AndroidAccessibilityRequest? {

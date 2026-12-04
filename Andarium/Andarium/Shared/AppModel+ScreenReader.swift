@@ -21,9 +21,12 @@ protocol ScreenReaderStandIn: AnyObject {
 /// Turn On on the card.
 extension AppModel {
     /// Whether the session offers the screen reader: a normal run, whose
-    /// Android the runtime's adb channel reaches.
+    /// Android the runtime's adb channel reaches, of a guest that does not
+    /// offer VoiceOver its own accessibility tree instead
+    /// (`AppModel+AccessibilityBridge`).
     var offersScreenReader: Bool {
-        guard capabilities.screenReader, case .running(.normal) = phase else { return false }
+        guard capabilities.screenReader, case .running(.normal) = phase,
+              session.accessibilityBridge != true else { return false }
         return true
     }
 
@@ -210,7 +213,9 @@ extension AppModel {
             && reader.card == nil && !reader.runStartAnnouncing
         if !state.isInstalled {
             if reader.card == .ask { reader.card = nil }
-            if canShow, !reader.toldMissing { present(.unavailable, in: reader) }
+            // A system without a screen reader may offer VoiceOver its own
+            // tree: the card waits for its host services to say they do not.
+            if canShow, !reader.toldMissing, session.accessibilityBridge == false { present(.unavailable, in: reader) }
         } else if state.isOn {
             if reader.card == .ask { reader.card = nil }
             // Android's screen reader is on and VoiceOver is not yet told, once

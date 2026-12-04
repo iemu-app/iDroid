@@ -436,6 +436,22 @@ struct AndroidAccessibilityTests {
         #expect(backward == (30, .scrollBackward))
     }
 
+    @Test func aListSaysWhichRowsShow() throws {
+        let visible: Node.Flags = [.visible, .enabled, .important]
+        let tree = tree([appWindow(root: 1)], [
+            Node(id: 1, children: [2, 3], bounds: Self.screen, flags: visible.union(.scrollable),
+                 actions: [.scrollForward], collection: Node.Collection(rows: 40, columns: 1)),
+            Node(id: 2, children: [4], bounds: rect(0, 0, 100, 100), flags: visible,
+                 item: Node.CollectionItem(row: 12, column: 0)),
+            Node(id: 3, bounds: rect(0, 100, 100, 200), flags: visible, item: Node.CollectionItem(row: 13, column: 0, rowSpan: 2)),
+            Node(id: 4, bounds: rect(0, 0, 100, 100), text: "Twelve", flags: visible,
+                 item: Node.CollectionItem(row: 99, column: 0)),
+        ])
+        let rows = try #require(tree.shownRows(of: 1))
+        #expect(rows == (12, 14, 40))
+        #expect(tree.shownRows(of: 2) == nil)
+    }
+
     @Test func slidersStepByTheirScrollsOrATwentieth() {
         let visible: Node.Flags = [.visible, .enabled, .important, .focusable]
         let tree = tree([appWindow(root: 1)], [

@@ -862,10 +862,38 @@ address space holds, so this is a fallback.
   touch), and it goes with the closed keys when they open or the session ends.
 - **VoiceOver.** A new screen, the start of a run and how an operation ended
   are announced (`VoiceOver`), the busy and low-space screens are modal, and the
-  closed side keys carry actions that move them. Android's display is one
-  element (`GuestDisplayAccessibility`) whose value is Android's screen reader's
-  state and whose activation sends Android no touch; while the screen reader is
-  on the display is a container of one direct-touch element, so touches reach
+  closed side keys carry actions that move them.
+- **Android's accessibility tree.** While the guest's host services offer it
+  (`a11y`, lineage `protocol/host-services.md`) and VoiceOver or Switch Control
+  runs, or Settings' Use Without VoiceOver is on (for Voice Control, Full
+  Keyboard Access and Speak Screen, which iOS does not report), the device's
+  assistive technologies read and drive Android through it
+  (`GuestAccessibility`; `AndroidAccessibilityTree`, `AndroidAccessibilityPlan`
+  and `AndroidAccessibilityBridgeState` in AndariumCore). Android's display is a
+  container of Android's elements: the nodes TalkBack would focus, each
+  speaking for the descendants it merges, window by window from the top of the
+  screen, with the device's own web view of a WebView and the native
+  launcher's Home in their nodes' place and the device's views over the
+  display after them; a window that gives no element is one element that
+  offers direct touch. Activation clicks, increment and decrement step a
+  slider, VoiceOver's scroll scrolls the nearest node that scrolls that way
+  and says which rows of a list then show,
+  escape is Android's back, Android's own actions are custom actions, and an
+  editor's activation brings the device's keyboard (`GuestTextInputView`).
+  VoiceOver's focus is Android's accessibility focus, and moving on to a
+  list's last element (back to its first) scrolls the list on, as under
+  TalkBack; a new screen moves VoiceOver to the first element of its active
+  window, a node Android focuses moves it there, and announcements and live
+  regions are spoken.
+  Under VoiceOver Android explores by touch and gets no touch from the
+  display. Direct Touch (Settings, the closed side keys' actions, or the
+  element of a window that gives none) makes the display one direct-touch
+  element whose touches reach Android as they are, until Stop Direct Touch on
+  the side keys. A guest whose host services offer no tree keeps Android's
+  screen reader instead: Android's display is one element
+  (`GuestDisplayAccessibility`) whose value is Android's screen reader's state
+  and whose activation sends Android no touch; while the screen reader is on
+  the display is a container of one direct-touch element, so touches reach
   Android and it speaks instead of VoiceOver, with no rotor setting needed
   ([Android's screen reader](#android-operations)). The sentence of a run's
   start is announced at high priority, which VoiceOver's own speech of the
@@ -1374,7 +1402,8 @@ is on. `AndariumCore/Adb` speaks the protocol.
 - **Key.** `AdbKeyStore` keeps one RSA-2048 key per guest in the Keychain, this
   device only and not synchronized. Its public key goes in each boot request
   (`android_adb_public_key`), which adbd authorizes for that boot.
-- **Android's screen reader.** In a normal session, the Accessibility section,
+- **Android's screen reader.** In a normal session of a guest whose host
+  services offer no accessibility tree (`a11y`), the Accessibility section,
   last in Settings, turns Android's screen reader (TalkBack) on and off by
   editing `enabled_accessibility_services` and `accessibility_enabled` in one
   adb shell command that reads the list it writes, so every other service the
@@ -1402,11 +1431,15 @@ is on. `AndariumCore/Adb` speaks the protocol.
   that finds it on already while something covers the display; where the
   display takes VoiceOver's focus its own words carry it, and its hint ends with
   the way back. The card that says a system has no screen reader shows once per
-  run, not once per virtual machine. The system image carries TalkBack and the
-  host services' speech engine, which speaks with the device's voices
-  ([Android README](../android/lineage-24/README.md#accessibility)); a
-  virtual machine whose system has none shows the switch as unavailable and the
-  card says so.
+  run, not once per virtual machine, and only once the guest's host services
+  have said they offer no tree. A virtual machine whose system has none shows
+  the switch as unavailable and the card says so. For a guest whose host
+  services offer the tree, the section holds Use Without VoiceOver, Direct
+  Touch while the tree is in use, and Android's Accessibility page, and
+  neither the switch nor the card shows: the system image has no screen
+  reader, and its text-to-speech is the host services' speech engine, which
+  speaks with the device's voices
+  ([Android README](../android/lineage-24/README.md#accessibility)).
 - **Create bug report and Install APK** are in every build, in a normal
   session. Settings lists Install APK and the file browser first, above the
   statistics, and the side keys' tip adds a line saying where Install APK is
@@ -1697,6 +1730,10 @@ registers each device it is plugged; `unregistered` makes it one that never
 does. The launch states "Use the pointer as touch" off, hides the tips (but for
 `ANDARIUM_INPUT_PROBE_TIP=1`, which shows the side keys' tip anew) and keeps
 nothing.
+`ANDARIUM_ACCESSIBILITY_BRIDGE=1` turns the device's assistive technologies'
+use of Android's accessibility tree on for the launch as VoiceOver would, for a
+guest that offers it, where none runs (the Simulator has no VoiceOver); Android
+then does not explore by touch.
 `ANDARIUM_ANDROID_APPS_PROBE=1`, with the probe, gives its session the played list of
 made-up Android apps that Add to Home Screen's preview screens use, in the cache and
 the App Shortcuts, so that Apple's Shortcuts shows their tiles under Andarium.

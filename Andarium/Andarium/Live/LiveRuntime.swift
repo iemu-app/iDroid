@@ -732,6 +732,16 @@ final class LiveRuntime: RuntimeDriver {
         hostServices.dataFolder = URL(fileURLWithPath: dataFolderPath, isDirectory: true)
         hostServices.pcModeChoiceChanged = { [weak self] offered in self?.model?.guestOffersPCMode = offered }
         hostServices.screenKeptOnChanged = { [weak self] on in self?.guestKeepsScreenOnChanged(on) }
+        hostServices.accessibility.changed = { [weak self] offered, on in
+            self?.model?.accessibilityBridgeChanged(offered: offered, on: on)
+        }
+        hostServices.accessibility.directTouchWanted = { [weak self] on in self?.model?.setDirectTouch(on) }
+        model?.accessibilityChoicesChanged = { [weak self] in
+            guard let self, let model = self.model else { return }
+            self.hostServices.accessibility.update(
+                alwaysOn: model.accessibilityAlwaysOn, directTouch: model.session.directTouch)
+        }
+        model?.accessibilityChoicesChanged?()
         GuestWebViews.shared.deviceChoice = { [weak self] device in
             guard let guest = self?.model?.guest else { return nil }
             switch device {

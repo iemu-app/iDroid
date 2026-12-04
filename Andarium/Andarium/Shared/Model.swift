@@ -83,6 +83,15 @@ final class SessionState {
     /// Android's screen reader in this session: what Android last said of it,
     /// a change under way and the card that asks about it.
     let reader = ScreenReaderSession()
+    /// Whether the guest offers VoiceOver its own accessibility tree
+    /// (`a11y`); nil until its host services have answered in this session.
+    /// Such a guest has no screen reader of its own to turn on.
+    var accessibilityBridge: Bool?
+    /// The bridge is on: an assistive technology reads Android through it.
+    var accessibilityBridgeOn = false
+    /// The person sent touches straight to Android while the bridge is on,
+    /// for an app that gives no accessibility information.
+    var directTouch = false
 
     /// The address the preview shows, from the range reserved for examples.
     static let previewAddress = "198.51.100.23"
@@ -626,6 +635,13 @@ final class AppModel {
     /// density, and its launcher opens desktop windows
     /// (`LauncherMode.offersChoice`): its Settings switch tablet and PC mode.
     var guestOffersPCMode = false
+    /// Settings' Use Without VoiceOver: the device's assistive technologies
+    /// read Android through its own accessibility tree whether or not
+    /// VoiceOver or Switch Control is on (`GuestAccessibilityChoice.alwaysOnKey`).
+    var accessibilityAlwaysOn = UserDefaults.standard.bool(forKey: GuestAccessibilityChoice.alwaysOnKey)
+    /// Told when the person changes Use Without VoiceOver or direct touch; the
+    /// runtime passes them to the bridge.
+    @ObservationIgnored var accessibilityChoicesChanged: (@MainActor () -> Void)?
     /// Settings' "Use the pointer as touch": the system pointer's clicks are the
     /// guest's touches and the guest has no mouse. Kept for the install
     /// (`PointerPreference`); off, Android sees a mouse with its own cursor.
