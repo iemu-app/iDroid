@@ -10,4 +10,7 @@
     <!-- No screen lock: the guest never shows a lock screen (the framework overlay's
          config_disableLockscreenByDefault), and the host app gates it instead. -->
     <bool name="config_show_unlock_set_or_change">false</bool>
+    <!-- The screen never times out (screen_off_timeout): the host keeps it on while an app
+         asks and otherwise lets iOS sleep. -->
+    <bool name="config_show_screen_timeout">false</bool>
 </resources>

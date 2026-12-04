@@ -5,3 +5,4 @@ patch	Settings-omit-unavailable-Bluetooth-controls.patch
 patch	Settings-omit-pages-for-hardware-the-device-lacks.patch
 patch	Settings-offer-no-fingerprint-page-for-enrollments-the-HAL-owns.patch
 patch	Settings-confirm-an-automatic-screen-lock-as-none.patch
+patch	Settings-hide-Screen-timeout-where-the-product-turns-it-off.patch

@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 15:37:16 +0800
+Subject: [PATCH] Settings: hide Screen timeout where the product turns it off
+
+A product can let something other than the screen timeout decide when its
+screen sleeps, such as a host that keeps the screen on while an app asks
+and lets it sleep otherwise. Its Display page then has nothing to set.
+config_show_screen_timeout, true by default, decides whether Display
+offers Screen timeout: the preference controller reports it unsupported on
+the device and the catalyst screen unavailable when the product sets it
+false, which also leaves it out of search.
+---
+ res/values/config.xml                                    | 3 +++
+ .../display/ScreenTimeoutPreferenceController.java       | 3 ++-
+ src/com/android/settings/display/ScreenTimeoutScreen.kt  | 9 ++++++++-
+ 3 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/res/values/config.xml b/res/values/config.xml
+index e3c45481d70667cb3618ca71d4fce9c4836a0f41..54bde8df937dc3df0f6b348629fe4b3de5faf120 100644
+--- a/res/values/config.xml
++++ b/res/values/config.xml
+@@ -38,6 +38,9 @@
+     <!-- Whether to show Camera laser sensor switch in Developer Options -->
+     <bool name="config_show_camera_laser_sensor">false</bool>
+ 
++    <!-- Whether Display shows Screen timeout. A product whose screen sleeps by other means hides it. -->
++    <bool name="config_show_screen_timeout">true</bool>
++
+     <!-- Intent action to open Avatar Picker app -->
+     <string name="config_avatar_picker_action" translatable="false">
+         com.android.avatarpicker.FULL_SCREEN_ACTIVITY
+diff --git a/src/com/android/settings/display/ScreenTimeoutPreferenceController.java b/src/com/android/settings/display/ScreenTimeoutPreferenceController.java
+index c26f9222692684f39c22d00f13dd32934d17106f..69697375462ae194b34feb2dee5cd3f7b156cc5e 100644
+--- a/src/com/android/settings/display/ScreenTimeoutPreferenceController.java
++++ b/src/com/android/settings/display/ScreenTimeoutPreferenceController.java
+@@ -56,7 +56,8 @@ public class ScreenTimeoutPreferenceController extends BasePreferenceController
+ 
+     @Override
+     public int getAvailabilityStatus() {
+-        return AVAILABLE;
++        return mContext.getResources().getBoolean(R.bool.config_show_screen_timeout)
++                ? AVAILABLE : UNSUPPORTED_ON_DEVICE;
+     }
+ 
+     @Override
+diff --git a/src/com/android/settings/display/ScreenTimeoutScreen.kt b/src/com/android/settings/display/ScreenTimeoutScreen.kt
+index 699e7a5917324a96e22715f10b5d8e3091b73819..c3df5d88fc424299d4c7c84f9b4c4fdb2bd2b0b0 100644
+--- a/src/com/android/settings/display/ScreenTimeoutScreen.kt
++++ b/src/com/android/settings/display/ScreenTimeoutScreen.kt
+@@ -24,6 +24,7 @@ import com.android.settings.Settings.ScreenTimeoutActivity
+ import com.android.settings.core.PreferenceScreenMixin
+ import com.android.settings.flags.Flags
+ import com.android.settings.utils.makeLaunchIntent
++import com.android.settingslib.metadata.PreferenceAvailabilityProvider
+ import com.android.settingslib.metadata.PreferenceMetadata
+ import com.android.settingslib.metadata.ProvidePreferenceScreen
+ import com.android.settingslib.metadata.preferenceHierarchy
+@@ -32,7 +33,7 @@ import com.android.settingslib.metadata.preferencesapi.PreferencesApiScreen.Comp
+ 
+ // TODO(b/368359967): The entry point logic is not yet migrated
+ @ProvidePreferenceScreen(ScreenTimeoutScreen.KEY)
+-open class ScreenTimeoutScreen : PreferenceScreenMixin {
++open class ScreenTimeoutScreen : PreferenceScreenMixin, PreferenceAvailabilityProvider {
+     override fun tags(context: Context) = arrayOf(APP_FUNCTION_UNCATEGORIZED)
+ 
+ 
+@@ -53,6 +54,12 @@ open class ScreenTimeoutScreen : PreferenceScreenMixin {
+ 
+     override fun isFlagEnabled(context: Context) = Flags.catalystScreenTimeout()
+ 
++    override val availabilityDescription =
++        "The device must let the screen timeout decide when its screen sleeps."
++
++    override fun isAvailable(context: Context) =
++        context.resources.getBoolean(R.bool.config_show_screen_timeout)
++
+     override fun fragmentClass(): Class<out Fragment>? = ScreenTimeoutSettings::class.java
+ 
+     override fun hasCompleteHierarchy() = false

@@ -108,7 +108,8 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
   which removes the pages for hardware the product lacks (the Connected devices
   entry, the Bluetooth developer option, the media output switcher, and the
   hearing, Bluetooth pairing, telephony, biometric and USB pages) and hides the
-  Wi-Fi hotspot, wireless display and System update pages.
+  Wi-Fi hotspot, wireless display and System update pages and Display's Screen
+  timeout (`config_show_screen_timeout`).
 - **Hardware not advertised.** Telephony and messaging, NFC, UWB, Thread, face
   biometrics, secure element, USB, Bluetooth and Trusty; the vibrator only on a
   device with haptics ([Haptics](#haptics)) and the cameras only as the host has
