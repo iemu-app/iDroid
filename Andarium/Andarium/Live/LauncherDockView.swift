@@ -221,6 +221,7 @@ final class LauncherFloatingDock: UIView {
         icons.drop = { [weak self] app, target in self?.drops?.dockDrop(app, at: target) }
         press.addTarget(self, action: #selector(pressed(_:)))
         press.minimumPressDuration = LauncherDockDragView.liftDelay
+        press.delegate = self
         addGestureRecognizer(press)
     }
 
@@ -300,7 +301,17 @@ final class LauncherFloatingDock: UIView {
         let view = LauncherDockDragView(app: app, icon: model.icons[app.component.identifier],
                                         from: hosting.view.convert(frame, to: host), drop: drop, host: host, dock: self)
         drag = view
+        // The icon's button follows the same finger: lifted, the app is not
+        // also opened where the finger lets go.
+        for recognizer in Self.recognizers(in: hosting.view) {
+            recognizer.isEnabled = false
+            recognizer.isEnabled = true
+        }
         view.lift(to: press.location(in: view))
+    }
+
+    private static func recognizers(in view: UIView) -> [UIGestureRecognizer] {
+        (view.gestureRecognizers ?? []) + view.subviews.flatMap { recognizers(in: $0) }
     }
 
     /// The finger let go, at `target`: the app goes there, the dock with it.
@@ -315,6 +326,15 @@ final class LauncherFloatingDock: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { land(.none) }
+    }
+}
+
+extension LauncherFloatingDock: UIGestureRecognizerDelegate {
+    /// The press lifts an app while the icon's button tracks the same touch.
+    func gestureRecognizer(
+        _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        recognizer === press
     }
 }
 
