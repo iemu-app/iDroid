@@ -882,6 +882,30 @@ struct AdbNetworkBridgeTests {
         #expect(bridge.isRunning && !bridge.isListening)
     }
 
+    // MARK: The chosen port
+
+    /// A start given a port binds it; a running bridge keeps the one it has,
+    /// and a stopped one takes the next it is given.
+    @Test func aStartBindsTheChosenPortAndARunningBridgeKeepsItsOwn() throws {
+        let guest = LoopbackGuest(handler: LoopbackGuest.echo)
+        let probe = AdbNetworkBridge(port: 0, opener: guest)
+        let first = try probe.start()
+        probe.stop()
+        let bridge = AdbNetworkBridge(port: 0, opener: guest)
+        #expect(try bridge.start(port: first) == first)
+        defer { bridge.stop() }
+        let other = first == UInt16.max ? first - 1 : first + 1
+        #expect(try bridge.start(port: other) == first, "a running bridge keeps its port")
+        let client = try Computer(port: first)
+        #expect(client.send(Data("ask".utf8)))
+        #expect(client.receive(count: 3) == Data("ask".utf8))
+        bridge.stop()
+        let again = AdbNetworkBridge(port: 0, opener: guest)
+        let free = try again.start()
+        again.stop()
+        #expect(try bridge.start(port: free) == free, "a stopped bridge binds the port it is given")
+    }
+
     // MARK: Clients on the device itself
 
     /// A process of the device, another application or the Mac's own adb for

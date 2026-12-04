@@ -1168,8 +1168,8 @@ final class LiveRuntime: RuntimeDriver {
             Task { @MainActor in self?.model?.reopenAdbListenerIfLost() }
         })
 
-    func startAdbOverNetwork() throws {
-        try network.start()
+    func startAdbOverNetwork(port: UInt16) throws {
+        try network.start(port: port)
     }
 
     func stopAdbOverNetwork() {

@@ -589,6 +589,28 @@ struct AdbOverNetworkModelTests {
         #expect(!model.session.adb && !driver.listening && model.session.adbAddress == nil)
     }
 
+    /// The port is the application's: the listener opens on it, moves to a
+    /// new one at once while it is open, and the choice is kept.
+    @Test func theListenerOpensOnTheChosenPortAndMovesWithIt() async {
+        let (model, driver) = running()
+        let suite = "AdbOverNetworkModelTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        model.adbPortDefaults = defaults
+        #expect(model.adbNetworkPort == AdbNetworkBridge.defaultPort)
+        model.setAdbNetworkPort(40001)
+        #expect(driver.starts == 0, "nothing opens before the toggle")
+        await model.refreshUsbDebugging()
+        model.setAdbOverNetwork(true)
+        #expect(driver.adbPorts == [40001])
+        model.setAdbNetworkPort(40002)
+        #expect(model.session.adb && driver.listening)
+        #expect(driver.adbPorts == [40001, 40002] && driver.stops == 1)
+        model.setAdbNetworkPort(80)
+        #expect(model.adbNetworkPort == 40002, "a port outside the range is refused")
+        #expect(AdbNetworkPort.stored(in: defaults) == 40002)
+    }
+
     @Test func usbDebuggingGoingOffSwitchesItOffAndClosesTheComputersConnected() async {
         let (model, driver) = running()
         await model.refreshUsbDebugging()

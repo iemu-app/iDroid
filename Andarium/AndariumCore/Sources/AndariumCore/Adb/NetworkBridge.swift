@@ -39,7 +39,8 @@ public final class AdbNetworkBridge: @unchecked Sendable {
     /// streams to the guest in all; the rest are for the app's own use.
     public static let defaultMaxPeers = 8
 
-    private let port: UInt16
+    /// The port the next start binds; guarded by `lock` once the bridge runs.
+    private var port: UInt16
     private let maxPeers: Int
     private let opener: any GuestStreamOpener
     private let listenerEnded: (@Sendable () -> Void)?
@@ -137,6 +138,19 @@ public final class AdbNetworkBridge: @unchecked Sendable {
     /// anyone: then it throws the error the last one ended with.
     @discardableResult
     public func start() throws -> UInt16 {
+        try startListening()
+    }
+
+    /// Starts as `start()` does, binding `port` when the bridge is not
+    /// running. A running bridge keeps the port it has: stop it first to
+    /// change it.
+    @discardableResult
+    public func start(port newPort: UInt16) throws -> UInt16 {
+        lock.withLock { if !running { port = newPort } }
+        return try startListening()
+    }
+
+    private func startListening() throws -> UInt16 {
         try lock.withLock { () throws -> UInt16 in
             if running && listening { return boundPort }
             if !running {

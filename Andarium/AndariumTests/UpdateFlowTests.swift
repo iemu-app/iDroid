@@ -402,10 +402,13 @@ final class StubDriver: RuntimeDriver {
         while holdsStorageReads, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
         return storage
     }
-    func startAdbOverNetwork() throws {
+    /// The ports the listener was opened on, in order.
+    private(set) var adbPorts: [UInt16] = []
+    func startAdbOverNetwork(port: UInt16) throws {
         if let startError { throw startError }
         listening = true
         starts += 1
+        adbPorts.append(port)
     }
     func stopAdbOverNetwork() {
         listening = false
@@ -432,7 +435,7 @@ final class StubDriver: RuntimeDriver {
     func reopenAdbOverNetwork() throws -> Bool {
         guard guestAwake else { return false }
         return try run.whileLive {
-            try startAdbOverNetwork()
+            try startAdbOverNetwork(port: adbPorts.last ?? AdbNetworkBridge.defaultPort)
             return true
         } ?? false
     }

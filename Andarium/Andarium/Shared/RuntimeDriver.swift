@@ -222,10 +222,10 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     func changeScreenReader(_ on: Bool, service: String) async throws -> ScreenReaderState
     /// Opens Android's Accessibility page on the guest's screen.
     func openAccessibilitySettings() async throws
-    /// Opens the listener of ADB over the network on the device's network
-    /// addresses. Throws when it cannot (`AdbError.io(EADDRINUSE)` for a
-    /// port in use).
-    func startAdbOverNetwork() throws
+    /// Opens the listener of ADB over the network on `port` of the device's
+    /// network addresses. Throws when it cannot (`AdbError.io(EADDRINUSE)`
+    /// for a port in use).
+    func startAdbOverNetwork(port: UInt16) throws
     /// Closes the listener and every computer's connection through it.
     func stopAdbOverNetwork()
     /// The listener is open. It is not after it ended on its own (iOS can end

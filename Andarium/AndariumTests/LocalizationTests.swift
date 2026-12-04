@@ -132,7 +132,9 @@ struct LocalizationTests {
     /// A number interpolated into a localized string takes the language's
     /// grouping (5,555), so a port is passed as text and shows its digits.
     @Test func aPortIsWrittenWithoutGrouping() {
-        let message = AdbNetworkMessages.cannotStart(AdbError.io(EADDRINUSE))
+        let message = AdbNetworkMessages.cannotStart(AdbError.io(EADDRINUSE), port: 5555)
         #expect(message.contains("5555"), "\(message)")
+        let chosen = AdbNetworkMessages.cannotStart(AdbError.io(EADDRINUSE), port: 40000)
+        #expect(chosen.contains("40000"), "\(chosen)")
     }
 }

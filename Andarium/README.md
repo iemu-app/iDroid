@@ -1566,7 +1566,10 @@ is on. `AndariumCore/Adb` speaks the protocol.
   then.
 - **ADB over network** is off at every run and never persisted, and is
   available only while the guest's USB debugging is on. `AdbNetworkBridge`
-  listens on IPv4 TCP 5555 and relays each client to a fresh vsock stream,
+  listens on an IPv4 TCP port, 5555 unless the person chooses another from
+  1024 through 65535 under the switch (`AdbNetworkPort`, which the
+  application keeps across runs and erases; an open listener moves at once),
+  and relays each client to a fresh vsock stream,
   serving at most 8 at once; it understands no byte of adb, so the guest's adbd
   authenticates the client and Android asks to allow each new key. Every
   client is served alike wherever it connects from: a computer on the network,

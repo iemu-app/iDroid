@@ -106,10 +106,10 @@ nonisolated struct AdbFailure: LocalizedError, Equatable {
 
 /// Why ADB over network did not start.
 nonisolated enum AdbNetworkMessages {
-    static func cannotStart(_ error: Error) -> String {
+    static func cannotStart(_ error: Error, port: UInt16) -> String {
         if let adb = error as? AdbError, adb == .io(EADDRINUSE) {
             return String(
-                localized: "Port \(String(AdbNetworkBridge.defaultPort)) is already in use on this device.",
+                localized: "Port \(String(port)) is already in use on this device.",
                 comment: "The ADB over network port, written as plain digits (5555), never grouped.")
         }
         return String(localized: "ADB over network could not start.")

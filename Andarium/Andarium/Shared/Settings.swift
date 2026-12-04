@@ -376,10 +376,11 @@ struct SessionSettingsSheet: View {
                 }
             }
             .disabled(!session.adb && !model.adbOverNetworkAvailable)
+            AdbPortField(port: model.adbNetworkPort) { model.setAdbNetworkPort($0) }
             if session.adb {
                 if let address = session.adbAddress {
                     connectCommand(
-                        "adb connect \(address):\(AdbNetworkBridge.defaultPort)",
+                        "adb connect \(address):\(String(model.adbNetworkPort))",
                         heading: "On a computer on the same network, run:")
                 } else {
                     Text("This device has no Wi-Fi address, so only apps on this device can connect. Connect to Wi-Fi to let a computer on the network connect.")
@@ -389,7 +390,7 @@ struct SessionSettingsSheet: View {
                 }
                 // The listener is open to the device's own apps with or without Wi-Fi.
                 connectCommand(
-                    "adb connect 127.0.0.1:\(AdbNetworkBridge.defaultPort)",
+                    "adb connect 127.0.0.1:\(String(model.adbNetworkPort))",
                     heading: "In an app on this device, run:")
             }
         } header: {
@@ -579,6 +580,61 @@ extension View {
 
 /// A permission row of the session's Settings: the tile, the title and its
 /// line, and the menu of Off, Ask and On as a list row.
+/// The port ADB over the network listens on, typed in the Developer
+/// section. A port is taken when the field is left or submitted: one outside
+/// `AdbNetworkPort.range` is not, and the field says which ports are.
+struct AdbPortField: View {
+    let port: UInt16
+    let choose: (UInt16) -> Void
+    @FocusState private var focused: Bool
+    /// What the field holds while it is typed in; nil shows `port`.
+    @State private var draft: String?
+    @State private var refused = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Port") {
+                TextField("Port", text: Binding(get: { draft ?? String(port) }, set: { draft = $0 }))
+                    // An iPad's number pad is a popover that a tap outside only
+                    // closes, which would take the Done button's first tap: its
+                    // keyboard with a return key takes the port at once.
+                    .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(commit)
+                    .accessibilityIdentifier("settings-adb-port")
+            }
+            if refused {
+                Text("Choose a port from 1024 to 65535.")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        }
+        .onChange(of: focused) { _, now in if !now { commit() } }
+        .toolbar {
+            if focused, UIDevice.current.userInterfaceIdiom != .pad {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focused = false }
+                }
+            }
+        }
+    }
+
+    private func commit() {
+        guard let text = draft else { return }
+        draft = nil
+        if let chosen = AdbNetworkPort.parse(text) {
+            withAnimation(.snappy) { refused = false }
+            choose(chosen)
+        } else {
+            withAnimation(.snappy) { refused = text.trimmingCharacters(in: .whitespaces) != String(port) }
+        }
+    }
+}
+
 struct SettingsPermissionRow: View {
     let state: PermissionRowState
 

@@ -1399,9 +1399,9 @@ final class AppModel {
         }
         guard !session.adb, case .running(.normal) = phase, adbOverNetworkAvailable else { return }
         do {
-            try driver?.startAdbOverNetwork()
+            try driver?.startAdbOverNetwork(port: adbNetworkPort)
         } catch {
-            session.adbProblem = AdbNetworkMessages.cannotStart(error)
+            session.adbProblem = AdbNetworkMessages.cannotStart(error, port: adbNetworkPort)
             return
         }
         withAnimation(.snappy) {
@@ -1427,8 +1427,28 @@ final class AppModel {
             _ = try driver.reopenAdbOverNetwork()
         } catch {
             stopAdbOverNetwork()
-            session.adbProblem = AdbNetworkMessages.cannotStart(error)
+            session.adbProblem = AdbNetworkMessages.cannotStart(error, port: adbNetworkPort)
         }
+    }
+
+    /// Where the port is kept: the application's defaults, a test's own.
+    @ObservationIgnored var adbPortDefaults = UserDefaults.standard {
+        didSet { adbNetworkPort = AdbNetworkPort.stored(in: adbPortDefaults) }
+    }
+    /// The port ADB over the network listens on, which the application keeps
+    /// for every run and guest (`AdbNetworkPort`).
+    private(set) var adbNetworkPort = AdbNetworkPort.stored(in: .standard)
+
+    /// Settings' port. A listener that is open moves to it at once, and the
+    /// connections it had end.
+    func setAdbNetworkPort(_ port: UInt16) {
+        guard port != adbNetworkPort, AdbNetworkPort.range.contains(port) else { return }
+        adbNetworkPort = port
+        AdbNetworkPort.store(port, in: adbPortDefaults)
+        guard session.adb else { return }
+        stopAdbOverNetwork()
+        session.adbProblem = nil
+        setAdbOverNetwork(true)
     }
 
     /// Closes the listener and switches the toggle off.
