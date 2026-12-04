@@ -234,7 +234,9 @@ the iPad harness reads, as Debug does. A launch that sets no `ANDARIUM_` or
   build staged the files of an email feedback draft
   (`Shared/LegacyFeedbackFolder.swift`; the hosted `LaunchSweepTests`).
 - The scheme's Archive action uses Release, the build offered to Macs as an
-  iPad app too. The app icon is `DuskJade` (`Shared/DuskJade.icon`).
+  iPad app too. The app icon is `iDroidEmu` (`Shared/iDroidEmu.icon`), an Icon
+  Composer document that [`scripts/app-icon.py`](scripts/app-icon.py) generates
+  (`--verify` compares it; `andarium-app-icon`).
 - An archive refuses an embedded artifact that is behind the archived commit: a
   build phase of Release runs
   [`scripts/check-embedded-artifacts.py`](../scripts/check-embedded-artifacts.py)

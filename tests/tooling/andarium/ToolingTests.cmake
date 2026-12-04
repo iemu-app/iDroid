@@ -112,6 +112,14 @@ uml_add_tooling_test(
     LABELS andarium
     TIMEOUT 60)
 
+# The app icon document is the generator's output and the one the project names.
+uml_add_tooling_test(
+    NAME andarium-app-icon
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_app_icon.py
+    LABELS andarium
+    TIMEOUT 30)
+
 # The screenshot script takes one run at a time into a directory, refuses a
 # second run at once and releases the directory however a run ends.
 uml_add_tooling_test(
