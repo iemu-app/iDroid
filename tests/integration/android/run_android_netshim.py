@@ -8,7 +8,7 @@ The probe applications (tests/integration/android/netshim, ``--probe-apk`` and `
 see. The runner installs both on a running guest (``--serial``), runs each, then watches the default network's
 callbacks while it turns the guest's metered state on and back off, and checks each case of the run. The metered
 state is the host network service's global setting ``host_network_metered`` on an image whose ``dumpsys wifi``
-names the host network, and the saved network's metered override (``cmd wifi``) on an image with the Wi-Fi
+names the host network, and the saved network's metered override (``cmd netpolicy``) on an image with the Wi-Fi
 service. With ``--baseline`` (an earlier run's ``--json``) it also compares what applications see of the network
 with that run's and lists each difference. It needs network access (public DNS names, connectivitycheck.gstatic.com,
 www.google.com, example.com, 8.8.8.8 and 1.1.1.1). Every wait has a deadline; the probes are uninstalled at the end
@@ -119,17 +119,12 @@ def metered_switch(args: argparse.Namespace, shim: bool):
             else:
                 adb(args, "shell", "settings", "delete", "global", METERED_SETTING, check=False)
         return turn, restore
-    listing = adb(args, "shell", "cmd", "wifi", "list-networks", check=False)
-    found = re.search(r"^\s*(\d+)\s+VirtWifi\b", listing, re.MULTILINE)
-    if not found:
-        raise RuntimeError(f"no saved VirtWifi network to mark metered: {listing.strip()!r}")
-    network_id = found.group(1)
-
+    # The Wi-Fi service: the network policy's metered override of the saved network.
     def turn(on: bool) -> None:
-        adb(args, "shell", "cmd", "wifi", "set-network-metered" if on else "set-network-unmetered", network_id)
+        adb(args, "shell", "cmd", "netpolicy", "set", "metered-network", "VirtWifi", "true" if on else "undefined")
 
     def restore() -> None:
-        adb(args, "shell", "cmd", "wifi", "set-network-unmetered", network_id, check=False)
+        adb(args, "shell", "cmd", "netpolicy", "set", "metered-network", "VirtWifi", "undefined", check=False)
     return turn, restore
 
 
@@ -248,6 +243,7 @@ def main() -> int:
         run_probe(args, NONET_PACKAGE, "basic")
         nonet = wait_for(args, NONET_PACKAGE, "result.json", RESULT_SECONDS)
         turn, restore = metered_switch(args, shim)
+        switch_error = None
         try:
             run_probe(args, PACKAGE, "watch", WATCH_SECONDS)
             started = time.monotonic()
@@ -255,9 +251,14 @@ def main() -> int:
             turn(True)
             time.sleep(max(0.0, METERED_OFF_AT - (time.monotonic() - started)))
             turn(False)
+        except RuntimeError as problem:
+            # The watch still reports what the network did; the metered case fails on its own.
+            switch_error = str(problem)
         finally:
             restore()
         watch = wait_for(args, PACKAGE, "watch.json", WATCH_SECONDS + RESULT_SECONDS)
+        if switch_error:
+            watch["switchError"] = switch_error
     finally:
         for package in (PACKAGE, NONET_PACKAGE):
             adb(args, "shell", "am", "force-stop", package, check=False)
