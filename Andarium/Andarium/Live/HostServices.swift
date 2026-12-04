@@ -96,6 +96,7 @@ final class HostServices {
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var geocoder = GeocodeBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var speech = SpeechBridge(send: { [weak self] message in self?.stream?.send(message) })
+    private lazy var spelling = SpellBridge(send: { [weak self] message in self?.stream?.send(message) })
     private var networkPath: NetworkPathWatcher?
     private var sentMetered: Bool?
     private lazy var preview = PreviewBridge(
@@ -311,6 +312,8 @@ final class HostServices {
             speech.stop(id)
         case let .message(.adbKeysReply(request, reply)):
             adbKeys.answer(request, reply)
+        case let .message(.spellCheck(request, spell)):
+            spelling.check(request, spell)
         case .message:
             break
         }

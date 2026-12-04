@@ -157,6 +157,11 @@ public enum HostServicesMessage: Equatable, Sendable {
     case adbKeys(request: Int, AdbKeysRequest)
     /// The guest's adb keys after a request.
     case adbKeysReply(request: Int, AdbKeysReply)
+    /// Android's spell checker asks about some texts; answered with
+    /// `spellReply`.
+    case spellCheck(request: Int, SpellRequest)
+    /// For each text of the request, the words the device does not know.
+    case spellReply(request: Int, typos: [[SpellTypo]])
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -720,6 +725,10 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = keys.header(request: request)
         case let .adbKeysReply(request, reply):
             header = reply.header(request: request)
+        case let .spellCheck(request, spell):
+            header = spell.header(request: request)
+        case let .spellReply(request, typos):
+            header = SpellTypo.header(request: request, typos: typos)
         case let .unknown(type):
             header = ["t": type]
         }
@@ -1008,6 +1017,16 @@ public enum HostServicesMessage: Equatable, Sendable {
                 throw Failure.malformed
             }
             return .adbKeys(request: request, keys)
+        case "spell.check":
+            guard let request = fields["req"] as? Int, let spell = SpellRequest.decode(fields) else {
+                throw Failure.malformed
+            }
+            return .spellCheck(request: request, spell)
+        case "spell.reply":
+            guard let request = fields["req"] as? Int, let typos = SpellTypo.decode(fields) else {
+                throw Failure.malformed
+            }
+            return .spellReply(request: request, typos: typos)
         case "adb.keys.reply":
             guard let request = fields["req"] as? Int, let reply = AdbKeysReply.decode(fields) else {
                 throw Failure.malformed
@@ -1235,7 +1254,7 @@ public final class HostServicesStream: @unchecked Sendable {
         WebViewMessage.apiCapability,
         WebViewMessage.proxyCapability,
         "nowplaying", "pip",
-        "speech", "link", "launcher", "screen",
+        "speech", "link", "launcher", "screen", SpellRequest.capability,
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

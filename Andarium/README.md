@@ -1115,7 +1115,10 @@ address space holds, so this is a fallback.
   (`GuestSpeech`), and each utterance is written with `AVSpeechSynthesizer`
   into PCM that goes back to Android at the guest's pace (`SpeechBridge`,
   `SpeechPacer`), so Android plays it through its own audio or writes it to a
-  file. The service is also Android's input method: an editor's focus brings
+  file. It is Android's only spell checker too: each text an editor asks about
+  is checked with `UITextChecker` in the device's language closest to the
+  editor's locale (`SpellLanguage`), and the words it does not know come back
+  as typos with its guesses (`SpellBridge`). The service is also Android's input method: an editor's focus brings
   up the device's keyboard over the guest's screen (`GuestTextInputView`),
   whose composition, autocorrection and dictation edit a mirror of the
   editor's text (`GuestTextMirror`) that Android's reports keep current;
