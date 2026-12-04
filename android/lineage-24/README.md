@@ -712,6 +712,13 @@ host-to-guest channels, or a descriptor adbd already holds. SELinux stays enforc
 both variants. `tests/integration/android/run_android_adb_debugging.py`
 qualifies this contract.
 
+The keys adbd trusts besides the host's are the lines of `/data/misc/adb/adb_keys`,
+whoever added them. Route `p0007` makes that file the authority over the
+framework's key store, which applies a change someone else makes to it, and gives
+`IAdbManager` `getUserKeys`, `addUserKey` and `removeUserKey` (`MANAGE_DEBUGGING`);
+removing a key ends its sessions. The guest's host services expose them as
+`adb.keys`, which Andarium's Settings lists and edits while the guest runs.
+
 ### Framework and CTS behaviour
 
 Framework, policy and CTS fixes are patch topics under `patches/projects/`

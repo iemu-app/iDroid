@@ -38,3 +38,4 @@ patch	webkit-let-a-provider-do-without-RELRO-files-and-an-early-WebView-zy.patch
 patch	SystemUI-centre-the-shade-header-s-top-row-in-the-status-bar-s-band.patch
 patch	SettingsProvider-let-a-product-turn-notification-cooldown-off-by-def.patch
 patch	bubbles-let-a-product-show-an-expanded-bubble-as-Slide-Over.patch
+patch	adb-make-adb_keys-the-authority-over-the-user-s-keys-and-let-a-privi.patch
