@@ -781,7 +781,7 @@ address space holds, so this is a fallback.
   captures a real camera. The default suites boot no guest; the opt-in
   `CameraGuestTests` boots one through this runtime on the synthetic camera and
   reads the vendor SKU, the camera IDs and the lens cover of a live and a
-  blocked session.
+  blocked session, or holds a live session for a tool to drive over adb.
 - **Root.** Root is a per-guest switch in a section of its own on Home, after
   Permissions (`RootSection`; the guest's `RootState`, off for a new guest and
   for one stored before). Home shows only while Android is stopped, so a change

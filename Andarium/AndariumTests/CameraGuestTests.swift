@@ -111,4 +111,32 @@ struct CameraGuestTests {
             print("CAMERA_GUEST: \(mode): sensor privacy \(privacy?.replacingOccurrences(of: "\n", with: " / ") ?? "-")")
         }
     }
+
+    /// Holds a live session for ANDARIUM_CAMERA_HOLD_SECONDS, so that a tool
+    /// on the computer drives the guest's cameras over adb through the iOS
+    /// application's own runtime, which the Simulator cannot run live: its
+    /// access is the fake's, and its source must be a synthetic one. Any
+    /// guest instance; the test installs nothing.
+    @Test(.timeLimit(.minutes(60)))
+    func aLiveSessionIsHeldForAToolToDrive() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let text = environment["ANDARIUM_CAMERA_HOLD_SECONDS"], let seconds = Double(text), seconds > 0 else {
+            return
+        }
+        try #require(
+            environment["KERNARIUM_CAMERA_SOURCE"]?.hasPrefix("synthetic") == true,
+            "the Simulator holds a live session only on a synthetic camera")
+        let access = FakeCamera(.authorized)
+        try await withAndroidGuest(
+            prepare: { model in
+                model.setMicrophone(.off)
+                model.camera = CameraController(model: model, source: access)
+                model.setCamera(.on)
+                try #require(model.cameraMode == .live, "the session is live")
+            }
+        ) { _, _ in
+            print("CAMERA_HOLD: live for \(Int(seconds)) s")
+            try await Task.sleep(for: .seconds(seconds))
+        }
+    }
 }
