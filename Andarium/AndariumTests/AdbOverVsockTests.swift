@@ -26,7 +26,10 @@ import UIKit
 /// foreign key refused with no prompt and nothing queued while debugging is
 /// off, and prompting while it is on), the host's time zone in the boot request
 /// (`theGuestIsGivenTheHostsTimeZone`; `ANDARIUM_TIME_ZONE_APPLIED=1` also
-/// waits for the guest to apply it), and the key after Erase guest. The tests
+/// waits for the guest to apply it), the key after Erase guest, and the
+/// guest's adb keys as Settings lists and edits them
+/// (`theGuestsAdbKeysAreListedAddedAndRemoved`, `ANDARIUM_ADB_KEYS_TESTS=1`,
+/// an image that offers `adb.keys`). The tests
 /// read the key the application made for the boot, again on every attempt until
 /// adbd accepts it, and never make one: a key made before an `ANDARIUM_ERASE=1`
 /// launch's erase deletes it would be one the guest was not given.
@@ -729,6 +732,91 @@ struct AdbOverVsockTests {
         try await setDebugging(initial ?? false)
     }
 
+    /// The guest's adb keys as Settings' ADB Keys page lists and edits them
+    /// through the guest's host services (`adb.keys`), which needs an image
+    /// whose framework makes adb_keys their authority:
+    /// `ANDARIUM_ADB_KEYS_TESTS=1`. With USB debugging on, a key added
+    /// connects with no prompt and is listed with its expiry, text that is not
+    /// a key is refused, and the application's own key is never listed; a key
+    /// allowed in Android's prompt with "Always allow" is listed too; removing
+    /// a key ends its open session and adbd refuses it again; a key Android
+    /// lets expire leaves the list.
+    @MainActor
+    @Test(.timeLimit(.minutes(25))) func theGuestsAdbKeysAreListedAddedAndRemoved() async throws {
+        guard Self.enabled, ProcessInfo.processInfo.environment["ANDARIUM_ADB_KEYS_TESTS"] == "1" else { return }
+        let operations = try await readyOperations()
+        let control = PromptControl(operations: operations)
+        let initial = await operations.usbDebugging()
+        let runtime = try #require(AndariumProcess.shared.model.driver as? LiveRuntime)
+        // The host services connect after the boot completes.
+        for _ in 0..<120 where !runtime.adbKeysOffered { try await Task.sleep(for: .seconds(1)) }
+        try #require(runtime.adbKeysOffered, "the guest offers no adb.keys")
+        try await control.setDebugging(true)
+        func listed() async throws -> [String] { try await runtime.adbKeys(.list).keys.map(\.line) }
+
+        // Added: listed with its expiry, and it connects with no prompt.
+        let key = try Self.ephemeralKey()
+        let line = try AdbKeyStore.line(for: key) + " added@adb-keys-test"
+        let added = try await runtime.adbKeys(.add(line))
+        #expect(added.failure == nil)
+        #expect(added.debugging)
+        let entry = try #require(added.keys.first { $0.line == line }, "the added key is not listed")
+        #expect(entry.expires.map { $0 > Date() } ?? true, "the added key has expired already")
+        #expect(try await runtime.adbKeys(.add("not an adb key")).failure == .invalid)
+        let own = try #require(operations.identity).publicKeyLine
+        #expect(try await Self.attempt(key: key, offer: false) == .accepted, "the added key was refused")
+        #expect(try await control.promptCount() == 0, "the added key raised the prompt")
+        #expect(!(try await listed()).contains { $0.hasPrefix(own) }, "the application's own key is listed")
+        print("ADBKEYS: added key listed and accepted with no prompt")
+
+        // Allowed in Android's prompt with "Always allow": listed too.
+        let allowed = try Self.ephemeralKey()
+        let allowedLine = try AdbKeyStore.line(for: allowed)
+        #expect(try await Self.attempt(key: allowed, offer: true) == .unauthorized)
+        #expect(try await control.awaitPrompt(seconds: 90), "no prompt for the offered key")
+        try await control.allowAlways()
+        var seen = false
+        for _ in 0..<30 where !seen {
+            seen = try await listed().contains { $0.hasPrefix(allowedLine) }
+            if !seen { try await Task.sleep(for: .seconds(1)) }
+        }
+        #expect(seen, "a key allowed in Android's prompt is not listed")
+        print("ADBKEYS: key allowed in the prompt listed: \(seen)")
+
+        // Removed: its open session ends, and adbd refuses it again.
+        let other = AdbGuestOperations(
+            identity: AdbKeyStore.Identity(privateKey: key, publicKeyLine: try AdbKeyStore.line(for: key)),
+            clock: GuestRunClock(), device: "device", run: GuestRunMark.random())
+        let started = ContinuousClock.now
+        let held = Task { try? await other.shell("sleep 60; echo done", limit: .seconds(90)) }
+        try await Task.sleep(for: .seconds(5))
+        let removed = try await runtime.adbKeys(.remove(line))
+        #expect(!removed.keys.contains { $0.line == line }, "the removed key is still listed")
+        let output = await held.value
+        #expect(ContinuousClock.now - started < .seconds(40), "the removed key's session was not ended")
+        #expect(output?.text.contains("done") != true)
+        #expect(try await Self.attempt(key: key, offer: false) == .refused, "the removed key is still accepted")
+        print("ADBKEYS: removed key's session ended after \(ContinuousClock.now - started)")
+
+        // Expired: with a 15 s window, Android drops the key within its job's minute.
+        _ = try await operations.shell("settings put global adb_allowed_connection_time 15000")
+        defer { Task { _ = try? await operations.shell("settings delete global adb_allowed_connection_time") } }
+        let brief = try AdbKeyStore.line(for: try Self.ephemeralKey()) + " brief@adb-keys-test"
+        let briefly = try await runtime.adbKeys(.add(brief))
+        let expires = try #require(briefly.keys.first { $0.line == brief }?.expires)
+        #expect(expires.timeIntervalSinceNow < 20)
+        var gone = false
+        for _ in 0..<120 where !gone {
+            gone = !(try await listed().contains(brief))
+            if !gone { try await Task.sleep(for: .seconds(1)) }
+        }
+        #expect(gone, "Android kept the expired key")
+        print("ADBKEYS: expired key left the list: \(gone)")
+
+        _ = try? await runtime.adbKeys(.remove(try #require((try await listed()).first { $0.hasPrefix(allowedLine) })))
+        try await control.setDebugging(initial ?? false)
+    }
+
     /// The "Allow USB debugging" dialog can vanish without ever being
     /// answered: the process that shows it dies, or the system destroys its
     /// task before that process has created the activity, as it does while
@@ -959,6 +1047,34 @@ fileprivate struct PromptControl {
             try await Task.sleep(for: .seconds(1))
         }
         return Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+    }
+
+    /// Answers the prompt with "Always allow from this computer" and Allow,
+    /// tapping the dialog's views where the guest's window dump puts them.
+    func allowAlways() async throws {
+        for view in ["android:id/alwaysUse", "android:id/button1"] {
+            let dump = try await operations.shell(
+                "uiautomator dump /data/local/tmp/adb-prompt.xml >/dev/null && cat /data/local/tmp/adb-prompt.xml",
+                limit: .seconds(30)).text
+            guard let center = Self.center(of: view, in: dump) else {
+                Issue.record("the prompt has no \(view)")
+                return
+            }
+            _ = try await operations.shell("input tap \(center.x) \(center.y)")
+            try await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// The middle of the view with the resource identifier `id` in a
+    /// uiautomator dump, whose nodes give `bounds="[x1,y1][x2,y2]"` after it.
+    static func center(of id: String, in dump: String) -> (x: Int, y: Int)? {
+        guard let node = dump.range(of: "resource-id=\"\(id)\"") else { return nil }
+        let rest = dump[node.upperBound...]
+        guard let bounds = rest.range(of: #"bounds="\[\d+,\d+\]\[\d+,\d+\]""#, options: .regularExpression)
+        else { return nil }
+        let numbers = rest[bounds].split { !$0.isNumber }.compactMap { Int($0) }
+        guard numbers.count == 4 else { return nil }
+        return ((numbers[0] + numbers[2]) / 2, (numbers[1] + numbers[3]) / 2)
     }
 
     func dismissPrompt() async throws {
