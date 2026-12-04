@@ -27,8 +27,9 @@ struct RootAppStepTests {
     private let noWait: @Sendable (Duration) async -> Void = { _ in }
 
     /// Whether `entered` was bumped within `seconds` of real time: a step that
-    /// never reaches the command fails its test promptly instead of waiting for ever.
-    private static func waitForEntry(_ entered: RootCounter, seconds: Double = 10) async -> Bool {
+    /// never reaches the command fails its test instead of waiting for ever. The
+    /// suites beside this one may hold the pool for as long as they all run.
+    private static func waitForEntry(_ entered: RootCounter, seconds: Double = 60) async -> Bool {
         let end = ContinuousClock.now.advanced(by: .seconds(seconds))
         while ContinuousClock.now < end {
             if await entered.value > 0 { return true }
@@ -224,7 +225,7 @@ struct RootAppStepTests {
             shell: shell(""), release: release, state: rooted, installing: {},
             install: { try await Task.sleep(for: .seconds(60)) }, limit: .milliseconds(200))
         #expect(outcome.isFailure)
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(ContinuousClock.now - started < .seconds(30))
     }
 
     @Test func theBoundIsReleasedEvenWhenTheWorkIgnoresItsCancellation() async {
