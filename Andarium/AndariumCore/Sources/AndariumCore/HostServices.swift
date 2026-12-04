@@ -157,6 +157,9 @@ public enum HostServicesMessage: Equatable, Sendable {
     case adbKeys(request: Int, AdbKeysRequest)
     /// The guest's adb keys after a request.
     case adbKeysReply(request: Int, AdbKeysReply)
+    /// Android's accessibility tree and what the host's assistive
+    /// technologies do with it (`AndroidAccessibilityMessage`).
+    case accessibility(AndroidAccessibilityMessage)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -720,6 +723,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = keys.header(request: request)
         case let .adbKeysReply(request, reply):
             header = reply.header(request: request)
+        case let .accessibility(message):
+            (header, body) = message.encoded()
         case let .unknown(type):
             header = ["t": type]
         }
@@ -1020,6 +1025,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             if type.hasPrefix("launcher."), let message = try LauncherMessage.decode(type, fields, body) {
                 return .launcher(message)
             }
+            if type.hasPrefix("a11y."), let message = AndroidAccessibilityMessage.decode(type, fields, body) {
+                return .accessibility(message)
+            }
             return .unknown(type: type)
         }
     }
@@ -1235,7 +1243,7 @@ public final class HostServicesStream: @unchecked Sendable {
         WebViewMessage.apiCapability,
         WebViewMessage.proxyCapability,
         "nowplaying", "pip",
-        "speech", "link", "launcher", "screen",
+        "speech", "link", "launcher", "screen", AndroidAccessibilityMessage.capability,
     ]
     public static let maximumPending = 80 * 1024 * 1024
 
