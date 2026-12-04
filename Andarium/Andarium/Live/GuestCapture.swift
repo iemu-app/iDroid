@@ -18,7 +18,8 @@ private nonisolated struct CaptureConnector: GuestStreamOpener {
 /// mirroring display asks, and only then, for the view under a display-layer
 /// region (native Home, a web view), drawn from what is on screen, and for
 /// what lies over the guest's display: the native launcher's views
-/// (`LauncherOverlayView`) without an app's opening or closing motion, a
+/// (`LauncherOverlayView`, a tablet's dock out over an app) without an app's
+/// opening or closing motion, a
 /// drawing of a keyboard where the device's keyboard types into Android, and
 /// a card where a screen of the device's own that Android opened covers it
 /// (`HostScreens`). Andarium's own controls and the system's are never in a
@@ -93,18 +94,23 @@ final class GuestCapture {
     private func top(_ request: CaptureProtocol.Request, _ screen: GuestMetalView) -> CaptureProtocol.Answer {
         guard let display = screen.guestScreenRect else { return .unavailable }
         let canvas = CaptureCanvas(display: display, width: request.width, height: request.height)
-        let overlay = screen.subviews.first { $0 is LauncherOverlayView && !$0.isHidden }
+        // The launcher's views over the display, in their order: the overlay's
+        // (without an app's motion) and a tablet's dock out over an app.
+        let launcher = screen.subviews.filter { view in
+            (view is LauncherOverlayView || view is LauncherFloatingDock) && !view.isHidden && view.alpha > 0
+        }.flatMap { view in
+            view is LauncherOverlayView
+                ? view.subviews.filter { !($0 is LauncherMotionView) && !$0.isHidden && $0.alpha > 0 } : [view]
+        }
         let keys = keyboard().map { $0.intersection(display) }.flatMap { $0.isEmpty ? nil : $0 }
         let card = HostScreens.current
-        guard overlay != nil || keys != nil || card != nil else { return .none }
+        guard !launcher.isEmpty || keys != nil || card != nil else { return .none }
         let traits = screen.traitCollection
         guard let pixels = Self.render(width: request.width, height: request.height, draw: { context in
             context.scaleBy(x: canvas.scale.width, y: canvas.scale.height)
             context.translateBy(x: -display.minX, y: -display.minY)
-            if let overlay {
-                for child in overlay.subviews where !(child is LauncherMotionView) && !child.isHidden && child.alpha > 0 {
-                    child.drawHierarchy(in: screen.convert(child.frame, from: overlay), afterScreenUpdates: false)
-                }
+            for view in launcher {
+                view.drawHierarchy(in: screen.convert(view.bounds, from: view), afterScreenUpdates: false)
             }
             if let keys { Self.drawKeyboard(in: keys, traits: traits) }
             if let card { Self.drawCard(card, over: display, traits: traits) }
