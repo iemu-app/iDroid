@@ -158,6 +158,9 @@ public enum WebViewMessage: Equatable, Sendable {
     /// `WebView.HitTestResult`'s types, `extra` its value. Answered with `longPressAnswer`.
     case longPress(id: Int, request: Int, type: Int, extra: String, href: String, src: String, title: String)
 
+    /// A message of the newer API, for a guest and a host that both name `apiCapability`.
+    case api(WebViewAPIMessage)
+
     /// The schemes whose URLs the guest serves. Each stands for the scheme
     /// after its prefix: the guest's WebView provider gives the device
     /// `guest-file://localhost/android_asset/index.html` for the application's
@@ -168,6 +171,10 @@ public enum WebViewMessage: Equatable, Sendable {
     /// The capability of a guest whose WebViews report the back gesture's
     /// bands (`edges`) and take the touches copied to them.
     public static let edgesCapability = "webview.edges"
+
+    /// The capability of a guest and a host that take the newer messages
+    /// (`WebViewAPIMessage`): the guest's relay passes them on as they are.
+    public static let apiCapability = "webview.api"
 
     public enum Navigation: String, Sendable {
         case back, forward, reload, stop
@@ -328,6 +335,8 @@ public enum WebViewMessage: Equatable, Sendable {
         case let .decide(id, request, url, gesture, redirect):
             return (["t": "webview.decide", "id": id, "req": request, "url": url, "gesture": gesture,
                      "redirect": redirect], Data())
+        case let .api(message):
+            return message.encoded()
         }
     }
 
@@ -487,7 +496,7 @@ public enum WebViewMessage: Equatable, Sendable {
             return .decide(id: try int("id"), request: try int("req"), url: try string("url"),
                            gesture: fields["gesture"] as? Bool ?? false, redirect: fields["redirect"] as? Bool ?? false)
         default:
-            return nil
+            return try WebViewAPIMessage.decode(type, fields, body).map(WebViewMessage.api)
         }
     }
 }
