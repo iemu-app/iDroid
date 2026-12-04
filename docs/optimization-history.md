@@ -991,12 +991,14 @@ last rows below.
 
 The proxy that lets an Android application answer its WebViews' requests
 (Andarium `GuestWebProxy`) adds a TLS end and a delegate round trip per
-connection. Measured with one article of a public encyclopedia (37
-resources), a new non-persistent data store per load, six ABBA rounds, on a
-10-core Mac whose load average stayed between 6 and 13 from other builds, so
-single loads vary by up to 0.4 s.
+connection. AndariumCore's `andarium-webproxy-bench` measures it in macOS
+WebKit: one article of a public encyclopedia (37 resources), a new
+non-persistent data store per load, six ABBA rounds, on a 10-core Mac whose
+load average stayed between 6 and 13 from other builds, so single loads vary
+by up to 0.4 s. The iOS figures (the same loads in the iOS 27.2
+Simulator) and WP2 come from a copy of the proxy in a test application.
 
 | ID | Attempt | Disposition and lesson |
 | --- | --- | --- |
-| WP1 | Forward what the application leaves through an ephemeral URL session | Accepted. With a new session per load, macOS WebKit took a median 1.42 s through the proxy against 1.33 s direct, and the iOS 27.2 Simulator 1.92 s against 1.49 s; with one session kept across loads, as the product keeps it for the guest's run, macOS took 1.05 s, below a cold direct load, because the session's HTTP/2 connections outlive a data store's. |
+| WP1 | Forward what the application leaves through an ephemeral URL session | Accepted. With a new session per proxied load, macOS took a median 1.38 s through the proxy against 1.28 s direct, and the iOS Simulator 1.92 s against 1.49 s; with one session for the run, as the application keeps it, macOS took 0.92 s against 1.29 s, because the session's HTTP/2 connections outlive a data store's. |
 | WP2 | Forward over the proxy's own HTTP/1.1 connections, one per client connection | Rejected as the default: 2.08 s against 1.35 s direct on macOS. A client connection to the proxy is HTTP/1.1, so mirroring it upstream gives up multiplexing and pays a handshake per connection. It stays for what the URL session cannot carry under App Transport Security (plain HTTP, a certificate the application lets through). |
