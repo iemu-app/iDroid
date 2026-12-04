@@ -15,9 +15,8 @@ outside this repository.
 ## Producer boundary
 
 `build/prepare-sources.sh` is the only producer command allowed to use the
-network; it pins the Android source, the guest Mesa source and the source of
-TalkBack. Patching, builds,
-verification, image assembly, and publication are offline (a `build/make` topic,
+network; it pins the Android source and the guest Mesa source. Patching,
+builds, verification, image assembly, and publication are offline (a `build/make` topic,
 route `p0002`, keeps `lunch` from calling LineageOS's network-reading
 `roomservice.py`).
 
@@ -47,9 +46,6 @@ guest bundle.
   synchronized as one verified unit.
 - `third_party/mesa-venus/` and `third_party/meson2hermetic/` pin the guest
   Mesa source and the Soong-port converter, each with its own series.
-  `third_party/accessibility/` pins the upstream commit of TalkBack, which
-  `build/prepare-sources.sh` materializes at `external/talkback` with its
-  series in `dependencies/patches/` (see [Accessibility](#accessibility)).
 - `tools/` holds the regenerators, verifiers and release tools; `support/`
   holds the tracked disk, release and instance policies.
 
@@ -77,8 +73,8 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
   old 32-bit `getdents` system call (ARM 141) in the application seccomp policy,
   which a 32-bit program an application starts inherits: the one line of the
   allowlist that Android 17 dropped; nothing else of the policy changes.
-- **Applications.** Settings, a home screen, Files, Package Installer, the LineageOS
-  WebView and TalkBack ([Accessibility](#accessibility)). There is no browser, app store or
+- **Applications.** Settings, a home screen, Files, Package Installer and the
+  LineageOS WebView. There is no browser, app store or
   install restriction, no microG, and no Google apps, services or closed-source
   Google code; open-source components built from source are allowed and are the
   ones listed here. The two prebuilt files under `root/` ([Root files](#root-files))
@@ -91,7 +87,8 @@ UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
   device's Quick Look opens what Android views), the calendar, the calculator,
   the backup app (the guest's data lives in the host application's
   container), the keyboard, the camera application ([Camera](#camera)), the SMS
-  application and the speech engine ([Accessibility](#accessibility)); iDroid's
+  application, the screen reader and the speech engine
+  ([Accessibility](#accessibility)); iDroid's
   host services application carries the host's input method, camera and voices.
   Android's accessibility menu and easter egg are left out too: the platform
   logo screen that Settings' Android version row opens does without the egg.
@@ -174,26 +171,16 @@ first page while it has room, then on the later pages in order (route `p0010`).
 
 ### Accessibility
 
-The image carries TalkBack, Android's screen reader, as the application
-`TalkBack` in `/product/app`; the image turns nothing on by itself, and Andarium
-turns TalkBack on only at the person's request. It is open source and built
-from source by the image build, signed with the image's other applications. The
-image has no speech engine of its own: TalkBack speaks with the text-to-speech
-service of iDroid's host services application, which speaks with the host's
-voices. `third_party/accessibility/` pins the upstream commit of TalkBack;
-`build/prepare-sources.sh` materializes it at `external/talkback` with the
-series of `dependencies/patches/talkback`; and
-`tools/verify-accessibility-source.py` checks the pin against
-`dependencies/manifest.tsv`, the series and the checkout, as the preflight, the
-patch step and the build run it. The series holds the changes to the project
-and its Soong build, `Build with Soong`: the Soong modules, the manifests, and
-the licence modules the image's NOTICE reports. It also patches out the three
-libraries the tree lacks and leaves every Google Play services library out of
-the phone build, which recognises no text in images (OCR) as a result. It leaves
-every network and Google service permission out as well: TalkBack requests
-none, and its settings offer no web page, store page or image description. The
-target-files verifier requires the application and refuses a request by it for
-a network or Google service permission.
+The image has no screen reader and no speech engine of its own. The host's
+VoiceOver and its other assistive technologies read and drive Android through
+Android's own accessibility tree: iDroid's host services application carries an
+accessibility service that exports the tree of every window and performs what
+the host asks, and it lists that service in `enabled_accessibility_services`
+only while the host asks ([Andarium's VoiceOver](../../Andarium/README.md#runtime)).
+Android's text-to-speech service is the host services application's, which
+speaks with the host's voices. The product leaves the accessibility menu out,
+and the target-files verifier refuses it, TalkBack and a speech engine in the
+image.
 
 ### Motion sensors
 
@@ -765,7 +752,7 @@ outcomes are known and not defects of the image:
   while the image's compiled code and ART's interpreter run as the release's AOT
   artifact. The boot images and the system server's jars and applications are
   compiled `speed`, and so are the applications that run heavy code of their
-  own (TalkBack, MediaProvider, and the DuckDuckGo and microG applications that
+  own (MediaProvider, and the DuckDuckGo and microG applications that
   iDroid's overlay preloads) and the ones whose odex the AOT artifact rewrites
   (`tools/aot/libraries.txt`). Every other
   application is compiled `verify`, as its launch runs mostly framework code,

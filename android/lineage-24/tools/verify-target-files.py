@@ -551,8 +551,9 @@ FORBIDDEN_EXECUTABLE_FILENAMES = {
     "usbd",
 }
 FORBIDDEN_APP_DIRECTORIES = {
-    # The host stands in for the keyboard, the camera application and the SMS application; the image has no
-    # accessibility menu, easter egg or speech engine of its own.
+    # The host stands in for the keyboard, the camera application and the SMS application, and the host's VoiceOver
+    # reads Android's own accessibility tree; the image has no accessibility menu, easter egg, screen reader or
+    # speech engine of its own.
     "AccessibilityMenu",
     "Aperture",
     "ApertureLensLauncher",
@@ -561,6 +562,7 @@ FORBIDDEN_APP_DIRECTORIES = {
     "KernariumSms",
     "LatinIME",
     "messaging",
+    "TalkBack",
     "AudioFX",
     "BasicDreams",
     "BluetoothMidiService",
@@ -2032,59 +2034,6 @@ OVERLAY_CONFIGURATION = re.compile(r"[A-Z_]+/overlay/config/[^/]+\.xml")
 OVERLAY_THEME_PROPERTY = "ro.boot.vendor.overlay.theme"
 
 
-# TalkBack, which the image builds from source (external/talkback): Andarium's Settings turns it on
-# and off.
-ACCESSIBILITY_APKS = {
-    "TalkBack": re.compile(r"PRODUCT/app/TalkBack/TalkBack\.apk"),
-}
-
-
-# TalkBack holds no network access and no Google service permission, so the built APK requests only
-# the permissions the build is known to need and every other request is refused,
-# in all three request spellings (the verifier does not enumerate what to refuse: a permission that
-# a library manifest adds or a platform release introduces is a finding). TalkBack's list is its
-# manifests' requests after the series left the network and Google ones out
-# (dependencies/patches/talkback) and the one request that androidx core's manifest adds to every
-# application that embeds it: the signature permission that guards its unexported receivers, named
-# after the installed package (the installed TalkBack declares it too, as the image's package dump
-# shows). A name that is a resource reference cannot be read here, so it is refused as well.
-ACCESSIBILITY_PERMISSIONS = {
-    "TalkBack": {
-        "android.permission.USE_FINGERPRINT": "fingerprint-sensor gestures",
-        "android.permission.READ_PHONE_STATE": "call state, which pauses speech during a call",
-        "android.permission.VIBRATE": "haptic feedback (the screen reader and the braille keyboard)",
-        "android.permission.WAKE_LOCK": "keeps the screen on while reading continuously",
-        "android.permission.MODIFY_AUDIO_SETTINGS": "audio levels while it speaks",
-        "android.permission.RECORD_AUDIO": "voice commands and voice input",
-        "android.permission.QUERY_ALL_PACKAGES": "the names of the installed applications",
-        "android.permission.RECEIVE_BOOT_COMPLETED": "starts with the system",
-        "android.permission.FOREGROUND_SERVICE": "its foreground notification",
-        "android.permission.POST_NOTIFICATIONS": "its notifications on Android 13 and later",
-        "android.permission.BLUETOOTH_CONNECT": "connects to a Bluetooth braille display",
-        "android.permission.BLUETOOTH_SCAN": "finds a Bluetooth braille display",
-        "android.permission.BLUETOOTH": "braille display up to Android 11 (maxSdkVersion 30)",
-        "android.permission.BLUETOOTH_ADMIN": "braille display up to Android 11 (maxSdkVersion 30)",
-        "android.permission.ACCESS_COARSE_LOCATION": "Bluetooth scan up to Android 11 (maxSdkVersion 30)",
-        "android.permission.ACCESS_FINE_LOCATION": "Bluetooth scan up to Android 11 (maxSdkVersion 30)",
-        "com.android.talkback.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION": (
-            "androidx core's guard for its unexported receivers, named after the package"
-        ),
-    },
-}
-
-
-def accessibility_refused_permissions(module: str, requested: set[str]) -> list[str]:
-    """The requested permissions that TalkBack ("TalkBack") may not hold."""
-    return sorted(requested - ACCESSIBILITY_PERMISSIONS[module].keys())
-
-
-def check_accessibility(infos: dict[str, zipfile.ZipInfo]) -> None:
-    """TalkBack is in the image."""
-    for module, pattern in ACCESSIBILITY_APKS.items():
-        if not any(pattern.fullmatch(name) for name in infos):
-            fail(f"{module}.apk is missing from the image: the image build supplies TalkBack (external/talkback)")
-
-
 def recents_answer_gestures(manifest: bytes) -> bool:
     """Whether a compiled manifest has a service, with an intent filter for QUICKSTEP_SERVICE, whose
     meta-data declares that it answers gesture navigation (a literal true)."""
@@ -3021,10 +2970,8 @@ def check_application_manifests(
     for an application that requests ENTER_TRADE_IN_MODE, and the privapp allowlist's entry for
     a package that is not installed grants nothing, so the request is what the check looks for,
     in every variant (a userdebug build never enters it, but the product list is one list), in
-    every APK but the shell's (TRADE_IN_MODE_REQUESTERS). TalkBack requests no
-    permission beyond the ones the build is known to need (ACCESSIBILITY_PERMISSIONS), in
-    every variant. The check reads every APK of the image partitions; APKs inside an APEX payload
-    are compressed EROFS and out of its reach.
+    every APK but the shell's (TRADE_IN_MODE_REQUESTERS). The check reads every APK of the
+    image partitions; APKs inside an APEX payload are compressed EROFS and out of its reach.
     """
     for entry in sorted(infos):
         info = infos[entry]
@@ -3052,16 +2999,6 @@ def check_application_manifests(
                 "unprovisioned first boot and restart adbd twice; the product must not carry "
                 "an application that can start it (DeviceDiagnostics is excluded)"
             )
-        for module, pattern in ACCESSIBILITY_APKS.items():
-            refused = accessibility_refused_permissions(module, requested) if pattern.fullmatch(entry) else []
-            if refused:
-                fail(
-                    f"{entry} requests {', '.join(refused)}: TalkBack holds no "
-                    "network access and no Google service permission, and request only the "
-                    "permissions the build is known to need (ACCESSIBILITY_PERMISSIONS; the "
-                    "TalkBack series, dependencies/patches/talkback, leaves the others out of "
-                    "the manifests)"
-                )
 
 
 # The AOSP example HALs the product keeps, each packaged as the vendor APEX that Cuttlefish
@@ -4486,7 +4423,7 @@ def check_app_dexpreopt(seen: set[str]) -> None:
 # of the inherited products). Every other application of the system and system_ext partitions and of the APEXes compiles verify; one on
 # the product partition compiles verify or speed, as an overlay of the product compiles its preloads speed (iDroid's
 # does). The system server's jars compile speed.
-SPEED_APPS = frozenset({"DuckDuckGo", "GmsCore", "MicrogCompanion", "MediaProvider", "TalkBack"})
+SPEED_APPS = frozenset({"DuckDuckGo", "GmsCore", "MicrogCompanion", "MediaProvider"})
 PLATFORM_SPEED_APPS = frozenset({
     "CarSystemUI", "FusedLocation", "InputDevices", "KeyChain", "Launcher3QuickStep", "SettingsProvider",
     "SystemUI", "TelecomShim", "WallpaperBackup",
@@ -7225,7 +7162,6 @@ def main() -> None:
         check_first_boot_provisioning(infos)
         check_navigation_mode(archive, infos)
         check_slim_apexes(archive, infos)
-        check_accessibility(infos)
         check_launcher_workspace(archive, infos)
         check_network_time(archive, infos)
         check_flip_to_screen_off(archive, infos)

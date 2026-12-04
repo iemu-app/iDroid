@@ -234,13 +234,6 @@ def synthetic_arm_elf(
     return with_imports(bytes(payload), False, imports) if imports is not None else bytes(payload)
 
 
-# The permission the braille keyboard used to request for a receiver guard nobody declared: it is
-# on neither application's list of permissions.
-OLD_GUARD_PERMISSION = "com.google.android.marvin.talkback.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-# The guard that androidx core adds to TalkBack's manifest, named after the installed package.
-TALKBACK_GUARD_PERMISSION = "com.android.talkback.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-
-
 def synthetic_compiled_manifest(
     target_sdk: int | None, *, string_value: bool = False, debuggable: bool | str | None = None,
     permissions: tuple[str, ...] = (), declared: tuple[str, ...] = (), utf8: bool = False,
@@ -1565,7 +1558,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           statistics_variant: str | None = None,
                           navigation_variant: str | None = None,
                           launcher_variant: str | None = None,
-                          accessibility_variant: str | None = None,
                           network_time_variant: str | None = None,
                           flip_variant: str | None = None,
                           lock_variant: str | None = None,
@@ -3051,7 +3043,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     changed = {
                         "settings-speed": ("Settings", "speed"),
                         "settings-no-filter": ("Settings", None),
-                        "talkback-verify": ("TalkBack", "verify"),
                         "systemui-verify": ("SystemUI", "verify"),
                         "credential-manager-speed": ("CredentialManager", "speed"),
                         "mediaprovider-verify": ("MediaProvider", "verify"),
@@ -3062,7 +3053,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     if changed and changed[0] == name:
                         return changed[1]
                     return "speed" if name in (
-                        "SystemUI", "Launcher3QuickStep", "IDroidLauncher", "TalkBack", "MediaProvider",
+                        "SystemUI", "Launcher3QuickStep", "IDroidLauncher", "MediaProvider",
                         "services.odex", "apex@com.android.wifi@javalib@service-wifi.jar@classes.odex",
                     ) else "verify"
 
@@ -3236,12 +3227,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # are the component names.
                 if launcher_variant != "no-documentsui":
                     archive.writestr("SYSTEM/priv-app/DocumentsUI/DocumentsUI.apk", release_apk)
-                # TalkBack, the image build's APK, compiled speed.
-                if accessibility_variant not in ("missing-talkback", "talkback-in-system"):
-                    archive.writestr("PRODUCT/app/TalkBack/TalkBack.apk", release_apk)
-                    archive.writestr("PRODUCT/app/TalkBack/oat/arm64/TalkBack.odex",
-                                     synthetic_odex(odex_filter("TalkBack")))
-                    archive.writestr("PRODUCT/app/TalkBack/oat/arm64/TalkBack.vdex", b"vdex")
                 # The first-boot tool's odex of applications inside APEXes (MediaProvider speed, the
                 # others verify), and the system server's jars, speed.
                 for apex_odex, apex_app in (
@@ -3271,8 +3256,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             if application:
                                 archive.writestr(odex.removesuffix(".odex") + ".vdex", b"vdex")
                         archive.writestr(odex.removesuffix(".odex") + ".art", b"art")
-                if accessibility_variant == "talkback-in-system":
-                    archive.writestr("SYSTEM/app/TalkBack/TalkBack.apk", release_apk)
                 # The sounds: the three defaults and the UI sounds.
                 for sound in ("alarms/Hassium.ogg", "notifications/Argon.ogg", "ringtones/Ring_Synth_04.ogg",
                               "ui/Effect_Tick.ogg", "ui/KeypressStandard.ogg"):
@@ -4055,35 +4038,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"{result.returncode} {result.stdout}"
                     )
 
-        # TalkBack keeps the permissions of its other features, Bluetooth and location among them,
-        # and the guard of its unexported receivers, and an application that declares the network
-        # permission does not request it: every variant accepts both. None of the kept
-        # permissions is a network permission.
-        for variant in BUILD_VARIANTS:
-            fixture = root / f"{variant}-with-talkback-permissions-it-keeps.zip"
-            write_fixture(
-                fixture, build_variant=variant,
-                entries={"PRODUCT/app/TalkBack/TalkBack.apk": synthetic_apk(
-                    permissions=tuple(f"android.permission.{name}" for name in (
-                        "USE_FINGERPRINT", "READ_PHONE_STATE", "VIBRATE", "WAKE_LOCK",
-                        "MODIFY_AUDIO_SETTINGS", "RECORD_AUDIO", "QUERY_ALL_PACKAGES",
-                        "RECEIVE_BOOT_COMPLETED", "FOREGROUND_SERVICE", "POST_NOTIFICATIONS",
-                        "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "BLUETOOTH",
-                        "BLUETOOTH_ADMIN", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN"))
-                    + (TALKBACK_GUARD_PERMISSION,),
-                    sdk23=("android.permission.WAKE_LOCK",),
-                    declared=("android.permission.INTERNET",))},
-            )
-            result = run_tool(
-                verifier, "--target-files", fixture,
-                "--build-variant", variant, *kernel_options,
-            )
-            if result.returncode != 0:
-                fail(
-                    f"a {variant} build with TalkBack requesting only its other permissions "
-                    f"verified wrongly: {result.returncode} {result.stdout}"
-                )
-
         # The boot image's files hold their images uncompressed.
         fixture = root / "uncompressed-boot-image.zip"
         write_fixture(fixture, entries={"SYSTEM/framework/arm64/boot.art": art_image_file(64, 64)})
@@ -4497,8 +4451,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("launcher-layout-without-files", {"launcher_variant": "lacks-files"}),
             ("launcher-overlay-with-the-six-application-layout", {"launcher_variant": "six-application-layout"}),
             ("launcher-layout-names-an-application-the-image-lacks", {"launcher_variant": "no-documentsui"}),
-            ("missing-talkback", {"accessibility_variant": "missing-talkback"}),
-            ("talkback-in-the-system-partition", {"accessibility_variant": "talkback-in-system"}),
             ("ntp-server-left", {"network_time_variant": "ntp-server"}),
             ("ntp-server-left-in-a-qualified-definition",
              {"network_time_variant": "ntp-server-in-a-qualified-table"}),
@@ -4665,40 +4617,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("application-that-starts-trade-in-mode",
              {"entries": {"SYSTEM/priv-app/Fixture/Fixture.apk":
                           synthetic_apk(permissions=("android.permission.ENTER_TRADE_IN_MODE",))}}),
-            ("talkback-that-requests-the-network",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("android.permission.RECORD_AUDIO",
-                                                     "android.permission.INTERNET",
-                                                     "android.permission.ACCESS_NETWORK_STATE"))}}),
-            ("talkback-that-requests-a-google-service-permission",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=(
-                              "com.google.android.providers.gsf.permission.READ_GSERVICES",
-                              "com.google.android.apps.aicore.service.BIND_SERVICE"))}}),
-            ("talkback-that-requests-a-play-store-permission",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("com.android.vending.BILLING",))}}),
-            ("talkback-that-requests-the-network-as-an-sdk-23-permission",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(sdk23=("android.permission.INTERNET",))}}),
-            ("talkback-that-requests-the-old-guard-permission",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=(OLD_GUARD_PERMISSION,))}}),
-            ("talkback-that-requests-the-network-settings-permission",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("android.permission.NETWORK_SETTINGS",))}}),
-            ("talkback-that-requests-a-network-permission-no-name-rule-catches",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk": synthetic_apk(permissions=(
-                 "android.permission.MANAGE_IPSEC_TUNNELS", "android.permission.ACCESS_LOWPAN_STATE",
-                 "android.permission.PACKET_KEEPALIVE_OFFLOAD",
-                 "android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND"))}}),
-            ("talkback-that-requests-an-ordinary-permission-outside-its-list",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("android.permission.VIBRATE",
-                                                     "android.permission.CAMERA"))}}),
-            ("talkback-that-requests-a-permission-by-resource-reference",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("@0x7f0a0001",))}}),
             ("device-diagnostics-in-the-image",
              {"extra_entry": "SYSTEM/priv-app/DeviceDiagnostics/DeviceDiagnostics.apk"}),
             ("application-without-a-manifest",
@@ -4923,8 +4841,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "SYSTEM_EXT/priv-app/Settings/oat/arm64/Settings.odex is compiled speed, not verify"),
             ("odex-settings-no-filter-cause", {"odex_variant": "settings-no-filter"},
              "SYSTEM_EXT/priv-app/Settings/oat/arm64/Settings.odex records no compiler filter"),
-            ("odex-talkback-verify-cause", {"odex_variant": "talkback-verify"},
-             "PRODUCT/app/TalkBack/oat/arm64/TalkBack.odex is compiled verify, not speed"),
             ("odex-aot-rewritten-app-verify-cause", {"odex_variant": "systemui-verify"},
              "SYSTEM_EXT/priv-app/SystemUI/oat/arm64/SystemUI.odex is compiled verify, not speed"),
             ("odex-light-app-speed-cause", {"odex_variant": "credential-manager-speed"},
@@ -5603,62 +5519,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           synthetic_apk(permissions=("android.permission.ENTER_TRADE_IN_MODE",))}},
              "SYSTEM/priv-app/Fixture/Fixture.apk requests android.permission.ENTER_TRADE_IN_MODE: "
              "trade-in mode would start on an unprovisioned first boot"),
-            ("talkback-that-requests-the-network-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("android.permission.RECORD_AUDIO",
-                                                     "android.permission.INTERNET",
-                                                     "android.permission.ACCESS_NETWORK_STATE"))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.ACCESS_NETWORK_STATE, "
-             "android.permission.INTERNET: TalkBack holds no network access"),
-            ("talkback-that-requests-a-google-service-permission-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=(
-                              "com.google.android.providers.gsf.permission.READ_GSERVICES",
-                              "com.google.android.apps.aicore.service.BIND_SERVICE"))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests "
-             "com.google.android.apps.aicore.service.BIND_SERVICE, "
-             "com.google.android.providers.gsf.permission.READ_GSERVICES: TalkBack holds"),
-            ("talkback-that-requests-a-play-store-permission-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("com.android.vending.BILLING",))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests com.android.vending.BILLING: "
-             "TalkBack holds no network access"),
-            ("talkback-that-requests-the-network-as-an-sdk-23-permission-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(sdk23=("android.permission.INTERNET",))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.INTERNET: "
-             "TalkBack holds no network access"),
-            ("talkback-that-requests-the-old-guard-permission-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=(OLD_GUARD_PERMISSION,))}},
-             f"PRODUCT/app/TalkBack/TalkBack.apk requests {OLD_GUARD_PERMISSION}: "
-             "TalkBack holds no network access"),
-            ("talkback-that-requests-the-network-settings-permission-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("android.permission.NETWORK_SETTINGS",))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.NETWORK_SETTINGS: "
-             "TalkBack holds no network access"),
-            ("talkback-that-requests-a-network-permission-no-name-rule-catches-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk": synthetic_apk(permissions=(
-                 "android.permission.MANAGE_IPSEC_TUNNELS", "android.permission.ACCESS_LOWPAN_STATE",
-                 "android.permission.PACKET_KEEPALIVE_OFFLOAD",
-                 "android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND"))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.ACCESS_LOWPAN_STATE, "
-             "android.permission.MANAGE_IPSEC_TUNNELS, android.permission.PACKET_KEEPALIVE_OFFLOAD, "
-             "android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND: "
-             "TalkBack holds no network access"),
-            ("talkback-that-requests-an-ordinary-permission-outside-its-list-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("android.permission.VIBRATE",
-                                                     "android.permission.CAMERA"))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests android.permission.CAMERA: "
-             "TalkBack holds no network access and no Google service permission, "
-             "and request only the permissions the build is known to need"),
-            ("talkback-that-requests-a-permission-by-resource-reference-cause",
-             {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk":
-                          synthetic_apk(permissions=("@0x7f0a0001",))}},
-             "PRODUCT/app/TalkBack/TalkBack.apk requests @resource 0x7f0a0001: "
-             "TalkBack holds no network access"),
             ("device-diagnostics-in-the-image-cause",
              {"extra_entry": "SYSTEM/priv-app/DeviceDiagnostics/DeviceDiagnostics.apk"},
              "unneeded built-in application payload is forbidden: "
@@ -5710,10 +5570,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("launcher-overlay-with-the-six-application-layout-cause", {"launcher_variant": "six-application-layout"},
              "res/xml/default_workspace_4x5.xml names com.android.calculator2.Calculator: the home screen "
              "holds only the dock"),
-            ("missing-talkback-cause", {"accessibility_variant": "missing-talkback"},
-             "TalkBack.apk is missing from the image: the image build supplies TalkBack"),
-            ("talkback-in-the-system-partition-cause", {"accessibility_variant": "talkback-in-system"},
-             "TalkBack.apk is missing from the image: the image build supplies TalkBack"),
             # The sounds: the default ringtone, notification and alarm alone, and the UI sounds.
             ("sound-extra-alarm-cause", {"sound_variant": "extra-alarm"},
              "PRODUCT/media/audio/alarms/ holds \\['Barium.ogg', 'Hassium.ogg'\\], not the default "
@@ -5725,11 +5581,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "ro.config.notification_sound=OnTheHunt.ogg alone"),
             ("sound-no-ui-cause", {"sound_variant": "no-ui"},
              "PRODUCT/media/audio/ui/ holds no sound"),
-            # The image has no easter egg, speech engine, keyboard or SMS application of its own.
+            # The image has no easter egg, speech engine, screen reader, keyboard or SMS application of its own.
             ("easter-egg-in-the-image-cause", {"entries": {"SYSTEM/app/EasterEgg/EasterEgg.apk": synthetic_apk()}},
              "unneeded built-in application payload is forbidden: SYSTEM/app/EasterEgg/EasterEgg.apk"),
             ("espeak-ng-in-the-image-cause", {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk": synthetic_apk()}},
              "unneeded built-in application payload is forbidden: PRODUCT/app/eSpeakNG/eSpeakNG.apk"),
+            ("talkback-in-the-image-cause", {"entries": {"PRODUCT/app/TalkBack/TalkBack.apk": synthetic_apk()}},
+             "unneeded built-in application payload is forbidden: PRODUCT/app/TalkBack/TalkBack.apk"),
             ("latinime-in-the-image-cause", {"entries": {"PRODUCT/app/LatinIME/LatinIME.apk": synthetic_apk()}},
              "unneeded built-in application payload is forbidden: PRODUCT/app/LatinIME/LatinIME.apk"),
             ("messaging-in-the-image-cause", {"entries": {"PRODUCT/app/messaging/messaging.apk": synthetic_apk()}},
@@ -7593,6 +7451,7 @@ def verify_framework_overlays(android_root: Path) -> None:
             ("two", synthetic_compiled_manifest(None, permissions=request + declaration, utf8=utf8),
              set(request + declaration)),
             ("a declaration", synthetic_compiled_manifest(28, declared=request, utf8=utf8), set()),
+            ("an SDK 23 request", synthetic_compiled_manifest(28, sdk23=request, utf8=utf8), set(request)),
         ):
             if verifier.manifest_requested_permissions(blob) != expected:
                 fail(f"the manifest reader does not read {label} in a {encoding} pool as {expected}")
