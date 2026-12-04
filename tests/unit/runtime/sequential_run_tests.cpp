@@ -1303,6 +1303,38 @@ void clean_power_off_releases_the_process(bool fresh_handle, Ending ending)
 	(void)close(world.control);
 }
 
+/* A guest that restarted is handed back by a release as the run that would
+ * boot it again hands it back, and is not booted: any handle may then boot the
+ * process's next guest. */
+void a_restart_releases_the_process(bool fresh_handle)
+{
+	const HandBackHooks hooks;
+	auto first = make_emulator(boot);
+	begin_restarts(first.get(), 1, Ending::power_off);
+	require(run(first.get()) == kernel_booted, "the first guest did not boot");
+	require(run_end_kind(first.get()) == UML_EMULATOR_RUN_END_RESTART,
+		"the first guest did not restart");
+	auto second = make_emulator(boot);
+	require(uml_emulator_release_guest(second.get()) == -UML_EMULATOR_UNSUPPORTED,
+		"another handle could release the restarted guest");
+	require(uml_emulator_release_guest(first.get()) == 0,
+		"a restart could not release its guest");
+	require_hand_backs(1);
+	require(kernel_entries == 1, "the release booted the restarted guest");
+	require(run_end_kind(first.get()) == UML_EMULATOR_RUN_END_RESTART,
+		"releasing a guest changed its run end");
+	require(uml_emulator_release_guest(first.get()) == -UML_EMULATOR_UNSUPPORTED,
+		"a released guest could be released again");
+	world.handle = fresh_handle ? second.get() : first.get();
+	require(run(world.handle) == kernel_booted, "the next guest did not boot");
+	require(run_end_kind(world.handle) == UML_EMULATOR_RUN_END_POWER_OFF,
+		"the next guest did not power off");
+	require(uml_emulator_release_guest(world.handle) == 0,
+		"the next guest's clean shutdown could not release it");
+	require_hand_backs(2);
+	(void)close(world.control);
+}
+
 void a_clean_release_waits_for_resources(bool leave_thread)
 {
 	const HandBackHooks hooks;
@@ -1600,6 +1632,10 @@ int main(int argc, char **argv)
 			clean_power_off_releases_the_process(true, Ending::power_off);
 		else if (mode == "release-halt")
 			clean_power_off_releases_the_process(true, Ending::halt);
+		else if (mode == "release-restart-same-handle")
+			a_restart_releases_the_process(false);
+		else if (mode == "release-restart-fresh-handle")
+			a_restart_releases_the_process(true);
 		else if (mode == "refused-start-no-cache-budget")
 			a_refused_start_leaves_no_cache_budget();
 		else if (mode == "waiting-start-memory-limit")
@@ -1664,6 +1700,7 @@ int main(int argc, char **argv)
 				"power-off|halt|stopped|failed|another-handle|"
 				"borrowed-view|running-thread|abort-stop|abort-resume|"
 				"release-same-handle|release-fresh-handle|release-halt|"
+				"release-restart-same-handle|release-restart-fresh-handle|"
 				"release-borrowed-view|release-running-thread"};
 	} catch (const std::exception &error) {
 		std::fprintf(stderr, "%s\n", error.what());

@@ -3110,13 +3110,23 @@ int runtimeRun(
             }
         }
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-        // Only Android's own clean power-off may return a reusable process.
-        if (result == 0) {
+        // Only Android's own clean power-off may return a reusable process,
+        // and its restart into a factory reset or a rescue that the run leaves
+        // to the application; a request found before the first boot ends a
+        // run that never claimed the guest.
+        const bool leftToApplication = result == KERNARIUM_RUNTIME_RESULT_FACTORY_RESET ||
+            result == KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT;
+        if (result == 0 || leftToApplication) {
             uml_emulator_run_end end {.struct_size = sizeof(end)};
-            if (uml_emulator_get_run_end(emulator.get(), &end) != UML_EMULATOR_OK ||
-                end.kind != UML_EMULATOR_RUN_END_POWER_OFF) {
+            const bool read = uml_emulator_get_run_end(emulator.get(), &end) == UML_EMULATOR_OK;
+            const uml_emulator_run_end_kind released =
+                leftToApplication ? UML_EMULATOR_RUN_END_RESTART : UML_EMULATOR_RUN_END_POWER_OFF;
+            if (leftToApplication && read && end.kind == UML_EMULATOR_RUN_END_NONE) {
+                // Nothing ran.
+            } else if (!read || end.kind != released) {
                 result = -UML_EMULATOR_RUNTIME_ERROR;
             } else {
+                const int status = result;
                 result = uml_emulator_release_guest(emulator.get());
                 for (unsigned attempt = 0;
                      result == -UML_EMULATOR_RUNTIME_ERROR &&
@@ -3127,6 +3137,8 @@ int runtimeRun(
                 if (result != 0)
                     std::fprintf(stderr,
                         "Kernarium: clean shutdown could not release the guest: %d\n", result);
+                else
+                    result = status;
             }
         }
 #endif

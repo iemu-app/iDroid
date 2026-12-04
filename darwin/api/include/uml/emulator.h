@@ -225,8 +225,8 @@ int uml_emulator_get_capabilities(const struct uml_emulator *emulator,
  * or enters a kernel, except the next run on the handle whose last run ended
  * with UML_EMULATOR_RUN_END_RESTART (uml_emulator_get_run_end): that run first
  * hands the guest back to the process and then boots it again. A power-off, a
- * stop and any other end leave the guest spent. After a clean power-off,
- * uml_emulator_release_guest can return it to the process explicitly.
+ * stop and any other end leave the guest spent. After a clean power-off or a
+ * restart, uml_emulator_release_guest can return it to the process explicitly.
  * A run that ends before its
  * kernel claims guest RAM, such as one refused for its arguments or cancelled
  * while queued, leaves the process's guest unspent.
@@ -274,11 +274,13 @@ int uml_emulator_run(struct uml_emulator *emulator, int argc,
 int uml_emulator_get_run_end(const struct uml_emulator *emulator,
 			     struct uml_emulator_run_end *end);
 /* Releases the guest owned by this idle handle after its own clean power-off
- * (including halt). Stop all device services that borrow guest RAM first.
+ * (including halt) or its restart, which is then not booted again. Stop all
+ * device services that borrow guest RAM first.
  * Returns 0 once the kernel resources and guest RAM have been returned, so
  * this or another handle can boot again. Does not change the recorded run end.
  * A failed or host-stopped guest cannot be released. Returns
- * -UML_EMULATOR_UNSUPPORTED when no cleanly powered-off guest is owned, and
+ * -UML_EMULATOR_UNSUPPORTED when no cleanly powered-off or restarted guest is
+ * owned, and
  * -UML_EMULATOR_RUNTIME_ERROR while the handle is running, a service borrows
  * its RAM, or a kernel thread still runs. A refused release may be retried
  * after those services and threads stop. */

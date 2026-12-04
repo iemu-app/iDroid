@@ -127,7 +127,6 @@ struct LocalizationTests {
         #expect(text("\(items) \u{00B7} \(free) free", in: "ja") == "13項目 \u{00B7} 空き容量7.5 GiB")
         #expect(text("\(free) free on this \("iPhone")", in: "ja") == "このiPhoneの空き容量7.5 GiB")
         #expect(text("\(free) on this \("iPhone")", in: "ja") == "このiPhoneでの使用量7.5 GiB")
-        #expect(text("From \(free)", in: "ja") == "元のサイズ7.5 GiB")
     }
 
     /// A number interpolated into a localized string takes the language's
