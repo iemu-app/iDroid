@@ -8,8 +8,8 @@ geometry below is the whole design, and the document's `icon.json` and layer
 SVGs are written from it. Do not edit the document by hand, and do not open and
 save it in Icon Composer, which rewrites the JSON; change this script instead.
 
-    app-icon.py                 rewrite the document
-    app-icon.py --verify        fail if the document differs from the generator
+    app-icon.py                 rewrite the document and the app's copy of the mark
+    app-icon.py --verify        fail if either differs from the generator
     app-icon.py --render DIR    also export PNGs of every rendition into DIR
                                 (needs Xcode's Icon Composer, `ictool`)
 
@@ -24,6 +24,10 @@ Layers: the white strokes ("mark") and the mint dot ("dot") are separate
 groups so the system lifts them as two pieces of glass. The background is a
 solid navy, a deeper navy in the dark appearance; tinted renditions are left to
 the system, which derives them from the layers' luminance.
+
+The application draws the same mark in its own screens (`AppMark`), from
+`Andarium/Andarium/Shared/AppMarkGeometry.swift`, which this script also writes:
+the strokes, the dot and the colours in the icon's 1024-point canvas.
 """
 
 import argparse
@@ -36,6 +40,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCUMENT = ROOT / "Andarium" / "Shared" / "iDroidEmu.icon"
+SWIFT = ROOT / "Andarium" / "Shared" / "AppMarkGeometry.swift"
 ICTOOL = Path("/Applications/Xcode.app/Contents/Applications/Icon Composer.app"
               "/Contents/Executables/ictool")
 
@@ -88,12 +93,35 @@ def d_outline(g):
     letter lies on the face like the E on the other side.
     """
     a, ru, rv = D_ARM, D_CORNER_U, D_CORNER_V
-    p = lambda u, v: point(on_right_face(g, u, v))
-    return (f"M{p(0, 0)}L{p(a, 0)}"
-            f"C{p(a + KAPPA * ru, 0)} {p(a + ru, rv - KAPPA * rv)} {p(a + ru, rv)}"
-            f"L{p(a + ru, 1 - rv)}"
-            f"C{p(a + ru, 1 - rv + KAPPA * rv)} {p(a + KAPPA * ru, 1)} {p(a, 1)}"
-            f"L{p(0, 1)}Z")
+    p = lambda u, v: on_right_face(g, u, v)
+    return [("M", [p(0, 0)]), ("L", [p(a, 0)]),
+            ("C", [p(a + KAPPA * ru, 0), p(a + ru, rv - KAPPA * rv), p(a + ru, rv)]),
+            ("L", [p(a + ru, 1 - rv)]),
+            ("C", [p(a + ru, 1 - rv + KAPPA * rv), p(a + KAPPA * ru, 1), p(a, 1)]),
+            ("L", [p(0, 1)]), ("Z", [])]
+
+
+def strokes():
+    """The mark's three stroked paths, as (command, points) lists: the hexagon,
+    the E's arms, and the D."""
+    g = geometry()
+    hexagon = [("M" if i == 0 else "L", [g[k]]) for i, k in enumerate(
+        ("top", "upper_right", "lower_right", "bottom", "lower_left", "upper_left"))] + [("Z", [])]
+    ul, ll, c = g["upper_left"], g["lower_left"], g["center"]
+    middle = ((ul[0] + ll[0]) / 2, (ul[1] + ll[1]) / 2)
+    middle_end = (middle[0] + MIDDLE_ARM * (c[0] - ul[0]), middle[1] + MIDDLE_ARM * (c[1] - ul[1]))
+    e_arms = [("M", [ul]), ("L", [c]), ("M", [middle]), ("L", [middle_end])]
+    return [hexagon, e_arms, d_outline(g)]
+
+
+def svg_path(commands):
+    return "".join(command + " ".join(point(p) for p in points) for command, points in commands)
+
+
+def dot_center():
+    g = geometry()
+    t, c = g["top"], g["center"]
+    return ((t[0] + c[0]) / 2, (t[1] + c[1]) / 2)   # middle of the top face
 
 
 def svg(body):
@@ -102,25 +130,61 @@ def svg(body):
 
 
 def mark_svg():
-    g = geometry()
     stroke = (f'fill="none" stroke="{WHITE}" stroke-width="{STROKE}" '
               'stroke-linecap="round" stroke-linejoin="round"')
-    hexagon = "".join(f"{'M' if i == 0 else 'L'}{point(g[k])}" for i, k in enumerate(
-        ("top", "upper_right", "lower_right", "bottom", "lower_left", "upper_left"))) + "Z"
-    ul, ll, c = g["upper_left"], g["lower_left"], g["center"]
-    middle = ((ul[0] + ll[0]) / 2, (ul[1] + ll[1]) / 2)
-    middle_end = (middle[0] + MIDDLE_ARM * (c[0] - ul[0]), middle[1] + MIDDLE_ARM * (c[1] - ul[1]))
-    e_arms = f"M{point(ul)}L{point(c)}M{point(middle)}L{point(middle_end)}"
-    return svg(f'<path d="{hexagon}" {stroke}/>'
-               f'<path d="{e_arms}" {stroke}/>'
-               f'<path d="{d_outline(g)}" {stroke}/>')
+    return svg("".join(f'<path d="{svg_path(path)}" {stroke}/>' for path in strokes()))
 
 
 def dot_svg():
-    g = geometry()
-    t, c = g["top"], g["center"]
-    x, y = (t[0] + c[0]) / 2, (t[1] + c[1]) / 2   # middle of the top face
+    x, y = dot_center()
     return svg(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{DOT_RADIUS}" fill="{MINT}"/>')
+
+
+def swift_point(p):
+    return f"CGPoint(x: {p[0]:.1f}, y: {p[1]:.1f})"
+
+
+def swift_source():
+    """AppMarkGeometry.swift: the mark, the dot and the colours for `AppMark`."""
+    cases = {"M": "move", "L": "line", "C": "curve"}
+    lines = []
+    for path in strokes():
+        for command, points in path:
+            if command == "Z":
+                lines.append("        .close,")
+            else:
+                lines.append(f"        .{cases[command]}({', '.join(swift_point(p) for p in points)}),")
+    hexadecimal = lambda rgb: "0x" + "".join(f"{c:02X}" for c in rgb)
+    return f"""// SPDX-License-Identifier: GPL-2.0-or-later
+// Generated by Andarium/scripts/app-icon.py from the app icon's geometry; do not edit.
+
+import CoreGraphics
+
+/// The app icon's mark in the icon's own {CANVAS}-point canvas, for `AppMark`.
+enum AppMarkGeometry {{
+    enum Segment: Sendable {{
+        case move(CGPoint)
+        case line(CGPoint)
+        case curve(CGPoint, CGPoint, CGPoint)
+        case close
+    }}
+
+    static let canvas: CGFloat = {CANVAS}
+    /// Every stroke's width; strokes have round caps and joins.
+    static let stroke: CGFloat = {STROKE}
+    /// The hexagon, the E's arms and the D, drawn white.
+    static let strokes: [Segment] = [
+{chr(10).join(lines)}
+    ]
+    /// The dot of the "i" on the top face.
+    static let dotCenter = {swift_point(dot_center())}
+    static let dotRadius: CGFloat = {DOT_RADIUS}
+    /// sRGB: the background, the dark appearance's background, and the dot.
+    static let navy: UInt32 = {hexadecimal(NAVY)}
+    static let navyDark: UInt32 = {hexadecimal(NAVY_DARK)}
+    static let mint: UInt32 = 0x{MINT[1:]}
+}}
+"""
 
 
 def srgb(rgb):
@@ -158,9 +222,13 @@ def present(document):
     return {str(p.relative_to(document)) for p in document.rglob("*") if p.is_file()}
 
 
-def verify(document):
+def verify(document, swift):
     files = expected()
     problems = []
+    if not swift.is_file():
+        problems.append(f"missing {swift.name}")
+    elif swift.read_text() != swift_source():
+        problems.append(f"differs: {swift.name}")
     for name, text in files.items():
         path = document / name
         if not path.is_file():
@@ -172,7 +240,8 @@ def verify(document):
     return problems
 
 
-def write(document):
+def write(document, swift):
+    swift.write_text(swift_source())
     if document.exists():
         shutil.rmtree(document)
     for name, text in expected().items():
@@ -201,15 +270,16 @@ def main():
     parser.add_argument("--render", type=Path, metavar="DIR",
                         help="export a PNG of every rendition into DIR")
     parser.add_argument("--document", type=Path, default=DOCUMENT, help=argparse.SUPPRESS)
+    parser.add_argument("--swift", type=Path, default=SWIFT, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.verify:
-        problems = verify(args.document)
+        problems = verify(args.document, args.swift)
         for problem in problems:
             print(f"app-icon.py: {args.document.name}: {problem}", file=sys.stderr)
         if problems:
             sys.exit("app-icon.py: run Andarium/scripts/app-icon.py to regenerate the icon")
     else:
-        write(args.document)
+        write(args.document, args.swift)
     if args.render:
         render(args.document, args.render)
 

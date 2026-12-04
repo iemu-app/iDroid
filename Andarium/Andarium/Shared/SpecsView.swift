@@ -42,7 +42,7 @@ struct SpecsView: View {
 
     private var header: some View {
         VStack(spacing: 6) {
-            StackMark(lit: false, width: 72)
+            AppMark(lit: false, width: 72)
                 .padding(.bottom, 8)
             Text("Set up your virtual machine")
                 .font(.title2.weight(.bold))

@@ -76,7 +76,7 @@ struct WhatsNewRibbon: View {
         .padding(.trailing, 10)
         .padding(.vertical, 9)
         .frame(minHeight: 52)
-        // On a dark ground the tint needs more of the accent to read as jade.
+        // On a dark ground the tint needs more of the accent to read as indigo.
         .glassEffect(
             .regular.tint(Color.accentColor.opacity(colorScheme == .dark ? 0.42 : 0.24)).interactive(), in: .capsule)
         .offset(y: pull)

@@ -15,7 +15,7 @@ struct EndView: View {
         let stopped = model.runEnd.stoppedByUser
         VStack(spacing: 0) {
             Spacer(minLength: 24)
-            StackMark(lit: false, width: 140, fault: !stopped)
+            AppMark(lit: false, width: 140, fault: !stopped)
                 .padding(.bottom, 36)
             Text(headline)
                 .font(.title2.weight(.bold))

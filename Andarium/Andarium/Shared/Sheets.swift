@@ -77,7 +77,7 @@ struct InfoSheet: View {
             List {
                 Section {
                     HStack(spacing: 16) {
-                        StackMark(lit: true, width: 62)
+                        AppMark(lit: true, width: 62)
                             .frame(width: 80)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(AppName.display).font(.title3.weight(.semibold))
@@ -100,7 +100,7 @@ struct InfoSheet: View {
                     }
                 }
                 if let notice = model.appUpdate {
-                    UpdateInfoSection(notice: notice) { StackMark(lit: true, width: 62) }
+                    UpdateInfoSection(notice: notice) { AppMark(lit: true, width: 62) }
                 }
                 Section("System info") {
                     LabeledContent("Build", value: model.system.buildLabel)

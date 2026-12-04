@@ -102,7 +102,7 @@ struct FileGlyph: View {
             .font(.system(size: size * 0.44, weight: .bold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(Color.accentColor.gradient, in: .rect(cornerRadius: size * 0.26, style: .continuous))
+            .background(Color.accentColor, in: .rect(cornerRadius: size * 0.26, style: .continuous))
     }
 
     private var folder: some View {
@@ -111,7 +111,7 @@ struct FileGlyph: View {
             Image(systemName: "folder.fill")
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(Color.accentColor.gradient)
+                .foregroundStyle(Color.accentColor)
             if let inner, size >= 26 {
                 Image(systemName: inner)
                     .font(.system(size: size * 0.3, weight: .semibold))

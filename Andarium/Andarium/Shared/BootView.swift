@@ -113,8 +113,8 @@ struct BootView: View {
         model.previewClockRuns
     }
 
-    /// The app's teal, lightened for the dark alert's buttons.
-    private static let darkAlertTint = Color(red: 0.36, green: 0.82, blue: 0.78)
+    /// The app's indigo, lightened for the dark alert's buttons.
+    private static let darkAlertTint = Color(hex: 0xC4C0FF)
 
     /// The guest's display shows through, dimmed, on every boot.
     private var backdrop: some View {
@@ -170,7 +170,7 @@ struct BootView: View {
             // Stop was chosen: the line says what is happening now.
             Text(model.slowStart.stopping ? String(localized: "Stopping\u{2026}") : Self.status(kind))
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.iconMint)
             Spacer()
             TimelineView(.periodic(from: startedAt, by: 1)) { timeline in
                 // The start's own time, which a restart of the guest in place
@@ -363,8 +363,8 @@ struct BootView: View {
             } message: {
                 Text("To start it again, close \(AppName.display) in the App Switcher and open it again.")
             }
-            // Cancel takes the tint: the app's teal is 2.1:1 to 2.3:1 on the
-            // dark alert's glass, this one 4.1:1 to 4.7:1. After the alert,
+            // Cancel takes the tint: the app's indigo is 2.0:1 to 2.1:1 on the
+            // dark alert's glass, this one 4.4:1 to 4.7:1. After the alert,
             // so the alert is inside it; Stop's own red is inside it too.
             .tint(Self.darkAlertTint)
         }
@@ -398,7 +398,7 @@ struct BootView: View {
                 switch state {
                 case .done:
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Color.iconMint)
                 case .active:
                     ProgressView()
                         .controlSize(.small)
@@ -417,7 +417,7 @@ struct BootView: View {
                 Text(step.detail.keepingTogether)
                     .font(.subheadline)
                     .monospacedDigit()
-                    .foregroundStyle(state == .active ? AnyShapeStyle(Color.accentColor) : (state == .done ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)))
+                    .foregroundStyle(state == .active ? AnyShapeStyle(Color.iconMint) : (state == .done ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -549,7 +549,7 @@ struct BootPanel: ViewModifier {
     }
 }
 
-/// Overall boot progress: a cyan capsule on a quiet track.
+/// Overall progress: an accent capsule on a quiet track.
 struct ProgressBar: View {
     let value: Double
     var height: CGFloat = 8
@@ -574,14 +574,15 @@ struct ProgressBar: View {
     }
 }
 
-/// The live dot on the status line. With Reduce Motion it holds still.
+/// The live dot on the status line, the mint of the icon's "i". With Reduce
+/// Motion it holds still.
 struct PulsingDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
     var body: some View {
         Circle()
-            .fill(Color.accentColor)
+            .fill(Color.iconMint)
             .frame(width: 8, height: 8)
             .opacity(dim && !reduceMotion ? 0.35 : 1)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)

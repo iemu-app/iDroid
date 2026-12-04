@@ -75,7 +75,7 @@ struct HomeView: View {
                         .modifier(ZoomFrom(id: Self.ribbonID, namespace: whatsNewZoom, enabled: !reduceMotion))
                 case .appUpdate:
                     if let notice = model.appUpdate {
-                        UpdateDetailSheet(notice: notice) { StackMark(lit: true, width: 62) }
+                        UpdateDetailSheet(notice: notice) { AppMark(lit: true, width: 62) }
                     }
                 }
             }
@@ -424,7 +424,7 @@ struct HomeInfoButton: View {
     }
 }
 
-/// The rounded square that marks every row: a white glyph on the accent. The
+/// The rounded square that marks every row: a white glyph on the flat accent. The
 /// glyph is an SF Symbol, or an image of the asset catalog that is already
 /// white (it is shown as it is) or a template image (drawn white).
 struct IconTile: View {
@@ -449,7 +449,7 @@ struct IconTile: View {
     var body: some View {
         glyphView
             .frame(width: 30, height: 30)
-            .background(color.gradient, in: .rect(cornerRadius: 8, style: .continuous))
+            .background(color, in: .rect(cornerRadius: 8, style: .continuous))
             // It marks a row whose words say it all.
             .accessibilityHidden(true)
     }

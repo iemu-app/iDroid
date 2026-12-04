@@ -165,7 +165,7 @@ struct RootView: View {
                     checkAgain: { model.checkSpaceAfterPauseFailed() })
             }
         }
-        // Toggles take the jade accent too, not the system green.
+        // Toggles take the indigo accent too, not the system green.
         .tint(Color.accentColor)
         .animation(.easeInOut(duration: 0.4), value: model.phase)
         // A new screen replaces the old one under VoiceOver's cursor: it
