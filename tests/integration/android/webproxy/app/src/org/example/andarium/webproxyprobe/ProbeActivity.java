@@ -52,6 +52,8 @@ public final class ProbeActivity extends Activity {
     private final List<String> mLoaded = Collections.synchronizedList(new ArrayList<>());
     private final JSONObject mResult = new JSONObject();
     private WebView mView;
+    /** A query of its own on each run's network image: a response WebKit cached never reaches the client. */
+    private final String mNonce = Long.toString(System.nanoTime());
     private int mStep;
     private long mSeconds;
 
@@ -82,7 +84,7 @@ public final class ProbeActivity extends Activity {
             String host = request.getUrl().getHost();
             String path = request.getUrl().getPath();
             if ("probe.idroid.test".equals(host)) {
-                if ("/".equals(path)) return text("text/html", page());
+                if ("/".equals(path)) return text("text/html", page(mNonce));
                 if ("/app.js".equals(path)) return text("text/javascript", "window.substituted = 'yes';");
                 if ("/api".equals(path)) return text("application/json", "{\"value\": 42}");
                 return null;
@@ -121,7 +123,7 @@ public final class ProbeActivity extends Activity {
     }
 
     /** The page reports into window.R as its parts arrive. */
-    private static String page() {
+    private static String page(String nonce) {
         return "<!doctype html><html><head><meta name=viewport content='width=device-width'><title>webproxy</title>"
                 + "<script>window.R = {};</script>"
                 + "<link rel=stylesheet href='https://cdn.idroid.test/style.css'>"
@@ -129,7 +131,7 @@ public final class ProbeActivity extends Activity {
                 + "<script src='https://blocked.idroid.test/ad.js' onerror='R.blockedError = true'"
                 + " onload='R.blockedLoaded = true'></script>"
                 + "</head><body><h1 id=h>webproxy probe</h1>"
-                + "<img src='https://www.example.com/' onerror='R.networkImage = \"done\"'"
+                + "<img src='https://www.example.com/?probe=" + nonce + "' onerror='R.networkImage = \"done\"'"
                 + " onload='R.networkImage = \"done\"'>"
                 + "<script>"
                 + "R.secure = isSecureContext; R.subtle = !!(self.crypto && crypto.subtle);"

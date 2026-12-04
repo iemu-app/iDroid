@@ -37,7 +37,7 @@ SUBRESOURCES = [
     "https://probe.idroid.test/app.js",
     "https://blocked.idroid.test/ad.js",
     "https://probe.idroid.test/api",
-    "https://www.example.com/",
+    "https://www.example.com/?probe=",
 ]
 
 
@@ -66,7 +66,9 @@ def cases(result: dict) -> list[tuple[str, bool, str]]:
     asked = {entry["url"]: entry for entry in seen}
 
     def asked_as(url: str, main: bool) -> bool:
-        return url in asked and asked[url].get("main") is main
+        # A URL ending in "=" stands for any value of its last query field.
+        found = [entry for name, entry in asked.items() if name == url or (url.endswith("=") and name.startswith(url))]
+        return any(entry.get("main") is main for entry in found)
 
     out = [
         ("main frame asked", asked_as(PAGE, True), f"{PAGE} main={asked.get(PAGE, {}).get('main')}"),
