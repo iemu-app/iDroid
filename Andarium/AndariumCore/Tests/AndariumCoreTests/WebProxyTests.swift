@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -234,7 +235,7 @@ struct WebProxyServerTests {
             let queue = self.queue
             listener.newConnectionHandler = { connection in
                 let stream = WebProxyStream(connection)
-                Task {
+                _ = Task {
                     try await stream.open(queue)
                     guard let head = try await stream.head() else { return stream.close() }
                     stream.write(Data(respond(head).utf8))
@@ -252,9 +253,67 @@ struct WebProxyServerTests {
         deinit { listener.cancel() }
     }
 
+    /// A WebSocket server on loopback that answers each text message with "echo:" and the message.
+    final class Echo: @unchecked Sendable {
+        let listener: NWListener
+        var port: UInt16 = 0
+
+        init() async throws {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            listener = try NWListener(using: parameters)
+            let queue = DispatchQueue(label: "test.echo")
+            listener.newConnectionHandler = { connection in
+                let stream = WebProxyStream(connection)
+                _ = Task {
+                    try await stream.open(queue)
+                    guard let head = try await stream.head(), let key = head.field("Sec-WebSocket-Key") else {
+                        return stream.close()
+                    }
+                    let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8)))
+                    stream.write(WebProxyHead.response(status: 101, fields: [
+                        .init("Upgrade", "websocket"), .init("Connection", "Upgrade"),
+                        .init("Sec-WebSocket-Accept", accept.base64EncodedString()),
+                    ]).serialized)
+                    // One masked text frame shorter than 126 bytes.
+                    while stream.buffer.count < 2 { guard try await stream.fill() else { return } }
+                    let length = Int(stream.buffer[stream.buffer.startIndex + 1] & 0x7f)
+                    while stream.buffer.count < 6 + length { guard try await stream.fill() else { return } }
+                    let bytes = Array(stream.buffer)
+                    let text = (0..<length).map { bytes[6 + $0] ^ bytes[2 + $0 % 4] }
+                    let reply = Array("echo:".utf8) + text
+                    stream.write(Data([0x81, UInt8(reply.count)] + reply))
+                }
+            }
+            listener.start(queue: queue)
+            for _ in 0..<100 where listener.port == nil || listener.port?.rawValue == 0 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            port = listener.port?.rawValue ?? 0
+        }
+
+        deinit { listener.cancel() }
+    }
+
+    @Test func aWebSocketBecomesATunnelToItsServer() async throws {
+        let echo = try await Echo()
+        let handler = Handler()
+        let server = try await started(handler, addresses: ["socket.test": "127.0.0.1"])
+        defer { server.stop() }
+        let task = session(server).webSocketTask(with: URL(string: "ws://socket.test:\(echo.port)/")!)
+        task.resume()
+        try await task.send(.string("hi"))
+        let message = try await task.receive()
+        guard case let .string(text) = message else { Issue.record("not text: \(message)"); return }
+        #expect(text == "echo:hi")
+        // Android's WebView does not ask about a WebSocket.
+        #expect(handler.lock.withLock { handler.asked.isEmpty })
+        task.cancel(with: .goingAway, reason: nil)
+    }
+
     private func session(_ server: WebProxyServer, uid: Int = 7, secret: String? = nil) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
-        var proxy = server.configuration(uid: uid)
+        let proxy = server.configuration(uid: uid)
         if let secret { proxy.applyCredential(username: "uid-\(uid)", password: secret) }
         configuration.proxyConfigurations = [proxy]
         configuration.timeoutIntervalForRequest = 10

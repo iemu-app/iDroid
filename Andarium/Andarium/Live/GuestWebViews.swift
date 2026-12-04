@@ -1169,9 +1169,9 @@ extension GuestWebViews {
         let body = AsyncThrowingStream<Data, any Error>.makeStream()
         body.continuation.onTermination = { [weak self] termination in
             guard case .cancelled = termination else { return }
-            Task { @MainActor in
-                guard self?.proxyLoads.removeValue(forKey: number) != nil else { return }
-                self?.send?(.cancel(request: number))
+            Task { @MainActor [weak self] in
+                guard let self, self.proxyLoads.removeValue(forKey: number) != nil else { return }
+                self.send?(.cancel(request: number))
             }
         }
         send(.request(id: entry.id, request: number, url: request.url, method: request.method,

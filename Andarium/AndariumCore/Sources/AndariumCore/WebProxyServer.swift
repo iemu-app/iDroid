@@ -296,9 +296,11 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     /// Answers the requests on one connection to `authority`, one after another.
     private func carry(_ stream: WebProxyStream, secure: Bool, authority: WebProxyAuthority, uid: Int) async {
         var upstream: WebProxyUpstream?
+        // A WebSocket's tunnel keeps the connection.
+        var tunnelled = false
         defer {
             upstream?.close()
-            stream.close()
+            if !tunnelled { stream.close() }
         }
         do {
             while true {
@@ -327,6 +329,7 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
                 }
                 if head.isWebSocket {
                     try await tunnel(stream, head: head, request: request, secure: secure, authority: authority)
+                    tunnelled = true
                     return
                 }
                 let keep: Bool
@@ -338,11 +341,15 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
                     // A host at an address of the proxy's own takes its own connection.
                     let session = secure && address(of: authority.host) == authority.host
                     var outcome = session ? await forward(request, body: body, to: stream) : .refused
-                    if case .refused = outcome {
-                        if upstream == nil || upstream?.closed == true {
+                    // A kept connection the server closed meanwhile gets one more try on a new one.
+                    var tries = 0
+                    while case .refused = outcome, tries < 2 {
+                        tries += 1
+                        if upstream == nil || upstream?.closed == true || tries > 1 {
                             upstream?.close()
                             upstream = try await WebProxyUpstream.open(authority, secure: secure, server: self,
                                                                        request: request)
+                            tries = max(tries, 2)
                         }
                         outcome = try await upstream!.exchange(head, body: body, request: request, to: stream,
                                                                 server: self)
@@ -449,10 +456,11 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
         }
         if !body.isEmpty { urlRequest.httpBody = body }
         let forwarding = Forwarding(stream: stream, request: request)
+        let sent = urlRequest
         return await withCheckedContinuation { (done: CheckedContinuation<Outcome, Never>) in
             queue.async {
                 guard let session = self.session else { return done.resume(returning: .broken) }
-                let task = session.dataTask(with: urlRequest)
+                let task = session.dataTask(with: sent)
                 forwarding.done = done
                 self.forwardings[task.taskIdentifier] = forwarding
                 task.resume()
@@ -593,19 +601,21 @@ final class WebProxyUpstream: @unchecked Sendable {
             sec_protocol_options_set_tls_server_name(options, authority.host)
             sec_protocol_options_add_tls_application_protocol(options, "http/1.1")
             sec_protocol_options_set_verify_block(options, { [weak server] _, secTrust, complete in
-                let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
+                guard let server else { return complete(false) }
                 let answer = Completion(complete)
+                let trust = Trust(sec_trust_copy_ref(secTrust).takeRetainedValue())
                 // Evaluation may wait on the network (revocation): off the proxy's queue.
-                DispatchQueue.global(qos: .userInitiated).async {
-                    var failure: CFError?
-                    let trusted = SecTrustEvaluateWithError(trust, &failure)
-                    guard let server, let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
-                    else { return answer.call(trusted) }
-                    let der = SecCertificateCopyData(leaf) as Data
-                    server.noteCertificate(der, for: authority)
-                    if trusted { return answer.call(true) }
-                    let code = failure.map { Int(CFErrorGetCode($0)) } ?? 0
-                    Task { answer.call(await server.trust(request, certificate: der, error: code)) }
+                Trust.queue.async {
+                    SecTrustEvaluateAsyncWithError(trust.trust, Trust.queue) { trust, trusted, failure in
+                        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+                            return answer.call(trusted)
+                        }
+                        let der = SecCertificateCopyData(leaf) as Data
+                        server.noteCertificate(der, for: authority)
+                        if trusted { return answer.call(true) }
+                        let code = failure.map { Int(CFErrorGetCode($0)) } ?? 0
+                        Task { answer.call(await server.trust(request, certificate: der, error: code)) }
+                    }
                 }
             }, server.handlerQueue)
             parameters = NWParameters(tls: tls, tcp: .init())
@@ -637,9 +647,7 @@ final class WebProxyUpstream: @unchecked Sendable {
         do {
             var response: WebProxyHead
             repeat {
-                guard let next = try await stream.head() else {
-                    return began ? .broken : .refused
-                }
+                guard let next = try await stream.head() else { return .refused }
                 response = next
             } while response.status >= 100 && response.status < 200
             if secure { server.noteSecurity(response, from: authority) }
@@ -665,6 +673,16 @@ final class WebProxyUpstream: @unchecked Sendable {
         } catch {
             return began ? .broken : .refused
         }
+    }
+}
+
+/// A server's trust on its way to evaluation, which runs on `queue`.
+private struct Trust: @unchecked Sendable {
+    static let queue = DispatchQueue(label: "andarium.web-proxy.trust", attributes: .concurrent)
+    let trust: SecTrust
+
+    init(_ trust: SecTrust) {
+        self.trust = trust
     }
 }
 
