@@ -372,12 +372,13 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     /// Writes the application's response; false when the connection cannot go on.
     private func write(_ answer: WebProxyAnswer, to stream: WebProxyStream, method: String) async throws -> Bool {
         var fields = answer.fields.filter {
-            !["content-length", "transfer-encoding", "connection", "keep-alive"].contains($0.name.lowercased())
+            WebProxyFields.writable($0)
+                && !["content-length", "transfer-encoding", "connection", "keep-alive"].contains($0.name.lowercased())
         }
-        let bodiless = method.caseInsensitiveCompare("HEAD") == .orderedSame || answer.status < 200
-            || answer.status == 204 || answer.status == 304
+        let status = (200...599).contains(answer.status) ? answer.status : 200
+        let bodiless = method.caseInsensitiveCompare("HEAD") == .orderedSame || status == 204 || status == 304
         fields.append(bodiless ? .init("Content-Length", "0") : .init("Transfer-Encoding", "chunked"))
-        stream.write(WebProxyHead.response(status: answer.status < 200 ? 200 : answer.status, fields: fields).serialized)
+        stream.write(WebProxyHead.response(status: status, fields: fields).serialized)
         do {
             for try await bytes in answer.body where !bodiless {
                 stream.write(WebProxyChunk.encode(bytes))
@@ -513,9 +514,8 @@ extension WebProxyServer: URLSessionDataDelegate {
             certificates[WebProxyAuthority(host: space.host.lowercased(), port: space.port)] =
                 SecCertificateCopyData(leaf) as Data
         }
-        // A certificate the device does not trust takes the proxy's own
-        // connection, which asks the application.
-        guard SecTrustEvaluateWithError(trust, nil) else { return completionHandler(.cancelAuthenticationChallenge, nil) }
+        // A certificate the device does not trust fails the task before the
+        // request goes out, and the proxy's own connection asks the application.
         completionHandler(.performDefaultHandling, nil)
     }
 
@@ -594,17 +594,19 @@ final class WebProxyUpstream: @unchecked Sendable {
             sec_protocol_options_add_tls_application_protocol(options, "http/1.1")
             sec_protocol_options_set_verify_block(options, { [weak server] _, secTrust, complete in
                 let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
-                var failure: CFError?
-                let trusted = SecTrustEvaluateWithError(trust, &failure)
-                guard let server, let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
-                    return complete(trusted)
-                }
-                let der = SecCertificateCopyData(leaf) as Data
-                server.noteCertificate(der, for: authority)
-                if trusted { return complete(true) }
-                let code = failure.map { Int(CFErrorGetCode($0)) } ?? 0
                 let answer = Completion(complete)
-                Task { answer.call(await server.trust(request, certificate: der, error: code)) }
+                // Evaluation may wait on the network (revocation): off the proxy's queue.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var failure: CFError?
+                    let trusted = SecTrustEvaluateWithError(trust, &failure)
+                    guard let server, let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
+                    else { return answer.call(trusted) }
+                    let der = SecCertificateCopyData(leaf) as Data
+                    server.noteCertificate(der, for: authority)
+                    if trusted { return answer.call(true) }
+                    let code = failure.map { Int(CFErrorGetCode($0)) } ?? 0
+                    Task { answer.call(await server.trust(request, certificate: der, error: code)) }
+                }
             }, server.handlerQueue)
             parameters = NWParameters(tls: tls, tcp: .init())
         } else {

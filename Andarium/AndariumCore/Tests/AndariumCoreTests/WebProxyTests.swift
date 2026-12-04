@@ -103,6 +103,10 @@ struct WebProxyTests {
                                             .init("Accept", "*/*"), .init("Proxy-Authorization", "Basic x")]
         #expect(WebProxyFields.upstream(fields).map(\.name) == ["Host", "Cookie", "Accept"])
         #expect(WebProxyFields.application(fields) == ["Accept": "*/*"])
+        #expect(WebProxyFields.writable(.init("X-Ok", "a b; c")))
+        #expect(!WebProxyFields.writable(.init("X-Bad", "a\r\nSet-Cookie: x=1")))
+        #expect(!WebProxyFields.writable(.init("Bad Name", "a")))
+        #expect(!WebProxyFields.writable(.init("", "a")))
         #expect(WebProxyFields.cookies("a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/, b=2; Secure,c=3")
                     == ["a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/", "b=2; Secure", "c=3"])
     }

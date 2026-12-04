@@ -292,6 +292,15 @@ public enum WebProxyFields {
         return out
     }
 
+    /// Whether a field can go into a head as it is: a token for a name, and
+    /// no line break or NUL in the value. The guest's answers are not trusted.
+    public static func writable(_ field: WebProxyHead.Field) -> Bool {
+        let separators = CharacterSet(charactersIn: "()<>@,;:\\\"/[]?={} \t")
+        return !field.name.isEmpty
+            && field.name.unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value < 0x7f && !separators.contains($0) }
+            && !field.value.unicodeScalars.contains { $0 == "\r" || $0 == "\n" || $0 == "\0" }
+    }
+
     /// The Set-Cookie values in one field's value that a URL loader joined
     /// with commas: a comma starts another cookie only where `name=`
     /// follows, never inside an Expires date.
