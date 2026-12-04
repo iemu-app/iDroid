@@ -1633,6 +1633,17 @@ pass or be skipped (a device without a camera, a guest or host without
 `webview.api`). `android-webview-runner` (tooling) holds the runner's reading
 and verdict to results of the probe's shape.
 
+`android-arm32` (integration) registers when `UML_ANDROID_ARM32_SERIAL` names a
+running guest and `UML_ANDROID_ARM32_PROBE_APK` and `UML_ANDROID_ARM32_EXEC_APK`
+the two APKs of [`arm32/build-apk.sh`](../tests/integration/android/arm32/README.md)
+(`UML_ANDROID_ARM32_EXEC_BINARY` optionally its static program). The static
+AArch32 program runs from adb shell and from a 64-bit application, under the
+application seccomp policy. On an image with 32-bit applications the
+armeabi-v7a probe's JNI, OpenGL ES, Vulkan and WebView cases must pass, the
+secondary zygote must be absent before it, running as its parent after it, and
+stopped again a grace period after it ends; on a 64-bit-only image its install
+must fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.
+
 `run_android_webproxy.py` is not a CTest: it needs the iOS application's web
 views and network access. It installs the probe of
 [`webproxy/build-apk.sh`](../tests/integration/android/webproxy/README.md) on a

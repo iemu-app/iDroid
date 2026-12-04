@@ -410,6 +410,37 @@ if(UML_ANDROID_WEBVIEW_SERIAL AND UML_ANDROID_WEBVIEW_PROBE_APK)
         TIMEOUT 3600)
 endif()
 
+# 32-bit ARM code on a running guest (arm32/build-apk.sh): a static AArch32
+# program run from adb shell and by a 64-bit application; on an image with
+# 32-bit applications, the JNI, OpenGL ES, Vulkan and WebView of one, and the
+# secondary zygote started for it and stopped after it; on one without, the
+# refused install of that application. The guest is not booted here, so the
+# test is opt-in: name the guest's adb serial and the probes.
+set(UML_ANDROID_ARM32_SERIAL "" CACHE STRING
+    "adb serial (host:port) of a running guest, for android-arm32")
+set(UML_ANDROID_ARM32_PROBE_APK "" CACHE FILEPATH
+    "The 32-bit application probe (AndariumArm32Probe.apk) that the android-arm32 test installs")
+set(UML_ANDROID_ARM32_EXEC_APK "" CACHE FILEPATH
+    "The static AArch32 program probe (AndariumArm32ExecProbe.apk) that the android-arm32 test installs")
+set(UML_ANDROID_ARM32_EXEC_BINARY "" CACHE FILEPATH
+    "The static AArch32 program (arm32exec) that the android-arm32 test also runs from adb shell (empty: not run)")
+if(UML_ANDROID_ARM32_SERIAL AND UML_ANDROID_ARM32_PROBE_APK AND UML_ANDROID_ARM32_EXEC_APK)
+    set(arm32_exec_binary)
+    if(UML_ANDROID_ARM32_EXEC_BINARY)
+        set(arm32_exec_binary --exec-binary ${UML_ANDROID_ARM32_EXEC_BINARY})
+    endif()
+    uml_add_integration_test(
+        NAME android-arm32
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/run_android_arm32.py
+            --serial ${UML_ANDROID_ARM32_SERIAL}
+            --probe-apk ${UML_ANDROID_ARM32_PROBE_APK}
+            --exec-apk ${UML_ANDROID_ARM32_EXEC_APK}
+            ${arm32_exec_binary}
+        LABELS guest;android
+        TIMEOUT 1800)
+endif()
+
 # The thermal HAL and the 30 fps cap (route p0007's display topic): the runner
 # plays the host application over a vsock forward to the HAL's port and checks
 # the thermal manager, the display manager's vote, SurfaceFlinger's render rate
