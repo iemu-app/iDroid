@@ -108,7 +108,9 @@ struct AdbKeysPage: View {
             }
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                if !reply.debugging {
+                // The application's own reading of the setting, which ADB over
+                // network also follows.
+                if model.session.usbDebugging == false {
                     Text("USB debugging is off in the virtual machine, so it trusts none of these keys.")
                         .foregroundStyle(.red)
                 }
@@ -129,6 +131,7 @@ struct AdbKeysPage: View {
     /// next key is due to leave it.
     private func watch() async {
         while !Task.isCancelled {
+            await model.refreshUsbDebugging()
             await perform(.list)
             var wait = Self.interval
             if let next = reply?.nextExpiry(after: Date()) {

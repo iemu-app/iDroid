@@ -759,7 +759,9 @@ struct AdbOverVsockTests {
         let line = try AdbKeyStore.line(for: key) + " added@adb-keys-test"
         let added = try await runtime.adbKeys(.add(line))
         #expect(added.failure == nil)
-        #expect(added.debugging)
+        // The page takes the setting from the application's own reading.
+        await AndariumProcess.shared.model.refreshUsbDebugging()
+        #expect(AndariumProcess.shared.model.session.usbDebugging == true)
         let entry = try #require(added.keys.first { $0.line == line }, "the added key is not listed")
         #expect(entry.expires.map { $0 > Date() } ?? true, "the added key has expired already")
         #expect(try await runtime.adbKeys(.add("not an adb key")).failure == .invalid)
