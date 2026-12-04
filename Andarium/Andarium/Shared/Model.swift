@@ -77,6 +77,9 @@ final class SessionState {
     /// move; nil where they are not on an edge (the key rail). The words that
     /// send a person back to the keys name it.
     var keysEdge: KeysEdge?
+    /// The last change of Camera in this run waits for the next start
+    /// (`RuntimeDriver.setCameraMode`).
+    var cameraChangeWaits = false
     /// Android's screen reader in this session: what Android last said of it,
     /// a change under way and the card that asks about it.
     let reader = ScreenReaderSession()
@@ -2067,6 +2070,7 @@ final class AppModel {
         cameraNoticeExpiry?.cancel()
         cameraNoticeExpiry = nil
         cameraNotice.runEnded()
+        session.cameraChangeWaits = false
         runEnd = end
         runUptimeSeconds = uptimeSeconds
         rootAppInstalling = false
@@ -2489,10 +2493,12 @@ final class AppModel {
 
     /// The choice or iOS's access changed: a run under way follows the mode,
     /// at once where Android follows a change, else at its next start
-    /// (`RuntimeDriver.setCameraMode`).
+    /// (`RuntimeDriver.setCameraMode`), which the session's Settings then
+    /// says.
     private func cameraModeChanged() {
         switch phase {
-        case .booting, .running: driver?.setCameraMode(cameraMode)
+        case .booting, .running:
+            if let driver { session.cameraChangeWaits = driver.setCameraMode(cameraMode) == .nextStart }
         case .home, .failed: break
         }
     }

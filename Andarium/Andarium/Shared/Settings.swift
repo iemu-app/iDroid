@@ -206,7 +206,8 @@ struct SessionSettingsSheet: View {
             Text("Permissions")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(PermissionWords.sessionNotes(access: model.cameraAccess), id: \.self) { Text($0) }
+                ForEach(PermissionWords.sessionNotes(
+                    access: model.cameraAccess, cameraWaits: model.session.cameraChangeWaits), id: \.self) { Text($0) }
             }
         }
         .id("permissions")

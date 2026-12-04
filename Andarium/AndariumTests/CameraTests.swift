@@ -199,6 +199,28 @@ struct CameraFlowTests {
         #expect(s.driver.cameraModes.last == .blocked, "access taken away blocks the run")
     }
 
+    /// The session's Settings says a change waits for the next start only
+    /// while the run's last change does, and the run's end forgets it.
+    @Test func theNextStartNoteFollowsWhatTheRunDid() {
+        let s = setup(.authorized, chosen: .on)
+        let notes = { PermissionWords.sessionNotes(access: s.model.cameraAccess, cameraWaits: s.model.session.cameraChangeWaits) }
+        running(s)
+        s.model.setCamera(.off)
+        #expect(!s.model.session.cameraChangeWaits, "a guest that follows a change")
+        #expect(!notes().contains(PermissionWords.cameraNextStart))
+        s.driver.cameraModeChange = .nextStart
+        s.model.setCamera(.on)
+        #expect(s.model.session.cameraChangeWaits)
+        #expect(notes().contains(PermissionWords.cameraNextStart))
+        s.driver.cameraModeChange = .now
+        s.model.setCamera(.off)
+        #expect(!s.model.session.cameraChangeWaits, "the last change took hold")
+        s.driver.cameraModeChange = .nextStart
+        s.model.setCamera(.on)
+        s.model.runEnded(RunEnd(result: 0), uptimeSeconds: 10)
+        #expect(!s.model.session.cameraChangeWaits, "the run is over")
+    }
+
     /// The mode a start states: live where iOS allows it, blocked where it
     /// refuses or the choice is off, and blocked with a live session's memory
     /// held where Android's use may still ask iOS.

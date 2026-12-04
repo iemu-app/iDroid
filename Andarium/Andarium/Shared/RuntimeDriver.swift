@@ -175,7 +175,8 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     /// The run's cameras follow `mode`: at once where Android follows a
     /// change, at its next boot of the run where it does not, and at the next
     /// start where the run holds no memory for a live session or none runs.
-    func setCameraMode(_ mode: CameraMode)
+    /// Says which of these it was.
+    func setCameraMode(_ mode: CameraMode) -> CameraModeChange
     /// Settings' "When hot" changed (`AppModel.heatLimitOn`): Android is told
     /// how hot the device is, or nothing, at once.
     func setHeatLimit(_ on: Bool)
@@ -317,7 +318,7 @@ extension RuntimeDriver {
     /// A driver with no thermal session tells Android nothing either way.
     func setHeatLimit(_ on: Bool) {}
     /// A driver with no runtime has no cameras to change.
-    func setCameraMode(_ mode: CameraMode) {}
+    func setCameraMode(_ mode: CameraMode) -> CameraModeChange { .now }
     /// A driver with no runtime has no request to answer.
     func answerRescuePrompt(_ answer: RescueAnswer) async throws {}
     /// A driver with no runtime has no guest to ask.

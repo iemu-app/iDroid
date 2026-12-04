@@ -128,7 +128,12 @@ final class StubDriver: RuntimeDriver {
     func setHaptics(_ on: Bool) { haptics = on }
     /// The camera modes the model told the driver, in order.
     private(set) var cameraModes: [CameraMode] = []
-    func setCameraMode(_ mode: CameraMode) { cameraModes.append(mode) }
+    /// What the next camera mode change answers.
+    var cameraModeChange = CameraModeChange.now
+    func setCameraMode(_ mode: CameraMode) -> CameraModeChange {
+        cameraModes.append(mode)
+        return cameraModeChange
+    }
     /// What "Use the pointer as touch" and the pointer lock told the driver.
     var pointerAsTouch = false
     var pointerLocked = false

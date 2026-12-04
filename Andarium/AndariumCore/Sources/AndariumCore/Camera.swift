@@ -75,6 +75,16 @@ public enum CameraMode: Equatable, Sendable {
     case live
 }
 
+/// When a change of a running session's camera mode takes hold.
+public enum CameraModeChange: Equatable, Sendable {
+    /// The guest's cameras have the mode now, or no guest runs.
+    case now
+    /// The guest keeps its mode until the virtual machine starts again: its
+    /// release does not follow a change, or the run holds no memory for a
+    /// live session.
+    case nextStart
+}
+
 /// The session's camera mode: live only while Camera is not off and iOS lets
 /// Andarium capture. Off, access that iOS refuses or has not been asked for,
 /// and a device without cameras are all blocked.

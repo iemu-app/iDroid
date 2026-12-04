@@ -735,7 +735,9 @@ address space holds, so this is a fallback.
   (`set_camera_mode`, `AppModel.cameraModeChanged`): a release whose guest
   follows it switches the cameras and the lens cover at once, any other at its
   next boot, and a run that started blocked without that memory turns live
-  only at the next start. The row says why when iOS refuses or the
+  only at the next start. The session's Settings notes that a change waits
+  for the next start only while the run's last change does
+  (`CameraModeChange`). The row says why when iOS refuses or the
   device restricts the camera, and choosing On then explains why and, for a
   refusal, offers Settings. A device with no camera shows the row Off and
   disabled with a note and keeps the person's

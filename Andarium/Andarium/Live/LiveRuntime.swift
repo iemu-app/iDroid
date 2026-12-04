@@ -939,10 +939,14 @@ final class LiveRuntime: RuntimeDriver {
         }
     }
 
-    func setCameraMode(_ mode: CameraMode) {
+    func setCameraMode(_ mode: CameraMode) -> CameraModeChange {
         let result = kernarium_runtime_loader_set_camera_mode(Self.cameraRuntimeMode(mode))
-        if result == Int32(KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT) {
-            print("Andarium: the camera mode applies at the guest's next boot")
+        switch result {
+        case Int32(KERNARIUM_RUNTIME_CAMERA_MODE_NEXT_BOOT), -EPERM:
+            print("Andarium: the camera mode applies at the guest's next boot (\(result))")
+            return .nextStart
+        default:
+            return .now
         }
     }
 

@@ -446,15 +446,14 @@ enum PermissionWords {
         [askNote] + CameraWords.notes(access: access)
     }
 
-    /// That a change of the camera waits for the next start, as it does for
-    /// a run whose Android does not follow a change (`set_camera_mode`): the
-    /// session's Settings says so, since Home and the specs page show only
-    /// before one.
+    /// That the last change of the camera waits for the next start
+    /// (`CameraModeChange.nextStart`): the session's Settings says so, since
+    /// Home and the specs page show only before a run.
     static let cameraNextStart = String(localized: "A change of Camera applies the next time the virtual machine starts.")
 
     /// The notes under the rows of the session's Settings.
-    static func sessionNotes(access: CameraAccess) -> [String] {
-        [askNote] + (access.offered ? [cameraNextStart] : []) + CameraWords.notes(access: access)
+    static func sessionNotes(access: CameraAccess, cameraWaits: Bool) -> [String] {
+        [askNote] + (access.offered && cameraWaits ? [cameraNextStart] : []) + CameraWords.notes(access: access)
     }
 }
 
