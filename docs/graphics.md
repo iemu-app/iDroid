@@ -352,6 +352,8 @@ AndariumCore), and a guest without the listener refuses.
   it. A mirror never waits: it composes with its newest picture and asks for
   the next at most every 100 ms, keeps its last picture while the host cannot
   draw, and gives up on a request unanswered for 1 s.
+- While the host shows only its picture in picture (`sys.idroid.drawing`
+  false), nothing the guest renders finishes, so a capture fails at once.
 - The host answers one request at a time, from what is on screen: the view
   under the region, and over the display the native launcher's views without
   an app's opening or closing motion, a drawing of a keyboard where the

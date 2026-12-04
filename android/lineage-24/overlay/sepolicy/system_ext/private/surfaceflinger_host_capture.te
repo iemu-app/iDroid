@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# SurfaceFlinger listens on vsock port 5566 for the host, which gives captures
+# and mirroring displays its pictures of what it draws in and over the display
+# (route p0022). It accepts only the host (CID 2).
+typeattribute surfaceflinger unconstrained_vsock_violators;
+allow surfaceflinger self:vsock_socket { create bind listen accept read write getattr getopt setopt shutdown };

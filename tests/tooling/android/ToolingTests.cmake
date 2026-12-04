@@ -419,6 +419,16 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 60)
 
+# SurfaceFlinger's capture topic (route p0022): its wire format and decisions,
+# extracted from the series and run, the same constants on Andarium's end, and
+# the wiring that keeps the asking to captures and mirrors.
+uml_add_tooling_test(
+    NAME android17-surfaceflinger-host-capture
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_surfaceflinger_host_capture.py
+    LABELS android
+    TIMEOUT 180)
+
 # What the camera HAL does when the host ends the video of a camera (the
 # application left the foreground): the callback path of the sensor is run, the
 # series' own source compiled against stub headers, and the wiring of the rest

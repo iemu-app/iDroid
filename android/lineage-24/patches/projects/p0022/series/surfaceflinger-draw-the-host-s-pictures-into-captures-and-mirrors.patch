@@ -1,0 +1,1585 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 06:54:17 +0800
+Subject: [PATCH] surfaceflinger: draw the host's pictures into captures and
+ mirrors
+
+A host that draws parts of the display itself, under the regions sideband
+streams name ("KHOL" and an id) and over the whole display, connects to
+SurfaceFlinger on vsock port 5566 (HostCapture). Captures and mirroring
+virtual displays ask it for its pictures of what they show, and their client
+composition draws them where the panel shows them: a region's picture in
+place of the sideband layer, in the layer's orientation and under the layers
+above it, and the picture over the display over everything, on captures of
+the whole internal display and on virtual displays that mirror it.
+
+An output that copies the display holds the pictures (HostPictures in its
+composition state); every other output, and region sampling, asks nothing.
+A capture asks for all of its pictures at once and waits at most 500 ms
+(250 ms for a capture of layers); a picture that does not come leaves the
+capture as it was. A mirror never waits: it composes with its newest picture
+and asks for the next at most every 100 ms, the stream waking it to compose
+again when the next one comes or is due. With no host connected nothing is
+asked.
+
+While the host shows only its picture in picture (sys.idroid.drawing is
+false), the GPU is the host's and nothing the guest renders finishes until it
+returns, so a capture fails at once with WOULD_BLOCK instead of waiting.
+---
+ services/surfaceflinger/Android.bp            |   1 +
+ .../include/compositionengine/HostPictures.h  |  56 ++
+ .../include/compositionengine/LayerFE.h       |   6 +
+ .../impl/OutputCompositionState.h             |  11 +
+ .../CompositionEngine/src/Output.cpp          |   9 +-
+ services/surfaceflinger/HostCapture.cpp       | 632 ++++++++++++++++++
+ services/surfaceflinger/HostCapture.h         | 223 ++++++
+ services/surfaceflinger/HostCaptureProtocol.h | 206 ++++++
+ services/surfaceflinger/LayerFE.cpp           |  36 +
+ services/surfaceflinger/LayerFE.h             |   5 +
+ services/surfaceflinger/SurfaceFlinger.cpp    | 117 +++-
+ services/surfaceflinger/SurfaceFlinger.h      |  13 +
+ 12 files changed, 1313 insertions(+), 2 deletions(-)
+ create mode 100644 services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h
+ create mode 100644 services/surfaceflinger/HostCapture.cpp
+ create mode 100644 services/surfaceflinger/HostCapture.h
+ create mode 100644 services/surfaceflinger/HostCaptureProtocol.h
+
+diff --git a/services/surfaceflinger/Android.bp b/services/surfaceflinger/Android.bp
+index f69e5bc1ab7ebb92167ebb13f30f1c547182ec90..71b575b0f71301cffb5bf4566b75c3abe24a7785 100644
+--- a/services/surfaceflinger/Android.bp
++++ b/services/surfaceflinger/Android.bp
+@@ -294,6 +294,7 @@ filegroup {
+         "FrontEnd/Caching/TexturePool.cpp",
+         "HdrLayerInfoReporter.cpp",
+         "HdrSdrRatioOverlay.cpp",
++        "HostCapture.cpp",
+         "RenderResourceCache.cpp",
+         "Jank/JankTracker.cpp",
+         "Layer.cpp",
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a09ab25cc55729439a4049507d546b433f82f5f1
+--- /dev/null
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h
+@@ -0,0 +1,56 @@
++/*
++ * Copyright 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <cstdint>
++#include <memory>
++#include <vector>
++
++#include <compositionengine/LayerFE.h>
++#include <renderengine/ExternalTexture.h>
++#include <ui/Size.h>
++#include <ui/Transform.h>
++
++namespace android::compositionengine {
++
++// The host's pictures of what it draws itself in and over a display: a
++// region a sideband stream names, which the display leaves to the host and
++// the frame shows as a hole, and what the host draws over the whole display.
++// An output that copies the display elsewhere (a capture, a mirroring virtual
++// display) holds one, and its client composition draws them where the
++// display shows them.
++class HostPictures {
++public:
++    virtual ~HostPictures() = default;
++
++    // From the output's layer stack space to the panel of the display the
++    // host draws on.
++    virtual ui::Transform panel() const = 0;
++
++    // Output pixels per panel pixel, at most 1 for the pictures asked.
++    virtual float scale() const = 0;
++
++    // The picture of region `id`, wanted at `size` pixels; null while the
++    // host has none.
++    virtual std::shared_ptr<renderengine::ExternalTexture> region(uint32_t id, ui::Size size) = 0;
++
++    // Appends the host's picture of what it draws over the display, which
++    // goes over every layer, when it has one.
++    virtual void appendTop(std::vector<LayerFE::LayerSettings>& layers) = 0;
++};
++
++} // namespace android::compositionengine
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFE.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFE.h
+index 311c37b2c8ffa207dd44dbed39130b00af77b11b..e95921a11e651941841d802fee80362ec277a420 100644
+--- a/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFE.h
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/LayerFE.h
+@@ -47,6 +47,8 @@ struct LayerMetadata;
+ 
+ namespace compositionengine {
+ 
++class HostPictures;
++
+ struct LayerFECompositionState;
+ 
+ // Defines the interface used by the CompositionEngine to make requests
+@@ -124,6 +126,10 @@ public:
+         const bool treat170mAsSrgb;
+ 
+         std::shared_ptr<gui::DisplayLuts> luts;
++
++        // The host's pictures, for an output that copies a display whose
++        // host draws parts of it itself; null otherwise.
++        HostPictures* hostPictures = nullptr;
+     };
+ 
+     // A superset of LayerSettings required by RenderEngine to compose a layer
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h
+index c7f6a9cab0d0583861b282f53a1a95fa01b2df8c..70690e40439a5e3d71aa4b624f1df335bee8271a 100644
+--- a/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h
+@@ -17,6 +17,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <memory>
+ #include "aidl/android/hardware/graphics/composer3/DimmingStage.h"
+ 
+ #include <math/mat4.h>
+@@ -44,6 +45,10 @@
+ 
+ namespace android {
+ 
++namespace compositionengine {
++class HostPictures;
++} // namespace compositionengine
++
+ namespace compositionengine::impl {
+ 
+ struct OutputCompositionState {
+@@ -175,6 +180,12 @@ struct OutputCompositionState {
+ 
+     sp<GraphicBuffer> readbackBuffer = nullptr;
+ 
++    // The host's pictures of what it draws in and over the display this
++    // output copies, and whether the output shows the whole display, so the
++    // picture over it goes on top; null for an output that copies none.
++    std::shared_ptr<compositionengine::HostPictures> hostPictures;
++    bool hostTop = false;
++
+     // Debugging
+     void dump(std::string& result) const;
+ };
+diff --git a/services/surfaceflinger/CompositionEngine/src/Output.cpp b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+index 28250e0b07fc0c4c6ac1797420c9a6b4b3174f37..a7a074e6854245defba95ea6be8e0ccf00f3d6e6 100644
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -21,6 +21,7 @@
+ #include <compositionengine/CompositionEngine.h>
+ #include <compositionengine/CompositionRefreshArgs.h>
+ #include <compositionengine/DisplayColorProfile.h>
++#include <compositionengine/HostPictures.h>
+ #include <compositionengine/LayerFE.h>
+ #include <compositionengine/LayerFECompositionState.h>
+ #include <compositionengine/RenderSurface.h>
+@@ -1674,7 +1675,8 @@ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
+                                        .blurSetting = blurSetting,
+                                        .whitePointNits = layerState.whitePointNits,
+                                        .treat170mAsSrgb = outputState.treat170mAsSrgb,
+-                                       .luts = luts};
++                                       .luts = luts,
++                                       .hostPictures = outputState.hostPictures.get()};
+                 if (auto clientCompositionSettings =
+                             layerFE.prepareClientComposition(targetSettings)) {
+                     clientCompositionLayers.push_back(std::move(*clientCompositionSettings));
+@@ -1692,6 +1694,11 @@ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
+         firstLayer = false;
+     }
+ 
++    // What the host draws over the display goes over everything.
++    if (outputState.hostPictures && outputState.hostTop) {
++        outputState.hostPictures->appendTop(clientCompositionLayers);
++    }
++
+     return clientCompositionLayers;
+ }
+ 
+diff --git a/services/surfaceflinger/HostCapture.cpp b/services/surfaceflinger/HostCapture.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4997de50b344148d0bc20040271f8acc9310eafd
+--- /dev/null
++++ b/services/surfaceflinger/HostCapture.cpp
+@@ -0,0 +1,632 @@
++/*
++ * Copyright 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#undef LOG_TAG
++#define LOG_TAG "HostCapture"
++
++#include "HostCapture.h"
++
++#include <errno.h>
++#include <linux/vm_sockets.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstring>
++#include <thread>
++
++#include <cutils/native_handle.h>
++#include <log/log.h>
++#include <renderengine/impl/ExternalTexture.h>
++#include <ui/GraphicTypes.h>
++
++namespace android::hostcapture {
++
++namespace {
++
++constexpr uint64_t kPictureUsage = GraphicBuffer::USAGE_HW_TEXTURE |
++        GraphicBuffer::USAGE_SW_WRITE_OFTEN;
++
++bool readAll(int fd, void* data, size_t size) {
++    auto* bytes = static_cast<uint8_t*>(data);
++    while (size > 0) {
++        const ssize_t got = ::read(fd, bytes, size);
++        if (got < 0 && errno == EINTR) continue;
++        if (got <= 0) return false;
++        bytes += got;
++        size -= static_cast<size_t>(got);
++    }
++    return true;
++}
++
++bool skip(int fd, uint64_t size) {
++    uint8_t scratch[16384];
++    while (size > 0) {
++        const size_t part = static_cast<size_t>(std::min<uint64_t>(size, sizeof(scratch)));
++        if (!readAll(fd, scratch, part)) return false;
++        size -= part;
++    }
++    return true;
++}
++
++bool writeAll(int fd, const void* data, size_t size) {
++    const auto* bytes = static_cast<const uint8_t*>(data);
++    while (size > 0) {
++        const ssize_t sent = ::send(fd, bytes, size, MSG_NOSIGNAL);
++        if (sent < 0 && errno == EINTR) continue;
++        if (sent <= 0) return false;
++        bytes += sent;
++        size -= static_cast<size_t>(sent);
++    }
++    return true;
++}
++
++std::shared_ptr<renderengine::ExternalTexture> textureOf(HostCapture& stream,
++                                                         const sp<GraphicBuffer>& buffer) {
++    auto* renderEngine = stream.renderEngine();
++    if (buffer == nullptr || renderEngine == nullptr) return nullptr;
++    return std::make_shared<renderengine::impl::ExternalTexture>(
++            buffer, *renderEngine, renderengine::impl::ExternalTexture::Usage::READABLE);
++}
++
++// The client composition of the picture over the display: each tile where
++// the panel shows it, over everything, in the output's layer stack space.
++std::vector<compositionengine::LayerFE::LayerSettings> topLayers(HostCapture& stream,
++                                                                 const Reply& reply,
++                                                                 const ui::Transform& panel,
++                                                                 ui::Size panelSize) {
++    std::vector<compositionengine::LayerFE::LayerSettings> layers;
++    if (reply.status != Status::Picture || reply.size.width == 0 || reply.size.height == 0) {
++        return layers;
++    }
++    const float toPanelX = static_cast<float>(panelSize.width) / reply.size.width;
++    const float toPanelY = static_cast<float>(panelSize.height) / reply.size.height;
++    const mat4 fromPanel = panel.inverse().asMatrix4();
++    for (const auto& tile : reply.tiles) {
++        auto texture = textureOf(stream, tile.buffer);
++        if (!texture) continue;
++        compositionengine::LayerFE::LayerSettings layer;
++        layer.name = "HostCapture top";
++        layer.geometry.boundaries = FloatRect(tile.rect.left * toPanelX, tile.rect.top * toPanelY,
++                                              tile.rect.right * toPanelX,
++                                              tile.rect.bottom * toPanelY);
++        layer.geometry.positionTransform = fromPanel;
++        layer.source.buffer.buffer = texture;
++        layer.source.buffer.isOpaque = false;
++        layer.source.buffer.usePremultipliedAlpha = true;
++        layer.source.buffer.useTextureFiltering = true;
++        layer.sourceDataspace = ui::Dataspace::V0_SRGB;
++        layer.alpha = 1.f;
++        layer.bufferId = texture->getId();
++        layers.push_back(std::move(layer));
++    }
++    return layers;
++}
++
++// Mirrors say every 5 s how many pictures they asked for, while they ask.
++std::atomic<uint32_t> sMirrorAsked{0};
++std::atomic<int64_t> sMirrorLoggedAt{0};
++
++void countMirrorAsk(int64_t time) {
++    ++sMirrorAsked;
++    int64_t last = sMirrorLoggedAt.load();
++    if (time - last >= 5'000'000'000 && sMirrorLoggedAt.compare_exchange_strong(last, time)) {
++        ALOGI("Mirror: %u host pictures asked in the last %lld s", sMirrorAsked.exchange(0),
++              static_cast<long long>(last == 0 ? 5 : (time - last) / 1'000'000'000));
++    }
++}
++
++// The region's picture: a picture reply whose one tile covers it.
++sp<GraphicBuffer> regionBuffer(const Reply& reply) {
++    if (reply.status != Status::Picture || reply.tiles.size() != 1) return nullptr;
++    const auto& tile = reply.tiles.front();
++    if (tile.rect != Rect(0, 0, static_cast<int32_t>(reply.size.width),
++                          static_cast<int32_t>(reply.size.height))) {
++        return nullptr;
++    }
++    return tile.buffer;
++}
++
++} // namespace
++
++std::optional<uint32_t> regionOf(const sp<NativeHandle>& sidebandStream) {
++    if (sidebandStream == nullptr || sidebandStream->handle() == nullptr) return std::nullopt;
++    const native_handle_t* handle = sidebandStream->handle();
++    return regionOfSideband(handle->numFds, handle->numInts, handle->data + handle->numFds);
++}
++
++std::optional<RegionGeometry> regionGeometry(const compositionengine::LayerFECompositionState& layer,
++                                             const Rect& viewport, const ui::Transform& panel,
++                                             float scale) {
++    if (!layer.isVisible) return std::nullopt;
++    const ui::Transform& toStack = layer.geomLayerTransform;
++    FloatRect stack = toStack.transform(layer.geomLayerBounds);
++    if (viewport.isValid() && !viewport.isEmpty()) {
++        stack = stack.intersect(viewport.toFloatRect());
++    }
++    if (stack.isEmpty()) return std::nullopt;
++    const FloatRect onPanel = panel.transform(stack);
++    const auto size = pictureSize(onPanel.getWidth(), onPanel.getHeight(), scale);
++    if (!size) return std::nullopt;
++    // The picture is the region as the panel shows it; the layer draws it in
++    // its own orientation.
++    uint32_t orientation = (panel * toStack).getOrientation();
++    if ((orientation & ui::Transform::ROT_INVALID) != 0) orientation = ui::Transform::ROT_0;
++    ui::Transform unit;
++    unit.set(orientation, 1.f, 1.f);
++    return RegionGeometry{layer.geomInverseLayerTransform.transform(stack), *size,
++                          unit.asMatrix4()};
++}
++
++int64_t now() {
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(
++                   std::chrono::steady_clock::now().time_since_epoch())
++            .count();
++}
++
++HostCapture& HostCapture::instance() {
++    static HostCapture stream;
++    return stream;
++}
++
++void HostCapture::start(renderengine::RenderEngine& renderEngine, std::function<void()> wake) {
++    if (mStarted.exchange(true)) return;
++    mRenderEngine = &renderEngine;
++    mWake = std::move(wake);
++    std::thread([this] { listen(); }).detach();
++    std::thread([this] { timer(); }).detach();
++}
++
++void HostCapture::listen() {
++    const int listener = ::socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    if (listener < 0) {
++        ALOGI("No capture stream: %s", strerror(errno));
++        return;
++    }
++    sockaddr_vm address{};
++    address.svm_family = AF_VSOCK;
++    address.svm_port = kPort;
++    address.svm_cid = VMADDR_CID_ANY;
++    if (::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
++        ::listen(listener, 2) != 0) {
++        ALOGW("No capture stream on vsock port %u: %s", kPort, strerror(errno));
++        ::close(listener);
++        return;
++    }
++    for (;;) {
++        sockaddr_vm peer{};
++        socklen_t length = sizeof(peer);
++        const int connection =
++                ::accept4(listener, reinterpret_cast<sockaddr*>(&peer), &length, SOCK_CLOEXEC);
++        if (connection < 0) {
++            if (errno != EINTR) std::this_thread::sleep_for(std::chrono::seconds(1));
++            continue;
++        }
++        // Only the host draws what a capture asks for.
++        if (peer.svm_cid != VMADDR_CID_HOST) {
++            ::close(connection);
++            continue;
++        }
++        adopt(connection);
++    }
++}
++
++void HostCapture::adopt(int connection) {
++    // A request sent while the host does not read gives up rather than hold
++    // a capture.
++    const timeval sendTimeout{.tv_sec = 0, .tv_usec = 200'000};
++    ::setsockopt(connection, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
++    const Hello hello{kGuestHelloMagic, kVersion, 0};
++    if (!writeAll(connection, &hello, sizeof(hello))) {
++        ::close(connection);
++        return;
++    }
++    uint64_t generation;
++    {
++        std::lock_guard lock(mMutex);
++        // A new connection replaces the old one, whose reader closes it.
++        if (mConnection >= 0) ::shutdown(mConnection, SHUT_RDWR);
++        mConnection = connection;
++        generation = ++mGeneration;
++        mReady = false;
++        mPending.clear();
++    }
++    mReplied.notify_all();
++    std::thread([this, connection, generation] { read(connection, generation); }).detach();
++}
++
++void HostCapture::read(int connection, uint64_t generation) {
++    Hello hello{};
++    bool greeted = readAll(connection, &hello, sizeof(hello)) && hello.magic == kHostHelloMagic &&
++            hello.version >= 1;
++    if (greeted) {
++        std::lock_guard lock(mMutex);
++        greeted = generation == mGeneration;
++        if (greeted) mReady = true;
++    }
++    if (greeted) ALOGI("The host draws captured pictures (version %u)", hello.version);
++    while (greeted) {
++        ReplyHeader header{};
++        if (!readAll(connection, &header, sizeof(header))) break;
++        if (!validReplyHeader(header)) {
++            ALOGE("Bad capture reply");
++            break;
++        }
++        auto reply = readReply(connection, header);
++        if (!reply) break;
++        bool mirror = false;
++        {
++            std::lock_guard lock(mMutex);
++            if (generation != mGeneration) break;
++            const auto entry = mPending.find(header.id);
++            if (entry != mPending.end()) {
++                if (entry->second.wanted) {
++                    entry->second.done = true;
++                    entry->second.reply = std::move(*reply);
++                    mirror = entry->second.mirror;
++                } else {
++                    mPending.erase(entry);
++                }
++            }
++        }
++        mReplied.notify_all();
++        if (mirror && mWake) mWake();
++    }
++    {
++        std::lock_guard lock(mMutex);
++        if (generation == mGeneration) {
++            mConnection = -1;
++            mReady = false;
++            mPending.clear();
++        }
++    }
++    mReplied.notify_all();
++    ::close(connection);
++    ALOGI("The capture stream ended");
++}
++
++std::optional<Reply> HostCapture::readReply(int connection, const ReplyHeader& header) {
++    Reply reply;
++    reply.status = static_cast<Status>(header.status);
++    bool wanted;
++    {
++        std::lock_guard lock(mMutex);
++        const auto entry = mPending.find(header.id);
++        wanted = entry != mPending.end() && entry->second.wanted;
++        // A reply to a request this connection did not send has no size to
++        // check its tiles against.
++        if (entry == mPending.end() && header.tiles > 0) return std::nullopt;
++        if (entry != mPending.end()) reply.size = entry->second.size;
++    }
++    uint64_t total = 0;
++    for (uint32_t index = 0; index < header.tiles; ++index) {
++        Tile tile{};
++        if (!readAll(connection, &tile, sizeof(tile)) ||
++            !validTile(tile, reply.size.width, reply.size.height)) {
++            ALOGE("Bad capture tile");
++            return std::nullopt;
++        }
++        total += tileBytes(tile);
++        if (total > kMaxReplyBytes) return std::nullopt;
++        sp<GraphicBuffer> buffer;
++        if (wanted) {
++            buffer = sp<GraphicBuffer>::make(tile.width, tile.height, PIXEL_FORMAT_RGBA_8888, 1,
++                                             kPictureUsage, "HostCapture");
++            if (buffer->initCheck() != NO_ERROR) buffer = nullptr;
++        }
++        void* pixels = nullptr;
++        if (buffer != nullptr &&
++            buffer->lock(GraphicBuffer::USAGE_SW_WRITE_OFTEN, &pixels) != NO_ERROR) {
++            buffer = nullptr;
++        }
++        if (buffer == nullptr) {
++            if (!skip(connection, tileBytes(tile))) return std::nullopt;
++            continue;
++        }
++        const size_t row = static_cast<size_t>(tile.width) * 4;
++        const size_t stride = static_cast<size_t>(buffer->getStride()) * 4;
++        bool complete = true;
++        for (uint32_t line = 0; line < tile.height && complete; ++line) {
++            complete = readAll(connection, static_cast<uint8_t*>(pixels) + line * stride, row);
++        }
++        buffer->unlock();
++        if (!complete) return std::nullopt;
++        reply.tiles.push_back(ReplyTile{
++                Rect(static_cast<int32_t>(tile.x), static_cast<int32_t>(tile.y),
++                     static_cast<int32_t>(tile.x + tile.width),
++                     static_cast<int32_t>(tile.y + tile.height)),
++                std::move(buffer)});
++    }
++    return reply;
++}
++
++uint32_t HostCapture::ask(Kind kind, uint32_t region, PictureSize size, ui::Size panel,
++                          bool mirror) {
++    std::lock_guard lock(mMutex);
++    if (!mReady || mConnection < 0) return 0;
++    if (++mNextId == 0) ++mNextId;
++    const uint32_t id = mNextId;
++    const Request request{kRequestMagic,
++                          id,
++                          static_cast<uint32_t>(kind),
++                          region,
++                          size.width,
++                          size.height,
++                          static_cast<uint32_t>(std::max(panel.width, 0)),
++                          static_cast<uint32_t>(std::max(panel.height, 0))};
++    mPending[id] = Entry{.size = size, .mirror = mirror};
++    if (!writeAll(mConnection, &request, sizeof(request))) {
++        // A host that stopped reading is let go; it connects again.
++        ::shutdown(mConnection, SHUT_RDWR);
++        mPending.erase(id);
++        return 0;
++    }
++    return id;
++}
++
++std::optional<Reply> HostCapture::await(uint32_t id, int64_t deadline) {
++    std::unique_lock lock(mMutex);
++    const auto until = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadline));
++    mReplied.wait_until(lock, until, [&] {
++        const auto entry = mPending.find(id);
++        return entry == mPending.end() || entry->second.done;
++    });
++    const auto entry = mPending.find(id);
++    if (entry == mPending.end()) return std::nullopt;
++    if (!entry->second.done) {
++        entry->second.wanted = false;
++        return std::nullopt;
++    }
++    auto reply = std::move(entry->second.reply);
++    mPending.erase(entry);
++    return reply;
++}
++
++std::optional<Reply> HostCapture::take(uint32_t id) {
++    std::lock_guard lock(mMutex);
++    const auto entry = mPending.find(id);
++    if (entry == mPending.end() || !entry->second.done) return std::nullopt;
++    auto reply = std::move(entry->second.reply);
++    mPending.erase(entry);
++    return reply;
++}
++
++void HostCapture::forget(uint32_t id) {
++    std::lock_guard lock(mMutex);
++    const auto entry = mPending.find(id);
++    if (entry == mPending.end()) return;
++    if (entry->second.done) {
++        mPending.erase(entry);
++    } else {
++        entry->second.wanted = false;
++    }
++}
++
++void HostCapture::wakeAt(int64_t when) {
++    {
++        std::lock_guard lock(mWakeMutex);
++        if (mWakeAt && *mWakeAt <= when) return;
++        mWakeAt = when;
++    }
++    mWakeChanged.notify_all();
++}
++
++void HostCapture::timer() {
++    std::unique_lock lock(mWakeMutex);
++    for (;;) {
++        if (!mWakeAt) {
++            mWakeChanged.wait(lock);
++            continue;
++        }
++        const int64_t due = *mWakeAt;
++        if (now() < due) {
++            mWakeChanged.wait_until(lock,
++                                    std::chrono::steady_clock::time_point(
++                                            std::chrono::nanoseconds(due)));
++            continue;
++        }
++        mWakeAt.reset();
++        lock.unlock();
++        if (mWake) mWake();
++        lock.lock();
++    }
++}
++
++std::shared_ptr<CapturePictures> HostCapture::capture(const ui::Transform& panel,
++                                                      ui::Size panelSize, float scale,
++                                                      int64_t deadline) {
++    return std::make_shared<CapturePictures>(*this, panel, panelSize, scale, deadline);
++}
++
++std::shared_ptr<MirrorPictures> HostCapture::mirror() {
++    return std::make_shared<MirrorPictures>(*this);
++}
++
++CapturePictures::CapturePictures(HostCapture& stream, const ui::Transform& panel,
++                                 ui::Size panelSize, float scale, int64_t deadline)
++      : mStream(stream),
++        mPanel(panel),
++        mPanelSize(panelSize),
++        mScale(scale),
++        mDeadline(deadline),
++        mStart(now()) {}
++
++CapturePictures::~CapturePictures() {
++    for (const auto& [_, id] : mRegionIds) mStream.forget(id);
++    if (mTopId != 0 && !mTop) mStream.forget(mTopId);
++    if (mAsked > 0) {
++        ALOGI("Capture: %zu host pictures asked, %zu drawn, %lld ms", mAsked, mDrawn,
++              static_cast<long long>((now() - mStart) / 1'000'000));
++    }
++}
++
++bool CapturePictures::ask(const std::vector<const compositionengine::LayerFECompositionState*>& layers,
++                          const Rect& viewport, bool top) {
++    std::lock_guard lock(mMutex);
++    for (const auto* layer : layers) {
++        if (layer == nullptr) continue;
++        const auto region = regionOf(layer->sidebandStream);
++        if (!region || mRegionIds.contains(*region)) continue;
++        const auto geometry = regionGeometry(*layer, viewport, mPanel, mScale);
++        if (!geometry) continue;
++        if (const uint32_t id =
++                    mStream.ask(Kind::Region, *region, geometry->size, mPanelSize, false)) {
++            mRegionIds[*region] = id;
++            ++mAsked;
++        }
++    }
++    if (top) {
++        const auto size = pictureSize(static_cast<float>(mPanelSize.width),
++                                      static_cast<float>(mPanelSize.height), mScale);
++        if (size) {
++            mTopId = mStream.ask(Kind::Top, 0, *size, mPanelSize, false);
++            if (mTopId != 0) ++mAsked;
++        }
++    }
++    return mAsked > 0;
++}
++
++std::shared_ptr<renderengine::ExternalTexture> CapturePictures::region(uint32_t id,
++                                                                       ui::Size size) {
++    std::lock_guard lock(mMutex);
++    if (const auto known = mRegions.find(id); known != mRegions.end()) return known->second;
++    auto asked = mRegionIds.find(id);
++    if (asked == mRegionIds.end()) {
++        // A layer the capture did not list beforehand.
++        const uint32_t requestId =
++                mStream.ask(Kind::Region, id,
++                            PictureSize{static_cast<uint32_t>(std::max(size.width, 1)),
++                                        static_cast<uint32_t>(std::max(size.height, 1))},
++                            mPanelSize, false);
++        if (requestId == 0) return nullptr;
++        ++mAsked;
++        asked = mRegionIds.emplace(id, requestId).first;
++    }
++    const uint32_t requestId = asked->second;
++    mRegionIds.erase(asked);
++    const auto reply = mStream.await(requestId, mDeadline);
++    std::shared_ptr<renderengine::ExternalTexture> texture;
++    if (reply) {
++        texture = textureOf(mStream, regionBuffer(*reply));
++        if (texture) ++mDrawn;
++    }
++    mRegions[id] = texture;
++    return texture;
++}
++
++void CapturePictures::appendTop(std::vector<compositionengine::LayerFE::LayerSettings>& layers) {
++    std::lock_guard lock(mMutex);
++    if (!mTop) {
++        mTop.emplace();
++        if (mTopId != 0) {
++            if (const auto reply = mStream.await(mTopId, mDeadline)) {
++                *mTop = topLayers(mStream, *reply, mPanel, mPanelSize);
++                if (!mTop->empty()) ++mDrawn;
++            }
++        }
++    }
++    layers.insert(layers.end(), mTop->begin(), mTop->end());
++}
++
++MirrorPictures::~MirrorPictures() {
++    for (const auto& [_, slot] : mSlots) {
++        if (slot.inFlight != 0) mStream.forget(slot.inFlight);
++    }
++}
++
++void MirrorPictures::update(const ui::Transform& panel, ui::Size panelSize, float scale) {
++    std::lock_guard lock(mMutex);
++    mPanel = panel;
++    mPanelSize = panelSize;
++    mScale = scale;
++}
++
++ui::Transform MirrorPictures::panel() const {
++    std::lock_guard lock(mMutex);
++    return mPanel;
++}
++
++float MirrorPictures::scale() const {
++    std::lock_guard lock(mMutex);
++    return mScale;
++}
++
++MirrorPictures::Slot& MirrorPictures::refresh(Kind kind, uint32_t region, PictureSize size) {
++    const int64_t time = now();
++    prune(time);
++    auto& slot = mSlots[{static_cast<uint32_t>(kind), region}];
++    slot.usedAt = time;
++    if (slot.inFlight != 0) {
++        if (auto reply = mStream.take(slot.inFlight)) {
++            slot.inFlight = 0;
++            slot.state.askedAt = -1;
++            slot.state.answeredAt = time;
++            slot.state.size = reply->size;
++            // While the host cannot draw, the mirror keeps its last picture.
++            if (reply->status != Status::Unavailable) {
++                if (kind == Kind::Top) {
++                    slot.top = topLayers(mStream, *reply, mPanel, mPanelSize);
++                } else {
++                    slot.texture = textureOf(mStream, regionBuffer(*reply));
++                }
++            }
++        } else if (time - slot.state.askedAt >= kMirrorGiveUpNs) {
++            mStream.forget(slot.inFlight);
++            slot.inFlight = 0;
++            slot.state.askedAt = -1;
++        }
++    }
++    if (mirrorShouldAsk(slot.state, time, size)) {
++        if (const uint32_t id = mStream.ask(kind, region, size, mPanelSize, true)) {
++            slot.inFlight = id;
++            slot.state.askedAt = time;
++            countMirrorAsk(time);
++        }
++    } else if (slot.inFlight == 0) {
++        mStream.wakeAt(mirrorNextAsk(slot.state));
++    }
++    return slot;
++}
++
++void MirrorPictures::prune(int64_t time) {
++    // What the mirror stopped showing lets its pictures go.
++    std::erase_if(mSlots, [&](const auto& entry) {
++        const bool unused = time - entry.second.usedAt > 2 * kMirrorGiveUpNs;
++        if (unused && entry.second.inFlight != 0) mStream.forget(entry.second.inFlight);
++        return unused;
++    });
++}
++
++std::shared_ptr<renderengine::ExternalTexture> MirrorPictures::region(uint32_t id,
++                                                                      ui::Size size) {
++    std::lock_guard lock(mMutex);
++    const PictureSize wanted{static_cast<uint32_t>(std::max(size.width, 1)),
++                             static_cast<uint32_t>(std::max(size.height, 1))};
++    return refresh(Kind::Region, id, wanted).texture;
++}
++
++void MirrorPictures::appendTop(std::vector<compositionengine::LayerFE::LayerSettings>& layers) {
++    std::lock_guard lock(mMutex);
++    const auto size = pictureSize(static_cast<float>(mPanelSize.width),
++                                  static_cast<float>(mPanelSize.height), mScale);
++    if (!size) return;
++    const auto& top = refresh(Kind::Top, 0, *size).top;
++    layers.insert(layers.end(), top.begin(), top.end());
++}
++
++} // namespace android::hostcapture
+diff --git a/services/surfaceflinger/HostCapture.h b/services/surfaceflinger/HostCapture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8b5a72979a3cf11e119d3c6aec22eeb21cfb17f
+--- /dev/null
++++ b/services/surfaceflinger/HostCapture.h
+@@ -0,0 +1,223 @@
++/*
++ * Copyright 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <atomic>
++#include <condition_variable>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <vector>
++
++#include <compositionengine/HostPictures.h>
++#include <compositionengine/LayerFECompositionState.h>
++#include <math/mat4.h>
++#include <renderengine/RenderEngine.h>
++#include <ui/FloatRect.h>
++#include <ui/GraphicBuffer.h>
++#include <ui/Rect.h>
++#include <ui/Size.h>
++#include <ui/Transform.h>
++#include <utils/NativeHandle.h>
++#include <utils/StrongPointer.h>
++
++#include "HostCaptureProtocol.h"
++
++namespace android::hostcapture {
++
++// The region a layer's sideband stream names, if it names one.
++std::optional<uint32_t> regionOf(const sp<NativeHandle>& sidebandStream);
++
++// Where a region's picture goes in its layer's client composition: the part
++// of the layer's bounds the output shows, in the layer's space; the
++// picture's size; and the texture transform that turns the picture, drawn as
++// the panel shows the region, to the layer's own orientation.
++struct RegionGeometry {
++    FloatRect bounds;
++    PictureSize size;
++    mat4 textureTransform;
++};
++
++// `viewport` is the output's layer stack rectangle, `panel` the transform
++// from the output's layer stack space to the panel, `scale` output pixels
++// per layer stack pixel.
++std::optional<RegionGeometry> regionGeometry(const compositionengine::LayerFECompositionState& layer,
++                                             const Rect& viewport, const ui::Transform& panel,
++                                             float scale);
++
++// The time on the clock deadlines use, in nanoseconds.
++int64_t now();
++
++// One tile of a reply, in picture pixels, uploaded.
++struct ReplyTile {
++    Rect rect;
++    sp<GraphicBuffer> buffer;
++};
++
++struct Reply {
++    Status status = Status::Unavailable;
++    PictureSize size{0, 0};
++    std::vector<ReplyTile> tiles;
++};
++
++class CapturePictures;
++class MirrorPictures;
++
++// The capture stream: SurfaceFlinger listens on vsock kPort, and the host
++// that connects answers its requests. One connection at a time; a new one
++// replaces the old. Nothing is asked while no host is connected.
++class HostCapture {
++public:
++    static HostCapture& instance();
++
++    // Starts listening. `wake` is called, on a thread of the stream's, when a
++    // mirror should compose again: its next picture came or is due.
++    void start(renderengine::RenderEngine& renderEngine, std::function<void()> wake);
++
++    bool connected() const { return mReady.load(std::memory_order_relaxed); }
++    renderengine::RenderEngine* renderEngine() const { return mRenderEngine; }
++
++    // Sends a request; 0 when no host is connected or it could not be sent.
++    uint32_t ask(Kind kind, uint32_t region, PictureSize size, ui::Size panel, bool mirror);
++    // The reply to request `id`, waiting until `deadline` (now()); none when
++    // it did not come in time or the connection ended.
++    std::optional<Reply> await(uint32_t id, int64_t deadline);
++    // The reply to request `id` if it came, without waiting.
++    std::optional<Reply> take(uint32_t id);
++    // Request `id` is no longer wanted: a late reply is dropped.
++    void forget(uint32_t id);
++    // Calls `wake` at `when` (now()), or earlier if another wake is due.
++    void wakeAt(int64_t when);
++
++    // Pictures for one capture; nothing is asked until CapturePictures::ask.
++    std::shared_ptr<CapturePictures> capture(const ui::Transform& panel, ui::Size panelSize,
++                                             float scale, int64_t deadline);
++    // Pictures for a mirroring virtual display.
++    std::shared_ptr<MirrorPictures> mirror();
++
++private:
++    struct Entry {
++        PictureSize size{0, 0};
++        bool mirror = false;
++        bool wanted = true;
++        bool done = false;
++        Reply reply;
++    };
++
++    void listen();
++    void adopt(int connection);
++    void read(int connection, uint64_t generation);
++    std::optional<Reply> readReply(int connection, const ReplyHeader& header);
++    void timer();
++
++    renderengine::RenderEngine* mRenderEngine = nullptr;
++    std::function<void()> mWake;
++    std::atomic<bool> mStarted{false};
++    std::atomic<bool> mReady{false};
++
++    std::mutex mMutex;
++    std::condition_variable mReplied;
++    int mConnection = -1;
++    uint64_t mGeneration = 0;
++    uint32_t mNextId = 0;
++    std::map<uint32_t, Entry> mPending;
++
++    std::mutex mWakeMutex;
++    std::condition_variable mWakeChanged;
++    std::optional<int64_t> mWakeAt;
++};
++
++// A capture's pictures: every region its layers name and, for a capture of
++// the whole display, the picture over it, asked at once and waited for until
++// the capture's deadline. A picture that does not come leaves the capture as
++// it was without one.
++class CapturePictures final : public compositionengine::HostPictures {
++public:
++    CapturePictures(HostCapture& stream, const ui::Transform& panel, ui::Size panelSize,
++                    float scale, int64_t deadline);
++    ~CapturePictures() override;
++
++    // Asks for the region of each visible layer of `layers` whose sideband
++    // stream names one, shown inside `viewport`, and with `top` for the
++    // picture over the display. Answers whether anything was asked.
++    bool ask(const std::vector<const compositionengine::LayerFECompositionState*>& layers,
++             const Rect& viewport, bool top);
++    bool top() const { return mTopId != 0; }
++
++    ui::Transform panel() const override { return mPanel; }
++    float scale() const override { return mScale; }
++    std::shared_ptr<renderengine::ExternalTexture> region(uint32_t id, ui::Size size) override;
++    void appendTop(std::vector<compositionengine::LayerFE::LayerSettings>& layers) override;
++
++private:
++    HostCapture& mStream;
++    const ui::Transform mPanel;
++    const ui::Size mPanelSize;
++    const float mScale;
++    const int64_t mDeadline;
++    const int64_t mStart;
++    std::mutex mMutex;
++    std::map<uint32_t, uint32_t> mRegionIds;
++    std::map<uint32_t, std::shared_ptr<renderengine::ExternalTexture>> mRegions;
++    uint32_t mTopId = 0;
++    std::optional<std::vector<compositionengine::LayerFE::LayerSettings>> mTop;
++    size_t mAsked = 0;
++    size_t mDrawn = 0;
++};
++
++// A mirror's pictures: it composes with the newest it has and asks for the
++// next at most every kMirrorPeriodNs, so it never waits for the host; the
++// stream wakes it to compose again when the next one comes or is due.
++class MirrorPictures final : public compositionengine::HostPictures {
++public:
++    explicit MirrorPictures(HostCapture& stream) : mStream(stream) {}
++    ~MirrorPictures() override;
++
++    // The mirrored display's transform from its layer stack to its panel and
++    // its panel's size, and the mirror's output pixels per layer stack pixel.
++    void update(const ui::Transform& panel, ui::Size panelSize, float scale);
++
++    ui::Transform panel() const override;
++    float scale() const override;
++    std::shared_ptr<renderengine::ExternalTexture> region(uint32_t id, ui::Size size) override;
++    void appendTop(std::vector<compositionengine::LayerFE::LayerSettings>& layers) override;
++
++private:
++    struct Slot {
++        MirrorSlot state;
++        uint32_t inFlight = 0;
++        int64_t usedAt = 0;
++        std::shared_ptr<renderengine::ExternalTexture> texture;
++        std::vector<compositionengine::LayerFE::LayerSettings> top;
++    };
++
++    // Both with mMutex held.
++    Slot& refresh(Kind kind, uint32_t region, PictureSize size);
++    void prune(int64_t now);
++
++    HostCapture& mStream;
++    mutable std::mutex mMutex;
++    ui::Transform mPanel;
++    ui::Size mPanelSize;
++    float mScale = 1.f;
++    std::map<std::pair<uint32_t, uint32_t>, Slot> mSlots;
++};
++
++} // namespace android::hostcapture
+diff --git a/services/surfaceflinger/HostCaptureProtocol.h b/services/surfaceflinger/HostCaptureProtocol.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c6f202241a1bb3f550500e2761b5b02b1438ccad
+--- /dev/null
++++ b/services/surfaceflinger/HostCaptureProtocol.h
+@@ -0,0 +1,206 @@
++/*
++ * Copyright 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++// The capture stream between SurfaceFlinger and a host that draws parts of the
++// display itself: the regions a sideband stream names, under the frame, and
++// what it draws over the display. SurfaceFlinger listens on a vsock port; the
++// host connects, and for each capture or mirrored frame that shows a region or
++// a whole display SurfaceFlinger asks for the host's pictures of them. This
++// header holds the wire format and the decisions, with no Android dependency.
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <optional>
++
++namespace android::hostcapture {
++
++// The vsock port SurfaceFlinger listens on.
++constexpr uint32_t kPort = 5566;
++
++// A sideband stream that names a region the host fills holds no file
++// descriptor and two ints: this magic ("KHOL") and the region's id.
++constexpr uint32_t kSidebandMagic = 0x4c4f484bU;
++
++constexpr uint32_t kGuestHelloMagic = 0x3147434bU; // "KCG1"
++constexpr uint32_t kHostHelloMagic = 0x3148434bU;  // "KCH1"
++constexpr uint32_t kRequestMagic = 0x5152434bU;    // "KCRQ"
++constexpr uint32_t kReplyMagic = 0x5052434bU;      // "KCRP"
++constexpr uint32_t kVersion = 1;
++
++// Bounds on what a reply may carry; a reply beyond them ends the connection.
++constexpr uint32_t kMaxSide = 8192;
++constexpr uint32_t kMaxTiles = 8;
++constexpr uint64_t kMaxReplyBytes = 64ULL << 20;
++
++// How long a capture waits for all of its pictures: a capture of a display,
++// and a capture of layers (task snapshots, transitions).
++constexpr int64_t kDisplayCaptureBudgetNs = 500'000'000;
++constexpr int64_t kLayerCaptureBudgetNs = 250'000'000;
++// A mirror never waits: it shows its newest picture and asks for the next one
++// at most this often (10 per second), and gives up on a request unanswered
++// this long.
++constexpr int64_t kMirrorPeriodNs = 100'000'000;
++constexpr int64_t kMirrorGiveUpNs = 1'000'000'000;
++
++enum class Kind : uint32_t {
++    // The picture of one region, the size of its frame.
++    Region = 1,
++    // What the host draws over the whole display, which may be nothing.
++    Top = 2,
++};
++
++enum class Status : uint32_t {
++    // The reply carries the picture's tiles.
++    Picture = 0,
++    // The host has nothing there: no view for the region, nothing over the
++    // display. A Top reply with no tile says the same.
++    None = 1,
++    // The host cannot draw now, as while it is in the background.
++    Unavailable = 2,
++};
++
++// Every field is a little-endian u32.
++struct Hello {
++    uint32_t magic;
++    uint32_t version;
++    uint32_t flags;
++};
++
++struct Request {
++    uint32_t magic;
++    uint32_t id;
++    uint32_t kind;
++    // The region's id; 0 for Top.
++    uint32_t region;
++    // The picture's size in pixels.
++    uint32_t width;
++    uint32_t height;
++    // The size of the display the picture belongs to, in its own (panel)
++    // pixels: a Top picture covers all of it, scaled to width x height.
++    uint32_t displayWidth;
++    uint32_t displayHeight;
++};
++
++struct ReplyHeader {
++    uint32_t magic;
++    uint32_t id;
++    uint32_t status;
++    uint32_t tiles;
++};
++
++// A tile's place in the picture; width * height * 4 bytes of RGBA, alpha
++// premultiplied, rows top to bottom with no padding, follow it.
++struct Tile {
++    uint32_t x;
++    uint32_t y;
++    uint32_t width;
++    uint32_t height;
++};
++
++static_assert(sizeof(Hello) == 12);
++static_assert(sizeof(Request) == 32);
++static_assert(sizeof(ReplyHeader) == 16);
++static_assert(sizeof(Tile) == 16);
++
++struct PictureSize {
++    uint32_t width;
++    uint32_t height;
++    bool operator==(const PictureSize&) const = default;
++};
++
++// The region a sideband stream's handle names, from its fd count, int count
++// and data; none for any other stream.
++inline std::optional<uint32_t> regionOfSideband(int fds, int ints, const int* data) {
++    if (fds != 0 || ints != 2 || data == nullptr ||
++        static_cast<uint32_t>(data[0]) != kSidebandMagic) {
++        return std::nullopt;
++    }
++    return static_cast<uint32_t>(data[1]);
++}
++
++// The size of the picture of something `width` x `height` display pixels
++// large, shown at `scale` output pixels per display pixel: never larger than
++// the display shows it, at least one pixel, at most kMaxSide. None for an
++// empty or invalid extent.
++inline std::optional<PictureSize> pictureSize(float width, float height, float scale) {
++    if (!(width >= 1.f) || !(height >= 1.f) || !std::isfinite(width) || !std::isfinite(height)) {
++        return std::nullopt;
++    }
++    const float factor = std::isfinite(scale) && scale > 0.f ? std::min(scale, 1.f) : 1.f;
++    auto side = [factor](float extent) {
++        const float scaled = std::round(extent * factor);
++        return static_cast<uint32_t>(std::clamp(scaled, 1.f, static_cast<float>(kMaxSide)));
++    };
++    return PictureSize{side(width), side(height)};
++}
++
++// Whether a reply header answers a request of this connection: the magic, a
++// known status, and at most kMaxTiles tiles, none unless it is a picture.
++inline bool validReplyHeader(const ReplyHeader& header) {
++    if (header.magic != kReplyMagic || header.tiles > kMaxTiles) return false;
++    switch (static_cast<Status>(header.status)) {
++        case Status::Picture:
++            return true;
++        case Status::None:
++        case Status::Unavailable:
++            return header.tiles == 0;
++    }
++    return false;
++}
++
++// Whether a tile lies inside a width x height picture and has pixels.
++inline bool validTile(const Tile& tile, uint32_t width, uint32_t height) {
++    return tile.width > 0 && tile.height > 0 && tile.width <= kMaxSide &&
++            tile.height <= kMaxSide && tile.x <= width && tile.y <= height &&
++            tile.width <= width - tile.x && tile.height <= height - tile.y;
++}
++
++inline uint64_t tileBytes(const Tile& tile) {
++    return static_cast<uint64_t>(tile.width) * tile.height * 4;
++}
++
++// A mirror's newest picture of one thing, and its request in flight.
++struct MirrorSlot {
++    // When the newest picture (or the answer that there is none) arrived;
++    // negative while there is none.
++    int64_t answeredAt = -1;
++    // When the request in flight went out; negative while none is.
++    int64_t askedAt = -1;
++    // The size the newest answer was for.
++    PictureSize size{0, 0};
++};
++
++// Whether a mirror asks for a new picture of `wanted` size at `now`: none is
++// in flight (one unanswered for kMirrorGiveUpNs no longer counts), and it has
++// no answer yet, or its answer is for another size, or kMirrorPeriodNs passed
++// since it came.
++inline bool mirrorShouldAsk(const MirrorSlot& slot, int64_t now, PictureSize wanted) {
++    if (slot.askedAt >= 0 && now - slot.askedAt < kMirrorGiveUpNs) return false;
++    if (slot.answeredAt < 0 || !(slot.size == wanted)) return true;
++    return now - slot.answeredAt >= kMirrorPeriodNs;
++}
++
++// When a mirror that just showed its newest answer should compose again to
++// ask for the next: kMirrorPeriodNs after that answer came.
++inline int64_t mirrorNextAsk(const MirrorSlot& slot) {
++    return slot.answeredAt < 0 ? 0 : slot.answeredAt + kMirrorPeriodNs;
++}
++
++} // namespace android::hostcapture
+diff --git a/services/surfaceflinger/LayerFE.cpp b/services/surfaceflinger/LayerFE.cpp
+index 32c3f3888e7ce9039253d756a84edd7e10a93f61..fefe49faffbc7426f1f0eea9d93e6bfdc1f7eac3 100644
+--- a/services/surfaceflinger/LayerFE.cpp
++++ b/services/surfaceflinger/LayerFE.cpp
+@@ -23,6 +23,7 @@
+ #include <math/vec3.h>
+ #include <system/window.h>
+ 
++#include "HostCapture.h"
+ #include "LayerFE.h"
+ #include "SurfaceFlinger.h"
+ #include "ui/FenceResult.h"
+@@ -241,6 +242,9 @@ void LayerFE::prepareBufferStateClientComposition(
+     if (CC_UNLIKELY(!mSnapshot->externalTexture)) {
+         // If there is no buffer for the layer or we have sidebandstream where there is no
+         // activeBuffer, then we need to return LayerSettings.
++        if (targetSettings.hostPictures != nullptr) {
++            prepareHostRegionClientComposition(layerSettings, targetSettings);
++        }
+         return;
+     }
+     bool blackOutLayer = (mSnapshot->hasProtectedContent && !targetSettings.isProtected) ||
+@@ -346,6 +350,38 @@ void LayerFE::prepareBufferStateClientComposition(
+     return;
+ }
+ 
++void LayerFE::prepareHostRegionClientComposition(
++        compositionengine::LayerFE::LayerSettings& layerSettings,
++        compositionengine::LayerFE::ClientCompositionTargetSettings& targetSettings) const {
++    const auto region = hostcapture::regionOf(mSnapshot->sidebandStream);
++    if (!region) {
++        return;
++    }
++    auto& pictures = *targetSettings.hostPictures;
++    const auto geometry = hostcapture::regionGeometry(*mSnapshot, targetSettings.viewport,
++                                                      pictures.panel(), pictures.scale());
++    if (!geometry) {
++        return;
++    }
++    auto texture = pictures.region(*region,
++                                   ui::Size(static_cast<int32_t>(geometry->size.width),
++                                            static_cast<int32_t>(geometry->size.height)));
++    if (!texture) {
++        return;
++    }
++    // The picture covers the part of the layer the output shows, which is
++    // where the display leaves the hole the host fills.
++    layerSettings.geometry.boundaries = geometry->bounds;
++    layerSettings.source.buffer.buffer = texture;
++    layerSettings.source.buffer.isOpaque = false;
++    layerSettings.source.buffer.usePremultipliedAlpha = true;
++    layerSettings.source.buffer.useTextureFiltering = true;
++    layerSettings.source.buffer.textureTransform = geometry->textureTransform;
++    layerSettings.sourceDataspace = ui::Dataspace::V0_SRGB;
++    layerSettings.bufferId = texture->getId();
++    layerSettings.sequence = mSnapshot->sequence;
++}
++
+ void LayerFE::prepareShadowClientComposition(LayerFE::LayerSettings& caster,
+                                              const Rect& layerStackRect) const {
+     ShadowSettings state = mSnapshot->shadowSettings;
+diff --git a/services/surfaceflinger/LayerFE.h b/services/surfaceflinger/LayerFE.h
+index 2f0fda60cc921169d2485a93e06ae574867e0153..9de26c349b58e0429a49d273342660eacb5a9804 100644
+--- a/services/surfaceflinger/LayerFE.h
++++ b/services/surfaceflinger/LayerFE.h
+@@ -78,6 +78,11 @@ private:
+     void prepareClearClientComposition(LayerFE::LayerSettings&, bool blackout) const;
+     void prepareShadowClientComposition(LayerFE::LayerSettings& caster,
+                                         const Rect& layerStackRect) const;
++    // A sideband stream that names a region the host draws shows the host's
++    // picture of it in an output that copies the display.
++    void prepareHostRegionClientComposition(
++            compositionengine::LayerFE::LayerSettings&,
++            compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
+     void prepareBufferStateClientComposition(
+             compositionengine::LayerFE::LayerSettings&,
+             compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 9128394aa18b24846745d673566117732774fb07..e0d370b4844c4e62b622061bc6a70579d4233a95 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -154,6 +154,7 @@
+ #include "FrontEnd/LayerLog.h"
+ #include "FrontEnd/LayerSnapshot.h"
+ #include "HdrLayerInfoReporter.h"
++#include "HostCapture.h"
+ #include "Jank/JankTracker.h"
+ #include "Layer.h"
+ #include "LayerProtoHelper.h"
+@@ -990,6 +991,10 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
+ 
+     ClientCache::getInstance().setRenderEngine(&getRenderEngine());
+ 
++    // A host that draws parts of the display itself gives captures and
++    // mirrors its pictures of them.
++    hostcapture::HostCapture::instance().start(getRenderEngine(), [this] { scheduleHostPictures(); });
++
+     mHasReliablePresentFences =
+             !getHwComposer().hasCapability(Capability::PRESENT_FENCE_IS_NOT_RELIABLE);
+ 
+@@ -3393,6 +3398,8 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+     const auto presentTime = systemTime();
+     refreshArgs.refreshStartTime = presentTime;
+ 
++    updateHostPictureOutputs();
++
+     auto optionalOffloadedRefreshArgs =
+             addOutputsToRefreshArgs(pacesetterId, refreshArgs, frameTargeters);
+ 
+@@ -5287,6 +5294,98 @@ void SurfaceFlinger::doCommitTransactions() {
+     mCurrentState.colorMatrixChanged = false;
+ }
+ 
++void SurfaceFlinger::scheduleHostPictures() {
++    // A mirror's next host picture came or is due: its virtual display
++    // composes again.
++    static_cast<void>(mScheduler->schedule([this]() FTL_FAKE_GUARD(kMainThreadContext) {
++        bool dirty = false;
++        for (const auto& [_, display] : FTL_FAKE_GUARD(mStateLock, mDisplays)) {
++            auto output = display->getCompositionDisplay();
++            if (!display->isVirtual() || !output->getState().hostPictures) continue;
++            auto& state = output->editState();
++            state.dirtyRegion.set(state.displaySpace.getBoundsAsRect());
++            dirty = true;
++        }
++        if (dirty) scheduleComposite(FrameHint::kActive);
++    }));
++}
++
++void SurfaceFlinger::updateHostPictureOutputs() {
++    // A virtual display shows the host's pictures while a host gives them;
++    // the picture over the display goes on one that mirrors the internal
++    // display.
++    auto& stream = hostcapture::HostCapture::instance();
++    const bool connected = stream.connected();
++    sp<const DisplayDevice> internal;
++    for (const auto& [_, display] : FTL_FAKE_GUARD(mStateLock, mDisplays)) {
++        if (!display->isVirtual()) continue;
++        auto& state = display->getCompositionDisplay()->editState();
++        if (!connected) {
++            state.hostPictures = nullptr;
++            state.hostTop = false;
++            continue;
++        }
++        if (!internal) internal = FTL_FAKE_GUARD(mStateLock, getFrontInternalDisplayLocked());
++        if (!internal) return;
++        if (!state.hostPictures) state.hostPictures = stream.mirror();
++        const auto& internalState = internal->getCompositionDisplay()->getState();
++        const auto& toDisplay = state.transform;
++        const float scale = std::sqrt(std::abs(toDisplay.dsdx() * toDisplay.dtdy() -
++                                               toDisplay.dtdx() * toDisplay.dsdy()));
++        std::static_pointer_cast<hostcapture::MirrorPictures>(state.hostPictures)
++                ->update(internalState.transform, internalState.displaySpace.getBounds(), scale);
++        state.hostTop = mirrorsLayerStack(display->getLayerStack(), internal->getLayerStack());
++    }
++}
++
++bool SurfaceFlinger::mirrorsLayerStack(ui::LayerStack layerStack, ui::LayerStack mirrored) const {
++    if (layerStack == mirrored) return true;
++    for (const auto& layer : mLayerLifecycleManager.getLayers()) {
++        if (layer->layerStackToMirror == mirrored && layer->layerStack == layerStack) return true;
++    }
++    return false;
++}
++
++std::shared_ptr<hostcapture::CapturePictures> SurfaceFlinger::hostPicturesForCapture(
++        const ScreenshotArgs& args) {
++    auto& stream = hostcapture::HostCapture::instance();
++    // Region sampling never asks the host.
++    if (!stream.connected() || std::holds_alternative<std::monostate>(args.captureTypeVariant) ||
++        args.sourceCrop.isEmpty()) {
++        return nullptr;
++    }
++    ui::Transform panel;
++    ui::Size panelSize;
++    ui::LayerStack internalStack;
++    {
++        Mutex::Autolock lock(mStateLock);
++        const auto internal = getFrontInternalDisplayLocked();
++        if (!internal) return nullptr;
++        const auto& state = internal->getCompositionDisplay()->getState();
++        panel = state.transform;
++        panelSize = state.displaySpace.getBounds();
++        internalStack = internal->getLayerStack();
++    }
++    const bool layers = std::holds_alternative<uint32_t>(args.captureTypeVariant);
++    // A capture of layers draws them in its own space, from which
++    // args.transform's inverse leads back to the layer stack.
++    if (layers) panel = panel * args.transform.inverse();
++    const float scale =
++            std::max(static_cast<float>(args.size.width) / args.sourceCrop.getWidth(),
++                     static_cast<float>(args.size.height) / args.sourceCrop.getHeight());
++    const int64_t budget =
++            layers ? hostcapture::kLayerCaptureBudgetNs : hostcapture::kDisplayCaptureBudgetNs;
++    auto pictures = stream.capture(panel, panelSize, scale, hostcapture::now() + budget);
++    std::vector<const compositionengine::LayerFECompositionState*> snapshots;
++    snapshots.reserve(args.layers.size());
++    for (const auto& [_, layerFE] : args.layers) snapshots.push_back(layerFE->mSnapshot.get());
++    // The picture over the display goes on a capture of the whole internal
++    // display.
++    const bool top = !layers && args.snapshotRequest.layerStack == internalStack;
++    if (!pictures->ask(snapshots, args.sourceCrop, top)) return nullptr;
++    return pictures;
++}
++
+ void SurfaceFlinger::invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty) {
+     const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
+     for (const auto& [token, displayDevice] : displays) {
+@@ -8555,6 +8654,15 @@ void SurfaceFlinger::captureScreenCommon(ScreenshotArgs& args, ui::PixelFormat r
+ 
+     args.captureListener = captureListener;
+ 
++    // While the host shows only its picture in picture (sys.idroid.drawing is
++    // false), the GPU is the host's and nothing the guest renders finishes
++    // until it returns: a capture fails at once instead of waiting.
++    if (!base::GetBoolProperty("sys.idroid.drawing"s, true)) {
++        ALOGD("Capture refused while the host holds the display");
++        invokeScreenCaptureError(WOULD_BLOCK, captureListener);
++        return;
++    }
++
+     auto result = setScreenshotSnapshotsAndDisplayState(args, reqPixelFormat);
+     if (!result.ok()) {
+         invokeScreenCaptureError(result.error(), captureListener);
+@@ -8888,6 +8996,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
+     const bool enableLocalTonemapping =
+             FlagManager::getInstance().local_tonemap_screenshots() && !args.preserveDisplayColors;
+ 
++    auto hostPictures = hostPicturesForCapture(args);
++
+     captureResults.capturedDataspace =
+             pickBestDataspace(args.dataspace, args.colorMode, captureResults.capturedHdrLayers,
+                               args.preserveDisplayColors);
+@@ -8927,7 +9037,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
+     }
+ 
+     auto present = [this, buffer = capturedBuffer, dataspace = captureResults.capturedDataspace,
+-                    layerStack, args, renderIntent, enableLocalTonemapping]() -> FenceResult {
++                    layerStack, args, renderIntent, enableLocalTonemapping,
++                    hostPictures = std::move(hostPictures)]() -> FenceResult {
+         std::unique_ptr<compositionengine::CompositionEngine> compositionEngine =
+                 mFactory.createCompositionEngine();
+         compositionEngine->setRenderEngine(mRenderEngine.get());
+@@ -8992,6 +9103,10 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
+                                         .isSecure = args.isSecure,
+                                         .enableLocalTonemapping = enableLocalTonemapping,
+                                         .debugName = args.debugName});
++        if (hostPictures) {
++            output->editState().hostPictures = hostPictures;
++            output->editState().hostTop = hostPictures->top();
++        }
+ 
+         const float colorSaturation = args.isGrayscale ? 0 : 1;
+         compositionengine::CompositionRefreshArgs refreshArgs{
+diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
+index 9d8ef0345470fb6f9cd8b2644dcf525507f02976..21dfc4486c0ad19a081d00af6d4beccf72f661e1 100644
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -175,6 +175,10 @@ namespace renderengine {
+ class RenderEngine;
+ } // namespace renderengine
+ 
++namespace hostcapture {
++class CapturePictures;
++} // namespace hostcapture
++
+ enum {
+     eTransactionNeeded = 0x01,
+     eTraversalNeeded = 0x02,
+@@ -1043,6 +1047,9 @@ private:
+             const std::shared_ptr<renderengine::ExternalTexture>& hdrBuffer = nullptr,
+             const std::shared_ptr<renderengine::ExternalTexture>& gainmapBuffer = nullptr);
+ 
++    std::shared_ptr<hostcapture::CapturePictures> hostPicturesForCapture(const ScreenshotArgs&)
++            EXCLUDES(mStateLock);
++
+     ftl::SharedFuture<FenceResult> renderScreenImpl(
+             ScreenshotArgs& args, const std::shared_ptr<renderengine::ExternalTexture>&,
+             ScreenCaptureResults&);
+@@ -1158,6 +1165,12 @@ private:
+     // region of all screens presenting this layer stack.
+     void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
+ 
++    // The host's pictures of what it draws in and over the display.
++    void scheduleHostPictures();
++    void updateHostPictureOutputs() REQUIRES(kMainThreadContext);
++    bool mirrorsLayerStack(ui::LayerStack layerStack, ui::LayerStack mirrored) const
++            REQUIRES(kMainThreadContext);
++
+     LayerFilter makeLayerFilterForDisplay(DisplayIdVariant displayId, ui::LayerStack layerStack)
+             REQUIRES(mStateLock) {
+         return {.layerStack = layerStack,
