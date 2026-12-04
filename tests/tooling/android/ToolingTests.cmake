@@ -400,6 +400,15 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 60)
 
+# The WebView runner without a guest: the probe application's cases, its
+# reading of the probe's result and its verdict.
+uml_add_tooling_test(
+    NAME android-webview-runner
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_webview_runner.py
+    LABELS android
+    TIMEOUT 60)
+
 # The guest's composer reports to the host as decoded video only a buffer the
 # video decoder wrote (NV12 or P010 with the decoder's gralloc usage), never a
 # camera's preview: a structural check of what route p0017's topics add.

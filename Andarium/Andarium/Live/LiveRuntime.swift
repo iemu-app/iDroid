@@ -732,6 +732,14 @@ final class LiveRuntime: RuntimeDriver {
         hostServices.dataFolder = URL(fileURLWithPath: dataFolderPath, isDirectory: true)
         hostServices.pcModeChoiceChanged = { [weak self] offered in self?.model?.guestOffersPCMode = offered }
         hostServices.screenKeptOnChanged = { [weak self] on in self?.guestKeepsScreenOnChanged(on) }
+        GuestWebViews.shared.deviceChoice = { [weak self] device in
+            guard let guest = self?.model?.guest else { return nil }
+            switch device {
+            case .camera: return guest.camera
+            case .microphone: return guest.microphone
+            case .location: return guest.location
+            }
+        }
         reachedBootCompleted = false
         normalRun = run.mode == .normal
         beginPartialSweep()

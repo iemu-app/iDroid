@@ -389,6 +389,27 @@ if(UML_ANDROID_CAMERA_RELEASE AND UML_ANDROID_CAMERA_SCANNER_PROBE_APK AND TARGE
     endforeach()
 endif()
 
+# The WebView API that applications use, on a running guest whose WebViews are
+# the host's web views (iDroid's WebView provider with Andarium on iOS or in the
+# iOS Simulator): the runner installs the probe application
+# (webview/build-apk.sh), runs its cases and requires each to pass or be
+# skipped. The guest is not booted here, so the test is opt-in: name the
+# guest's adb serial and the probe application.
+set(UML_ANDROID_WEBVIEW_SERIAL "" CACHE STRING
+    "adb serial (host:port) of a running guest whose WebViews the host shows, for android-webview")
+set(UML_ANDROID_WEBVIEW_PROBE_APK "" CACHE FILEPATH
+    "The WebView probe application that the android-webview test installs")
+if(UML_ANDROID_WEBVIEW_SERIAL AND UML_ANDROID_WEBVIEW_PROBE_APK)
+    uml_add_integration_test(
+        NAME android-webview
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/run_android_webview.py
+            --serial ${UML_ANDROID_WEBVIEW_SERIAL}
+            --probe-apk ${UML_ANDROID_WEBVIEW_PROBE_APK}
+        LABELS guest;android
+        TIMEOUT 3600)
+endif()
+
 # The thermal HAL and the 30 fps cap (route p0007's display topic): the runner
 # plays the host application over a vsock forward to the HAL's port and checks
 # the thermal manager, the display manager's vote, SurfaceFlinger's render rate
