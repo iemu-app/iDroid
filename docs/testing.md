@@ -1197,13 +1197,16 @@ A release candidate is qualified on its image, opt-in, on every engine that
 runs Android (the Mac gadgets and JIT engines, the iPad gadgets). A `SIGILL`
 anywhere is a blocker. The candidate must show:
 
-- **Boot.** `boot_completed` with the 64-bit ABI list alone and one zygote
-  running without restarts, SELinux enforcing, and no package compiled on first
-  boot.
+- **Boot.** `boot_completed` with the image's ABI list (the 64-bit ABI alone,
+  or with `armeabi-v7a` and `armeabi` on an image with 32-bit applications) and
+  one zygote running without restarts, the secondary zygote not started,
+  SELinux enforcing, and no package compiled on first boot.
 - **Applications.** Real 64-bit and Java-only applications draw through GLES
   (and Vulkan where used) and leave no tombstone, and a deliberate `SIGSEGV`
-  leaves a symbolized tombstone; an application whose native libraries are all
-  32-bit fails to install with `INSTALL_FAILED_NO_MATCHING_ABIS`.
+  leaves a symbolized tombstone. On an image with 32-bit applications
+  `android-arm32` passes; on a 64-bit-only one an application whose native
+  libraries are all 32-bit fails to install with
+  `INSTALL_FAILED_NO_MATCHING_ABIS`.
 - **CTS.** The bionic, binder, OS, JNI, seccomp and ASLR modules. `CtsUiRenderingTestCases` qualifies on the iPad's gadget engine,
   not on the shared Mac, where `ColorSpaceTests#testMultiAtlasGlyphsWithColorSpace`
   can exceed its 60 s wait when other guests load the host; record such a Mac

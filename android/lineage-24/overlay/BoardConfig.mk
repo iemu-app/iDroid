@@ -38,8 +38,26 @@ BUILD_FINGERPRINT = $(PRODUCT_BRAND)/lineage_idroidemu/idroidemu:$(PLATFORM_VERS
 # Cuttlefish values from the vendor partition's.
 TARGET_ODM_PROP += device/kernarium/andarium/config/odm.prop
 
-# The product runs 64-bit code only: the parent board has no second
-# architecture, and the product inherits the 64-bit-only core.
+# The product runs 64-bit code only, unless the product sets
+# UML_ANDROID_MULTILIB (lineage_andarium.mk) for 32-bit applications. The
+# second architecture is then ARMv8-A AArch32, built as the softfp armeabi-v7a
+# ABI with armeabi as its fallback, for a Cortex-A53, the variant whose ART and
+# bionic features (division, single-copy atomic LDRD and STRD, the Armv8
+# additions) the AArch32 engine implements; the Cuttlefish topic (route p0001)
+# inherits the multilib core. Native daemons and HALs stay 64-bit:
+# IGNORE_PREFER32_ON_DEVICE turns every prefer32 module into a 64-bit one, so
+# only applications, the secondary zygote and the libraries they load are
+# 32-bit. Without the switch the parent board has no second architecture and the
+# product inherits the 64-bit-only core.
+ifeq ($(UML_ANDROID_MULTILIB),true)
+TARGET_2ND_ARCH := arm
+TARGET_2ND_ARCH_VARIANT := armv8-a
+TARGET_2ND_CPU_ABI := armeabi-v7a
+TARGET_2ND_CPU_ABI2 := armeabi
+TARGET_2ND_CPU_VARIANT := cortex-a53
+TARGET_TRANSLATE_2ND_ARCH := false
+IGNORE_PREFER32_ON_DEVICE := true
+endif
 
 # The inherited page-size-agnostic product boots a 16 KiB kernel. This guest
 # runs 4 KiB pages, so clear that choice and let ro.product.page_size report

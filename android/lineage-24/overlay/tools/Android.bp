@@ -93,6 +93,15 @@ prebuilt_etc {
     system_ext_specific: true,
 }
 
+// The secondary zygote of a product with 32-bit applications, which the system
+// server starts when a process needs it (kernarium_zygote_secondary.rc).
+prebuilt_etc {
+    name: "init.kernarium_zygote_secondary.rc",
+    src: "kernarium_zygote_secondary.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
 // Applies the host's time zone once boot completes, while the user's automatic
 // time zone is on. It runs `cmd settings` and `cmd alarm`, so it is installed on
 // system_ext for a core domain of its own (kernarium_time_zone).

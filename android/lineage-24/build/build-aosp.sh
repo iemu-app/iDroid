@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Build the fixed LineageOS 24 UML product: page-agnostic arm64 userspace, 64-bit
-# only, on the 4 KiB kernel.
+# only or with 32-bit applications as the iDroid build configuration chooses, on
+# the 4 KiB kernel.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -216,6 +217,17 @@ python3 -B "$KERNEL_ARTIFACT_VERIFIER" --artifact "$KERNEL_ARTIFACT" \
 	--common-root "$KERNEL_COMMON_ROOT" \
 	--kernel-metadata "$OUTER_ROOT/kernel/mainline-6.18/source.env" \
 	--abi-metadata "$KERNEL_COMMON_ROOT/abi/identity.env"
+# The iDroid fork's build configuration, which its tools/apply.sh writes into the
+# workspace from config/idroid.config and the image carries, decides whether the
+# product has 32-bit applications: ABI_32BIT_APPS sets UML_ANDROID_MULTILIB
+# (vendor/idroid/config/variables.mk), and the board adds the arm second
+# architecture. A workspace without the fork builds the 64-bit-only product. The
+# checks below hold the build to the product the record names.
+IDROID_BUILD_CONFIG="$AOSP_SOURCE/vendor/idroid/config/build-config.txt"
+THIRTY_TWO_BIT_APPS=false
+if [[ -f "$IDROID_BUILD_CONFIG" ]] && grep -qx 'CONFIG_ABI_32BIT_APPS=y' "$IDROID_BUILD_CONFIG"; then
+	THIRTY_TWO_BIT_APPS=true
+fi
 SOONG_BUILD_GRAPH="$OUT_DIR/soong/build.${LINEAGE24_PRODUCT}.ninja"
 mkdir -p -- "$OUT_DIR"
 # One output directory per build variant: a switch between user and userdebug is
@@ -257,11 +269,40 @@ lunch "${LINEAGE24_PRODUCT}-${LINEAGE24_RELEASE_CONFIG}-${LINEAGE24_BUILD_VARIAN
 [[ "$(get_build_var TARGET_BUILD_VARIANT)" == "$LINEAGE24_BUILD_VARIANT" ]] ||
 	fail "lunch selected the wrong build variant"
 [[ "$(get_build_var TARGET_ARCH)" == arm64 ]] || fail "product is not arm64"
-# The product is 64-bit only: no second architecture and no 32-bit
-# applications or zygote.
-[[ -z "$(get_build_var TARGET_2ND_ARCH)" ]] || fail "product has a secondary architecture"
-[[ "$(get_build_var TARGET_SUPPORTS_32_BIT_APPS)" != true ]] ||
-	fail "product supports 32-bit applications"
+if [[ "$THIRTY_TWO_BIT_APPS" == true ]]; then
+	# 32-bit applications: the arm second architecture is ARMv8-A AArch32, the
+	# softfp armeabi-v7a ABI with its armeabi fallback, for a Cortex-A53, and
+	# native daemons and HALs stay 64-bit (BoardConfig.mk). The Cuttlefish topic
+	# (route p0001) inherits the multilib core, zygote64_32, whose secondary
+	# zygote the product starts on demand (lineage_andarium.mk).
+	[[ "$(get_build_var UML_ANDROID_MULTILIB)" == true ]] ||
+		fail "the configuration chooses 32-bit applications, but UML_ANDROID_MULTILIB is not true"
+	[[ "$(get_build_var TARGET_2ND_ARCH)" == arm ]] || fail "product has no arm secondary architecture"
+	[[ "$(get_build_var TARGET_2ND_ARCH_VARIANT)" == armv8-a ]] ||
+		fail "secondary architecture variant is not armv8-a"
+	[[ "$(get_build_var TARGET_2ND_CPU_VARIANT)" == cortex-a53 ]] ||
+		fail "secondary CPU variant is not cortex-a53"
+	[[ "$(get_build_var TARGET_2ND_CPU_ABI)" == armeabi-v7a ]] ||
+		fail "secondary ABI is not armeabi-v7a"
+	[[ "$(get_build_var TARGET_2ND_CPU_ABI2)" == armeabi ]] ||
+		fail "secondary ABI fallback is not armeabi"
+	[[ "$(get_build_var TARGET_SUPPORTS_32_BIT_APPS)" == true ]] ||
+		fail "product does not support 32-bit applications"
+	[[ -z "$(get_build_var ZYGOTE_FORCE_64)" ]] ||
+		fail "ZYGOTE_FORCE_64 would leave no 32-bit ABI"
+	[[ "$(get_build_var IGNORE_PREFER32_ON_DEVICE)" == true ]] ||
+		fail "native daemons must stay 64-bit (IGNORE_PREFER32_ON_DEVICE)"
+	[[ " $(get_build_var PRODUCT_SYSTEM_EXT_PROPERTIES) " == *" ro.zygote.secondary_on_demand=true "* ]] ||
+		fail "the system server must start the secondary zygote on demand: ro.zygote.secondary_on_demand=true"
+else
+	# The product is 64-bit only: no second architecture and no 32-bit
+	# applications or zygote.
+	[[ -z "$(get_build_var UML_ANDROID_MULTILIB)" ]] ||
+		fail "UML_ANDROID_MULTILIB is set, but the configuration does not choose 32-bit applications"
+	[[ -z "$(get_build_var TARGET_2ND_ARCH)" ]] || fail "product has a secondary architecture"
+	[[ "$(get_build_var TARGET_SUPPORTS_32_BIT_APPS)" != true ]] ||
+		fail "product supports 32-bit applications"
+fi
 [[ "$(get_build_var TARGET_MAX_PAGE_SIZE_SUPPORTED)" == "$LINEAGE24_MAX_PAGE_SIZE_SUPPORTED" ]] ||
 	fail "product maximum page size differs from metadata"
 [[ "$(get_build_var TARGET_NO_BIONIC_PAGE_SIZE_MACRO)" == true ]] ||
@@ -433,6 +474,13 @@ done
 [[ "$(get_build_var TRUSTY_SYSTEM_VM)" == disabled ]] ||
 	fail "TRUSTY_SYSTEM_VM must be disabled for the UML guest"
 PRODUCT_PACKAGES=" $(get_build_var PRODUCT_PACKAGES) "
+if [[ "$THIRTY_TWO_BIT_APPS" == true ]]; then
+	[[ "$PRODUCT_PACKAGES" == *" init.kernarium_zygote_secondary.rc "* ]] ||
+		fail "the definition that keeps the secondary zygote from starting at boot is absent"
+else
+	[[ "$PRODUCT_PACKAGES" != *" init.kernarium_zygote_secondary.rc "* ]] ||
+		fail "a 64-bit-only product has no secondary zygote to define"
+fi
 [[ "$PRODUCT_PACKAGES" == *" android.hardware.sensors-service.multihal "* ]] ||
 	fail "the Android motion sensor service is absent"
 [[ "$PRODUCT_PACKAGES" == *" android.hardware.sensors@2.1-impl.andarium "* ]] ||
