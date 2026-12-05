@@ -80,6 +80,7 @@ add_library(KernariumRuntime SHARED
     KernariumIdentity.hpp
     KernariumKeyWake.hpp
     KernariumMemoryPressure.hpp
+    KernariumNetworkMode.hpp
     KernariumRestartLoop.hpp
     KernariumRuntime.h
     KernariumRuntime.mm)

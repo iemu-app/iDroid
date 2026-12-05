@@ -96,6 +96,16 @@ uml_add_unit_test(NAME kernarium-guest-time-zone
     COMMAND uml_kernarium_guest_time_zone_tests
     LABELS kernarium)
 
+# The network mode an Android guest is started with: the runtime's words for
+# it and the guest's network setup reading them back.
+add_executable(uml_kernarium_network_mode_tests network_mode_tests.cpp)
+target_include_directories(uml_kernarium_network_mode_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/Kernarium/Runtime
+    ${PROJECT_SOURCE_DIR}/android/lineage-24/overlay/tools)
+uml_add_unit_test(NAME kernarium-network-mode
+    COMMAND uml_kernarium_network_mode_tests
+    LABELS kernarium)
+
 # The features of the host an Android guest is told at boot: the table of bits
 # and the kernel arguments they become, and the launcher prefixes it adds. The
 # orientation row is checked against the property the guest's motion sub-HAL
