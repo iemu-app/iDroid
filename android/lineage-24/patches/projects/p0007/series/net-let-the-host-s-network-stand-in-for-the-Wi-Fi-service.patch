@@ -32,10 +32,10 @@ the zero value of its type from every other method.
 ---
  core/res/res/values/config.xml                |   9 +
  core/res/res/values/symbols.xml               |   2 +
- .../server/net/HostNetworkService.java        | 629 ++++++++++++++++++
- .../android/server/net/HostWifiBinder.java    | 323 +++++++++
+ .../server/net/HostNetworkService.java        | 642 ++++++++++++++++++
+ .../android/server/net/HostWifiBinder.java    | 370 ++++++++++
  .../java/com/android/server/SystemServer.java |   9 +-
- 5 files changed, 971 insertions(+), 1 deletion(-)
+ 5 files changed, 1031 insertions(+), 1 deletion(-)
  create mode 100644 services/core/java/com/android/server/net/HostNetworkService.java
  create mode 100644 services/core/java/com/android/server/net/HostWifiBinder.java
 
@@ -74,10 +74,10 @@ index 975c00afaed4ee005ac63c4a1d3e823aa1aacbb0..d49d57f1cb397d7eaf4dad61563811a7
    <java-symbol type="string" name="config_defaultContextualSearchPackageName" />
 diff --git a/services/core/java/com/android/server/net/HostNetworkService.java b/services/core/java/com/android/server/net/HostNetworkService.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e796ae6e7
+index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30263ecff3
 --- /dev/null
 +++ b/services/core/java/com/android/server/net/HostNetworkService.java
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,642 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -170,10 +170,14 @@ index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e
 +    static final String BSSID = "02:15:b2:00:01:00";
 +    static final int NETWORK_ID = 0;
 +    static final int RSSI = -50;
-+    static final int FREQUENCY_MHZ = 2437;
-+    static final int LINK_SPEED_MBPS = 54;
-+    static final int BANDWIDTH_KBPS = 54_000;
++    static final int FREQUENCY_MHZ = 5240;
++    static final int LINK_SPEED_MBPS = 1;
++    static final int UPSTREAM_KBPS = 12_000;
++    static final int DOWNSTREAM_KBPS = 60_000;
++    static final int WIFI_SCORE = 80;
 +    static final int SCORE = 60;
++    /** The TCP buffer sizes the Wi-Fi service gives a Wi-Fi network. */
++    static final String TCP_BUFFER_SIZES = "524288,1048576,2097152,262144,524288,1048576";
 +
 +    private static final String METERED_HINT = "ANDROID_METERED";
 +    /** How long the service waits before it brings back a network that the framework let go. */
@@ -269,7 +273,8 @@ index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e
 +                Hidden.call(info, "setFrequency", int.class, FREQUENCY_MHZ);
 +                Hidden.call(info, "setLinkSpeed", int.class, LINK_SPEED_MBPS);
 +                Hidden.call(info, "setTxLinkSpeedMbps", int.class, LINK_SPEED_MBPS);
-+                Hidden.call(info, "setRxLinkSpeedMbps", int.class, LINK_SPEED_MBPS);
++                Hidden.call(info, "setScore", int.class, WIFI_SCORE);
++                Hidden.call(info, "setUsable", boolean.class, true);
 +                Hidden.call(info, "setInetAddress", InetAddress.class, address());
 +                Hidden.call(info, "setMeteredHint", boolean.class, metered);
 +                Hidden.call(info, "setTrusted", boolean.class, true);
@@ -560,7 +565,7 @@ index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e
 +    }
 +
 +    private void onProvisioned(LinkProperties lp) {
-+        mLinkProperties = new LinkProperties(lp);
++        mLinkProperties = withTcpBuffers(lp);
 +        if (mAgent == null) {
 +            connect();
 +        } else {
@@ -571,9 +576,15 @@ index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e
 +
 +    private void onLinkProperties(LinkProperties lp) {
 +        if (mAgent == null || lp == null) return;
-+        mLinkProperties = new LinkProperties(lp);
++        mLinkProperties = withTcpBuffers(lp);
 +        mAgent.sendLinkProperties(mLinkProperties);
 +        updateStation();
++    }
++
++    private static LinkProperties withTcpBuffers(LinkProperties lp) {
++        final LinkProperties copy = new LinkProperties(lp);
++        copy.setTcpBufferSizes(TCP_BUFFER_SIZES);
++        return copy;
 +    }
 +
 +    private void onProvisioningLost() {
@@ -599,8 +610,10 @@ index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e
 +                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
 +                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED)
 +                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)
-+                .setLinkUpstreamBandwidthKbps(BANDWIDTH_KBPS)
-+                .setLinkDownstreamBandwidthKbps(BANDWIDTH_KBPS)
++                .setLinkUpstreamBandwidthKbps(UPSTREAM_KBPS)
++                .setLinkDownstreamBandwidthKbps(DOWNSTREAM_KBPS)
++                .setOwnerUid(Process.SYSTEM_UID)
++                .setAdministratorUids(new int[] {Process.SYSTEM_UID})
 +                .setSignalStrength(RSSI)
 +                .setSsid(QUOTED_SSID)
 +                .setTransportInfo(station.wifiInfo());
@@ -709,10 +722,10 @@ index 0000000000000000000000000000000000000000..cfb61c004db8ad8f8ab16a86965ff19e
 +}
 diff --git a/services/core/java/com/android/server/net/HostWifiBinder.java b/services/core/java/com/android/server/net/HostWifiBinder.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc63326a44
+index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1ab41fea3b
 --- /dev/null
 +++ b/services/core/java/com/android/server/net/HostWifiBinder.java
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,370 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -764,7 +777,9 @@ index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc
 +import java.net.InetAddress;
 +import java.util.ArrayList;
 +import java.util.Collections;
++import java.util.HashSet;
 +import java.util.List;
++import java.util.Set;
 +
 +/**
 + * The Wi-Fi service's binder while the host provides the network: one station, enabled and
@@ -773,14 +788,15 @@ index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc
 + * It answers the interface android.net.wifi.IWifiManager by its transaction codes, which it
 + * reads from the module's generated stub by method name, so it follows the interface without
 + * building against it. A method it does not name returns the zero value of its type (no optional
-+ * feature, no 5 GHz, no hotspot, no scan started), a callback it is handed is never called, and a
-+ * one-way method does nothing. What it names:
++ * feature, no hotspot, no scan started; an empty list where the interface returns a list slice),
++ * a callback it is handed is never called, and a one-way method does nothing. What it names:
 + * <ul>
 + * <li>the Wi-Fi state is enabled and the hotspot's disabled;</li>
 + * <li>the connection's WifiInfo, redacted for the caller as the Wi-Fi service redacts it: the
 + *     network's name and BSSID need the fine location permission with location on (or a
 + *     network settings permission), the MAC address needs LOCAL_MAC_ADDRESS;</li>
-+ * <li>the DHCP information and the signal level of an RSSI;</li>
++ * <li>the DHCP information, the signal level of an RSSI, the 2.4 and 5 GHz bands and basic
++ *     infrastructure mode as the one feature;</li>
 + * <li>one scan result, VirtWifi, for a caller that may see scan results, and one saved network,
 + *     VirtWifi, for a caller with a network settings permission, so that Settings and the system
 + *     UI build the joined network's entry from them;</li>
@@ -793,6 +809,11 @@ index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc
 +    private static final String STUB = DESCRIPTOR + "$Stub";
 +    private static final String TRANSACTION_PREFIX = "TRANSACTION_";
 +
++    private static final String INTERFACE = DESCRIPTOR;
++    private static final String SLICE = "ParceledListSlice";
++    // The one feature the station claims, by the name of WifiManager's constant: basic infrastructure
++    // mode. A supplicant's extras (OWE, DPP, WPA personal...) are not here, since nothing connects.
++    private static final String[] FEATURES = {"WIFI_FEATURE_INFRA"};
 +    private static final int WIFI_AP_STATE_DISABLED = 11;
 +    // The Wi-Fi service's default RSSI thresholds of the four signal levels above none.
 +    private static final int[] RSSI_LEVELS = {-88, -77, -66, -55};
@@ -801,11 +822,17 @@ index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc
 +    private final HostNetworkService mService;
 +    /** Method names by transaction code, as the module's generated stub numbers them. */
 +    private final SparseArray<String> mMethods;
++    /** The methods that return a list slice, which WifiManager reads without a null check. */
++    private final Set<String> mSliceMethods;
++    /** The values of the features the station claims. */
++    private final Set<Integer> mFeatures;
 +
 +    HostWifiBinder(Context context, HostNetworkService service) {
 +        mContext = context;
 +        mService = service;
 +        mMethods = readTransactions();
++        mSliceMethods = readSliceMethods();
++        mFeatures = readFeatures();
 +        attachInterface(null, DESCRIPTOR);
 +    }
 +
@@ -840,6 +867,31 @@ index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc
 +                    + " is known: every call returns its type's zero value");
 +        }
 +        return methods;
++    }
++
++    private static Set<String> readSliceMethods() {
++        final Set<String> methods = new HashSet<>();
++        try {
++            for (java.lang.reflect.Method method : Class.forName(INTERFACE).getMethods()) {
++                if (method.getReturnType().getSimpleName().equals(SLICE)) methods.add(method.getName());
++            }
++        } catch (ReflectiveOperationException | RuntimeException e) {
++            Log.e(HostNetworkService.TAG, "cannot read " + INTERFACE + "'s list methods", e);
++        }
++        return methods;
++    }
++
++    private static Set<Integer> readFeatures() {
++        final Set<Integer> features = new HashSet<>();
++        for (String name : FEATURES) {
++            try {
++                final Field field = WifiManager.class.getField(name);
++                features.add(field.getInt(null));
++            } catch (ReflectiveOperationException | RuntimeException e) {
++                Log.w(HostNetworkService.TAG, "no feature " + name + ": " + e);
++            }
++        }
++        return features;
 +    }
 +
 +    @Override
@@ -897,13 +949,21 @@ index 0000000000000000000000000000000000000000..1aa4d095e6520e484c603606216b6efc
 +                reply.writeInt(signalLevel(data.readInt()));
 +                break;
 +            case "is24GHzBandSupported":
++            case "is5GHzBandSupported":
 +                reply.writeBoolean(true);
++                break;
++            case "isFeatureSupported":
++                reply.writeBoolean(mFeatures.contains(data.readInt()));
 +                break;
 +            case "addOrUpdateNetwork":
 +                reply.writeInt(-1);
 +                break;
 +            default:
-+                // The type's zero value: the caller reads past the end of the reply.
++                if (mSliceMethods.contains(method)) {
++                    reply.writeTypedObject(new ParceledListSlice<>(Collections.emptyList()),
++                            Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
++                }
++                // Any other type's zero value: the caller reads past the end of the reply.
 +                break;
 +        }
 +    }

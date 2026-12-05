@@ -543,7 +543,7 @@ metered while its lease carries `ANDROID_METERED` or the global setting
 lease change drops the carrier: the network disconnects, and a new network comes
 up with the new lease. The Wi-Fi switch and airplane mode do not touch it. The
 service answers `WifiManager` as one station joined to `VirtWifi`; a method it
-does not name returns its type's zero value. The product declares
+does not name returns its type's zero value, or an empty list. The product declares
 `android.hardware.wifi` and not `android.hardware.ethernet`, and ships no Wi-Fi
 HAL, supplicant or wificond; `service-wifi.jar` stays in the Wi-Fi APEX beside
 `framework-wifi.jar` and is never loaded. VpnDialogs, CaptivePortalLogin,
