@@ -109,6 +109,11 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// rest of its display: the guest stops drawing it until this says
     /// otherwise.
     case pictureInPicture(active: Bool)
+    /// The application is leaving the foreground, and iOS holds the guest soon
+    /// after: the guest ends its system apps that sit cached, so that it holds
+    /// less memory while it is held. Only for a guest that offers
+    /// `backgroundCapability`.
+    case background
     /// Whether something keeps Android's screen on (an app's window or wake
     /// lock): the device stays awake only while it does, since Android's
     /// screen never times out by itself.
@@ -444,6 +449,9 @@ public enum HostServicesMessage: Equatable, Sendable {
     public static let maximumHeader = 64 * 1024
     public static let maximumBody = 64 * 1024 * 1024
     public static let maximumClipboard = 1024 * 1024
+    /// What a guest that takes `background` names in its hello, and the host
+    /// in its own.
+    public static let backgroundCapability = "background"
 
     public struct SharedFile: Equatable, Sendable {
         public var name: String
@@ -651,6 +659,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             body = playing.artwork ?? Data()
         case let .pictureInPicture(active):
             header = ["t": "pip", "active": active]
+        case .background:
+            header = ["t": "background"]
         case let .screenKeepOn(on):
             header = ["t": "screen.keep_on", "on": on]
         case let .nowPlayingCommand(command):
@@ -941,6 +951,8 @@ public enum HostServicesMessage: Equatable, Sendable {
                 art: fields["art"] as? Int ?? 0, artwork: body.isEmpty ? nil : body))
         case "pip":
             return .pictureInPicture(active: fields["active"] as? Bool ?? false)
+        case "background":
+            return .background
         case "nowplaying.command":
             switch fields["action"] as? String {
             case "play": return .nowPlayingCommand(.play)
@@ -1263,6 +1275,7 @@ public final class HostServicesStream: @unchecked Sendable {
         WebViewMessage.proxyCapability,
         "nowplaying", "pip",
         "speech", "link", "launcher", "screen", SpellRequest.capability, AndroidAccessibilityMessage.capability,
+        HostServicesMessage.backgroundCapability,
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

@@ -581,7 +581,10 @@ leaves a gap of its own. The input's position keeps its client's count and
 reports the time its last frame was due, or the time of the reply when that is
 too old (route `p0005`). A low-latency AAudio stream with a data callback that
 leaves its capacity unspecified starts with a two-burst buffer and grows it by
-one burst per underrun until the app sets a size (route `p0028`). A Virtio
+one burst per underrun until the app sets a size (route `p0028`). The default
+audio HAL's APEX holds every effect but the sound eraser, whose library,
+TensorFlow Lite runtime and models it leaves out, and the effects configuration
+does not list it (route `p0005`; the verifier checks both). A Virtio
 battery device reports the Apple host's percentage and charging state; on iOS
 the percentage is `UIDevice.batteryLevel`, which moves in 5% steps, so the
 guest's does too, and the Mac's is exact.
@@ -750,9 +753,10 @@ outcomes are known and not defects of the image:
 - ART runs without its JIT (`dalvik.vm.usejit=false` among the vendor
   properties): code it made at run time could only run on the gadget engine,
   while the image's compiled code and ART's interpreter run as the release's AOT
-  artifact. The boot images and the system server's jars and applications are
-  compiled `speed`, and so are the applications that run heavy code of their
-  own (MediaProvider, and the DuckDuckGo and microG applications that
+  artifact. The boot images (but for their telephony jars, below) and the
+  system server's jars and applications are compiled `speed`, and so are the
+  applications that run heavy code of their own (MediaProvider, and the
+  DuckDuckGo and microG applications that
   iDroid's overlay preloads) and the ones whose odex the AOT artifact rewrites
   (`tools/aot/libraries.txt`). Every other
   application is compiled `verify`, as its launch runs mostly framework code,
@@ -770,6 +774,16 @@ outcomes are known and not defects of the image:
   compiles `speed-profile` from classes alone, which compiles no method. The
   target-files verifier requires an app image beside the odex of each listing's
   dex file.
+- The boot image's telephony jars (`telephony-common`, `ims-common` and
+  `voip-common`) compile only the methods a boot runs: route `p0049` gives
+  dex2oat `--profile-only-dex-location`, which compiles a named jar from its
+  profile alone while every other jar follows the filter, and
+  `tools/boot-image-methods.py` writes those methods, with every overload of
+  each name the AoT coverage lists of their OAT files hold, to
+  `overlay/profiles/boot-image-methods.txt`, which joins the boot image's
+  profile. Any other method of theirs runs in ART's interpreter, which no
+  coverage recording sees, so their coverage lists come from an image that
+  compiles them whole.
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.
@@ -865,13 +879,21 @@ outcomes are known and not defects of the image:
 - The guest has a compressed swap of half its RAM (one zram entry in
   `fstab.uml`), enabled at `sys.boot_completed`. PinnerService does not lock the
   home app's files, and `kernarium_reclaim_boot_apps.sh` kills only the cached
-  processes of a reviewed list of apps that boot, or the first listing of the
-  launcher applications, starts (the SMS provider's process and the icon
-  renderer among them) after boot completes. Each package is decided from a
-  listing taken for it, by its complete process name, for user 0, and every row of
-  the process must be cached; a process that turns previous or service in the instant
-  between its own listing and the kill can still be ended once, as a low-memory
-  kill would end it. The next use starts them again.
+  processes of a reviewed list of system apps: those that boot, or the first
+  listing of the launcher applications, starts (the SMS provider's process and
+  the icon renderer among them), and Settings, the permission controller, the
+  photo picker, KeyChain, LineageOS's device configuration and the print,
+  storage, contacts and download providers, which stay cached after use. It
+  looks once boot has settled and ends every listed package that is cached, then
+  looks every two minutes and ends a package whose same processes have been
+  cached at every look for five minutes. It also runs once at once, ending every
+  listed package that is cached, whenever `sys.kernarium.reclaim_apps` changes,
+  which iDroid's host services set as the host application leaves the
+  foreground. A package is ended only when a listing taken for it, by its
+  complete process name, for user 0, finds every row of the process cached; a
+  process that turns previous or service in the instant between its own listing
+  and the kill can still be ended once, as a low-memory kill would end it. The
+  next use starts them again.
 - lmkd ends the cached app that holds the most host graphics memory while the
   kernel reports host GPU pressure in `/sys/class/drm/card0/gpu_memory_report`
   (route `p0027`; `ro.lmk.gpu_reclaim`, set by the product, turns it on). It does
@@ -1189,6 +1211,16 @@ platform SDK classes link. Of the ringtones, notification and alarm sounds
 under `/product/media/audio` only the defaults stay (`ro.config.ringtone`,
 `ro.config.notification_sound` and `ro.config.alarm_alert`), with every UI
 sound; the verifier requires exactly those three.
+
+`KERNARIUM_UNUSED_PACKAGES` leaves out what nothing on the machine uses:
+gpuservice (its callers find no `gpu` service and carry on, so GPU statistics,
+`dumpsys gpu` and an updatable driver path are gone), RenderScript's runtime
+compiler (`bcc`, `ld.mc`, `libbcc`, `libLLVM_android`; the runtime and its
+intrinsics stay, and a script of an application's own fails to load), and
+Cuttlefish's gfxstream guest GLES stack, which the EGL loader never opens
+because `ro.hardware.egl` names Mesa's driver. `build-aosp.sh` asserts each
+exclusion, and the verifier refuses their files and requires `libRS`,
+`libRSCpuRef` and `libRSDriver`.
 
 The privacy sandbox (AdServices and the SDK sandbox) and on-device
 personalization ship their APIs only. Routes `p0038` and `p0040` keep each

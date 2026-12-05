@@ -197,6 +197,12 @@ REQUIRED_SDK_APEX_ENTRIES = {
     "SYSTEM/apex/com.android.virt.apex",
     "SYSTEM/apex/com.android.wifi.apex",
 }
+# RenderScript's runtime, whose intrinsics need no compiler (UNUSED_COMPONENT_ENTRIES).
+RENDERSCRIPT_RUNTIME_ENTRIES = {
+    "SYSTEM/lib64/libRS.so",
+    "SYSTEM/lib64/libRSCpuRef.so",
+    "SYSTEM/lib64/libRSDriver.so",
+}
 
 # The product runs 64-bit code only. The build writes each ABI list per
 # partition (ro.<partition>.product.cpu.abilist*), the 32-bit one empty, and the
@@ -357,6 +363,7 @@ REQUIRED_ENTRIES = {
     *MESA_ELF_ENTRIES,
     *MESA_HAL_ENTRIES,
     *REQUIRED_SDK_APEX_ENTRIES,
+    *RENDERSCRIPT_RUNTIME_ENTRIES,
     # vold executes sgdisk to scan and partition any disk it manages; without
     # it every such operation fails with ENOENT.
     "SYSTEM/bin/sgdisk",
@@ -504,6 +511,31 @@ FORBIDDEN_STATIC_ENTRIES = {
     "SYSTEM/vendor/etc/recovery.img",
     "SYSTEM/vendor/etc/recovery-resource.dat",
     "SYSTEM/vendor/recovery-from-boot.p",
+}
+# Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES in overlay/lineage_andarium.mk):
+# gpuservice with the library and BPF programs only it brings, RenderScript's runtime compiler, and
+# Cuttlefish's gfxstream guest GLES stack, which the EGL loader never opens because ro.hardware.egl
+# names Mesa's driver. RenderScript's runtime stays (RENDERSCRIPT_RUNTIME_ENTRIES), so its
+# intrinsics keep working.
+UNUSED_COMPONENT_ENTRIES = {
+    "SYSTEM/bin/gpuservice",
+    "SYSTEM/etc/init/gpuservice.rc",
+    "SYSTEM/lib64/libgpuwork.so",
+    "SYSTEM/etc/bpf/gpuMem.bpf",
+    "SYSTEM/etc/bpf/gpuWork.bpf",
+    "SYSTEM/bin/bcc",
+    "SYSTEM/bin/ld.mc",
+    "SYSTEM/lib64/libbcc.so",
+    "SYSTEM/lib64/libLLVM_android.so",
+    "VENDOR/lib64/egl/libEGL_emulation.so",
+    "VENDOR/lib64/egl/libGLESv1_CM_emulation.so",
+    "VENDOR/lib64/egl/libGLESv2_emulation.so",
+    "VENDOR/lib64/libGLESv1_enc.so",
+    "VENDOR/lib64/libGLESv2_enc.so",
+    "VENDOR/lib64/libOpenglCodecCommon.so",
+    "VENDOR/lib64/libOpenglSystemCommon.so",
+    "VENDOR/lib64/lib_renderControl_enc.so",
+    "VENDOR/lib64/libandroidemu.so",
 }
 FORBIDDEN_APEX_FILENAMES = {
     # The CTS shim serves only the compatibility suite's update tests.
@@ -947,15 +979,20 @@ WIFI_NETWORK_TRANSITION = re.compile(
     rb"kernarium_wifi_network\)$",
     re.MULTILINE,
 )
-# Once boot has settled a script kills the cached processes of a reviewed list of apps the
-# system starts at boot, or that the first listing of the launcher applications starts
-# (overlay/tools/kernarium_reclaim_boot_apps.sh), in a core domain of its
-# own on system_ext (overlay/sepolicy/system_ext/private). Their receivers and bindings stay;
-# only `cmd activity kill` runs on them, which kills nothing the system would not have chosen,
-# and never `kill-all` or `force-stop`, which cancel alarms and jobs. Each entry is a package
-# and the names of its processes.
+# Once boot has settled, and then every while, a script kills the cached processes of a
+# reviewed list of system apps (overlay/tools/kernarium_reclaim_boot_apps.sh), in a core domain of
+# its own on system_ext (overlay/sepolicy/system_ext/private); after the first look a package must
+# have stayed cached for the script's age. The same script runs once more, with "now", whenever
+# the host services set sys.kernarium.reclaim_apps as the host application leaves the foreground.
+# Their receivers and bindings stay; only `cmd activity kill` runs on them, which kills nothing the
+# system would not have chosen, and never `kill-all` or `force-stop`, which cancel alarms and jobs.
+# Each entry is a package and the names of its processes.
 RECLAIM_SERVICE = ("kernarium_reclaim_boot_apps", "/system_ext/bin/kernarium_reclaim_boot_apps.sh")
 RECLAIM_TRIGGER = "property:sys.boot_completed=1"
+RECLAIM_NOW_SERVICE = "kernarium_reclaim_apps_now"
+RECLAIM_NOW_PROPERTY = "sys.kernarium.reclaim_apps"
+RECLAIM_NOW_PROPERTY_TYPE = "kernarium_reclaim_apps_prop"
+RECLAIM_NOW_TRIGGER = f"property:sys.boot_completed=1 && property:{RECLAIM_NOW_PROPERTY}=*"
 # The product has no odsign: init waits for its key in post-fs-data and for its
 # verification at zygote-start, so the script sets both, and a failed
 # verification, before post-fs-data.
@@ -981,6 +1018,8 @@ NO_ODSIGN_COMMANDS = (
     "setprop odsign.verification.done 1",
 )
 RECLAIM_SETTLE = "settle=120"
+RECLAIM_INTERVAL = "interval=120"
+RECLAIM_AGE = "age=300"
 RECLAIM_APPS = (
     ("android.ext.services", (".adservices", "android.ext.services")),
     ("com.stevesoltys.seedvault", ("com.stevesoltys.seedvault",)),
@@ -992,12 +1031,24 @@ RECLAIM_APPS = (
     # The SMS provider's process is named com.android.phone.
     ("com.android.providers.telephony", ("com.android.phone",)),
     ("com.kernarium.icons", ("com.kernarium.icons",)),
+    ("com.android.settings", ("com.android.settings",)),
+    ("com.android.permissioncontroller", ("com.android.permissioncontroller",)),
+    ("com.android.photopicker", ("com.android.photopicker",)),
+    ("com.android.keychain", ("com.android.keychain",)),
+    ("org.protonaosp.deviceconfig", ("org.protonaosp.deviceconfig",)),
+    ("com.android.printspooler", ("com.android.printspooler",)),
+    ("com.android.externalstorage", ("com.android.externalstorage",)),
+    # The contacts and download providers run in the shared processes of their uids.
+    ("com.android.providers.contacts", ("android.process.acore",)),
+    ("com.android.providers.downloads", ("android.process.media",)),
 )
 RECLAIM_KILL = 'cmd activity kill --user 0 "$pkg"'
 RECLAIM_SCRIPT_REQUIRED = (
     "dumpsys activity lru",
     RECLAIM_KILL,
     RECLAIM_SETTLE,
+    RECLAIM_INTERVAL,
+    RECLAIM_AGE,
 )
 RECLAIM_SCRIPT_FORBIDDEN = (
     "kill-all",
@@ -1288,6 +1339,8 @@ def reject_nonstatic_payload(path: PurePosixPath) -> None:
         fail(f"system_other payload is forbidden: {path}")
     if canonical in FORBIDDEN_STATIC_ENTRIES:
         fail(f"nonstatic image or metadata is forbidden: {path}")
+    if canonical in UNUSED_COMPONENT_ENTRIES:
+        fail(f"unused component is forbidden: {path}")
     if path.name in FORBIDDEN_APEX_FILENAMES and "apex" in path.parts:
         fail(f"unneeded APEX payload is forbidden: {path}")
     if path.name in FORBIDDEN_EXECUTABLE_FILENAMES:
@@ -3402,6 +3455,36 @@ def check_slim_apexes(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
             fail(f"{SERVICE_SWITCHES_FILE} lacks {key}={value}: {properties.get(key)!r}")
 
 
+# The default audio HAL's APEX keeps both services and every effect but the sound eraser (route p0005):
+# neither its library, nor the TensorFlow Lite runtime it links, nor its models, and the effects
+# configuration does not list it.
+AUDIO_HAL_APEX = "VENDOR/apex/com.android.hardware.audio.apex"
+AUDIO_HAL_SERVICES = (
+    "bin/hw/android.hardware.audio.service-aidl.example",
+    "bin/hw/android.hardware.audio.effect.service-aidl.example",
+)
+AUDIO_HAL_ERASER_FILES = ("lib64/soundfx/liberaser.so", "lib64/libtflite.so", "etc/models")
+AUDIO_EFFECTS_CONFIG = "VENDOR/etc/audio_effects_config.xml"
+AUDIO_EFFECTS_ERASER = (b"liberaser.so", b'name="eraser"')
+
+
+def check_audio_hal(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    payload = read_apex_payload(archive, infos, AUDIO_HAL_APEX, "the default audio HAL",
+                                limit=APEX_PAYLOAD_READ_LIMIT)
+    for service in AUDIO_HAL_SERVICES:
+        check_payload_regular_file(payload, service, AUDIO_HAL_APEX, "the service binary")
+    try:
+        for path in AUDIO_HAL_ERASER_FILES:
+            if android_image.erofs_file_type(payload, path, AUDIO_HAL_APEX, error) is not None:
+                fail(f"{AUDIO_HAL_APEX} holds {path}: the product leaves the sound eraser out")
+    except (struct.error, ValueError) as parse_error:
+        fail(f"cannot read the directories of {AUDIO_HAL_APEX}: {parse_error}")
+    config = read_small(archive, infos[AUDIO_EFFECTS_CONFIG])
+    for marker in AUDIO_EFFECTS_ERASER:
+        if marker in config:
+            fail(f"{AUDIO_EFFECTS_CONFIG} names {marker.decode()}: the product leaves the sound eraser out")
+
+
 def check_cas_hal(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     check_example_hal(archive, infos, CAS_HAL)
     for plugin in CAS_PLUGINS:
@@ -4439,6 +4522,9 @@ SYSTEM_SERVER_ODEX = "SYSTEM/framework/oat/arm64/services.odex"
 # The modules' class listings (tools/class-profiles.py) and the dex files each names.
 CLASS_LISTINGS = Path(__file__).resolve().parents[1] / "overlay/profiles"
 BOOT_IMAGE_LISTING = "boot-image-profile.txt"
+# The boot-run methods of the boot image's profile-only jars (tools/boot-image-methods.py), which
+# also join the boot image's profile and name no module.
+BOOT_IMAGE_METHODS = "boot-image-methods.txt"
 CLASS_LISTING_DEX = re.compile(r"^# dex: (/\S+)$", re.MULTILINE)
 APEX_SYSTEM_SERVER_ODEX = re.compile(r"SYSTEM/framework/oat/arm64/apex@[^@]+@javalib@[^@]+\.jar@classes\.odex")
 
@@ -4470,7 +4556,7 @@ def class_listings() -> dict[str, tuple[str, ...]]:
     """The dex files each module's class listing names, by module."""
     found = {}
     for path in sorted(CLASS_LISTINGS.glob("*.txt")):
-        if path.name == BOOT_IMAGE_LISTING:
+        if path.name in (BOOT_IMAGE_LISTING, BOOT_IMAGE_METHODS):
             continue
         try:
             dex_files = tuple(CLASS_LISTING_DEX.findall(path.read_text(encoding="utf-8")))
@@ -4632,6 +4718,9 @@ def check_kernel_policy(
     check_reclaim_boot_apps_policy(
         system_ext_policy,
         read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
+        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_property_contexts"]).decode(
+            "utf-8", errors="strict"
+        ),
     )
     check_time_zone_policy(
         system_ext_policy,
@@ -5008,13 +5097,26 @@ def check_reclaim_boot_apps(rc_payload: str, script: bytes) -> None:
             fail(f"system_ext init policy starts {name} under '{trigger}'")
     if f"start {name}" not in actions.get(RECLAIM_TRIGGER, []):
         fail(f"system_ext init policy does not start {name} when boot completes")
+    now = init_services(rc_payload).get(RECLAIM_NOW_SERVICE)
+    if now is None or not re.search(
+        rf"^service {RECLAIM_NOW_SERVICE} {re.escape(executable)} now$", rc_payload, re.MULTILINE
+    ):
+        fail(f"system_ext init policy does not declare the {RECLAIM_NOW_SERVICE} service as {executable} now")
+    for option in ("oneshot", "disabled"):
+        if option not in now[1]:
+            fail(f"system_ext init policy does not declare {RECLAIM_NOW_SERVICE} as {option}")
+    for trigger, commands in actions.items():
+        if f"start {RECLAIM_NOW_SERVICE}" in commands and trigger != RECLAIM_NOW_TRIGGER:
+            fail(f"system_ext init policy starts {RECLAIM_NOW_SERVICE} under '{trigger}'")
+    if f"start {RECLAIM_NOW_SERVICE}" not in actions.get(RECLAIM_NOW_TRIGGER, []):
+        fail(f"system_ext init policy does not start {RECLAIM_NOW_SERVICE} when {RECLAIM_NOW_PROPERTY} changes")
     text = script.decode("utf-8", errors="strict")
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for token in RECLAIM_SCRIPT_REQUIRED:
         if token not in code:
             fail(f"{executable} does not contain '{token}'")
     for token in RECLAIM_SCRIPT_FORBIDDEN:
-        if token in code.replace(RECLAIM_SETTLE, ""):
+        if token in code.replace(RECLAIM_SETTLE, "").replace(RECLAIM_INTERVAL, "").replace(RECLAIM_AGE, ""):
             fail(
                 f"{executable} contains '{token}': it may only kill the cached processes of "
                 "the reviewed list, which keeps alarms, jobs and bindings"
@@ -5046,8 +5148,11 @@ def check_reclaim_boot_apps(rc_payload: str, script: bytes) -> None:
         fail(f"{executable} assigns reclaim_list {assignments} times, not once: the list is the reviewed block")
 
 
-def check_reclaim_boot_apps_policy(system_ext_policy: bytes, system_ext_file_contexts: bytes) -> None:
-    """The reclaim script runs in its own core domain and may only use the activity manager."""
+def check_reclaim_boot_apps_policy(
+    system_ext_policy: bytes, system_ext_file_contexts: bytes, system_ext_property_contexts: str
+) -> None:
+    """The reclaim script runs in its own core domain and may only use the activity manager; the
+    property that runs it at once is system-owned."""
     domain = RECLAIM_SERVICE[0]
     if file_context_label(system_ext_file_contexts, RECLAIM_SERVICE[1]) != (
         f"u:object_r:{domain}_exec:s0"
@@ -5082,6 +5187,14 @@ def check_reclaim_boot_apps_policy(system_ext_policy: bytes, system_ext_file_con
                 f"system_ext policy does not allow {source} {target} {object_class.decode()} "
                 f"{permission.decode()}: {why}"
             )
+    if RECLAIM_NOW_PROPERTY_TYPE not in cil_attribute_members(system_ext_policy, "system_property_type"):
+        fail(f"system_ext policy does not define the system-owned {RECLAIM_NOW_PROPERTY_TYPE}")
+    if not any(
+        line.split()[:2] == [RECLAIM_NOW_PROPERTY, f"u:object_r:{RECLAIM_NOW_PROPERTY_TYPE}:s0"]
+        for line in system_ext_property_contexts.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ):
+        fail(f"system_ext property contexts do not label {RECLAIM_NOW_PROPERTY}")
 
 
 def check_time_zone(rc_payload: str, script: bytes) -> None:
@@ -6153,6 +6266,7 @@ BOOT_COMPONENTS = (
     ("com.android.settings", "com.android.settings.safetycenter.SafetySourceBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.privatespace.PrivateSpaceBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.shortcut.ShortcutsUpdateReceiver"),
+    ("com.android.settings", "com.android.settings.fuelgauge.batteryusage.BatteryUsageBroadcastReceiver"),
     ("com.android.providers.calendar", ".CalendarReceiver"),
     ("com.android.statementservice", "com.android.statementservice.domain.BootCompletedReceiver"),
     ("org.lineageos.lineageparts", "org.lineageos.lineageparts.BootReceiver"),
@@ -7175,6 +7289,7 @@ def main() -> None:
         check_camera(archive, infos)
         check_gamepad_relay(archive, infos)
         check_cas_hal(archive, infos)
+        check_audio_hal(archive, infos)
         check_wifi_hals(archive, infos)
         check_adbd_launch_properties(archive, infos)
         check_adb_root_service(archive, infos)

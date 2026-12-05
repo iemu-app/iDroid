@@ -519,6 +519,31 @@ PRODUCT_PACKAGES_EXCLUDE += \
     metrics_helper \
     sleep
 
+# Components that nothing on this machine uses. gpuservice keeps GPU statistics
+# and the updatable driver path; its callers (GraphicsEnv in every process, the
+# system server's GpuService) look it up with checkService and carry on without
+# it. RenderScript's runtime compiler (bcc and ld.mc, which bring libbcc and
+# libLLVM_android) compiles an application's own kernels; the runtime (libRS,
+# libRSCpuRef, libRSDriver) and its intrinsics stay. Cuttlefish's gfxstream
+# guest GLES stack streams GL to a gfxstream host: the EGL loader opens
+# libEGL_<ro.hardware.egl>, which is Mesa's kernarium driver, so the emulation
+# libraries and their encoders are never loaded. The target-files verifier
+# refuses their files.
+KERNARIUM_UNUSED_PACKAGES := \
+    bcc \
+    gpuservice \
+    ld.mc \
+    libEGL_emulation \
+    libGLESv1_CM_emulation \
+    libGLESv1_enc \
+    libGLESv2_emulation \
+    libGLESv2_enc \
+    libOpenglCodecCommon \
+    libOpenglSystemCommon \
+    lib_renderControl_enc \
+    libandroidemu
+PRODUCT_PACKAGES_EXCLUDE += $(KERNARIUM_UNUSED_PACKAGES)
+
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example
 
@@ -689,11 +714,13 @@ PRODUCT_PACKAGES += TelephonyProvider
 # its own.
 PRODUCT_PACKAGES += kernarium_wifi_network_script
 
-# Cached apps the system starts at boot (privacy sandbox, backup, key
-# provisioning, domain verification, Health Connect) keep memory until the low
-# memory killer wants it. Once boot has settled this script kills the cached
-# processes of a reviewed list of packages and nothing else; the apps start again
-# when something uses them.
+# Cached system apps (the ones the system starts at boot, and Settings, the
+# permission controller and the other apps and providers that stay cached after
+# use) keep memory until the low memory killer wants it. Once boot has settled,
+# then every while for the ones that stay cached, and at once when the host
+# application leaves the foreground, this script kills the cached processes of a
+# reviewed list of packages and nothing else; the apps start again when
+# something uses them.
 PRODUCT_PACKAGES += kernarium_reclaim_boot_apps_script
 
 # Some of those apps start only from a boot receiver that serves nothing this
@@ -1021,6 +1048,16 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
 PRODUCT_DEX_PREOPT_PROFILE_DIR := device/kernarium/andarium/profiles
 PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
     device/kernarium/andarium/profiles/boot-image-profile.txt
+# The boot image's telephony jars, which nothing on this machine uses beyond a
+# boot, compile only the methods a boot runs (tools/boot-image-methods.py writes
+# them from the AoT coverage lists); every other boot jar compiles all of its
+# methods (route p0049's --profile-only-dex-location).
+PRODUCT_DEX_PREOPT_BOOT_FLAGS += \
+    --profile-only-dex-location=/system/framework/telephony-common.jar \
+    --profile-only-dex-location=/system/framework/ims-common.jar \
+    --profile-only-dex-location=/system/framework/voip-common.jar
+PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
+    device/kernarium/andarium/profiles/boot-image-methods.txt
 # LineageOS allows its platform jar's odex and vdex on the generic system's
 # paths; a listing adds its app image and profile.
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += \

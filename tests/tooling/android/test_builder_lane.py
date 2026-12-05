@@ -821,6 +821,14 @@ SLIM_APEX_JARS = {
 }
 
 
+# The default audio HAL's APEX: both services and an effect, without the sound eraser.
+AUDIO_HAL_APEX_FILES = (
+    "bin/hw/android.hardware.audio.service-aidl.example",
+    "bin/hw/android.hardware.audio.effect.service-aidl.example",
+    "lib64/soundfx/libbundleaidl.so",
+)
+
+
 def synthetic_apex(filesystem: str = "erofs", content: bytes = b"", **superblock) -> bytes:
     """An APEX container whose payload has the superblock of `filesystem` and then `content`."""
     if filesystem == "ext4":
@@ -1828,6 +1836,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"SYSTEM/bin/{tool}",
                         synthetic_aarch64_elf(alignment),
                     )
+                # RenderScript's runtime, without its compiler.
+                for library in ("libRS", "libRSCpuRef", "libRSDriver"):
+                    archive.writestr(f"SYSTEM/lib64/{library}.so", synthetic_aarch64_elf(alignment))
                 # The one zygote, which is 64-bit.
                 archive.writestr("SYSTEM/etc/init/hw/init.zygote64.rc", "service zygote\n")
                 archive.writestr(
@@ -2216,6 +2227,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "missing-process": ("android.ext.services .adservices android.ext.services",
                                         "android.ext.services android.ext.services"),
                     "no-settle": ("settle=120", "settle=0"),
+                    "no-interval": ("interval=120", "interval=1"),
+                    "no-age": ("age=300", "age=0"),
                     "no-lru": ("dumpsys activity lru", "dumpsys activity processes"),
                     "no-list": ("reclaim_list='", "reclaim_apps='"),
                 }.items():
@@ -2231,6 +2244,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "not-disabled": ("    disabled\n", ""),
                     "started-at-boot": ("on property:sys.boot_completed=1", "on boot"),
                     "no-start": ("    start kernarium_reclaim_boot_apps\n", ""),
+                    "now-missing-service": ("service kernarium_reclaim_apps_now ", "service other_now "),
+                    "now-without-mode": (".sh now\n", ".sh\n"),
+                    "now-at-boot": ("on property:sys.boot_completed=1 && property:sys.kernarium.reclaim_apps=*",
+                                    "on property:sys.boot_completed=1"),
+                    "now-no-start": ("    start kernarium_reclaim_apps_now\n", ""),
                 }.items():
                     if reclaim_variant == variant:
                         if old not in reclaim_rc:
@@ -2582,6 +2600,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     + (
                         ""
+                        if reclaim_variant == "missing-now-context"
+                        else "sys.kernarium.reclaim_apps    u:object_r:kernarium_reclaim_apps_prop:s0 exact int\n"
+                    )
+                    + (
+                        ""
                         if keyboard_default_variant == "missing-marker-context"
                         else "persist.sys.kernarium.keyboard_default    "
                         "u:object_r:kernarium_keyboard_default_prop:s0 exact bool\n"
@@ -2667,6 +2690,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                        else "kernarium_wifi_network_prop ")
                     + ("" if time_zone_variant == "marker-not-system"
                        else "kernarium_time_zone_prop ")
+                    + ("" if reclaim_variant == "now-not-system"
+                       else "kernarium_reclaim_apps_prop ")
                     + ("" if keyboard_default_variant == "marker-not-system"
                        else "kernarium_keyboard_default_prop ")
                     + ("" if screen_default_variant == "marker-not-system"
@@ -3895,6 +3920,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "VENDOR/apex/com.android.hardware.cas.apex",
                         synthetic_apex("erofs", cas_content, files=cas_files),
                     )
+                # The default audio HAL without the sound eraser (route p0005).
+                archive.writestr(
+                    "VENDOR/apex/com.android.hardware.audio.apex",
+                    synthetic_apex("erofs", files=AUDIO_HAL_APEX_FILES),
+                )
                 if cas_hal_variant != "no-plugin64":
                     archive.writestr(
                         "VENDOR/lib64/mediacas/libclearkeycasplugin.so",
@@ -4523,6 +4553,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("reclaim-telephony-package-as-process", {"reclaim_variant": "telephony-package-as-process"}),
             ("reclaim-missing-process", {"reclaim_variant": "missing-process"}),
             ("reclaim-no-settle", {"reclaim_variant": "no-settle"}),
+            ("reclaim-no-interval", {"reclaim_variant": "no-interval"}),
+            ("reclaim-no-age", {"reclaim_variant": "no-age"}),
+            ("reclaim-now-missing-service", {"reclaim_variant": "now-missing-service"}),
+            ("reclaim-now-without-mode", {"reclaim_variant": "now-without-mode"}),
+            ("reclaim-now-at-boot", {"reclaim_variant": "now-at-boot"}),
+            ("reclaim-now-no-start", {"reclaim_variant": "now-no-start"}),
+            ("reclaim-now-not-system", {"reclaim_variant": "now-not-system"}),
+            ("reclaim-missing-now-context", {"reclaim_variant": "missing-now-context"}),
             ("reclaim-no-lru", {"reclaim_variant": "no-lru"}),
             ("reclaim-no-list", {"reclaim_variant": "no-list"}),
             ("reclaim-missing-label", {"reclaim_variant": "missing-label"}),
@@ -5314,6 +5352,33 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "nonstatic image or metadata is forbidden: IMAGES/recovery.img"),
             ("recovery-binary-cause", {"entries": {"RECOVERY/RAMDISK/system/bin/recovery": b"recovery"}},
              "nonstatic image or metadata is forbidden: RECOVERY/RAMDISK/system/bin/recovery"),
+            # The sound eraser stays out of the audio HAL (route p0005).
+            ("audio-eraser-library-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.audio.apex": synthetic_apex(
+                 "erofs", files=AUDIO_HAL_APEX_FILES + ("lib64/soundfx/liberaser.so",))}},
+             "com.android.hardware.audio.apex holds lib64/soundfx/liberaser.so: the product leaves the sound "
+             "eraser out"),
+            ("audio-eraser-models-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.audio.apex": synthetic_apex(
+                 "erofs", files=AUDIO_HAL_APEX_FILES + ("etc/models/separator.tflite",))}},
+             "com.android.hardware.audio.apex holds etc/models"),
+            ("audio-effect-service-missing-cause",
+             {"entries": {"VENDOR/apex/com.android.hardware.audio.apex": synthetic_apex(
+                 "erofs", files=AUDIO_HAL_APEX_FILES[:1])}},
+             "com.android.hardware.audio.apex does not hold the service binary "
+             "bin/hw/android.hardware.audio.effect.service-aidl.example"),
+            ("audio-eraser-config-cause",
+             {"entries": {"VENDOR/etc/audio_effects_config.xml":
+                          b'<audio_effects_conf><libraries><library name="eraser" path="liberaser.so"/>'
+                          b"</libraries></audio_effects_conf>"}},
+             "audio_effects_config.xml names liberaser.so"),
+            # Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES).
+            ("gpuservice-cause", {"entries": {"SYSTEM/bin/gpuservice": synthetic_aarch64_elf()}},
+             "unused component is forbidden: SYSTEM/bin/gpuservice"),
+            ("renderscript-compiler-cause", {"entries": {"SYSTEM/bin/bcc": synthetic_aarch64_elf()}},
+             "unused component is forbidden: SYSTEM/bin/bcc"),
+            ("gfxstream-encoder-cause", {"entries": {"VENDOR/lib64/libGLESv2_enc.so": synthetic_aarch64_elf()}},
+             "unused component is forbidden: VENDOR/lib64/libGLESv2_enc.so"),
             ("casefolded-storage-cause", {"casefold": "1"},
              re.escape("unexpected vendor external_storage.casefold.enabled: ['1'], expected '0'")),
             ("unstated-casefold-cause", {"casefold": None},
@@ -5750,6 +5815,22 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "not the reviewed packages"),
             ("reclaim-no-settle-cause", {"reclaim_variant": "no-settle"},
              "does not contain 'settle=120'"),
+            ("reclaim-no-interval-cause", {"reclaim_variant": "no-interval"},
+             "does not contain 'interval=120'"),
+            ("reclaim-no-age-cause", {"reclaim_variant": "no-age"},
+             "does not contain 'age=300'"),
+            ("reclaim-now-missing-service-cause", {"reclaim_variant": "now-missing-service"},
+             "does not declare the kernarium_reclaim_apps_now service as /system_ext/bin/kernarium_reclaim_boot_apps.sh now"),
+            ("reclaim-now-without-mode-cause", {"reclaim_variant": "now-without-mode"},
+             "does not declare the kernarium_reclaim_apps_now service as /system_ext/bin/kernarium_reclaim_boot_apps.sh now"),
+            ("reclaim-now-at-boot-cause", {"reclaim_variant": "now-at-boot"},
+             "starts kernarium_reclaim_apps_now under 'property:sys.boot_completed=1'"),
+            ("reclaim-now-no-start-cause", {"reclaim_variant": "now-no-start"},
+             "does not start kernarium_reclaim_apps_now when sys.kernarium.reclaim_apps changes"),
+            ("reclaim-now-not-system-cause", {"reclaim_variant": "now-not-system"},
+             "does not define the system-owned kernarium_reclaim_apps_prop"),
+            ("reclaim-missing-now-context-cause", {"reclaim_variant": "missing-now-context"},
+             "system_ext property contexts do not label sys.kernarium.reclaim_apps"),
             ("reclaim-no-lru-cause", {"reclaim_variant": "no-lru"},
              "does not contain 'dumpsys activity lru'"),
             ("reclaim-no-list-cause", {"reclaim_variant": "no-list"},
@@ -7856,9 +7937,13 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         "allow system_server kernarium_reclaim_boot_apps:fd use;",
         "allow system_server kernarium_reclaim_boot_apps:fifo_file { getattr read write };",
         "allow kernarium_reclaim_boot_apps system_file:file execute_no_trans;",
+        "system_internal_prop(kernarium_reclaim_apps_prop)",
     ):
         if needle not in policy:
             fail(f"the reclaim domain lacks '{needle}'")
+    properties = (android_root / "overlay/sepolicy/system_ext/private/property_contexts").read_text()
+    if "sys.kernarium.reclaim_apps    u:object_r:kernarium_reclaim_apps_prop:s0 exact int" not in properties:
+        fail("the system_ext property contexts do not label sys.kernarium.reclaim_apps")
     contexts = (android_root / "overlay/sepolicy/system_ext/private/file_contexts").read_text()
     if (
         r"/(system_ext|system/system_ext)/bin/kernarium_reclaim_boot_apps\.sh  "
@@ -7879,7 +7964,6 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
     reclaim_rc = (tools / "kernarium_reclaim_boot_apps.rc").read_text()
     verifier.check_reclaim_boot_apps(reclaim_rc, script.read_bytes())
     script_text = script.read_text()
-    packages = [entry[0] for entry in verifier.RECLAIM_APPS]
 
     def listing(*rows: str) -> str:
         return "\n".join(("ACTIVITY MANAGER LRU PROCESSES (dumpsys activity lru)", "  Other:", *rows)) + "\n"
@@ -7916,10 +8000,7 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         ("the cached processes of the listed packages", [base], [
             "android.ext.services", "com.android.localtransport", "com.android.statementservice",
             "com.android.healthconnect.controller", "com.android.providers.telephony", "com.kernarium.icons"], [
-            "com.android.rkpdapp left alone, not cached: com.android.rkpdapp:svc",
-            "com.stevesoltys.seedvault has no cached process (kept: com.stevesoltys.seedvault:prcp)",
             "android.ext.services asked to end cached .adservices (kept: android.ext.services:vis)",
-            "org.calyxos.backup.contacts has no cached process (kept: none)",
             "com.android.healthconnect.controller asked to end cached com.android.healthconnect.controller (kept: none)",
             "com.android.providers.telephony asked to end cached com.android.phone (kept: none)",
             "com.kernarium.icons asked to end cached com.kernarium.icons (kept: none)"]),
@@ -7928,9 +8009,7 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         ("a held renderer and a foreground Health Connect", [listing(
             "  #33: fg       FGS  --------- 1900:com.kernarium.icons/u0a30",
             "  #34: cch  +10 CEM  --------- 1901:com.kernarium.icons:IconRenderService/u0i1",
-            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents")], [], [
-            "com.kernarium.icons has no cached process (kept: com.kernarium.icons:fg)",
-            "com.android.healthconnect.controller has no cached process (kept: com.android.healthconnect.controller:fg)"]),
+            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents")], [], []),
         # The process name is compared whole: another application's private process is named
         # <its package>:<name>, and it neither makes the provider's process look busy nor cached.
         ("another application's private process named like the provider's, in the foreground, listed first", [listing(
@@ -7939,13 +8018,11 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
             "com.android.providers.telephony asked to end cached com.android.phone (kept: none)"]),
         ("another application's private process named like the provider's, cached, listed first", [listing(
             "  #40: cch  + 5 CEM  --------- 2300:com.example.app:com.android.phone/u0a200",
-            "  #32: prev     LAST --------I 1860:com.android.phone/1001")], [], [
-            "com.android.providers.telephony left alone, not cached: com.android.phone:prev"]),
+            "  #32: prev     LAST --------I 1860:com.android.phone/1001")], [], []),
         # Only user 0's rows count: the kill is for user 0.
         ("another user's cached Health Connect listed before user 0's previous Health Connect", [listing(
             "  #40: cch  + 5 CEM  --------- 2400:com.android.healthconnect.controller/u10a86",
-            "  #26: prev     LAST --------I 1870:com.android.healthconnect.controller/u0a95")], [], [
-            "com.android.healthconnect.controller left alone, not cached: com.android.healthconnect.controller:prev"]),
+            "  #26: prev     LAST --------I 1870:com.android.healthconnect.controller/u0a95")], [], []),
         ("another user's previous Health Connect listed before user 0's cached Health Connect", [listing(
             "  #40: prev     LAST --------I 2400:com.android.healthconnect.controller/u10a86",
             "  #26: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95")], ["com.android.healthconnect.controller"], [
@@ -7953,22 +8030,18 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         # Every row of the process counts: one that is not cached keeps the package, whatever comes first.
         ("two user 0 rows of a process, the cached one first", [listing(
             "  #40: cch  + 5 CEM  --------- 2500:com.android.healthconnect.controller/u0a99",
-            "  #26: svc      SVC  --------- 1870:com.android.healthconnect.controller/u0a95")], [], [
-            "com.android.healthconnect.controller left alone, not cached: com.android.healthconnect.controller:svc"]),
+            "  #26: svc      SVC  --------- 1870:com.android.healthconnect.controller/u0a95")], [], []),
         # A process name counts as cached only when every user 0 row that has it is cached: another uid's process that
         # took the name must not stand for the real one, whichever row comes first.
         ("the real Health Connect in the foreground listed first, another uid's cached row of the same name after", [listing(
             "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents",
-            "  #40: cch  + 5 CEM  --------- 2300:com.android.healthconnect.controller/u0a99")], [], [
-            "com.android.healthconnect.controller has no cached process (kept: com.android.healthconnect.controller:fg)"]),
+            "  #40: cch  + 5 CEM  --------- 2300:com.android.healthconnect.controller/u0a99")], [], []),
         ("another uid's cached row of the name of Health Connect first, the real one in the foreground after", [listing(
             "  #40: cch  + 5 CEM  --------- 2300:com.android.healthconnect.controller/u0a99",
-            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents")], [], [
-            "com.android.healthconnect.controller has no cached process (kept: com.android.healthconnect.controller:fg)"]),
+            "  #35: fg       TOP  LCMNFUATI 1870:com.android.healthconnect.controller/u0a95 act:activities|recents")], [], []),
         ("the provider's process perceptible beside another uid's cached row of its name", [listing(
             "  #32: prcp + 1 IMPB -------TI 1860:com.android.phone/1001",
-            "  #40: cch  + 5 CEM  --------- 3000:com.android.phone/u0a200")], [], [
-            "com.android.providers.telephony has no cached process (kept: com.android.phone:prcp)"]),
+            "  #40: cch  + 5 CEM  --------- 3000:com.android.phone/u0a200")], [], []),
         # The one kill is the package's: cached processes of sibling packages and of private processes do not add to it.
         ("the reviewed packages cached together with siblings by prefix", [listing(
             "  #31: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95",
@@ -7984,11 +8057,9 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
             "  #40: cch  + 5 CEM  --------- 2600:com.android.healthconnect.controller.demo/u0a97",
             "  #41: cch  + 5 CEM  --------- 2601:org.example.com.android.healthconnect.controller/u0a98",
             "  #42: cch  + 5 CEM  --------- 2602:com.android.phone.helper/u0a99",
-            "  #43: cch  + 5 CEM  --------- 2603:x.com.android.phone/u0a99")], [], [
-            "com.android.healthconnect.controller has no cached process (kept: none)",
-            "com.android.providers.telephony has no cached process (kept: none)"]),
-        # Each package is decided from a listing made for it: Health Connect is cached in the first listing and the
-        # previous app in every later one.
+            "  #43: cch  + 5 CEM  --------- 2603:x.com.android.phone/u0a99")], [], []),
+        # Each package the look finds cached is decided again from a listing made for it: Health Connect is cached
+        # in the look's listing and the previous app in every later one.
         ("a process that leaves the cached state after the first listing", [listing(
             "  #31: cch  + 7 CEM  --------- 1870:com.android.healthconnect.controller/u0a95",
             "  #32: cch  + 8 CEM  --------- 1860:com.android.phone/1001"), listing(
@@ -7996,46 +8067,74 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
             "  #32: cch  + 8 CEM  --------- 1860:com.android.phone/1001")], ["com.android.providers.telephony"], [
             "com.android.healthconnect.controller left alone, not cached: com.android.healthconnect.controller:prev"]),
         # No process list, no kills.
-        ("no process list", [""], [], [f"{package} left alone: no process list" for package in packages]),
+        ("no process list", [""], [], ["no process list"]),
     )
 
-    def run_reclaim(text: str, listings: list[str]) -> tuple[int, list[str], list[str], list[str], int]:
-        """The script on stub tools. dumpsys answers each call with the next listing; cmd records the kill it is
-        asked for and log what the script says. A tool that ends a process and that the script has no business
-        with is a stub that records the call and fails, first in PATH, and the shell's own kill is a function: a
-        mutated script never runs the host's tools."""
+    def run_reclaim(text: str, listings: list[str], mode: str = "now", times: tuple[int, ...] = (1000,),
+                    sleeps: int = 0) -> tuple[int, list[str], list[str], list[str], int]:
+        """The script on stub tools, run with `mode` ("" for the start at boot completion). dumpsys answers each call
+        with the next listing and date each call with the next time (the last answers every later call); cmd records
+        the kill it is asked for, log what the script says, date and sleep their calls, and the sleep after `sleeps`
+        of them ends the script. A tool that ends a process and that the script has no business with is a stub that
+        records the call and fails, first in PATH, and the shell's own kill is a function: a mutated script never
+        runs the host's tools."""
         with tempfile.TemporaryDirectory(prefix="reclaim-script-") as temporary:
             stubs = Path(temporary)
             calls = stubs / "calls"
             for number, answer in enumerate(listings, 1):
                 (stubs / f"lru.{number}").write_text(answer)
+            for number, time_value in enumerate(times, 1):
+                (stubs / f"time.{number}").write_text(f"{time_value}\n")
+
+            def sequenced(kind: str, last: int) -> str:
+                return (f'n=$(cat {stubs}/{kind}.count 2>/dev/null || echo 0); n=$((n + 1)); echo $n > {stubs}/{kind}.count\n'
+                        f'[ $n -le {last} ] || n={last}\n')
             bodies = {
                 "dumpsys": (
                     '[ "$*" = "activity lru" ] || exit 2\n'
                     f'echo "dumpsys $*" >> {calls}\n'
-                    f'n=$(cat {stubs}/count 2>/dev/null || echo 0); n=$((n + 1)); echo $n > {stubs}/count\n'
-                    f'last={len(listings)}; [ $n -le $last ] || n=$last\n'
-                    f'cat {stubs}/lru.$n\n'),
+                    + sequenced("lru", len(listings)) + f'cat {stubs}/lru.$n\n'),
+                "date": (
+                    '[ "$*" = "+%s" ] || exit 2\n'
+                    + sequenced("time", len(times)) + f'echo "date $(cat {stubs}/time.$n)" >> {calls}\ncat {stubs}/time.$n\n'),
                 "cmd": f'echo "cmd $*" >> {calls}\necho Killed\n',
                 "log": f'echo "log $*" >> {calls}\n',
-                "sleep": f'echo "sleep $*" >> {calls}\n',
+                "sleep": (f'echo "sleep $*" >> {calls}\n' + sequenced("sleep", 1 << 30)
+                          + (f'[ $n -lt {sleeps} ] || /bin/kill -TERM $PPID\n' if sleeps else "")),
             }
             for name in ("kill", "pkill", "killall", "pidof", "ps", "am", "toybox", "toolbox"):
                 bodies[name] = f'echo "FORBIDDEN {name} $*" >> {calls}\nexit 99\n'
             for name, body in bodies.items():
                 (stubs / name).write_text("#!/bin/sh\n" + body)
                 (stubs / name).chmod(0o755)
-            wrapper = (f'kill() {{ echo "FORBIDDEN kill $*" >> {calls}; return 99; }}; . "$1"')
+            wrapper = (f'kill() {{ echo "FORBIDDEN kill $*" >> {calls}; return 99; }}; script=$1; shift; . "$script"')
             (stubs / "script.sh").write_text(text)
-            result = subprocess.run(["/bin/sh", "-c", wrapper, "sh", str(stubs / "script.sh")],
+            result = subprocess.run(["/bin/sh", "-c", wrapper, "sh", str(stubs / "script.sh"), *([mode] if mode else [])],
                                     env={"PATH": f"{stubs}:/usr/bin:/bin"}, capture_output=True, text=True,
-                                    input="", cwd=temporary)
+                                    input="", cwd=temporary, timeout=120)
             recorded = calls.read_text().splitlines() if calls.exists() else []
             kills = [line for line in recorded if line.startswith("cmd activity kill --user 0 ")]
             other = [line for line in recorded if line.startswith("cmd ") and not line.startswith("cmd activity kill --user 0 ")]
             forbidden = [line for line in recorded if line.startswith("FORBIDDEN")] + other
             listings_taken = sum(1 for line in recorded if line.startswith("dumpsys "))
             return result.returncode, kills, recorded, forbidden, listings_taken
+
+    decided = re.compile(r"^log -t kernarium_reclaim_boot_apps -p i \S+ (left alone|has no cached process|asked to end)")
+
+    # The look at boot completion and the ones after it. Settings is cached from 1120 on, previous at 1360 and cached
+    # again from 1480, and ended once it has been cached at every look for 300 s; the permission controller is cached
+    # at 1120, cached again under another pid from 1240 on, and ended at 1600. Each kill is decided from a listing of
+    # its own, after the look's.
+    settings_cached = "  #50: cch  + 5 CEM  --------- 2100:com.android.settings/1000 act:recents"
+    settings_previous = "  #50: prev     LAST --------I 2100:com.android.settings/1000 act:activities|recents"
+    controller_cached = "  #51: cch  + 6 CEM  --------- 2200:com.android.permissioncontroller/u0a40"
+    controller_again = "  #51: cch  + 6 CEM  --------- 2201:com.android.permissioncontroller/u0a40"
+    loop_listings = [listing(), listing(settings_cached, controller_cached), listing(settings_cached, controller_again),
+                     listing(settings_previous, controller_again), listing(settings_cached, controller_again),
+                     listing(settings_cached, controller_again), listing(settings_cached, controller_again),
+                     listing(settings_cached), listing(settings_cached), listing(settings_cached)]
+    loop_times = (1000, 1120, 1240, 1360, 1480, 1600, 1720, 1840)
+    loop_kills = [("1600", "com.android.permissioncontroller"), ("1840", "com.android.settings")]
 
     def reclaim_problem(text: str, first_only: bool = False) -> str | None:
         """What the script does wrong on the scenarios (all of them, one line each; with first_only up to the first
@@ -8048,8 +8147,8 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
             joined = "\n".join(recorded)
             if forbidden:
                 problems.append(f"{name}: the script ran something outside the reviewed kill: {forbidden}")
-            if recorded[:1] != ["sleep 120"]:
-                problems.append(f"{name}: the script does not wait 120 s first: {recorded[:1]}")
+            if any(line.startswith("sleep ") for line in recorded):
+                problems.append(f"{name}: the script waits when it is to act now")
             # The complete call, so that a second package or an extra word in the one command is a failure.
             wanted = [f"cmd activity kill --user 0 {package}" for package in expected]
             if kills != wanted:
@@ -8064,10 +8163,31 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
                     problems.append(f"{name}: the script did not log '{needle}'")
             if "killed cached" in joined:
                 problems.append(f"{name}: the script claims a kill that only the activity manager can say happened")
-            # One listing for each package, taken for it.
-            if taken != len(packages):
-                problems.append(f"{name}: the script took {taken} listings for {len(packages)} packages")
+            # One listing for the look, and one more for each package it found cached, taken for it.
+            reaped = sum(1 for line in recorded if decided.match(line))
+            if taken != 1 + reaped:
+                problems.append(f"{name}: the script took {taken} listings for a look and {reaped} packages")
+        if not (first_only and problems):
+            code, kills, recorded, forbidden, taken = run_reclaim(
+                text, loop_listings, mode="", times=loop_times, sleeps=len(loop_times) + 1)
+            if forbidden:
+                problems.append(f"the looks: the script ran something outside the reviewed kill: {forbidden}")
+            sleeps = [line for line in recorded if line.startswith("sleep ")]
+            if sleeps[:2] != ["sleep 120", "sleep 120"] or len(set(sleeps)) != 1:
+                problems.append(f"the looks: the script does not wait 120 s first and between looks: {sleeps}")
+            timed, now = [], None
+            for line in recorded:
+                if line.startswith("date "):
+                    now = line.split()[1]
+                elif line.startswith("cmd activity kill --user 0 "):
+                    timed.append((now, line.split()[-1]))
+            if timed != loop_kills:
+                problems.append(f"the looks: the script ended {timed}, not {loop_kills}")
+            if taken != len(loop_times) + len(loop_kills):
+                problems.append(f"the looks: the script took {taken} listings for {len(loop_times)} looks and "
+                                f"{len(loop_kills)} kills")
         return "\n  ".join(problems) or None
+
 
     problem = reclaim_problem(script_text)
     if problem:
@@ -8104,6 +8224,9 @@ def verify_reclaim_boot_apps(android_root: Path) -> None:
         "one listing for every package": (
             "lru=$(dumpsys activity lru 2>/dev/null </dev/null)",
             '[ -n "$lru" ] || lru=$(dumpsys activity lru 2>/dev/null </dev/null)'),
+        "every look ends what it finds cached": ('    look "$age"\n', "    look 0\n"),
+        "a restarted process keeps the age of the one before it": ('"$1:$pids:"*)', '"$1:"*)'),
+        "a look that forgets what it saw": ("    since=$seen\n", '    since=""\n'),
     }
     for title, edits in mutations.items():
         mutated = script_text
@@ -9440,6 +9563,42 @@ def verify_package_assertions(android_root: Path) -> None:
             fail(f"build-aosp.sh does not assert that {package} is present")
 
 
+def verify_unused_packages(android_root: Path) -> None:
+    """The product leaves out the components nothing on the machine uses, build-aosp.sh asserts each, and the
+    target-files verifier refuses their files while it requires RenderScript's runtime."""
+    product = (android_root / "overlay/lineage_andarium.mk").read_text()
+    block = re.search(
+        r"^KERNARIUM_UNUSED_PACKAGES := \\\n((?:    \S+ \\\n)+    \S+)\nPRODUCT_PACKAGES_EXCLUDE \+= "
+        r"\$\(KERNARIUM_UNUSED_PACKAGES\)$", product, re.MULTILINE
+    )
+    if block is None:
+        fail("lineage_andarium.mk does not exclude a KERNARIUM_UNUSED_PACKAGES list")
+    unused = set(block.group(1).replace("\\", " ").split())
+    expected = {
+        "bcc", "gpuservice", "ld.mc", "libEGL_emulation", "libGLESv1_CM_emulation", "libGLESv1_enc",
+        "libGLESv2_emulation", "libGLESv2_enc", "libOpenglCodecCommon", "libOpenglSystemCommon",
+        "lib_renderControl_enc", "libandroidemu",
+    }
+    if unused != expected:
+        fail(f"KERNARIUM_UNUSED_PACKAGES lists {sorted(unused)}, not {sorted(expected)}")
+    script = (android_root / "build/build-aosp.sh").read_text()
+    asserted = re.search(
+        r"^for package in \\\n((?:\t\S+ \\\n)+\t\S+); do\n\t\[\[ \"\$PRODUCT_PACKAGES_EXCLUDE\" == \*\" "
+        r"\$package \"\* \]\] \|\|\n\t\tfail \"unused product package is not excluded", script, re.MULTILINE
+    )
+    if asserted is None or set(asserted.group(1).replace("\\", " ").split()) != unused:
+        fail("build-aosp.sh does not assert that exactly the KERNARIUM_UNUSED_PACKAGES are excluded")
+    verifier = load_tool(android_root / "tools/verify-target-files.py")
+    for entry in ("SYSTEM/bin/gpuservice", "SYSTEM/bin/bcc", "SYSTEM/bin/ld.mc", "SYSTEM/lib64/libbcc.so",
+                  "SYSTEM/lib64/libLLVM_android.so", "VENDOR/lib64/egl/libEGL_emulation.so",
+                  "VENDOR/lib64/libGLESv2_enc.so", "VENDOR/lib64/libandroidemu.so"):
+        if entry not in verifier.UNUSED_COMPONENT_ENTRIES:
+            fail(f"the target-files verifier does not refuse {entry}")
+    for entry in ("SYSTEM/lib64/libRS.so", "SYSTEM/lib64/libRSCpuRef.so", "SYSTEM/lib64/libRSDriver.so"):
+        if entry not in verifier.REQUIRED_ENTRIES:
+            fail(f"the target-files verifier does not require {entry}: the RenderScript intrinsics need it")
+
+
 def verify_compiler_filters(android_root: Path) -> None:
     """The product compiles its applications verify but for the speed list, which holds every application the
     target-files verifier requires speed of and every application odex the AOT artifact rewrites; no default
@@ -9463,6 +9622,21 @@ def verify_compiler_filters(android_root: Path) -> None:
             fail(f"lineage_andarium.mk lacks '{line}'")
     if re.search(r"^PRODUCT_DEX_PREOPT_DEFAULT_FLAGS\b.*--compiler-filter", product, re.MULTILINE):
         fail("lineage_andarium.mk names a filter in the default dex2oat flags, which replaces Soong's choice")
+    # The boot image's profile-only jars (route p0049) are the ones the boot-run method tool lists, and their
+    # listing joins the boot image's profile.
+    methods_tool = load_tool(android_root / "tools/boot-image-methods.py")
+    flagged = re.findall(r"^    --profile-only-dex-location=(\S+)(?: \\)?$", product, re.MULTILINE)
+    listed = [location for location, _ in methods_tool.PROFILE_ONLY]
+    if flagged != listed:
+        fail(f"lineage_andarium.mk compiles {flagged} from the profile alone, not the tool's {listed}")
+    if not re.search(r"^PRODUCT_DEX_PREOPT_BOOT_FLAGS \+= \\\n    --profile-only-dex-location=", product, re.MULTILINE):
+        fail("lineage_andarium.mk does not pass the profile-only jars in the boot image flags")
+    if not re.search(r"^    device/kernarium/andarium/profiles/boot-image-methods\.txt$", product, re.MULTILINE):
+        fail("lineage_andarium.mk does not add the boot-run methods to the boot image's profile")
+    methods = (android_root / "overlay/profiles/boot-image-methods.txt").read_text()
+    if [line[len(methods_tool.ONLY_LINE):] for line in methods.splitlines()
+            if line.startswith(methods_tool.ONLY_LINE)] != listed:
+        fail("overlay/profiles/boot-image-methods.txt was written for other profile-only jars")
     # The odex reader takes the value after the key, up to its NUL.
     for payload, expected in ((b"x\x00compiler-filter\x00verify\x00next\x00", "verify"),
                               (b"compiler-filter\x00", None), (b"no key", None)):
@@ -10618,6 +10792,7 @@ def main() -> None:
     verify_stale_build_properties(android_root)
     verify_media_codecs_overlay(android_root)
     verify_package_assertions(android_root)
+    verify_unused_packages(android_root)
     verify_compiler_filters(android_root)
     verify_debugging_defaults(android_root)
     verify_adb_secure_and_lunch_topics(android_root)

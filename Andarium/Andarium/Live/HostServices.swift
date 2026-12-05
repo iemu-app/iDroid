@@ -142,7 +142,13 @@ final class HostServices {
 
     func update(running: Bool, active: Bool) {
         let becameActive = active && !self.active
+        let resigned = !active && self.active
         self.active = active
+        // Leaving the foreground: a guest that takes it ends its cached system
+        // apps before iOS holds it.
+        if resigned, connected, capabilities.contains(HostServicesMessage.backgroundCapability) {
+            stream?.send(.background)
+        }
         launcher.update(active: active)
         if running, stream == nil {
             generation += 1

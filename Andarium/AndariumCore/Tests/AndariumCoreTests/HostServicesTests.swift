@@ -102,6 +102,7 @@ struct HostServicesTests {
             .nowPlayingCommand(.seek(milliseconds: 90_000)),
             .pictureInPicture(active: true),
             .pictureInPicture(active: false),
+            .background,
             .shareTargets([.init(component: "com.example/.Share", label: "Example", icon: Data([1, 2])),
                            .init(component: "org.other/.Send", label: "其他", icon: Data())]),
             .shareTargets([.init(component: "com.android.bips/.ImagePrintActivity", label: "Print",
@@ -287,6 +288,11 @@ struct HostServicesTests {
             try decoded(#"{"t":"geocode","name":"Taipei","bounds":[25,121.5],"max":1,"req":5}"#)
         }
         #expect(throws: HostServicesMessage.Failure.malformed) { try decoded(#"{"t":"geocode","max":1,"req":6}"#) }
+    }
+
+    @Test func theHostSaysItLeavesTheForegroundToAGuestThatTakesIt() throws {
+        #expect(HostServicesStream.capabilities.contains(HostServicesMessage.backgroundCapability))
+        #expect(try roundTrip(.background) == .background)
     }
 
     @Test func aMessageOfAnotherKindIsKeptAsUnknown() throws {

@@ -45,7 +45,10 @@ blob and the framework are generated and never committed.
   The lists, `coverage/<file name>.txt`, hold a digest of each method's
   symbol name, so a release that recompiles a file keeps its list; the
   rewriter emits only those methods, and a branch to any other leaves for
-  the engine. Make them again when the code a boot runs changes.
+  the engine. Make them again when the code a boot runs changes, and then
+  the boot image's listing of its profile-only jars
+  (`android/lineage-24/tools/boot-image-methods.py`), which compiles exactly
+  the methods these lists name for those jars' files.
   `carry_coverage.py` carries a list across a rename of the code's package,
   from the file the list was made from.
 - `crossing.py` lists the load and store sites a boot stepped most, nearly all
