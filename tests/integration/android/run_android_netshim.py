@@ -12,7 +12,8 @@ names the host network, and the saved network's metered override (``cmd netpolic
 service. With ``--baseline`` (an earlier run's ``--json``) it also compares what applications see of the network
 with that run's and lists each difference. It needs network access (public DNS names, connectivitycheck.gstatic.com,
 www.google.com, example.com, 8.8.8.8 and 1.1.1.1). Every wait has a deadline; the probes are uninstalled at the end
-unless ``--keep``.
+unless ``--keep``. LineageOS keeps restricted networking on, so the runner puts both probes in its allowlist
+(``uids_allowed_on_restricted_networks``) for the run, as Settings' network access switch does, and restores it.
 
 usage: run_android_netshim.py --serial HOST:PORT --probe-apk APK --nonet-apk APK [--adb ADB] [--expect-metered
        yes|no] [--baseline JSON] [--json FILE] [--keep]
@@ -27,6 +28,7 @@ import argparse
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -42,6 +44,9 @@ METERED_ON_AT = 6
 METERED_OFF_AT = 14
 METERED_SETTING = "host_network_metered"
 HOST_NETWORK_DUMP = "Host network:"
+# LineageOS keeps restricted networking on: an application reaches a network only once its uid is in this list,
+# as Settings' network access switch puts it.
+ALLOWED_UIDS_SETTING = "uids_allowed_on_restricted_networks"
 TRANSPORT_WIFI = 1
 CAPABILITY_INTERNET = 12
 CAPABILITY_NOT_RESTRICTED = 13
@@ -105,6 +110,30 @@ def host_network(args: argparse.Namespace) -> bool:
     return HOST_NETWORK_DUMP in adb(args, "shell", "dumpsys", "wifi", check=False)[:4096]
 
 
+def package_uid(args: argparse.Namespace, package: str) -> str:
+    listing = adb(args, "shell", "pm", "list", "packages", "-U", package)
+    found = re.search(rf"^package:{re.escape(package)} uid:(\d+)$", listing, re.MULTILINE)
+    if not found:
+        raise RuntimeError(f"no uid for {package}: {listing.strip()!r}")
+    return found.group(1)
+
+
+def allow_on_restricted_networks(args: argparse.Namespace, packages: tuple[str, ...]):
+    """Puts the probes' uids in the restricted networking allowlist; returns what restores the list."""
+    before = adb(args, "shell", "settings", "get", "global", ALLOWED_UIDS_SETTING).strip()
+    listed = [uid for uid in before.split(";") if uid and before != "null"]
+    wanted = listed + [uid for uid in (package_uid(args, package) for package in packages) if uid not in listed]
+    # adb's shell reads the line: the list's separator must not end the command.
+    adb(args, "shell", "settings", "put", "global", ALLOWED_UIDS_SETTING, shlex.quote(";".join(wanted)))
+
+    def restore() -> None:
+        if before == "null" or not before:
+            adb(args, "shell", "settings", "delete", "global", ALLOWED_UIDS_SETTING, check=False)
+        else:
+            adb(args, "shell", "settings", "put", "global", ALLOWED_UIDS_SETTING, shlex.quote(before), check=False)
+    return restore
+
+
 def metered_switch(args: argparse.Namespace, shim: bool):
     """A function that turns the guest's metered state on or off, and the state to restore."""
     if shim:
@@ -119,9 +148,11 @@ def metered_switch(args: argparse.Namespace, shim: bool):
             else:
                 adb(args, "shell", "settings", "delete", "global", METERED_SETTING, check=False)
         return turn, restore
-    # The Wi-Fi service: the network policy's metered override of the saved network.
+    # The Wi-Fi service: the network policy's metered override of the saved network. The command exits
+    # with -1 whether or not it worked; the watch shows what it did.
     def turn(on: bool) -> None:
-        adb(args, "shell", "cmd", "netpolicy", "set", "metered-network", "VirtWifi", "true" if on else "undefined")
+        adb(args, "shell", "cmd", "netpolicy", "set", "metered-network", "VirtWifi", "true" if on else "undefined",
+            check=False)
 
     def restore() -> None:
         adb(args, "shell", "cmd", "netpolicy", "set", "metered-network", "VirtWifi", "undefined", check=False)
@@ -237,7 +268,10 @@ def main() -> int:
     adb(args, "install", "-r", "-t", str(args.probe_apk))
     adb(args, "install", "-r", "-t", str(args.nonet_apk))
     shim = host_network(args)
+    disallow = allow_on_restricted_networks(args, (PACKAGE, NONET_PACKAGE))
     try:
+        # The allowlist reaches the network policy through a settings observer.
+        time.sleep(2)
         run_probe(args, PACKAGE, "basic")
         result = wait_for(args, PACKAGE, "result.json", RESULT_SECONDS)
         run_probe(args, NONET_PACKAGE, "basic")
@@ -260,6 +294,7 @@ def main() -> int:
         if switch_error:
             watch["switchError"] = switch_error
     finally:
+        disallow()
         for package in (PACKAGE, NONET_PACKAGE):
             adb(args, "shell", "am", "force-stop", package, check=False)
             if not args.keep:

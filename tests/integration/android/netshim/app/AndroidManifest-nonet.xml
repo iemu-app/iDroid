@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <application android:label="Netshim Probe (no INTERNET)" android:debuggable="true"
+    <application android:label="Netshim Probe (no INTERNET)" android:debuggable="true" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Translucent.NoTitleBar">
         <activity android:name="org.example.andarium.netshimprobe.ProbeActivity" android:exported="true" />
     </application>
