@@ -317,14 +317,14 @@ takes snapshots of the host's interfaces and addresses (getifaddrs) and of the
 system's path (Network.framework), when the path changes and every 30
 seconds; the bridge entries are `darwin_uml_hnet_*`.
 
-The kernel then registers `hostlink0`, a device for a virt_wifi station to
-stack on, and no user-network device. It sends nothing on: it answers the
-station's DHCP with the IPv4 address of the path's first Wi-Fi, Ethernet or
-cellular interface, a router on its subnet, the name server, an infinite
-lease and Android's metered hint on an expensive or constrained path, and ARP
-for every address but the station's own. When that lease changes, its carrier
-drops for two seconds, so the station connects again and asks anew; while
-the host has no network the lease stays. Without an IPv4 address the lease is
+The kernel then registers `hostlink0`, the device the guest leases its
+address on (Android names it `wlan0`), and no user-network device. It sends
+nothing on: it answers the guest's DHCP with the IPv4 address of the path's
+first Wi-Fi, Ethernet or cellular interface, a router on its subnet, the name
+server, an infinite lease and Android's metered hint on an expensive or
+constrained path, and ARP for every address but the guest's own. When that
+lease changes, its carrier drops for two seconds, so the guest's network goes
+down and asks anew; while the host has no network the lease stays. Without an IPv4 address the lease is
 192.0.0.2/29. The host's other interfaces that are up and have an address
 beyond link-local (cellular beside Wi-Fi, a VPN's tunnel) are mirrored under
 their own names for the programs that list the guest's interfaces: the kernel

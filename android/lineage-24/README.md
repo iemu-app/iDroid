@@ -511,44 +511,38 @@ The guest mirrors the host's network (`--host-network`): its TCP, UDP and ping
 sockets are the host's own, and the kernel's `hostlink0` answers DHCP with the
 address of the host's primary interface and the host's name server
 ([host network](../../darwin/README.md#host-network)). `kernarium_net_setup`
-(`overlay/tools`) stacks the `virt_wifi` device `wlan0` on `hostlink0` at
-`post-fs-data`, and the kernel needs `CONFIG_UML_DARWIN_HOST_NETWORK`,
-`CONFIG_CFG80211` and `CONFIG_VIRT_WIFI` built in (the verifier requires them).
-The kernel gives `hostlink0` a random hardware address at every boot and no
+(`overlay/tools`) renames `hostlink0` to `wlan0` at `post-fs-data`, and the
+kernel needs `CONFIG_UML_DARWIN_HOST_NETWORK` built in (the verifier requires
+it). The kernel gives `hostlink0` a random hardware address at every boot and no
 IPv6, so no link-local address built from a hardware address is on it; the
-guest's IPv6 is `wlan0`'s, which the framework enables once Wi-Fi is up.
-Apps see Wi-Fi only, the open SSID `VirtWifi`, whose address is the host's and
-which is metered while the host's path is expensive or constrained, because
-the product declares `android.hardware.wifi` and not
-`android.hardware.ethernet`. Turning Wi-Fi or airplane mode off removes the
-framework's network, but apps' sockets still reach the host's. adbd listens on
-TCP at `ro.boot.kernarium.adb_port` (5555 by default), which the host's sockets
-carry to the same port of the host. The platform
-validates a Wi-Fi network before it checks it (route `p0029`): NetworkMonitor
-reports it validated once private DNS passes and then probes it, again after a
-back-off while the checks fail, and without evaluating private DNS again. A
-failed check, including one that a sign-in or block page answers, shows a warning
-in the status bar and the Wi-Fi list (route `p0033`) and changes nothing else:
-a failed check never leaves the network unvalidated and no sign-in notification
-is posted. A forced re-evaluation checks a validated network; a network whose
-private DNS has failed is evaluated as the stock rules say. A VPN, a test
-network, a network under CTS's test URLs, a network the stock rules do not
-validate, DNS and the private DNS settings keep the stock rules. The
-product's one network, VirtWifi, is saved once and is never disabled for lack of
-internet (`overlay/rro/KernariumWifiOverlay`), because the platform never joins a
-disabled network again. The same overlay has the station read VirtWifi's signal
-when the screen turns on and then once a day, and scan once an hour while
-joined. Until a boot has found VirtWifi stored and joined, a boot saves it when
-the saved list lacks it and saves it again when Wi-Fi is on and nothing joined,
-which enables it, unless the Wi-Fi service's dump shows that the user turned
-Auto-connect off for it
-(`overlay/tools/kernarium_wifi_network.sh`); a guest that stops before the
-Wi-Fi service has stored the network gets it back at the next boot. Wi-Fi that
-is off stays off and a network forgotten after that boot stays forgotten. There is
-no SoftAP, Wi-Fi Direct, Aware or RTT, and `wificond` is not shipped. A VPN
-application that allows bypass carries the traffic of the applications it covers
-because netd puts the UID range rule of such a VPN ahead of the implicit network
-rules that the firewall installs for the default network (route `p0032`).
+guest's IPv6 is the one the framework enables as it leases the address. adbd
+listens on TCP at `ro.boot.kernarium.adb_port` (5555 by default), which the
+host's sockets carry to the same port of the host.
+
+The framework's network is the host's (`config_hostNetwork`, route `p0007`):
+the system server starts the host network service in the Wi-Fi service's place.
+It leases the address on `wlan0` through NetworkStack's IpClient and registers
+one Wi-Fi network, the open SSID `VirtWifi` with a `WifiInfo` as its transport
+information, and keeps captive portal detection off (`captive_portal_mode` 0),
+so NetworkMonitor validates the network without probing it. The network is
+metered while its lease carries `ANDROID_METERED` or the global setting
+`host_network_metered` is 1, and either changes its capabilities in place. A
+lease change drops the carrier: the network disconnects, and a new network comes
+up with the new lease. The Wi-Fi switch and airplane mode do not touch it. The
+service answers `WifiManager` as one station joined to `VirtWifi`; a method it
+does not name returns its type's zero value, or an empty list. The product declares
+`android.hardware.wifi` and not `android.hardware.ethernet`, and ships no Wi-Fi
+HAL, supplicant or wificond; `service-wifi.jar` stays in the Wi-Fi APEX beside
+`framework-wifi.jar` and is never loaded. VpnDialogs, CaptivePortalLogin,
+PacProcessor and ProxyHandler are left out: an application's traffic never
+passes a VPN's tunnel, and the VPN consent screen is a framework overlay's
+(`config_customVpnConfirmDialogComponent`), which the verifier requires outside
+VpnDialogs. With captive portal detection turned on again, NetworkMonitor
+validates a Wi-Fi network before it checks it (route `p0029`) and a failed
+check shows a warning in the status bar and the Wi-Fi list (route `p0033`).
+netd puts the UID range rule of a bypassable VPN ahead of the implicit network
+rules (route `p0032`). `tests/integration/android/run_android_netshim.py`
+checks what an application sees on a running guest.
 
 ### Audio, settings and lock screen defaults
 

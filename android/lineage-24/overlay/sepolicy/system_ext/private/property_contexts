@@ -10,10 +10,6 @@ ro.zygote.preload_after_system_server    u:object_r:zygote_config_prop:s0 exact 
 # read: the other ro.boot.* properties are readable by every application.
 ro.boot.kernarium.adb_key    u:object_r:kernarium_adb_key_prop:s0 exact string
 
-# 1 once the product has saved its virtual Wi-Fi network, so a network the user
-# forgets stays forgotten; 2 once the station has joined it.
-persist.sys.kernarium.virtwifi_saved    u:object_r:kernarium_wifi_network_prop:s0 exact enum 1 2
-
 # The time zone the product applied last from the host's, so a zone the user
 # chose in the guest is told from it and never replaced.
 persist.sys.kernarium.timezone_applied    u:object_r:kernarium_time_zone_prop:s0 exact string

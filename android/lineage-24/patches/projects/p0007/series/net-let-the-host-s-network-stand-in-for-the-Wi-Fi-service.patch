@@ -1,0 +1,1125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 06:07:54 +0800
+Subject: [PATCH] net: let the host's network stand in for the Wi-Fi service
+
+A virtual machine whose host carries every socket needs no Wi-Fi radio,
+only a network the framework and applications can see. With the new
+config_hostNetwork on, a device that declares Wi-Fi starts the host
+network service in the Wi-Fi service's place.
+
+The service leases an address on config_hostNetworkInterface through
+NetworkStack's IpClient (no provisioning timeout) and registers the
+result as one Wi-Fi network: the open network VirtWifi, with a WifiInfo
+as its transport information, legacy type WIFI, and the capabilities a
+joined Wi-Fi network has. It turns captive portal detection off, so
+NetworkMonitor validates the network without probing it. The network is
+metered when the lease carries ANDROID_METERED or the global setting
+host_network_metered is 1, and its capabilities change in place when
+either does. When the interface loses its carrier the network
+disconnects and IpClient stops; a carrier that comes back leases anew
+and brings up a new network. The Wi-Fi switch and airplane mode do not
+touch it, and the service sends the sticky Wi-Fi state and network
+state broadcasts the Wi-Fi service sends.
+
+The service publishes the Wi-Fi service's binder, which answers
+android.net.wifi.IWifiManager by the transaction codes of the module's
+generated stub: Wi-Fi enabled, the hotspot disabled, the connection's
+WifiInfo redacted for the caller as the Wi-Fi service redacts it, the
+DHCP information, signal levels, one scan result and one saved network
+for the callers allowed to see them, a refused add, scan or switch, and
+the zero value of its type from every other method.
+---
+ core/res/res/values/config.xml                |   9 +
+ core/res/res/values/symbols.xml               |   2 +
+ .../server/net/HostNetworkService.java        | 642 ++++++++++++++++++
+ .../android/server/net/HostWifiBinder.java    | 370 ++++++++++
+ .../java/com/android/server/SystemServer.java |   9 +-
+ 5 files changed, 1031 insertions(+), 1 deletion(-)
+ create mode 100644 services/core/java/com/android/server/net/HostNetworkService.java
+ create mode 100644 services/core/java/com/android/server/net/HostWifiBinder.java
+
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 2cc02ad8fc3ee6abbf8babfd60edbbeb2fd5b942..2b65ecb05916a9fae3031b2f3c7790e66de6b72f 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -7772,6 +7772,15 @@
+     <!--TODO(b/343733988): Remove this allowlisting when GMS is ready with the allowlisting mechanism.-->
+     <string-array name="config_defaultAllowlistLaunchOnPrivateDisplayPackages"></string-array>
+ 
++    <!-- Whether the device's network is the host's (a virtual machine whose host carries every
++         socket). When true, and the device declares Wi-Fi, the system server starts the host
++         network service in the Wi-Fi service's place: it leases an address on
++         config_hostNetworkInterface over DHCP, registers the result as one validated Wi-Fi
++         network, and answers WifiManager as one station joined to it. -->
++    <bool name="config_hostNetwork">false</bool>
++    <!-- The interface the host network service leases its address on. -->
++    <string name="config_hostNetworkInterface" translatable="false">wlan0</string>
++
+     <!-- Whether the system server starts the network watchlist service. It checks every DNS
+          lookup and connection against the watchlist and, once a day, hashes every installed
+          APK for its report. When false the service is left out, as when
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index 975c00afaed4ee005ac63c4a1d3e823aa1aacbb0..d49d57f1cb397d7eaf4dad61563811a70a3d804b 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -6263,6 +6263,8 @@
+   <java-symbol type="string" name="config_pluginsProviderJarPath" />
+   <java-symbol type="bool" name="config_displayBrightnessAsyncSensorReadingEnabled" />
+ 
++  <java-symbol type="bool" name="config_hostNetwork" />
++  <java-symbol type="string" name="config_hostNetworkInterface" />
+   <java-symbol type="bool" name="config_enableNetworkWatchlist" />
+   <java-symbol type="bool" name="config_watchlistUseFileHashesCache" />
+   <java-symbol type="string" name="config_defaultContextualSearchPackageName" />
+diff --git a/services/core/java/com/android/server/net/HostNetworkService.java b/services/core/java/com/android/server/net/HostNetworkService.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30263ecff3
+--- /dev/null
++++ b/services/core/java/com/android/server/net/HostNetworkService.java
+@@ -0,0 +1,642 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.net;
++
++import android.content.Context;
++import android.content.Intent;
++import android.database.ContentObserver;
++import android.net.ConnectivityManager;
++import android.net.DhcpResultsParcelable;
++import android.net.INetworkManagementEventObserver;
++import android.net.LinkAddress;
++import android.net.LinkProperties;
++import android.net.Network;
++import android.net.NetworkAgent;
++import android.net.NetworkAgentConfig;
++import android.net.NetworkCapabilities;
++import android.net.NetworkInfo;
++import android.net.NetworkScore;
++import android.net.RouteInfo;
++import android.net.ip.IIpClient;
++import android.net.ip.IpClientCallbacks;
++import android.net.ip.IpClientManager;
++import android.net.ip.IpClientUtil;
++import android.net.shared.ProvisioningConfiguration;
++import android.net.wifi.SupplicantState;
++import android.net.wifi.WifiConfiguration;
++import android.net.wifi.WifiInfo;
++import android.net.wifi.WifiManager;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.os.INetworkManagementService;
++import android.os.Message;
++import android.os.Process;
++import android.os.RemoteException;
++import android.os.ServiceManager;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.Log;
++
++import com.android.internal.R;
++import com.android.server.SystemService;
++
++import java.lang.reflect.Method;
++import java.net.Inet4Address;
++import java.net.InetAddress;
++import java.net.NetworkInterface;
++import java.net.SocketException;
++import java.nio.charset.StandardCharsets;
++
++/**
++ * The device's network when the host provides it (config_hostNetwork), in the Wi-Fi service's
++ * place.
++ *
++ * The host's sockets carry every application socket, so the guest needs no radio: only a network
++ * the framework and applications can see. The kernel answers DHCP on config_hostNetworkInterface
++ * with the host's own address, NetworkStack's IpClient leases it, and this service registers the
++ * result as one validated Wi-Fi network, joined to the open network VirtWifi. Whether it is
++ * metered is the host's: the DHCP lease says so (ANDROID_METERED), and so does the host's
++ * application through the global setting {@link #METERED_SETTING}. When the interface loses its
++ * carrier (the host changed networks) the network disconnects, and once the carrier is back a new
++ * lease brings up a new one. The Wi-Fi switch and airplane mode do not touch it.
++ *
++ * The service publishes the Wi-Fi service's binder ({@link HostWifiBinder}), so that WifiManager
++ * describes the same station, and keeps captive portal detection off, so that NetworkMonitor
++ * validates the network without probing it.
++ */
++public final class HostNetworkService extends SystemService {
++    static final String TAG = "HostNetwork";
++
++    /** Set by the host's application: 1 while the host's network is expensive or constrained. */
++    public static final String METERED_SETTING = "host_network_metered";
++
++    static final String SSID = "VirtWifi";
++    static final String QUOTED_SSID = "\"" + SSID + "\"";
++    static final byte[] SSID_BYTES = SSID.getBytes(StandardCharsets.UTF_8);
++    static final String BSSID = "02:15:b2:00:01:00";
++    static final int NETWORK_ID = 0;
++    static final int RSSI = -50;
++    static final int FREQUENCY_MHZ = 5240;
++    static final int LINK_SPEED_MBPS = 1;
++    static final int UPSTREAM_KBPS = 12_000;
++    static final int DOWNSTREAM_KBPS = 60_000;
++    static final int WIFI_SCORE = 80;
++    static final int SCORE = 60;
++    /** The TCP buffer sizes the Wi-Fi service gives a Wi-Fi network. */
++    static final String TCP_BUFFER_SIZES = "524288,1048576,2097152,262144,524288,1048576";
++
++    private static final String METERED_HINT = "ANDROID_METERED";
++    /** How long the service waits before it brings back a network that the framework let go. */
++    private static final long RECONNECT_DELAY_MS = 1_000;
++    /** The longest a failed registration waits before the next attempt. */
++    private static final long MAX_RETRY_MS = 60_000;
++
++    private final String mInterface;
++    private final HostWifiBinder mWifiBinder;
++    private HandlerThread mThread;
++    private Handler mHandler;
++
++    // Owned by mHandler's thread.
++    private IpClientManager mIpClient;
++    private IIpClient mIpClientBinder;
++    private boolean mIpClientRequested;
++    private boolean mLinkUp = true;
++    private boolean mProvisioning;
++    private LinkProperties mLinkProperties;
++    private boolean mDhcpMetered;
++    private boolean mHostMetered;
++    private int mServerAddress;
++    private int mLeaseSeconds = -1;
++    private NetworkAgent mAgent;
++    private long mRetryMs = RECONNECT_DELAY_MS;
++
++    /** What the Wi-Fi binder reports, replaced whole on each change. */
++    private volatile Station mStation;
++
++    /** The station as WifiManager describes it. */
++    static final class Station {
++        final boolean connected;
++        final boolean metered;
++        final LinkProperties linkProperties;
++        final String macAddress;
++        final int serverAddress;
++        final int leaseSeconds;
++
++        Station(boolean connected, boolean metered, LinkProperties linkProperties,
++                String macAddress, int serverAddress, int leaseSeconds) {
++            this.connected = connected;
++            this.metered = metered;
++            this.linkProperties = linkProperties;
++            this.macAddress = macAddress;
++            this.serverAddress = serverAddress;
++            this.leaseSeconds = leaseSeconds;
++        }
++
++        Inet4Address address() {
++            if (linkProperties == null) return null;
++            for (LinkAddress address : linkProperties.getLinkAddresses()) {
++                if (address.getAddress() instanceof Inet4Address) {
++                    return (Inet4Address) address.getAddress();
++                }
++            }
++            return null;
++        }
++
++        int prefixLength() {
++            if (linkProperties == null) return 0;
++            for (LinkAddress address : linkProperties.getLinkAddresses()) {
++                if (address.getAddress() instanceof Inet4Address) return address.getPrefixLength();
++            }
++            return 0;
++        }
++
++        Inet4Address gateway() {
++            if (linkProperties == null) return null;
++            for (RouteInfo route : linkProperties.getRoutes()) {
++                if (route.isDefaultRoute() && route.getGateway() instanceof Inet4Address) {
++                    return (Inet4Address) route.getGateway();
++                }
++            }
++            return null;
++        }
++
++        /** The station's WifiInfo, unredacted: the caller redacts it for whom it is meant. */
++        WifiInfo wifiInfo() {
++            final WifiInfo.Builder builder = new WifiInfo.Builder();
++            if (connected) {
++                builder.setSsid(SSID_BYTES)
++                        .setBssid(BSSID)
++                        .setRssi(RSSI)
++                        .setNetworkId(NETWORK_ID)
++                        .setCurrentSecurityType(WifiConfiguration.SECURITY_TYPE_OPEN);
++            }
++            final WifiInfo info = builder.build();
++            // The Wi-Fi module's own setters for what a supplicant would report; they are not in
++            // the API this service builds against, so a missing one leaves its default.
++            if (connected) {
++                Hidden.call(info, "setSupplicantState", SupplicantState.class,
++                        SupplicantState.COMPLETED);
++                Hidden.call(info, "setFrequency", int.class, FREQUENCY_MHZ);
++                Hidden.call(info, "setLinkSpeed", int.class, LINK_SPEED_MBPS);
++                Hidden.call(info, "setTxLinkSpeedMbps", int.class, LINK_SPEED_MBPS);
++                Hidden.call(info, "setScore", int.class, WIFI_SCORE);
++                Hidden.call(info, "setUsable", boolean.class, true);
++                Hidden.call(info, "setInetAddress", InetAddress.class, address());
++                Hidden.call(info, "setMeteredHint", boolean.class, metered);
++                Hidden.call(info, "setTrusted", boolean.class, true);
++                Hidden.call(info, "setIsPrimary", boolean.class, true);
++            } else {
++                Hidden.call(info, "setSupplicantState", SupplicantState.class,
++                        SupplicantState.DISCONNECTED);
++            }
++            if (macAddress != null) Hidden.call(info, "setMacAddress", String.class, macAddress);
++            return info;
++        }
++    }
++
++    /** Calls a setter the build's API surface does not show, once found. */
++    static final class Hidden {
++        private Hidden() {
++        }
++
++        static void call(Object target, String name, Class<?> type, Object value) {
++            try {
++                final Method method = target.getClass().getMethod(name, type);
++                method.invoke(target, value);
++            } catch (ReflectiveOperationException | RuntimeException e) {
++                Log.w(TAG, "cannot call " + target.getClass().getSimpleName() + "." + name + ": " + e);
++            }
++        }
++    }
++
++    public HostNetworkService(Context context) {
++        super(context);
++        final String configured = context.getResources().getString(
++                R.string.config_hostNetworkInterface);
++        mInterface = configured == null || configured.isEmpty() ? "wlan0" : configured;
++        mStation = new Station(false, false, null, null, 0, -1);
++        mWifiBinder = new HostWifiBinder(context, this);
++    }
++
++    @Override
++    public void onStart() {
++        publishBinderService(Context.WIFI_SERVICE, mWifiBinder);
++    }
++
++    @Override
++    public void onBootPhase(int phase) {
++        if (phase != PHASE_SYSTEM_SERVICES_READY) return;
++        mThread = new HandlerThread(TAG);
++        mThread.start();
++        mHandler = new Handler(mThread.getLooper()) {
++            @Override
++            public void dispatchMessage(Message message) {
++                try {
++                    super.dispatchMessage(message);
++                } catch (RuntimeException e) {
++                    // A fault of the host network must not take the system server down with it.
++                    Log.e(TAG, "a step of the host network failed", e);
++                }
++            }
++        };
++        mHandler.post(this::begin);
++    }
++
++    Station station() {
++        return mStation;
++    }
++
++    String interfaceName() {
++        return mInterface;
++    }
++
++    private void begin() {
++        final Context context = getContext();
++        // NetworkMonitor reads the mode as it starts watching a network: with detection off it
++        // validates the network without probing it and does not look for data stalls.
++        try {
++            Settings.Global.putInt(context.getContentResolver(),
++                    Settings.Global.CAPTIVE_PORTAL_MODE, Settings.Global.CAPTIVE_PORTAL_MODE_IGNORE);
++        } catch (RuntimeException e) {
++            Log.e(TAG, "cannot turn captive portal detection off", e);
++        }
++        context.getContentResolver().registerContentObserver(
++                Settings.Global.getUriFor(METERED_SETTING), false,
++                new ContentObserver(mHandler) {
++                    @Override
++                    public void onChange(boolean selfChange) {
++                        readHostMetered();
++                    }
++                });
++        readHostMetered();
++        watchInterface();
++        broadcastWifiState();
++        updateStation();
++        broadcastNetworkState(false);
++        if (interfacePresent()) {
++            makeIpClient();
++        } else {
++            Log.i(TAG, mInterface + " is absent: no network until it appears");
++        }
++    }
++
++    private void readHostMetered() {
++        final boolean metered = Settings.Global.getInt(getContext().getContentResolver(),
++                METERED_SETTING, 0) != 0;
++        if (metered == mHostMetered) return;
++        mHostMetered = metered;
++        Log.i(TAG, "the host's network is " + (metered ? "metered" : "not metered"));
++        updateCapabilities();
++    }
++
++    private void watchInterface() {
++        final INetworkManagementService management = INetworkManagementService.Stub.asInterface(
++                ServiceManager.getService(Context.NETWORKMANAGEMENT_SERVICE));
++        if (management == null) {
++            Log.e(TAG, "no network management service: carrier changes go unseen");
++            return;
++        }
++        final INetworkManagementEventObserver observer = new BaseNetworkObserver() {
++            @Override
++            public void interfaceLinkStateChanged(String iface, boolean up) {
++                if (mInterface.equals(iface)) mHandler.post(() -> onLinkState(up));
++            }
++
++            @Override
++            public void interfaceAdded(String iface) {
++                if (mInterface.equals(iface)) mHandler.post(() -> onInterfaceAdded());
++            }
++
++            @Override
++            public void interfaceRemoved(String iface) {
++                if (mInterface.equals(iface)) mHandler.post(() -> onInterfaceRemoved());
++            }
++        };
++        try {
++            management.registerObserver(observer);
++        } catch (RemoteException | RuntimeException e) {
++            Log.e(TAG, "cannot watch " + mInterface, e);
++        }
++    }
++
++    private boolean interfacePresent() {
++        try {
++            return NetworkInterface.getByName(mInterface) != null;
++        } catch (SocketException e) {
++            return false;
++        }
++    }
++
++    private String macAddress() {
++        try {
++            final NetworkInterface iface = NetworkInterface.getByName(mInterface);
++            final byte[] mac = iface == null ? null : iface.getHardwareAddress();
++            if (mac == null || mac.length != 6) return null;
++            final StringBuilder text = new StringBuilder();
++            for (int i = 0; i < mac.length; i++) {
++                if (i > 0) text.append(':');
++                text.append(String.format("%02x", mac[i] & 0xff));
++            }
++            return text.toString();
++        } catch (SocketException e) {
++            return null;
++        }
++    }
++
++    private void makeIpClient() {
++        if (mIpClientRequested) return;
++        mIpClientRequested = true;
++        IpClientUtil.makeIpClient(getContext(), mInterface, new IpClientCallbacks() {
++            @Override
++            public void onIpClientCreated(IIpClient ipClient) {
++                try {
++                    // The network stack's process may restart; its IpClient goes with it.
++                    ipClient.asBinder().linkToDeath(
++                            () -> mHandler.post(() -> onIpClientDied(ipClient)), 0);
++                } catch (RemoteException e) {
++                    mHandler.post(() -> onIpClientDied(null));
++                    return;
++                }
++                mHandler.post(() -> {
++                    mIpClientBinder = ipClient;
++                    mIpClient = new IpClientManager(ipClient, TAG);
++                    if (mLinkUp) startProvisioning();
++                });
++            }
++
++            @Override
++            public void onNewDhcpResults(DhcpResultsParcelable results) {
++                mHandler.post(() -> onDhcpResults(results));
++            }
++
++            @Override
++            public void onProvisioningSuccess(LinkProperties lp) {
++                mHandler.post(() -> onProvisioned(lp));
++            }
++
++            @Override
++            public void onProvisioningFailure(LinkProperties lp) {
++                mHandler.post(() -> onProvisioningLost());
++            }
++
++            @Override
++            public void onLinkPropertiesChange(LinkProperties lp) {
++                mHandler.post(() -> onLinkProperties(lp));
++            }
++
++            @Override
++            public void onQuit() {
++                mHandler.post(() -> {
++                    mIpClient = null;
++                    mIpClientBinder = null;
++                    mIpClientRequested = false;
++                    mProvisioning = false;
++                    disconnect();
++                });
++            }
++        });
++    }
++
++    private void onIpClientDied(IIpClient ipClient) {
++        if (ipClient != null && ipClient != mIpClientBinder) return;
++        Log.w(TAG, "the network stack's IpClient is gone");
++        mIpClient = null;
++        mIpClientBinder = null;
++        mIpClientRequested = false;
++        mProvisioning = false;
++        mLinkProperties = null;
++        disconnect();
++        mHandler.postDelayed(this::makeIpClient, RECONNECT_DELAY_MS);
++    }
++
++    private void startProvisioning() {
++        if (mIpClient == null) return;
++        final ProvisioningConfiguration config = new ProvisioningConfiguration.Builder()
++                .withDisplayName(QUOTED_SSID)
++                .withCreatorUid(Process.SYSTEM_UID)
++                .withProvisioningTimeoutMs(0)
++                .build();
++        mProvisioning = mIpClient.startProvisioning(config);
++        Log.i(TAG, "leasing an address on " + mInterface
++                + (mProvisioning ? "" : ": the network stack did not take the request"));
++    }
++
++    private void stopProvisioning() {
++        if (mIpClient != null && mProvisioning) mIpClient.stop();
++        mProvisioning = false;
++        mLinkProperties = null;
++        mDhcpMetered = false;
++    }
++
++    private void onLinkState(boolean up) {
++        if (up == mLinkUp) return;
++        mLinkUp = up;
++        Log.i(TAG, mInterface + " carrier " + (up ? "up" : "down"));
++        disconnect();
++        stopProvisioning();
++        if (up) startProvisioning();
++    }
++
++    private void onInterfaceAdded() {
++        mLinkUp = true;
++        if (mIpClient == null) {
++            makeIpClient();
++        } else {
++            stopProvisioning();
++            startProvisioning();
++        }
++    }
++
++    private void onInterfaceRemoved() {
++        disconnect();
++        stopProvisioning();
++    }
++
++    private void onDhcpResults(DhcpResultsParcelable results) {
++        if (results == null) return;
++        mDhcpMetered = results.vendorInfo != null && results.vendorInfo.contains(METERED_HINT);
++        mServerAddress = 0;
++        if (results.serverAddress != null) {
++            try {
++                final InetAddress server = InetAddress.parseNumericAddress(results.serverAddress);
++                if (server instanceof Inet4Address) {
++                    mServerAddress = HostWifiBinder.littleEndian((Inet4Address) server);
++                }
++            } catch (IllegalArgumentException e) {
++                // Not an address: leave it unknown.
++            }
++        }
++        mLeaseSeconds = results.leaseDuration;
++        updateCapabilities();
++    }
++
++    private void onProvisioned(LinkProperties lp) {
++        mLinkProperties = withTcpBuffers(lp);
++        if (mAgent == null) {
++            connect();
++        } else {
++            mAgent.sendLinkProperties(mLinkProperties);
++            updateStation();
++        }
++    }
++
++    private void onLinkProperties(LinkProperties lp) {
++        if (mAgent == null || lp == null) return;
++        mLinkProperties = withTcpBuffers(lp);
++        mAgent.sendLinkProperties(mLinkProperties);
++        updateStation();
++    }
++
++    private static LinkProperties withTcpBuffers(LinkProperties lp) {
++        final LinkProperties copy = new LinkProperties(lp);
++        copy.setTcpBufferSizes(TCP_BUFFER_SIZES);
++        return copy;
++    }
++
++    private void onProvisioningLost() {
++        Log.w(TAG, "the lease on " + mInterface + " is lost");
++        disconnect();
++        stopProvisioning();
++        if (mLinkUp) mHandler.postDelayed(this::startProvisioning, RECONNECT_DELAY_MS);
++    }
++
++    private boolean metered() {
++        return mDhcpMetered || mHostMetered;
++    }
++
++    private NetworkCapabilities capabilities(Station station) {
++        final NetworkCapabilities.Builder builder = new NetworkCapabilities.Builder()
++                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED)
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)
++                .setLinkUpstreamBandwidthKbps(UPSTREAM_KBPS)
++                .setLinkDownstreamBandwidthKbps(DOWNSTREAM_KBPS)
++                .setOwnerUid(Process.SYSTEM_UID)
++                .setAdministratorUids(new int[] {Process.SYSTEM_UID})
++                .setSignalStrength(RSSI)
++                .setSsid(QUOTED_SSID)
++                .setTransportInfo(station.wifiInfo());
++        if (!station.metered) builder.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
++        return builder.build();
++    }
++
++    private void connect() {
++        final Station station = station(true);
++        mStation = station;
++        final NetworkAgentConfig config = new NetworkAgentConfig.Builder()
++                .setLegacyType(ConnectivityManager.TYPE_WIFI)
++                .setLegacyTypeName("WIFI")
++                .build();
++        final NetworkScore score = new NetworkScore.Builder()
++                .setLegacyInt(SCORE)
++                .setTransportPrimary(true)
++                .build();
++        final NetworkAgent[] self = new NetworkAgent[1];
++        try {
++            self[0] = new NetworkAgent(getContext(), mThread.getLooper(), TAG,
++                    capabilities(station), mLinkProperties, score, config, null /* provider */) {
++                @Override
++                public void onNetworkUnwanted() {
++                    mHandler.post(() -> onUnwanted(self[0]));
++                }
++            };
++            final Network network = self[0].register();
++            self[0].markConnected();
++            mAgent = self[0];
++            mRetryMs = RECONNECT_DELAY_MS;
++            Log.i(TAG, "network " + network + " up on " + mInterface + ", "
++                    + (station.metered ? "metered" : "not metered"));
++            broadcastNetworkState(true);
++        } catch (RuntimeException e) {
++            Log.e(TAG, "cannot register the network; trying again in " + mRetryMs + " ms", e);
++            updateStation();
++            mHandler.postDelayed(this::retryConnect, mRetryMs);
++            mRetryMs = Math.min(mRetryMs * 2, MAX_RETRY_MS);
++        }
++    }
++
++    private void retryConnect() {
++        if (mAgent == null && mLinkProperties != null) connect();
++    }
++
++    private void onUnwanted(NetworkAgent agent) {
++        if (agent != mAgent) return;
++        Log.w(TAG, "the framework let the network go");
++        mAgent = null;
++        agent.unregister();
++        updateStation();
++        broadcastNetworkState(false);
++        mHandler.postDelayed(this::retryConnect, RECONNECT_DELAY_MS);
++    }
++
++    private void disconnect() {
++        if (mAgent == null) return;
++        final NetworkAgent agent = mAgent;
++        mAgent = null;
++        agent.unregister();
++        Log.i(TAG, "network down on " + mInterface);
++        updateStation();
++        broadcastNetworkState(false);
++    }
++
++    private void updateCapabilities() {
++        updateStation();
++        if (mAgent != null) mAgent.sendNetworkCapabilities(capabilities(mStation));
++    }
++
++    private void updateStation() {
++        mStation = station(mAgent != null);
++    }
++
++    private Station station(boolean connected) {
++        return new Station(connected, metered(), connected ? mLinkProperties : null, macAddress(),
++                mServerAddress, mLeaseSeconds);
++    }
++
++    private void broadcastWifiState() {
++        final Intent intent = new Intent(WifiManager.WIFI_STATE_CHANGED_ACTION);
++        intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT);
++        intent.putExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_ENABLED);
++        intent.putExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, WifiManager.WIFI_STATE_ENABLING);
++        sendSticky(intent);
++    }
++
++    private void broadcastNetworkState(boolean connected) {
++        final NetworkInfo info = new NetworkInfo(ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
++        info.setDetailedState(connected ? NetworkInfo.DetailedState.CONNECTED
++                : NetworkInfo.DetailedState.DISCONNECTED, null, null);
++        final Intent intent = new Intent(WifiManager.NETWORK_STATE_CHANGED_ACTION);
++        intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT);
++        intent.putExtra(WifiManager.EXTRA_NETWORK_INFO, info);
++        sendSticky(intent);
++    }
++
++    private void sendSticky(Intent intent) {
++        try {
++            getContext().sendStickyBroadcastAsUser(intent, UserHandle.ALL);
++        } catch (RuntimeException e) {
++            Log.w(TAG, "cannot send " + intent.getAction(), e);
++        }
++    }
++}
+diff --git a/services/core/java/com/android/server/net/HostWifiBinder.java b/services/core/java/com/android/server/net/HostWifiBinder.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1ab41fea3b
+--- /dev/null
++++ b/services/core/java/com/android/server/net/HostWifiBinder.java
+@@ -0,0 +1,370 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.net;
++
++import android.Manifest;
++import android.app.AppOpsManager;
++import android.content.Context;
++import android.content.pm.PackageManager;
++import android.content.pm.ParceledListSlice;
++import android.location.LocationManager;
++import android.net.DhcpInfo;
++import android.net.NetworkCapabilities;
++import android.net.NetworkStack;
++import android.net.wifi.ScanResult;
++import android.net.wifi.WifiConfiguration;
++import android.net.wifi.WifiInfo;
++import android.net.wifi.WifiManager;
++import android.net.wifi.WifiSsid;
++import android.os.Binder;
++import android.os.Parcel;
++import android.os.Parcelable;
++import android.os.RemoteException;
++import android.os.SystemClock;
++import android.os.UserHandle;
++import android.util.Log;
++import android.util.SparseArray;
++
++import com.android.internal.util.DumpUtils;
++
++import java.io.FileDescriptor;
++import java.io.PrintWriter;
++import java.lang.reflect.Field;
++import java.lang.reflect.Modifier;
++import java.net.Inet4Address;
++import java.net.InetAddress;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++
++/**
++ * The Wi-Fi service's binder while the host provides the network: one station, enabled and
++ * joined to the open network VirtWifi while {@link HostNetworkService} has the network up.
++ *
++ * It answers the interface android.net.wifi.IWifiManager by its transaction codes, which it
++ * reads from the module's generated stub by method name, so it follows the interface without
++ * building against it. A method it does not name returns the zero value of its type (no optional
++ * feature, no hotspot, no scan started; an empty list where the interface returns a list slice),
++ * a callback it is handed is never called, and a one-way method does nothing. What it names:
++ * <ul>
++ * <li>the Wi-Fi state is enabled and the hotspot's disabled;</li>
++ * <li>the connection's WifiInfo, redacted for the caller as the Wi-Fi service redacts it: the
++ *     network's name and BSSID need the fine location permission with location on (or a
++ *     network settings permission), the MAC address needs LOCAL_MAC_ADDRESS;</li>
++ * <li>the DHCP information, the signal level of an RSSI, the 2.4 and 5 GHz bands and basic
++ *     infrastructure mode as the one feature;</li>
++ * <li>one scan result, VirtWifi, for a caller that may see scan results, and one saved network,
++ *     VirtWifi, for a caller with a network settings permission, so that Settings and the system
++ *     UI build the joined network's entry from them;</li>
++ * <li>adding a network fails (-1), and turning Wi-Fi off or scanning is refused (false): the
++ *     host decides the network.</li>
++ * </ul>
++ */
++final class HostWifiBinder extends Binder {
++    static final String DESCRIPTOR = "android.net.wifi.IWifiManager";
++    private static final String STUB = DESCRIPTOR + "$Stub";
++    private static final String TRANSACTION_PREFIX = "TRANSACTION_";
++
++    private static final String INTERFACE = DESCRIPTOR;
++    private static final String SLICE = "ParceledListSlice";
++    // The one feature the station claims, by the name of WifiManager's constant: basic infrastructure
++    // mode. A supplicant's extras (OWE, DPP, WPA personal...) are not here, since nothing connects.
++    private static final String[] FEATURES = {"WIFI_FEATURE_INFRA"};
++    private static final int WIFI_AP_STATE_DISABLED = 11;
++    // The Wi-Fi service's default RSSI thresholds of the four signal levels above none.
++    private static final int[] RSSI_LEVELS = {-88, -77, -66, -55};
++
++    private final Context mContext;
++    private final HostNetworkService mService;
++    /** Method names by transaction code, as the module's generated stub numbers them. */
++    private final SparseArray<String> mMethods;
++    /** The methods that return a list slice, which WifiManager reads without a null check. */
++    private final Set<String> mSliceMethods;
++    /** The values of the features the station claims. */
++    private final Set<Integer> mFeatures;
++
++    HostWifiBinder(Context context, HostNetworkService service) {
++        mContext = context;
++        mService = service;
++        mMethods = readTransactions();
++        mSliceMethods = readSliceMethods();
++        mFeatures = readFeatures();
++        attachInterface(null, DESCRIPTOR);
++    }
++
++    private static SparseArray<String> readTransactions() {
++        final SparseArray<String> methods = new SparseArray<>();
++        try {
++            final Class<?> stub = Class.forName(STUB);
++            for (Field field : stub.getDeclaredFields()) {
++                final String name = field.getName();
++                if (!name.startsWith(TRANSACTION_PREFIX) || field.getType() != int.class
++                        || !Modifier.isStatic(field.getModifiers())) {
++                    continue;
++                }
++                field.setAccessible(true);
++                methods.put(field.getInt(null), name.substring(TRANSACTION_PREFIX.length()));
++            }
++            if (methods.size() == 0) {
++                // A stub whose constants were shrunk away still names its codes for tracing.
++                final java.lang.reflect.Method names =
++                        stub.getMethod("getDefaultTransactionName", int.class);
++                for (int code = FIRST_CALL_TRANSACTION; code <= FIRST_CALL_TRANSACTION + 1024;
++                        code++) {
++                    final Object name = names.invoke(null, code);
++                    if (name instanceof String) methods.put(code, (String) name);
++                }
++            }
++        } catch (ReflectiveOperationException | RuntimeException e) {
++            Log.e(HostNetworkService.TAG, "cannot read " + STUB, e);
++        }
++        if (methods.size() == 0) {
++            Log.e(HostNetworkService.TAG, "no transaction of " + DESCRIPTOR
++                    + " is known: every call returns its type's zero value");
++        }
++        return methods;
++    }
++
++    private static Set<String> readSliceMethods() {
++        final Set<String> methods = new HashSet<>();
++        try {
++            for (java.lang.reflect.Method method : Class.forName(INTERFACE).getMethods()) {
++                if (method.getReturnType().getSimpleName().equals(SLICE)) methods.add(method.getName());
++            }
++        } catch (ReflectiveOperationException | RuntimeException e) {
++            Log.e(HostNetworkService.TAG, "cannot read " + INTERFACE + "'s list methods", e);
++        }
++        return methods;
++    }
++
++    private static Set<Integer> readFeatures() {
++        final Set<Integer> features = new HashSet<>();
++        for (String name : FEATURES) {
++            try {
++                final Field field = WifiManager.class.getField(name);
++                features.add(field.getInt(null));
++            } catch (ReflectiveOperationException | RuntimeException e) {
++                Log.w(HostNetworkService.TAG, "no feature " + name + ": " + e);
++            }
++        }
++        return features;
++    }
++
++    @Override
++    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
++            throws RemoteException {
++        if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION) {
++            return super.onTransact(code, data, reply, flags);
++        }
++        data.enforceInterface(DESCRIPTOR);
++        if ((flags & FLAG_ONEWAY) != 0 || reply == null) return true;
++        reply.writeNoException();
++        final String method = mMethods.get(code);
++        if (method != null) answer(method, data, reply);
++        return true;
++    }
++
++    private void answer(String method, Parcel data, Parcel reply) {
++        final HostNetworkService.Station station = mService.station();
++        switch (method) {
++            case "getWifiEnabledState":
++                reply.writeInt(WifiManager.WIFI_STATE_ENABLED);
++                break;
++            case "getWifiApEnabledState":
++                reply.writeInt(WIFI_AP_STATE_DISABLED);
++                break;
++            case "getConnectionInfo": {
++                final String packageName = data.readString();
++                final String featureId = data.readString();
++                reply.writeTypedObject(connectionInfo(station, packageName, featureId),
++                        Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
++                break;
++            }
++            case "getScanResults": {
++                final String packageName = data.readString();
++                final String featureId = data.readString();
++                final List<ScanResult> results = station.connected
++                        && seesLocation(packageName, featureId)
++                        ? Collections.singletonList(scanResult()) : Collections.emptyList();
++                reply.writeTypedObject(new ParceledListSlice<>(results),
++                        Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
++                break;
++            }
++            case "getConfiguredNetworks":
++            case "getPrivilegedConfiguredNetworks": {
++                final List<WifiConfiguration> networks = new ArrayList<>();
++                if (hasNetworkSettings()) networks.add(savedNetwork(station));
++                reply.writeTypedObject(new ParceledListSlice<>(networks),
++                        Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
++                break;
++            }
++            case "getDhcpInfo":
++                reply.writeTypedObject(dhcpInfo(station), Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
++                break;
++            case "calculateSignalLevel":
++                reply.writeInt(signalLevel(data.readInt()));
++                break;
++            case "is24GHzBandSupported":
++            case "is5GHzBandSupported":
++                reply.writeBoolean(true);
++                break;
++            case "isFeatureSupported":
++                reply.writeBoolean(mFeatures.contains(data.readInt()));
++                break;
++            case "addOrUpdateNetwork":
++                reply.writeInt(-1);
++                break;
++            default:
++                if (mSliceMethods.contains(method)) {
++                    reply.writeTypedObject(new ParceledListSlice<>(Collections.emptyList()),
++                            Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
++                }
++                // Any other type's zero value: the caller reads past the end of the reply.
++                break;
++        }
++    }
++
++    static int signalLevel(int rssi) {
++        int level = 0;
++        for (int threshold : RSSI_LEVELS) {
++            if (rssi >= threshold) level++;
++        }
++        return level;
++    }
++
++    /** An IPv4 address as the Wi-Fi API's integers hold one: the first byte lowest. */
++    static int littleEndian(Inet4Address address) {
++        final byte[] bytes = address.getAddress();
++        return (bytes[3] & 0xff) << 24 | (bytes[2] & 0xff) << 16 | (bytes[1] & 0xff) << 8
++                | (bytes[0] & 0xff);
++    }
++
++    private static int netmask(int prefixLength) {
++        if (prefixLength <= 0) return 0;
++        final int mask = prefixLength >= 32 ? -1 : -1 << (32 - prefixLength);
++        return Integer.reverseBytes(mask);
++    }
++
++    private WifiInfo connectionInfo(HostNetworkService.Station station, String packageName,
++            String featureId) {
++        final WifiInfo info = station.wifiInfo();
++        long redactions = 0;
++        if (!seesLocation(packageName, featureId)) {
++            redactions |= NetworkCapabilities.REDACT_FOR_ACCESS_FINE_LOCATION;
++        }
++        if (!holds(Manifest.permission.LOCAL_MAC_ADDRESS)) {
++            redactions |= NetworkCapabilities.REDACT_FOR_LOCAL_MAC_ADDRESS;
++        }
++        if (!hasNetworkSettings()) redactions |= NetworkCapabilities.REDACT_FOR_NETWORK_SETTINGS;
++        return info.makeCopy(redactions);
++    }
++
++    private DhcpInfo dhcpInfo(HostNetworkService.Station station) {
++        final DhcpInfo info = new DhcpInfo();
++        final Inet4Address address = station.address();
++        if (address == null) return info;
++        info.ipAddress = littleEndian(address);
++        info.netmask = netmask(station.prefixLength());
++        final Inet4Address gateway = station.gateway();
++        if (gateway != null) info.gateway = littleEndian(gateway);
++        int dns = 0;
++        for (InetAddress server : station.linkProperties.getDnsServers()) {
++            if (!(server instanceof Inet4Address)) continue;
++            if (dns == 0) info.dns1 = littleEndian((Inet4Address) server);
++            else if (dns == 1) info.dns2 = littleEndian((Inet4Address) server);
++            dns++;
++        }
++        info.serverAddress = station.serverAddress != 0 ? station.serverAddress : info.gateway;
++        info.leaseDuration = station.leaseSeconds;
++        return info;
++    }
++
++    private static ScanResult scanResult() {
++        final ScanResult result = new ScanResult();
++        result.SSID = HostNetworkService.SSID;
++        result.BSSID = HostNetworkService.BSSID;
++        result.capabilities = "[ESS]";
++        result.level = HostNetworkService.RSSI;
++        result.frequency = HostNetworkService.FREQUENCY_MHZ;
++        result.timestamp = SystemClock.elapsedRealtime() * 1000;
++        HostNetworkService.Hidden.call(result, "setWifiSsid", WifiSsid.class,
++                WifiSsid.fromBytes(HostNetworkService.SSID_BYTES));
++        return result;
++    }
++
++    private static WifiConfiguration savedNetwork(HostNetworkService.Station station) {
++        final WifiConfiguration network = new WifiConfiguration();
++        network.SSID = HostNetworkService.QUOTED_SSID;
++        network.networkId = HostNetworkService.NETWORK_ID;
++        network.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OPEN);
++        network.status = station.connected ? WifiConfiguration.Status.CURRENT
++                : WifiConfiguration.Status.ENABLED;
++        network.meteredOverride = station.metered ? WifiConfiguration.METERED_OVERRIDE_METERED
++                : WifiConfiguration.METERED_OVERRIDE_NONE;
++        network.creatorUid = android.os.Process.SYSTEM_UID;
++        return network;
++    }
++
++    private boolean holds(String permission) {
++        return mContext.checkPermission(permission, Binder.getCallingPid(), Binder.getCallingUid())
++                == PackageManager.PERMISSION_GRANTED;
++    }
++
++    private boolean hasNetworkSettings() {
++        return holds(Manifest.permission.NETWORK_SETTINGS)
++                || holds(Manifest.permission.NETWORK_SETUP_WIZARD)
++                || holds(Manifest.permission.NETWORK_STACK)
++                || holds(NetworkStack.PERMISSION_MAINLINE_NETWORK_STACK);
++    }
++
++    /** Whether the caller may see the network's name: fine location, allowed, with location on. */
++    private boolean seesLocation(String packageName, String featureId) {
++        if (hasNetworkSettings()) return true;
++        if (!holds(Manifest.permission.ACCESS_FINE_LOCATION) || packageName == null) return false;
++        final int uid = Binder.getCallingUid();
++        final long token = Binder.clearCallingIdentity();
++        try {
++            final AppOpsManager appOps = mContext.getSystemService(AppOpsManager.class);
++            if (appOps == null || appOps.noteOpNoThrow(AppOpsManager.OPSTR_FINE_LOCATION, uid,
++                    packageName, featureId, null) != AppOpsManager.MODE_ALLOWED) {
++                return false;
++            }
++            final LocationManager location = mContext.getSystemService(LocationManager.class);
++            return location != null
++                    && location.isLocationEnabledForUser(UserHandle.getUserHandleForUid(uid));
++        } catch (RuntimeException e) {
++            return false;
++        } finally {
++            Binder.restoreCallingIdentity(token);
++        }
++    }
++
++    @Override
++    protected void dump(FileDescriptor fd, PrintWriter pw, String[] args) {
++        if (!DumpUtils.checkDumpPermission(mContext, HostNetworkService.TAG, pw)) return;
++        final HostNetworkService.Station station = mService.station();
++        pw.println("Host network: the device's network, as one Wi-Fi station on "
++                + mService.interfaceName());
++        pw.println("Wi-Fi is enabled");
++        pw.println("connected: " + station.connected + " to " + HostNetworkService.QUOTED_SSID);
++        pw.println("metered: " + station.metered);
++        pw.println("link properties: " + station.linkProperties);
++        pw.println("transactions answered: " + mMethods.size());
++    }
++}
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index 12f5590866fbe94936cc055d0a681fa4859b2d54..a78c8342aad8270e09d300560ccb8d2adfebebc2 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -208,6 +208,7 @@ import com.android.server.midi.MidiService;
+ import com.android.server.modes.ContextualModeManagerService;
+ import com.android.server.multisensory.MultisensoryService;
+ import com.android.server.musicrecognition.MusicRecognitionManagerService;
++import com.android.server.net.HostNetworkService;
+ import com.android.server.net.NetworkManagementService;
+ import com.android.server.net.NetworkPolicyManagerService;
+ import com.android.server.net.watchlist.NetworkWatchlistService;
+@@ -2261,7 +2262,13 @@ public final class SystemServer implements Dumpable {
+             }
+             t.traceEnd();
+ 
+-            if (context.getPackageManager().hasSystemFeature(
++            if (context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WIFI)
++                    && context.getResources().getBoolean(R.bool.config_hostNetwork)) {
++                // The host provides the network: its service stands in for Wi-Fi.
++                t.traceBegin("StartHostNetwork");
++                mSystemServiceManager.startService(HostNetworkService.class);
++                t.traceEnd();
++            } else if (context.getPackageManager().hasSystemFeature(
+                     PackageManager.FEATURE_WIFI)) {
+                 // Wifi Service must be started first for wifi-related services.
+                 t.traceBegin("StartWifi");

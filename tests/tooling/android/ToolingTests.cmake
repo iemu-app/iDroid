@@ -285,32 +285,11 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 60)
 
-# The Wi-Fi network runner's reading of the guest's status, listing, dumps and
-# overlay list, and of the boot script's settle time; its upgrade checks against
-# scripted answers.
-uml_add_tooling_test(
-    NAME android17-wifi-network-runner
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_wifi_network_runner.py
-    LABELS android
-    TIMEOUT 60)
-
-# The guest's Wi-Fi network script, the real text under sh, against a fake Wi-Fi
-# framework with a config store, a memory list and a persistent marker: a stop
-# before the store wrote the network, a save before the store is read, and every
-# marker-2 state; mutants of the script must fail a case.
-uml_add_tooling_test(
-    NAME android17-wifi-network-script
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_wifi_network_script.py
-    LABELS android
-    TIMEOUT 360)
-
 # The video-suspend runner's suspend step against a fake guest: a host GPU reset
 # across the wake fails it by that name, and the shared reader of the launcher's
-# log that the Wi-Fi network runner uses as well; and its start_guest, which the
-# sync and vDSO runners share, against a stand-in emulator: a start that fails
-# or is interrupted stops the emulator it launched.
+# log; and its start_guest, which the sync and vDSO runners share, against a
+# stand-in emulator: a start that fails or is interrupted stops the emulator it
+# launched.
 uml_add_tooling_test(
     NAME android17-video-suspend-runner
     COMMAND ${Python3_EXECUTABLE} -B
@@ -377,6 +356,15 @@ uml_add_tooling_test(
     NAME android17-camera-scanner-runner
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_camera_scanner_runner.py
+    LABELS android
+    TIMEOUT 60)
+
+# The network runner without a guest: its verdict on results of the probes'
+# shape, its comparison with a baseline, and the two probes' manifests.
+uml_add_tooling_test(
+    NAME android-netshim-runner
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_netshim_runner.py
     LABELS android
     TIMEOUT 60)
 

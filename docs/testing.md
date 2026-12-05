@@ -1416,48 +1416,6 @@ refused when its end arrives late), `emulator-lifecycle` (what each call
 reports, and when a saved answer is repeated), `kernarium-settle-plumbing` (the
 runtime's report envelope, the handle a sync pins and the loader's forwarding)
 and `runtime-session-record`.
-`android-wifi-network` (integration) registers when
-`UML_ANDROID_WIFI_NETWORK_RELEASE` names the release: the guest's one Wi-Fi
-network stays enabled, joined and validated while the internet checks fail, and
-only Android's Wi-Fi mark shows the failed check in Settings and in the status
-bar, also when a sign-in or block page that the runner's server gives the probes
-answers them. On one network that is never replaced or validated again, which
-is validated while its first check is still unanswered (the server holds that
-answer), the warning shows with no other action, follows the server from a
-failing check to a passing one and back, and returns when a forced
-re-evaluation checks the network; a strict private DNS name is not probed again
-for each failed check, and each forced re-evaluation of a network whose strict
-name fails adds its own log line, leaves the network unvalidated with its
-private DNS broken and runs no check. A guest of the
-release under test streams its log from the start of each boot to a host file,
-confirmed carrying before a restart or suspend; crashes and ANRs of
-NetworkStack, SystemUI and Settings, and illegal instructions, are read from
-the whole stream and fail the run, in the section whose window holds them or in
-none.
-A suspend keeps the station: the network after the wake is the one before it,
-the guest's log shows no disconnect, a request a second after the wake succeeds
-and the connections the host holds into the guest carry data, also after Wi-Fi
-was turned off and on and through a stay with the emulator stopped; a suspend
-that lands inside the station's connect delay ends with a working network and a
-quiet guest console. The network joins again after a restart, and the boot script
-runs without SELinux denials; a joined network keeps its metered and
-Auto-connect settings, a forgotten one stays forgotten and Wi-Fi that is off
-stays off. A guest stopped when the Wi-Fi service lists the network, or when
-the join is first reported, still has the network when the same data starts
-again: it leases within a minute (last observation included), the script logs
-that it left marker 1, and the next boot, after a restart, logs marker 2.
-`UML_ANDROID_WIFI_NETWORK_PREVIOUS_RELEASE` (a `;`-separated list) adds the
-upgrade sections: data on which a release left the network disabled is
-repaired once by the first boot of the release under test and the next boot
-leaves it alone, the data of a release that never disables the network is left
-alone, a failed check shows only the warning on both, and Auto-connect turned
-off on either stays off at every later boot.
-`android17-wifi-network-runner` (tooling) runs its parsers, the host's server
-and the sections' checks against scripted and simulated answers, without a guest;
-`android17-wifi-network-script` (tooling) runs the boot script itself against a
-fake Wi-Fi framework (a stop before the config store wrote the network, a join
-before the write, a stop right after marker 2, an unanswered listing, a network
-removed during the boot, marker 2 in every state).
 `android-restart-loop` (integration) registers when
 `UML_ANDROID_RESTART_LOOP_RELEASE` names the release: a guest restarted 16 s
 after each kernel start, while `sys.boot_completed` is still unset, ends the
@@ -1662,6 +1620,16 @@ response and its refusal reach the page, that the page is a secure context
 with its cookies and a WebSocket, that `onLoadResource` follows the loads and
 that `getCertificate` is the server's certificate. AndariumCore's
 `WebProxyTests` cover the proxy itself.
+
+`run_android_netshim.py` is not a CTest either: it needs a running guest and
+network access. It installs the two probes of
+[`netshim/build-apk.sh`](../tests/integration/android/netshim/README.md) on a
+guest (`--serial`) and checks what an application sees of the host's network:
+one validated Wi-Fi network with `wlan0`'s address, routes and name server,
+public names, HTTP, HTTPS, UDP and TCP, `WifiManager` enabled and answering
+every call, a default network callback when the metered state turns on and back
+off, and the refusals an application without the INTERNET permission gets.
+With `--baseline` it lists what differs from an earlier run's results.
 
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only

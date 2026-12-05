@@ -39,3 +39,4 @@ patch	SystemUI-centre-the-shade-header-s-top-row-in-the-status-bar-s-band.patch
 patch	SettingsProvider-let-a-product-turn-notification-cooldown-off-by-def.patch
 patch	bubbles-let-a-product-show-an-expanded-bubble-as-Slide-Over.patch
 patch	adb-make-adb_keys-the-authority-over-the-user-s-keys-and-let-a-privi.patch
+patch	net-let-the-host-s-network-stand-in-for-the-Wi-Fi-service.patch

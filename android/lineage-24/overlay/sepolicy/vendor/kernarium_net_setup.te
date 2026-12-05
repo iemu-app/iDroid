@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The product's network setup tool runs once at post-fs-data. It creates the
-# virt_wifi device the framework sees as wlan0 on the kernel's hostlink0 and
-# brings hostlink0 up. Cuttlefish's setup_wifi needs the same netlink rights
-# for the same link operations.
+# The product's network setup tool runs once at post-fs-data. It renames the
+# kernel's hostlink0 to wlan0, the interface the framework sees, and brings it
+# up. Cuttlefish's setup_wifi needs the same netlink rights for the same link
+# operations.
 type kernarium_net_setup, domain;
 type kernarium_net_setup_exec, exec_type, vendor_file_type, file_type;
 

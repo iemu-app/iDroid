@@ -1,7 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-# Saves the virtual Wi-Fi network once the system is up.
-/(system_ext|system/system_ext)/bin/kernarium_wifi_network\.sh  u:object_r:kernarium_wifi_network_exec:s0
-
 # Gives back the memory of the cached boot-started apps once boot has settled.
 /(system_ext|system/system_ext)/bin/kernarium_reclaim_boot_apps\.sh  u:object_r:kernarium_reclaim_boot_apps_exec:s0
 
