@@ -617,6 +617,11 @@ address space holds, so this is a fallback.
   Permissions no Haptics row. The wire is `HapticsProtocol`, whose golden frames
   the HAL's test shares (`tests/unit/andarium/fixtures`); the
   [Android README](../android/lineage-24/README.md) owns the HAL.
+- **Captures.** Android's screenshots, screen recordings and mirroring
+  displays show what the application draws in and over the guest's display:
+  SurfaceFlinger asks for it over vsock 5566 while a capture shows it, and
+  `GuestCapture` draws the answer from what is on screen
+  ([captures](../docs/graphics.md#captures)).
 - **Heat.** The application tells the guest's thermal HAL how hot the device is
   over vsock 5559 (`ThermalSession`; the wire is `ThermalProtocol`, whose
   golden frames the HAL's test shares in `tests/unit/andarium/fixtures`).

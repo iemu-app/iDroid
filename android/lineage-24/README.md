@@ -1133,6 +1133,10 @@ composition, asks SurfaceFlinger to clear the client target where it lies, and
 sends the regions to the host before each commit through the display-layers
 context on the GPU's render node, which the composer's policy lets it open.
 SurfaceFlinger clears only under an opaque layer, so the surface is opaque.
+Route `p0022`'s capture topic has SurfaceFlinger draw the host's pictures of
+those regions, and of what the host draws over the display, into captures and
+mirroring virtual displays ([captures](../../docs/graphics.md#captures)); its
+policy lets SurfaceFlinger listen on vsock.
 
 The same topic names hardware-decoded video layers (NV12 or P010 with a
 virtio-gpu resource, allocated with the video decoder's gralloc usage) to the

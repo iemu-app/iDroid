@@ -32,11 +32,21 @@ import java.util.Set;
  * <p>Extras, all optional:
  * <ul>
  * <li>"cases" (string): the names of the cases to run, separated by commas; all but the network ones by default;
- * <li>"network" (boolean): also run the cases that reach the Internet.
+ * <li>"network" (boolean): also run the cases that reach the Internet;
+ * <li>"show" (string): run no case and hold one page instead, for captures to look at. "quadrants" fills the
+ * screen with four colours, red, green, blue and yellow, from the top left in reading order.
  * </ul>
  */
 public final class ProbeActivity extends Activity {
     static final String TAG = "AndariumWebViewProbe";
+
+    /** Four colours that fill the page, so a capture can tell the page from a hole. */
+    static final String QUADRANTS = "<!doctype html><meta name=viewport content='width=device-width'>"
+            + "<style>html,body{margin:0;height:100%}div{position:fixed;width:50%;height:50%}</style>"
+            + "<div style='left:0;top:0;background:#ff0000'></div>"
+            + "<div style='right:0;top:0;background:#00ff00'></div>"
+            + "<div style='left:0;bottom:0;background:#0000ff'></div>"
+            + "<div style='right:0;bottom:0;background:#ffff00'></div>";
 
     final Handler main = new Handler(Looper.getMainLooper());
     FrameLayout root;
@@ -52,6 +62,13 @@ public final class ProbeActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         root = new FrameLayout(this);
         setContentView(root);
+        if ("quadrants".equals(getIntent().getStringExtra("show"))) {
+            WebView page = new WebView(this);
+            show(page);
+            page.loadDataWithBaseURL(null, QUADRANTS, "text/html", "utf-8", null);
+            Log.i(TAG, "showing quadrants");
+            return;
+        }
         String named = getIntent().getStringExtra("cases");
         boolean network = getIntent().getBooleanExtra("network", false);
         Set<String> wanted = new HashSet<>();
