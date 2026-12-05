@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 51U
+#define KERNARIUM_RUNTIME_API_VERSION 52U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -266,11 +266,28 @@ enum {
  * android/lineage-24 route p0007). Null passes none, and the guest's display
  * has no cutout. A value outside that alphabet or length is dropped with a
  * console line, since a shape never fails a boot. A Linux guest ignores it,
- * and the runtime reads it only from a request whose struct_size covers it. */
+ * and the runtime reads it only from a request whose struct_size covers it.
+ *
+ * android_kernelsu (runtime API 52) is the KernelSU switch of a kernel built
+ * with KernelSU, for every boot and restart of the run: OFF, ON, or SAFE (on,
+ * with its modules disabled), which the runtime gives the emulator as
+ * --root=off|on|safe, a host-private kernel parameter the guest cannot read
+ * (darwin/README.md). UNSTATED, and a request whose struct_size does not cover
+ * the field, pass nothing, which a KernelSU kernel takes as off. ON and SAFE
+ * with android_root, two root solutions at once, and any other value fail the
+ * run with -UML_EMULATOR_INVALID_ARGUMENT. Each boot's session record names
+ * the stated switch ("kernelsu off|on|safe"). A Linux guest ignores it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
     KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK = 2,
+};
+
+enum {
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_UNSTATED = 0,
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_OFF = 1,
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON = 2,
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_SAFE = 3,
 };
 
 typedef struct kernarium_runtime_boot {
@@ -304,6 +321,7 @@ typedef struct kernarium_runtime_boot {
     uint32_t host_video_layers;
     const char* android_host_media_path;
     const char* android_display_cutout;
+    uint32_t android_kernelsu;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for

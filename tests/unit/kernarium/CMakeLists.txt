@@ -125,7 +125,8 @@ uml_add_unit_test(NAME kernarium-aot-release
     LABELS kernarium)
 
 # Whether an Android launch asks for the root boot, the release's Magisk-patched
-# ramdisk: the boot request's word, which older requests never state.
+# ramdisk, and the KernelSU switch it gives the emulator: the boot request's
+# words, which older requests never state.
 add_executable(uml_kernarium_android_root_tests android_root_tests.cpp)
 target_include_directories(uml_kernarium_android_root_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/Kernarium/Runtime

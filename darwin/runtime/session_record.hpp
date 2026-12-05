@@ -374,6 +374,24 @@ enum class BootRamdisk : std::uint8_t {
  * thread. */
 void set_session_boot_ramdisk(BootRamdisk ramdisk) noexcept;
 
+/* What a boot asked of KernelSU, in a kernel built with it (the emulator's
+ * --root=off|on|safe), as the state says it. */
+enum class BootKernelSU : std::uint8_t {
+	unreported,
+	off,
+	on,
+	safe,
+};
+
+/* The KernelSU switch of the boot that begins, once the host has chosen it
+ * (after set_session_boot_facts, which forgets the one before). For a guest
+ * that reports its boot the state then also says "kernelsu off", "kernelsu on"
+ * or "kernelsu safe" on the line after the ramdisk's, which is how an
+ * application learns from the record alone whether the boot that ended ran
+ * with KernelSU. A boot that stated none, and a guest that does not report its
+ * boot, say none. Any thread. */
+void set_session_boot_kernelsu(BootKernelSU kernelsu) noexcept;
+
 /* Whether a session is writing to a record file. */
 [[nodiscard]] bool session_record_open() noexcept;
 

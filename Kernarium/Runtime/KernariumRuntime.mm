@@ -1614,6 +1614,8 @@ struct GuestRequest final {
     std::optional<uml::android::Storage> androidStorage;
     /* Whether the guest boots the release's root ramdisk (android_root). */
     uml::android::RootMode androidRoot {};
+    /* The KernelSU switch of every boot of the run (android_kernelsu). */
+    kernarium::androidroot::KernelSU androidKernelSU {};
 #else
     std::string rootfsPath;
     std::string overlayPath;
@@ -1802,6 +1804,8 @@ public:
              * application reads from it, and not from what it asked for,
              * whether a boot that did not finish was the root ramdisk's. */
             uml::runtime::set_session_boot_ramdisk(bootRamdisk(androidBoot_));
+            uml::runtime::set_session_boot_kernelsu(
+                bootKernelSU(request_.androidKernelSU));
 #endif
             /* Ends the old guest's connection, which resets its device and
              * its renderer, and opens the next one. The hold on the request
@@ -2113,6 +2117,12 @@ private:
         /* Android tags heap pointers, so the guest must run with the top byte
          * ignored exactly as it does on the macOS Android product. */
         arguments.emplace_back("--guest-top-byte-ignore");
+        /* The KernelSU switch reaches the kernel as a host-private
+         * parameter, which the guest's command line never shows. */
+        if (const auto root = kernarium::androidroot::emulatorArgument(
+                request_.androidKernelSU);
+            !root.empty())
+            arguments.emplace_back(root);
         arguments.emplace_back(boot->console->kernelArgument());
 #else
         arguments.emplace_back(request_.initrdArgument);
@@ -2366,6 +2376,22 @@ private:
         sayBootloaderAction(action);
         androidBoot_ = request_.androidStorage->selectBoot(request_.androidRoot);
         return std::nullopt;
+    }
+
+    static uml::runtime::BootKernelSU bootKernelSU(
+        kernarium::androidroot::KernelSU switch_) noexcept
+    {
+        switch (switch_) {
+        case kernarium::androidroot::KernelSU::off:
+            return uml::runtime::BootKernelSU::off;
+        case kernarium::androidroot::KernelSU::on:
+            return uml::runtime::BootKernelSU::on;
+        case kernarium::androidroot::KernelSU::safe:
+            return uml::runtime::BootKernelSU::safe;
+        case kernarium::androidroot::KernelSU::unstated:
+            break;
+        }
+        return uml::runtime::BootKernelSU::unreported;
     }
 
     static uml::runtime::BootRamdisk bootRamdisk(
@@ -2853,6 +2879,25 @@ int runtimeRun(
                     "Kernarium: Android boots the release's root ramdisk\n",
                     stderr);
             }
+            /* KernelSU is the kernel's: the run states its switch to the
+             * emulator, and a request for it beside the root ramdisk, or a
+             * word that is no switch, cannot be run. */
+            const auto kernelSU = kernarium::androidroot::kernelSU(*boot);
+            if (!kernelSU) {
+                std::fputs(
+                    "Kernarium: the request's KernelSU switch is not one this "
+                    "runtime knows, or comes with the root ramdisk\n",
+                    stderr);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
+            }
+            request.androidKernelSU = *kernelSU;
+            if (*kernelSU == kernarium::androidroot::KernelSU::on)
+                std::fputs("Kernarium: Android boots with KernelSU on\n",
+                    stderr);
+            else if (*kernelSU == kernarium::androidroot::KernelSU::safe)
+                std::fputs(
+                    "Kernarium: Android boots with KernelSU in safe mode\n",
+                    stderr);
         } catch (const std::exception& error) {
             std::fprintf(
                 stderr, "Kernarium: cannot prepare the Android storage: %s\n",

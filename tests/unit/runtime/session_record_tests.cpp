@@ -428,6 +428,59 @@ void test_the_record_names_the_boots_ramdisk()
 	unlink(path.c_str());
 }
 
+/* The state names the KernelSU switch a boot stated, after its ramdisk, so
+ * that an application reads from the record alone whether a boot that did not
+ * finish ran with KernelSU. It is the boot's own, and a boot that stated none
+ * says none. */
+void test_the_record_names_the_boots_kernelsu_switch()
+{
+	const TestConsole console;
+	for (const auto &[kernelsu, name] :
+	     {std::pair{uml::runtime::BootKernelSU::off, "off"},
+		     std::pair{uml::runtime::BootKernelSU::on, "on"},
+		     std::pair{uml::runtime::BootKernelSU::safe, "safe"}}) {
+		uml::runtime::reset_session_record();
+		uml::runtime::set_session_boot_facts(true, 0);
+		uml::runtime::set_session_boot_ramdisk(uml::runtime::BootRamdisk::stock);
+		uml::runtime::set_session_boot_kernelsu(kernelsu);
+		const std::string path = temporary_record();
+		require(uml::runtime::begin_session_record(path,
+			console.arguments()));
+		const std::string line =
+			std::string("\nramdisk stock\nkernelsu ") + name + "\n";
+		require(has(state_of(path), line),
+			std::string("a begun boot did not name its KernelSU switch ") +
+			name + ": " + state_of(path));
+		console.write("init: init first stage started!\n");
+		uml::runtime::end_session_record(SessionEnd::stopped, 0);
+		require(has(state_of(path), line),
+			std::string("an ended boot lost its KernelSU switch ") + name +
+			": " + state_of(path));
+		unlink(path.c_str());
+	}
+
+	/* The next boot's facts forget it; a boot that stated none, and a guest
+	 * that reports no boot, say none. */
+	uml::runtime::reset_session_record();
+	uml::runtime::set_session_boot_facts(true, 0);
+	uml::runtime::set_session_boot_kernelsu(uml::runtime::BootKernelSU::on);
+	uml::runtime::set_session_boot_facts(true, 1);
+	uml::runtime::set_session_boot_ramdisk(uml::runtime::BootRamdisk::stock);
+	std::string path = temporary_record();
+	require(uml::runtime::begin_session_record(path, console.arguments()));
+	require(!has(state_of(path), "kernelsu "),
+		"a boot inherited the KernelSU switch of the one before");
+	unlink(path.c_str());
+	uml::runtime::reset_session_record();
+	uml::runtime::set_session_boot_facts(false, 0);
+	uml::runtime::set_session_boot_kernelsu(uml::runtime::BootKernelSU::on);
+	path = temporary_record();
+	require(uml::runtime::begin_session_record(path, console.arguments()));
+	require(!has(state_of(path), "kernelsu "),
+		"a guest that reports no boot named a KernelSU switch");
+	unlink(path.c_str());
+}
+
 /* The restart count and the boot belong to their session: the next one
  * starts unobserved again, whatever the one before did. */
 void test_boot_state_per_session()
@@ -3010,6 +3063,7 @@ int main(int argc, char **argv)
 		test_the_console_says_when_the_boot_finished();
 		test_boot_state();
 		test_the_record_names_the_boots_ramdisk();
+		test_the_record_names_the_boots_kernelsu_switch();
 		test_boot_unobserved();
 		test_boot_state_per_session();
 		test_a_boot_quotes_only_its_own_output();
