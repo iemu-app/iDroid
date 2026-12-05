@@ -543,6 +543,9 @@ address space holds, so this is a fallback.
   (`guest_display_active`), looked at once a second. A touch on the display
   while Android's screen is off (its power key) sends Wakeup
   (`GuestKey.wakeup`), which wakes a suspended guest and turns the screen on.
+- **Leaving the foreground.** As Andarium resigns active, a guest whose host
+  services name `background` is told so, and ends its system apps that sit
+  cached before iOS holds it.
 - **Slow start.** A start still on the boot screen after three minutes
   (`SlowStart`; eight for a guest's first start and the first start after an
   update, which also get a title that does not say the start is slower than
