@@ -29,6 +29,30 @@ inline constexpr std::string_view aot_release_prefix{"--aot-release="};
 [[nodiscard]] std::string aot_release_argument(std::string_view id,
 	std::string_view manifest_sha256, std::string_view system_sha256);
 
+/* How the guest reaches the network (the kernel's darwin_net.mode=,
+ * include/net/darwin_hostnet.h in the kernel): no network, the host's
+ * sockets behind mirrors of its interfaces, or the guest's own stack behind
+ * the kernel's proxy to the host's sockets. Unstated, the guest has a user
+ * network, perhaps with host sockets. */
+enum class NetworkMode {
+	unstated,
+	null,
+	host,
+	tproxy,
+};
+
+/* --network-mode=null|host|tproxy. */
+inline constexpr std::string_view network_mode_prefix{"--network-mode="};
+
+/* The mode's name, as darwin_net.mode= and the option take it; empty for
+ * an unstated one. */
+[[nodiscard]] std::string_view network_mode_name(NetworkMode mode) noexcept;
+
+/* The mode a launch's arguments state: the last --network-mode=, or host
+ * for --host-network. A value that names no mode states none. */
+[[nodiscard]] NetworkMode stated_network_mode(
+	const std::vector<std::string> &arguments) noexcept;
+
 /*
  * Kernel command-line policy is shared by every composition root.  Keeping
  * it outside the public C ABI makes the policy testable without constructing
@@ -95,14 +119,19 @@ struct EmulatorOptions final {
 		bool read_only{};
 	};
 	std::vector<HostDirectory> host_directories;
-	/* --host-sockets: the guest's TCP and UDP sockets are host sockets
-	 * (darwin/device/network/host_sockets). */
+	/* --network-mode=, or host for the older --host-network. */
+	NetworkMode network_mode{NetworkMode::unstated};
+	/* The run has host sockets (darwin/device/network/host_sockets): with
+	 * --host-sockets in a run that states no mode, the guest's TCP and UDP
+	 * sockets are host sockets beside its user network; in host and tproxy
+	 * modes the kernel uses them itself. */
 	bool host_sockets{};
-	/* --host-sockets=network: a wildcard listener also takes connections
+	/* --host-sockets=network: a wildcard listener, the guest's own or the
+	 * proxy's for a guest listener in tproxy mode, also takes connections
 	 * from the network, not only from this device. */
 	bool host_sockets_reach_network{};
-	/* --host-network: the guest mirrors the host's network
-	 * (darwin/device/network/host_network) instead of joining a user
+	/* Host and tproxy modes: the run reports the host's network
+	 * (darwin/device/network/host_network) instead of offering a user
 	 * network, and its host sockets answer DNS. */
 	bool host_network{};
 	bool informational{};

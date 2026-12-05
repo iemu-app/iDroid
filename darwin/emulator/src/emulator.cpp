@@ -790,8 +790,9 @@ public:
 		 * guard below outlives the route scope declared after it. */
 		std::unique_ptr<uml::network::HostSockets> host_sockets;
 		std::unique_ptr<uml::network::HostNetwork> host_network;
-		/* The address a mirroring guest is told its name server is; the
-		 * host sockets answer it, so it is never sent anywhere. */
+		/* The address a guest in host or tproxy mode is told its name
+		 * server is; the host sockets answer it, so it is never sent
+		 * anywhere. */
 		constexpr std::array<std::uint8_t, 4> mirrored_name_server{
 			10, 255, 255, 254};
 		if (prepared.host_sockets && !prepared.informational) {

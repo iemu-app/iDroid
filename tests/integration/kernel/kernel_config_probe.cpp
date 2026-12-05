@@ -14,22 +14,16 @@
 //            and a vsock stream on the loopback CID that carries a byte
 //   linux:   SysV IPC works, the NFS and SMB clients, XFS, Btrfs and SCTP are
 //            present, a piped
-//            core_pattern runs its helper, /sys/power has no wake_lock,
-//            there is no 802.11 stack (no nl80211 family, no phy), and one
-//            ESP SPI is refused for a second destination address
+//            core_pattern runs its helper, /sys/power has no wake_lock, and
+//            one ESP SPI is refused for a second destination address
 //   android: no SysV IPC (ENOSYS, no /proc/sysvipc), no NFS or SMB client, no
 //            XFS or Btrfs, no SCTP,
 //            /sys/power/wake_lock takes and releases a wakelock, the
 //            static usermode helper runs no piped core_pattern helper, and
 //            the Incremental file system mounts, serves a filled block and
-//            fails a read of a missing block (the Linux guest has none), and
-//            virtual Wi-Fi works: cfg80211's nl80211 family and a phy, and a
-//            virt_wifi link over the macvlan that connects to the access point
-//            VirtWifi through nl80211, raises its carrier and drops it again,
-//            remains on a channel the radio did not always list (2412 MHz)
-//            and sends an Action frame there, and passes a multicast group it
-//            joins on to its macvlan; one ESP SPI is allocated for two
-//            destination addresses
+//            fails a read of a missing block (the Linux guest has none); one
+//            ESP SPI is allocated for two destination addresses
+//   both:    there is no 802.11 stack (no nl80211 family, no phy)
 // Prints one line per check. The exit status is the failure count.
 //
 // The probe is also the usermode helper it tests: "kernel_config_probe --umh
@@ -885,200 +879,14 @@ int delete_link(const char *name)
 	return netlink_call(NETLINK_ROUTE, request);
 }
 
-// NL80211_CMD_CONNECT and NL80211_CMD_DISCONNECT with the attributes they
-// need, from <linux/nl80211.h>, which not every build host has.
-constexpr unsigned char nl80211_cmd_connect = 46;
-constexpr unsigned char nl80211_cmd_disconnect = 48;
-constexpr unsigned short nl80211_attr_ifindex = 3;
-constexpr unsigned short nl80211_attr_ssid = 52;
-constexpr unsigned short nl80211_attr_reason_code = 54;
-
-int nl80211_command(int family, unsigned char command, unsigned ifindex, const char *ssid)
-{
-	genlmsghdr body{};
-	body.cmd = command;
-	body.version = 1;
-	NetlinkRequest request(static_cast<unsigned short>(family), NLM_F_ACK, &body, sizeof body);
-	request.put_u32(nl80211_attr_ifindex, ifindex);
-	if (command == nl80211_cmd_connect) {
-		request.put(nl80211_attr_ssid, ssid, std::strlen(ssid));
-	} else {
-		unsigned short leaving = 3; // WLAN_REASON_DEAUTH_LEAVING
-		request.put(nl80211_attr_reason_code, &leaving, sizeof leaving);
-	}
-	return netlink_call(NETLINK_GENERIC, request);
-}
-
-// The carrier of a link, polled until it is the wanted value or the time is
-// up; virt_wifi connects two seconds after it is asked to.
-bool wait_for_carrier(const char *name, char wanted, int seconds)
-{
-	std::string path = std::string("/sys/class/net/") + name + "/carrier";
-	for (int i = 0; i < seconds * 10; ++i) {
-		std::string value = slurp(path.c_str());
-		if (!value.empty() && value[0] == wanted)
-			return true;
-		usleep(100000);
-	}
-	return false;
-}
-
 // Links the checks create, removed before and after: the dummy link carries
-// the others, so deleting it removes all three.
+// the macvlan, so deleting it removes both.
 constexpr const char *probe_lower = "kcfgd0";
 constexpr const char *probe_macvlan = "kcfgm0";
-constexpr const char *probe_wifi = "kcfgw0";
 
-// The generic netlink commands and attributes of off-channel operation, from
-// <linux/nl80211.h>, which not every build host has.
-constexpr unsigned char nl80211_cmd_remain_on_channel = 55;
-constexpr unsigned char nl80211_cmd_cancel_remain_on_channel = 56;
-constexpr unsigned char nl80211_cmd_frame = 59;
-constexpr unsigned short nl80211_attr_wiphy_freq = 38;
-constexpr unsigned short nl80211_attr_frame = 51;
-constexpr unsigned short nl80211_attr_duration = 87;
-constexpr unsigned short nl80211_attr_cookie = 88;
-constexpr unsigned short nl80211_attr_offchannel_tx_ok = 108;
-
-bool reply_cookie(const std::string &reply, unsigned long long &cookie)
-{
-	for (size_t at = NLMSG_HDRLEN + GENL_HDRLEN; at + NLA_HDRLEN <= reply.size();) {
-		nlattr attribute;
-		std::memcpy(&attribute, reply.data() + at, sizeof attribute);
-		if (attribute.nla_len < NLA_HDRLEN || at + attribute.nla_len > reply.size())
-			break;
-		if ((attribute.nla_type & NLA_TYPE_MASK) == nl80211_attr_cookie &&
-		    attribute.nla_len >= NLA_HDRLEN + sizeof cookie) {
-			std::memcpy(&cookie, reply.data() + at + NLA_HDRLEN, sizeof cookie);
-			return true;
-		}
-		at += NLA_ALIGN(attribute.nla_len);
-	}
-	return false;
-}
-
-// Remain on a channel for a time, or send an Action frame there, and return
-// the errno; the cookie that names the request is left in *cookie.
-int nl80211_off_channel(int family, unsigned char command, unsigned ifindex, unsigned freq,
-			unsigned long long *cookie)
-{
-	genlmsghdr body{};
-	body.cmd = command;
-	body.version = 1;
-	NetlinkRequest request(static_cast<unsigned short>(family), NLM_F_ACK, &body, sizeof body);
-	request.put_u32(nl80211_attr_ifindex, ifindex);
-	if (command == nl80211_cmd_cancel_remain_on_channel) {
-		request.put(nl80211_attr_cookie, cookie, sizeof *cookie);
-		return netlink_call(NETLINK_GENERIC, request);
-	}
-	request.put_u32(nl80211_attr_wiphy_freq, freq);
-	request.put_u32(nl80211_attr_duration, 2000);
-	if (command == nl80211_cmd_frame) {
-		// A public Action frame (vendor specific, WFA's OUI and the DPP type) to
-		// nobody, from the interface's own address.
-		unsigned char frame[24 + 8] = {0xd0, 0x00};
-		std::memset(frame + 4, 0xff, 6);
-		unsigned char mac[6] = {};
-		std::string address = slurp((std::string("/sys/class/net/") + probe_wifi + "/address").c_str());
-		unsigned int parts[6] = {};
-		if (std::sscanf(address.c_str(), "%x:%x:%x:%x:%x:%x", &parts[0], &parts[1], &parts[2],
-				&parts[3], &parts[4], &parts[5]) == 6)
-			for (int i = 0; i < 6; ++i)
-				mac[i] = static_cast<unsigned char>(parts[i]);
-		std::memcpy(frame + 10, mac, 6);
-		std::memset(frame + 16, 0xff, 6);
-		const unsigned char action[8] = {0x04, 0x09, 0x50, 0x6f, 0x9a, 0x1a, 0x00, 0x00};
-		std::memcpy(frame + 24, action, sizeof action);
-		request.put(nl80211_attr_frame, frame, sizeof frame);
-		request.put(nl80211_attr_offchannel_tx_ok, nullptr, 0);
-	}
-	std::string reply;
-	int error = netlink_call(NETLINK_GENERIC, request, &reply);
-	if (error == 0 && !reply_cookie(reply, *cookie))
-		return EBADMSG;
-	return error;
-}
-
-// The radio of a phone's Wi-Fi chip, so that a supplicant can listen and send
-// where a peer was told to be, though nobody answers. 2412 MHz was not one of
-// the radio's two channels (2432 and 5240), and the request is refused for a
-// channel it does not list.
-void check_wifi_off_channel(int family, unsigned index)
-{
-	unsigned long long cookie = 0;
-	int roc = nl80211_off_channel(family, nl80211_cmd_remain_on_channel, index, 2412, &cookie);
-	report("virt-wifi-remain-on-channel", roc == 0 && cookie != 0,
-	       roc != 0 ? errno_text(roc) : "remaining on 2412 MHz, cookie " + std::to_string(cookie));
-	if (roc == 0) {
-		int cancelled = nl80211_off_channel(family, nl80211_cmd_cancel_remain_on_channel, index, 0, &cookie);
-		int again = nl80211_off_channel(family, nl80211_cmd_cancel_remain_on_channel, index, 0, &cookie);
-		report("virt-wifi-cancel-roc", cancelled == 0 && again == ENOENT,
-		       "cancelled: " + (cancelled == 0 ? std::string("yes") : errno_text(cancelled)) +
-			       ", cancelled again: " + (again == 0 ? std::string("yes") : errno_text(again)));
-	}
-	unsigned long long frame_cookie = 0;
-	int sent = nl80211_off_channel(family, nl80211_cmd_frame, index, 2412, &frame_cookie);
-	report("virt-wifi-mgmt-tx", sent == 0 && frame_cookie != 0,
-	       sent != 0 ? errno_text(sent) : "Action frame accepted on 2412 MHz, cookie " + std::to_string(frame_cookie));
-}
-
-// Whether /proc/net/dev_mcast lists the link-layer address under the link.
-bool lists_multicast(const char *name, const char *address)
-{
-	std::istringstream lines(slurp("/proc/net/dev_mcast"));
-	std::string line;
-	while (std::getline(lines, line)) {
-		char link[64];
-		char listed[64];
-		if (std::sscanf(line.c_str(), "%*d %63s %*d %*d %63s", link, listed) == 2 &&
-		    std::strcmp(link, name) == 0 && std::strcmp(listed, address) == 0)
-			return true;
-	}
-	return false;
-}
-
-// A macvlan delivers a multicast frame only to the groups its own filter
-// lists, and the product's virt_wifi receives through one, so a group joined on
-// the virt_wifi link has to reach the macvlan's list, and leave it again.
-void check_wifi_multicast(unsigned index)
-{
-	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	ip_mreqn membership{};
-	inet_pton(AF_INET, "239.255.77.1", &membership.imr_multiaddr);
-	membership.imr_ifindex = static_cast<int>(index);
-	int joined = fd < 0 ? -1 : setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership, sizeof membership);
-	if (joined != 0) {
-		report("virt-wifi-multicast", false, "join: " + errno_text(errno));
-		if (fd >= 0)
-			close(fd);
-		return;
-	}
-	// 239.255.77.1 maps to 01:00:5e:7f:4d:01.
-	const char *address = "01005e7f4d01";
-	bool on_wifi = lists_multicast(probe_wifi, address);
-	bool on_macvlan = false;
-	for (int i = 0; i < 30 && !on_macvlan; ++i) {
-		on_macvlan = lists_multicast(probe_macvlan, address);
-		if (!on_macvlan)
-			usleep(100000);
-	}
-	close(fd);
-	bool gone = false;
-	for (int i = 0; i < 30 && !gone; ++i) {
-		gone = !lists_multicast(probe_macvlan, address);
-		if (!gone)
-			usleep(100000);
-	}
-	report("virt-wifi-multicast", on_wifi && on_macvlan && gone,
-	       std::string("group 239.255.77.1 listed on ") + probe_wifi + ": " + (on_wifi ? "yes" : "no") +
-		       ", on " + probe_macvlan + ": " + (on_macvlan ? "yes" : "no") +
-		       ", gone from it after leaving: " + (gone ? "yes" : "no"));
-}
-
-// The stack the Android product builds on its NIC, built on a dummy link so
-// that the guest's own interfaces stay as they are: a macvlan with its own
-// address, and on it a virt_wifi interface when the kernel has one.
-int add_probe_stack(bool wifi, int &failed_step)
+// A macvlan with its own address over a dummy link, so that the guest's own
+// interfaces stay as they are.
+int add_probe_stack(int &failed_step)
 {
 	static const unsigned char address[6] = {0x02, 0x15, 0xb2, 0x00, 0x00, 0x00};
 	failed_step = 1;
@@ -1086,11 +894,7 @@ int add_probe_stack(bool wifi, int &failed_step)
 	if (error != 0)
 		return error;
 	failed_step = 2;
-	error = add_link(probe_macvlan, "macvlan", if_nametoindex(probe_lower), address);
-	if (error != 0 || !wifi)
-		return error;
-	failed_step = 3;
-	return add_link(probe_wifi, "virt_wifi", if_nametoindex(probe_macvlan), nullptr);
+	return add_link(probe_macvlan, "macvlan", if_nametoindex(probe_lower), address);
 }
 
 // A macvlan over a dummy link: every product has the driver.
@@ -1098,7 +902,7 @@ void check_macvlan()
 {
 	delete_link(probe_lower);
 	int step = 0;
-	int error = add_probe_stack(false, step);
+	int error = add_probe_stack(step);
 	bool listed = error == 0 && if_nametoindex(probe_macvlan) != 0;
 	std::string detail = error == 0 ? std::string(probe_macvlan) + " created over " + probe_lower
 					: "step " + std::to_string(step) + ": " + errno_text(error);
@@ -1109,78 +913,23 @@ void check_macvlan()
 		report("macvlan", listed, detail);
 }
 
-// The Android product's virtual Wi-Fi: cfg80211 with its nl80211 family and
-// virt_wifi's phy, a virt_wifi interface on the macvlan that connects to the
-// access point VirtWifi and drops its carrier when it disconnects. The Linux
-// product has no 802.11 stack, so nothing answers on nl80211.
-void check_wifi(bool android)
+// No product has an 802.11 stack, so nothing answers on nl80211.
+void check_wifi()
 {
 	std::string config = kernel_config();
 	bool cfg = config_has(config, "CONFIG_CFG80211=y");
-	bool virt = config_has(config, "CONFIG_VIRT_WIFI=y");
 	bool macvlan = config_has(config, "CONFIG_MACVLAN=y");
-	std::string detail = std::string("cfg80211 ") + (cfg ? "on" : "off") + ", virt_wifi " +
-			     (virt ? "on" : "off") + ", macvlan " + (macvlan ? "on" : "off");
 	if (config.empty())
 		report("wifi-config", false, "/proc/config.gz is unreadable");
 	else
-		report("wifi-config", macvlan && cfg == android && virt == android, detail);
-
+		report("wifi-config", macvlan && !cfg,
+		       std::string("cfg80211 ") + (cfg ? "on" : "off") + ", macvlan " +
+			       (macvlan ? "on" : "off"));
 	int family = generic_family("nl80211");
 	bool phy = access("/sys/class/ieee80211", F_OK) == 0;
-	if (!android) {
-		report("no-nl80211", family == -ENOENT && !phy,
-		       std::string("nl80211 family ") +
-			       (family > 0 ? "present" : errno_text(-family)) + ", /sys/class/ieee80211 " +
-			       (phy ? "present" : "absent"));
-		return;
-	}
-	report("nl80211", family > 0 && phy,
-	       "nl80211 family " + (family > 0 ? std::to_string(family) : errno_text(-family)) +
+	report("no-nl80211", family == -ENOENT && !phy,
+	       std::string("nl80211 family ") + (family > 0 ? "present" : errno_text(-family)) +
 		       ", /sys/class/ieee80211 " + (phy ? "present" : "absent"));
-	if (family <= 0)
-		return;
-
-	delete_link(probe_lower);
-	int step = 0;
-	int error = add_probe_stack(true, step);
-	if (error != 0) {
-		bool skipped = error == EPERM && geteuid() != 0;
-		report("virt-wifi-link", skipped, "step " + std::to_string(step) + ": " +
-							  errno_text(error) +
-							  (skipped ? " (not root, skipped)" : ""));
-		delete_link(probe_lower);
-		return;
-	}
-	unsigned index = if_nametoindex(probe_wifi);
-	std::string phy_path = std::string("/sys/class/net/") + probe_wifi + "/phy80211";
-	report("virt-wifi-link", index != 0 && access(phy_path.c_str(), F_OK) == 0,
-	       std::string(probe_wifi) + " over " + probe_macvlan + " over " + probe_lower);
-
-	// Both links under it must be up for the station to be.
-	int up = set_link_up(probe_lower);
-	if (up == 0)
-		up = set_link_up(probe_macvlan);
-	if (up == 0)
-		up = set_link_up(probe_wifi);
-	int connected = up == 0 ? nl80211_command(family, nl80211_cmd_connect, index, "VirtWifi") : up;
-	bool carrier = connected == 0 && wait_for_carrier(probe_wifi, '1', 10);
-	report("virt-wifi-connect", carrier,
-	       connected != 0 ? errno_text(connected)
-			      : std::string(carrier ? "carrier on" : "no carrier") + " after connecting to VirtWifi");
-	if (connected == 0) {
-		check_wifi_off_channel(family, index);
-		check_wifi_multicast(index);
-		int left = nl80211_command(family, nl80211_cmd_disconnect, index, "");
-		bool dropped = left == 0 && wait_for_carrier(probe_wifi, '0', 10);
-		report("virt-wifi-disconnect", dropped,
-		       left != 0 ? errno_text(left)
-				 : std::string(dropped ? "carrier off" : "carrier still on") +
-					   " after disconnecting");
-	}
-	delete_link(probe_lower);
-	report("virt-wifi-delete", if_nametoindex(probe_wifi) == 0 && if_nametoindex(probe_lower) == 0,
-	       "the three links are gone");
 }
 
 // XFRM_MSG_ALLOCSPI for an ESP SPI on an IPv4 destination: 0, or the errno. The
@@ -1485,7 +1234,7 @@ int main(int argc, char **argv)
 	check_usermode_helper(android);
 	check_incfs(android);
 	check_macvlan();
-	check_wifi(android);
+	check_wifi();
 	check_xfrm_spi(android);
 	check_ra_rt_table();
 	std::printf("%s: %d failure(s)\n", product, failures);

@@ -275,12 +275,18 @@ class BootAndroidTests(unittest.TestCase):
             options, Path("/r"), Path("/i"), Path("/e")
         )
         self.assertIn("--host-sockets", command)
-        self.assertIn("--host-network", command)
+        self.assertIn("--network-mode=host", command)
         self.assertIn("androidboot.kernarium.adb_port=15555", command)
         self.assertFalse(any(argument.startswith(("--net-forward", "--host-sockets="))
                              for argument in command))
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--host-sockets", "network"])
+        proxied = boot_android.emulator_command(
+            boot_android.parse_arguments(["--network-mode", "tproxy"]),
+            Path("/r"), Path("/i"), Path("/e"))
+        self.assertIn("--network-mode=tproxy", proxied)
+        with self.assertRaises(SystemExit):
+            boot_android.parse_arguments(["--network-mode", "null"])
 
     def test_shared_storage_and_the_rescue_answer_are_the_emulators_options(self) -> None:
         options = boot_android.parse_arguments(["--host-media", "/m", "--rescue-erase"])

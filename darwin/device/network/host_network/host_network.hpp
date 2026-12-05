@@ -7,6 +7,8 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <vector>
 
 struct ifaddrs;
@@ -14,12 +16,13 @@ struct ifaddrs;
 namespace uml::network {
 
 /*
- * The host's network as the guest mirrors it (darwin_uml_hnet_*): the
- * interfaces getifaddrs lists, their addresses, and which of them the
- * system's path uses, from Network.framework's path monitor. A snapshot is
- * taken when the path changes and every 30 seconds, since an address can
- * change while the path does not; the notification descriptor is readable
- * while a snapshot that differs from the last one read waits.
+ * The host's network as the guest sees it (darwin_uml_hnet_*): the
+ * interfaces getifaddrs lists, their addresses, the routing table the
+ * routing socket's sysctl dumps, and which interface the system's path
+ * uses, from Network.framework's path monitor. A snapshot is taken when the
+ * path changes and every 30 seconds, since an address can change while the
+ * path does not; the notification descriptor is readable while a snapshot
+ * that differs from the last one read waits.
  */
 
 /* What the system's path says. */
@@ -38,6 +41,7 @@ struct HostNetworkSnapshot final {
 	darwin_uml_hnet_state state{};
 	std::vector<darwin_uml_hnet_interface> interfaces;
 	std::vector<darwin_uml_hnet_address> addresses;
+	std::vector<darwin_uml_hnet_route> routes;
 };
 
 /* Whether two snapshots describe the same network, generation aside. */
@@ -47,10 +51,26 @@ struct HostNetworkSnapshot final {
 /* The kind of an interface the path does not list, from its name. */
 [[nodiscard]] std::uint32_t interface_kind(const char *name) noexcept;
 
-/* A snapshot of getifaddrs' list under `path`. The primary is the path's
- * first Wi-Fi, Ethernet or cellular interface. */
+/* A snapshot of getifaddrs' list under `path`, without routes. The primary
+ * is the path's first Wi-Fi, Ethernet or cellular interface. */
 [[nodiscard]] HostNetworkSnapshot build_snapshot(const ifaddrs *list,
 						 const HostPath &path);
+
+/* The routes of a NET_RT_DUMP reply the guest sees: those that are up and
+ * neither scoped to an interface, cloned for one destination, a
+ * neighbour's, local, broadcast, multicast nor a reject. */
+[[nodiscard]] std::vector<darwin_uml_hnet_route> parse_routes(
+	std::span<const std::uint8_t> dump);
+
+/* The host's routing table, or nothing where the system refuses to dump
+ * it. */
+[[nodiscard]] std::optional<std::vector<darwin_uml_hnet_route>> read_routes();
+
+/* The routes a snapshot's addresses and the path imply, for a host that
+ * refuses its table: each address's subnet on its interface, and a default
+ * route through the path's IPv4 gateway on the primary. */
+[[nodiscard]] std::vector<darwin_uml_hnet_route> implied_routes(
+	const HostNetworkSnapshot &snapshot);
 
 class HostNetwork final {
 public:
@@ -80,7 +100,9 @@ public:
 		 darwin_uml_hnet_interface *interfaces,
 		 unsigned int interface_capacity,
 		 darwin_uml_hnet_address *addresses,
-		 unsigned int address_capacity) noexcept;
+		 unsigned int address_capacity,
+		 darwin_uml_hnet_route *routes = nullptr,
+		 unsigned int route_capacity = 0) noexcept;
 
 	/* Replaces the snapshot when it differs, naming the run's name
 	 * servers in it. */

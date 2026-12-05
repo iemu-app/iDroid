@@ -1275,13 +1275,10 @@ uml_add_guest_integration_test(
 # Virtio vsock driver registered with no balloon driver beside it and a vsock
 # stream that loops back on CID 1, and one ESP SPI allocated for a second
 # destination address, which a Linux guest refuses and an Android guest
-# allows. A Linux guest has no Incremental file system and no 802.11 stack. An
-# Android guest, which runs the probe by hand, has a static usermode helper
-# that starts nothing, an Incremental file system that mounts, serves a filled
-# block and times out on a missing one, and virtual Wi-Fi: a virt_wifi link
-# over a macvlan connects to the access point VirtWifi through nl80211, remains
-# on 2412 MHz, sends an Action frame there, and passes a multicast group it
-# joins on to its macvlan.
+# allows. No guest has an 802.11 stack, and a Linux guest has no Incremental
+# file system. An Android guest, which runs the probe by hand, has a static
+# usermode helper that starts nothing, and an Incremental file system that
+# mounts, serves a filled block and times out on a missing one.
 uml_add_guest_integration_test(
     NAME guest-kernel-config
     SCRIPT support/run_guest_probe.py
