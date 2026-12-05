@@ -1109,14 +1109,21 @@ address space holds, so this is a fallback.
   with the device's AudioToolbox
   ([host audio codecs](../darwin/device/audio_codec/README.md)); the
   application takes no part.
-- **Network.** The guest mirrors the device's network and joins no user
-  network: its TCP, UDP and ping sockets are the device's own (`host_sockets`
-  of the boot request, network), and Android's Wi-Fi leases the device's own
-  address, metered on cellular or Low Data Mode, with a name server the
-  device's resolver answers ([host network](../darwin/README.md#host-network)).
-  An Android listener on 127.0.0.1 is reachable on the device's loopback only,
-  one on 0.0.0.0 or `::` from the network too; what Android keeps on its own
-  stack (multicast, a bound device) reaches nothing beyond the guest
+- **Network.** The guest joins no user network. The Network row, on Home after
+  Permissions and in the session's Settings, chooses its network for the next
+  start (`Guest.network`, the boot request's `network_mode`): Standard, the
+  default, mirrors the device's network, its TCP, UDP and ping sockets being
+  the device's own (`host_sockets` of the boot request, network), and Android's
+  Wi-Fi leases the device's own address with a name server the device's
+  resolver answers; VPN compatible gives Android a network stack of its own
+  whose traffic the device's sockets carry, so VPN and firewall apps work
+  there; No network leaves Android only its loopback
+  ([host network](../darwin/README.md#host-network),
+  [Android networking](../android/lineage-24/README.md#networking)). Android's
+  network is metered on cellular or Low Data Mode. An Android listener on
+  127.0.0.1 is reachable on the device's loopback only, one on 0.0.0.0 or `::`
+  from the network too; what Android keeps on its own stack in Standard
+  (multicast, a bound device) reaches nothing beyond the guest
   ([host sockets](../darwin/README.md#host-sockets)). An automation launch with
   ADB over TCP keeps the listeners on loopback.
 - **Host services.** While a normal boot runs past sys.boot_completed,

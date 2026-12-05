@@ -43,6 +43,7 @@ struct SessionSettingsSheet: View {
                     if model.capabilities.statistics { stats(session) }
                     if normalSession { PerformanceSection() }
                     if normalSession { permissions }
+                    if normalSession { network }
                     if normalSession, model.guestOffersPCMode { pcMode }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
@@ -220,6 +221,30 @@ struct SessionSettingsSheet: View {
             }
         }
         .id("permissions")
+    }
+
+    // MARK: Network
+
+    /// How Android reaches the network (`NetworkSection` on Home): the run
+    /// keeps the network it started with, so the notes say a change waits for
+    /// the next start.
+    private var network: some View {
+        Section {
+            NetworkMenu(identifier: "settings-network-mode") {
+                HStack(spacing: 12) {
+                    IconTile(symbol: NetworkModeWords.symbol)
+                    Text(NetworkModeWords.rowTitle)
+                }
+            }
+            .accessibilityHint(NetworkModeWords.hint)
+        } header: {
+            Text(NetworkModeWords.sectionTitle)
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(NetworkModeWords.notes, id: \.self) { Text($0) }
+            }
+        }
+        .id("network")
     }
 
     // MARK: Factory Reset

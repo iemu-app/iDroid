@@ -1278,6 +1278,28 @@
         }
       }
     },
+    "A change of Network applies the next time the virtual machine starts." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“ネットワーク”の変更は、次回仮想マシンを起動したときに適用されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对“网络”的更改将在下次启动虚拟机时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對「網路」的更改將在下次啟動虛擬機器時生效。"
+          }
+        }
+      }
+    },
     "A file with that name is already there." : {
       "localizations" : {
         "ja" : {
@@ -3811,6 +3833,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請在下方選擇如何處理未完成的更新。Android啟動後會打開該應用程式。"
+          }
+        }
+      }
+    },
+    "Chooses how Android reaches the internet. Applies the next time the virtual machine starts." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidがインターネットに接続する方法を選択します。次回仮想マシンを起動したときに適用されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择Android连接互联网的方式。将在下次启动虚拟机时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇Android連上網際網路的方式。將在下次啟動虛擬機器時生效。"
           }
         }
       }
@@ -7583,6 +7627,28 @@
         }
       }
     },
+    "Network" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネットワーク"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網路"
+          }
+        }
+      }
+    },
     "New" : {
       "localizations" : {
         "ja" : {
@@ -7824,6 +7890,51 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無授權"
+          }
+        }
+      }
+    },
+    "No network" : {
+      "comment" : "A network choice: Android has no internet or local network.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネットワークなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無網路"
+          }
+        }
+      }
+    },
+    "No network: Android can’t reach the internet or your local network." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネットワークなし：Androidはインターネットにもローカルネットワークにも接続できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无网络：Android无法连接互联网或你的本地网络。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無網路：Android無法連上網際網路或你的區域網路。"
           }
         }
       }
@@ -10919,6 +11030,51 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以分割畫面顯示在右側"
+          }
+        }
+      }
+    },
+    "Standard" : {
+      "comment" : "A network choice: Android uses this device's own connection, the default and the fastest.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标准"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準"
+          }
+        }
+      }
+    },
+    "Standard: Android uses this device’s connection directly. The fastest choice." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準：Androidはこのデバイスの接続をそのまま使用します。最も高速です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标准：Android直接使用此设备的网络连接。速度最快。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準：Android直接使用此裝置的網路連線。速度最快。"
           }
         }
       }
@@ -15037,6 +15193,51 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工具程式"
+          }
+        }
+      }
+    },
+    "VPN compatible" : {
+      "comment" : "A network choice: Android runs a network of its own, so VPN and firewall apps work in Android, a little slower.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPN対応"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兼容VPN"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支援VPN"
+          }
+        }
+      }
+    },
+    "VPN compatible: Android runs a network of its own, so VPN and firewall apps work in Android. A little slower." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPN対応：Androidが独自のネットワークを使用するため、Android内でVPNやファイアウォールのアプリが動作します。少し遅くなります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兼容VPN：Android使用自己的网络，因此VPN和防火墙应用可以在Android中运行。速度稍慢。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支援VPN：Android使用自己的網路，因此VPN和防火牆應用程式可以在Android中運作。速度稍慢。"
           }
         }
       }

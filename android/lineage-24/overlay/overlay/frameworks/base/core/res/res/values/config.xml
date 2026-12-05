@@ -55,7 +55,7 @@
     <bool name="config_enableBinaryTransparency">false</bool>
 
     <!-- The network is the host's (route p0007): the system server's host network service
-         leases the host's address on wlan0 (the kernel's hostlink0) in the Wi-Fi service's place
+         leases an address on wlan0 (kernarium_net_setup's) in the Wi-Fi service's place
          and answers WifiManager as one station joined to it. -->
     <bool name="config_hostNetwork">true</bool>
 

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 51U
+#define KERNARIUM_RUNTIME_API_VERSION 52U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -238,8 +238,9 @@ enum {
  * loopback; KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK as the guest binds them, a
  * listener on a wildcard address reachable from the network too
  * (darwin/device/network/host_sockets). An Android guest always uses the
- * host's sockets and mirrors the host's network, so it takes
- * KERNARIUM_RUNTIME_SOCKETS_GUEST as _HOST_NETWORK. An Android launch with
+ * host's sockets, so it takes KERNARIUM_RUNTIME_SOCKETS_GUEST as
+ * _HOST_NETWORK; how its network reaches them is network_mode. An Android
+ * launch with
  * KERNARIUM_ANDROID_ADB_TCP, whose adbd listens on TCP for a test driver, and
  * a Linux launch with a host forward keep their listeners on loopback in
  * either host mode. Another value fails the boot.
@@ -266,11 +267,30 @@ enum {
  * android/lineage-24 route p0007). Null passes none, and the guest's display
  * has no cutout. A value outside that alphabet or length is dropped with a
  * console line, since a shape never fails a boot. A Linux guest ignores it,
- * and the runtime reads it only from a request whose struct_size covers it. */
+ * and the runtime reads it only from a request whose struct_size covers it.
+ *
+ * network_mode (runtime API 52) is an Android guest's network, one of the
+ * KERNARIUM_RUNTIME_NETWORK_ values below, which the runtime passes to the
+ * emulator as --network-mode= and to the guest as
+ * androidboot.kernarium.net_mode (darwin/README.md#host-network,
+ * android/lineage-24/README.md#networking): _HOST mirrors the host's
+ * interfaces and routes and carries the guest's sockets on the host's own;
+ * _TPROXY gives the guest its own network stack on one Ethernet link whose
+ * traffic the kernel hands to the host's sockets, so tunnels, VPN
+ * applications and the guest's firewall work; _NONE leaves the guest only
+ * its loopback. Zero, and a request whose struct_size does not cover the
+ * field, is _HOST; another value fails the run with
+ * -UML_EMULATOR_INVALID_ARGUMENT. A Linux guest ignores it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
     KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK = 2,
+};
+
+enum {
+    KERNARIUM_RUNTIME_NETWORK_HOST = 0,
+    KERNARIUM_RUNTIME_NETWORK_TPROXY = 1,
+    KERNARIUM_RUNTIME_NETWORK_NONE = 2,
 };
 
 typedef struct kernarium_runtime_boot {
@@ -304,6 +324,7 @@ typedef struct kernarium_runtime_boot {
     uint32_t host_video_layers;
     const char* android_host_media_path;
     const char* android_display_cutout;
+    uint32_t network_mode;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for

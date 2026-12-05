@@ -325,9 +325,11 @@ PRODUCT_COPY_FILES += \
 # own network setup tools, which kernarium_net_setup replaces, and its feature
 # files, which come from the device tree below; its overlays configure the
 # stack, and the tethering overlay serves a tethering stack that has no
-# upstream here. Every application's traffic leaves through the host's sockets
-# and never through the guest's routes, so a VPN's tunnel would carry none of
-# it: the VPN consent screen is the iDroid overlay's, which declines, and
+# upstream here. With the host's network (the default mode) every application's
+# traffic leaves through the host's sockets and never through the guest's
+# routes, so a VPN's tunnel would carry none of it: the VPN consent screen is
+# the iDroid overlay's, which declines in that mode and asks the person in the
+# mode with the guest's own network stack, and
 # VpnDialogs goes. A network that is never probed shows no captive portal, and
 # nothing sets a proxy auto-configuration, so the captive portal login, the PAC
 # processor and the proxy handler go too.
@@ -701,11 +703,12 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += kernarium_vk_present
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_vk_present
 
-# The kernel mirrors the host's network on hostlink0. This tool names it wlan0
-# before the framework starts (init.vendor.rc runs it at post-fs-data), and the
-# system server's host network service leases the host's address on it and
-# presents it as the guest's one Wi-Fi network (config_hostNetwork in the
-# product's framework values).
+# This tool gives the framework wlan0 as the boot's network mode wants it (a
+# mirror of the host's primary path, the kernel's hostnet0, or none) before the
+# framework starts (init.vendor.rc runs it at post-fs-data), and the system
+# server's host network service leases an address on it and presents it as the
+# guest's one Wi-Fi network (config_hostNetwork in the product's framework
+# values).
 PRODUCT_PACKAGES += kernarium_net_setup
 
 # The host's game controllers become HID devices of the guest through /dev/uhid,

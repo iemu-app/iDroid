@@ -9,5 +9,11 @@
     <application android:label="Netshim Probe" android:debuggable="true" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Translucent.NoTitleBar">
         <activity android:name="org.example.andarium.netshimprobe.ProbeActivity" android:exported="true" />
+        <service android:name="org.example.andarium.netshimprobe.ProbeVpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE" android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

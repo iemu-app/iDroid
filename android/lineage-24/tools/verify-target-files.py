@@ -988,9 +988,9 @@ PERMISSIVE_DOMAINS = {"user": frozenset(), "userdebug": frozenset({"su"})}
 DEBUG_ONLY_ENTRIES = ("SYSTEM/xbin/su", "SYSTEM/bin/remount", "SYSTEM/bin/procmem")
 DEBUG_REQUIRED_ENTRIES = ("SYSTEM/xbin/su",)
 SUSPEND_BLOCKER_SERVICE = ("suspend_blocker", "/vendor/bin/suspend_blocker")
-# The kernel mirrors the host's network on hostlink0, and the framework's host network service
-# leases the host's address on it as wlan0. The tool that names it runs at post-fs-data
-# (overlay/config/init.vendor.rc, tools/kernarium_net_setup.cpp).
+# The framework's host network service leases its address on wlan0, which the tool gives it as the
+# boot's network mode wants (a mirror of the host's primary path, or the kernel's hostnet0) at
+# post-fs-data (overlay/config/init.vendor.rc, tools/kernarium_net_setup.cpp).
 NET_SETUP_SERVICE = ("kernarium_net_setup", "/vendor/bin/kernarium_net_setup")
 NET_SETUP_TRIGGER = "post-fs-data"
 NET_SETUP_TRANSITION = re.compile(
@@ -3123,6 +3123,7 @@ SERVICES_JAR_MARKERS = (
         "the net topic whose host network service stands in for the Wi-Fi service",
     ),
     (b"host_network_metered", "the setting through which the host network service learns the host's cost"),
+    (b"ro.boot.kernarium.net_mode", "the network mode through which the host network service learns a boot without a network"),
 )
 SERVICES_JAR_LIMIT = 48 << 20
 
@@ -3149,14 +3150,15 @@ def check_services_jar(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
 
 
 # The network is the host's: with config_hostNetwork the system server starts the host network
-# service in the Wi-Fi service's place (route p0007), which leases the host's address on wlan0 and
-# answers WifiManager. Without it the system server would start the Wi-Fi service, whose stack the
-# image no longer carries, and applications would have no network. VpnDialogs is left out, so an
-# overlay of the framework names the VPN consent screen of another package (the iDroid overlay's,
-# which declines): VpnService.prepare hands applications that component, and one that does not
-# resolve makes an application's startActivityForResult throw.
+# service in the Wi-Fi service's place (route p0007), which leases an address on wlan0 and answers
+# WifiManager. Without it the system server would start the Wi-Fi service, whose stack the image no
+# longer carries, and applications would have no network. VpnDialogs is left out, so an overlay of
+# the framework names both VPN consent screens of another package (the iDroid overlay's, which asks
+# the person in the network mode with the guest's own stack and declines in the others):
+# VpnService.prepare and VpnManager.provisionVpnProfile hand applications those components, and one
+# that does not resolve makes an application's startActivityForResult throw.
 HOST_NETWORK_CONFIG = "config_hostNetwork"
-VPN_CONSENT_COMPONENT = "config_customVpnConfirmDialogComponent"
+VPN_CONSENT_COMPONENTS = ("config_customVpnConfirmDialogComponent", "config_platformVpnConfirmDialogComponent")
 VPN_DIALOGS_PACKAGE = "com.android.vpndialogs"
 OVERLAY_DIRECTORIES = ("SYSTEM/overlay/", "SYSTEM_EXT/overlay/", "PRODUCT/overlay/", "VENDOR/overlay/")
 
@@ -3168,7 +3170,7 @@ def check_host_network(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
             f"{FRAMEWORK_RESOURCES} does not set {HOST_NETWORK_CONFIG} true in every definition: the "
             "system server would start the Wi-Fi service, whose stack the image does not carry"
         )
-    components = []
+    components: dict[str, list[tuple[str, str]]] = {name: [] for name in VPN_CONSENT_COMPONENTS}
     for entry in sorted(infos):
         if not (entry == FRAMEWORK_RESOURCES or (entry.startswith(OVERLAY_DIRECTORIES) and entry.endswith(".apk"))):
             continue
@@ -3177,13 +3179,15 @@ def check_host_network(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInf
                 strings = resource_strings(apk.read("resources.arsc"))
         except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile):
             continue
-        components += [(entry, value) for _, value in strings.get(VPN_CONSENT_COMPONENT, []) if value]
-    if not any(value.split("/", 1)[0] != VPN_DIALOGS_PACKAGE for _, value in components):
-        fail(
-            f"no framework overlay names a {VPN_CONSENT_COMPONENT} outside {VPN_DIALOGS_PACKAGE}, "
-            f"which the image leaves out ({components or 'no definition found'}): VpnService.prepare "
-            "would hand applications a component that does not resolve"
-        )
+        for name in VPN_CONSENT_COMPONENTS:
+            components[name] += [(entry, value) for _, value in strings.get(name, []) if value]
+    for name, found in components.items():
+        if not any(value.split("/", 1)[0] != VPN_DIALOGS_PACKAGE for _, value in found):
+            fail(
+                f"no framework overlay names a {name} outside {VPN_DIALOGS_PACKAGE}, which the image "
+                f"leaves out ({found or 'no definition found'}): an application asking for VPN consent "
+                "would be handed a component that does not resolve"
+            )
 
 
 # The p0029 topic makes NetworkMonitor validate the virtual Wi-Fi before it checks it, so a blocked
@@ -4626,7 +4630,7 @@ def check_compiler_filters(archive: zipfile.ZipFile, infos: dict[str, zipfile.Zi
                  "(PRODUCT_DEXPREOPT_SPEED_APPS and the default filter, overlay/lineage_andarium.mk)")
 
 
-# The guest's network needs the kernel's mirror of the host's network (hostlink0) built in: a
+# The guest's network needs the kernel's host network (its mirror links and hostnet0) built in: a
 # kernel without it leaves the framework no network at all.
 HOST_NETWORK_KERNEL_OPTIONS = ("CONFIG_UML_DARWIN_HOST_NETWORK=y",)
 # First-stage init mounts the five read-only partitions as compressed EROFS before any module

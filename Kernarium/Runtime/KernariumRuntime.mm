@@ -17,6 +17,7 @@
 #endif
 #include "KernariumKeyWake.hpp"
 #include "KernariumMemoryPressure.hpp"
+#include "KernariumNetworkMode.hpp"
 #include "KernariumLocation.hpp"
 #include "KernariumRestartLoop.hpp"
 #include "KernariumSettle.hpp"
@@ -480,8 +481,8 @@ void publishConsoleOutput(const void* buffer, std::size_t length)
 }
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-/* An Android guest mirrors the host's network (--host-network) and joins no
- * user network: its sockets are the host's. */
+/* An Android guest's network is the host's (--network-mode) and it joins no
+ * user network. */
 class AppNetwork final {
 public:
     [[nodiscard]] const uml_emulator_network_callbacks* callbacks() noexcept
@@ -1346,7 +1347,8 @@ void appendKernelCommandLine(
     std::uint32_t hostFeatures,
     std::string_view cameraLayout,
     const std::optional<std::string>& serial,
-    std::string_view displayCutout)
+    std::string_view displayCutout,
+    std::uint32_t networkMode)
 {
     const auto path = storage.release() / uml::android::releaseCommandLine;
     constexpr std::string_view adbAuthorizationPrefix {
@@ -1359,7 +1361,8 @@ void appendKernelCommandLine(
         kernarium::adb::tcpPrefix,
         kernarium::timezone::prefix,
         uml::camera::layoutArgumentPrefix,
-        uml::android::displayCutoutPrefix};
+        uml::android::displayCutoutPrefix,
+        kernarium::network::bootPrefix};
     /* A run that has the installation's serial number drops the release's
      * fixed one; a run that has none leaves the release's command line as it
      * is. */
@@ -1456,6 +1459,10 @@ void appendKernelCommandLine(
             std::string {uml::android::displayCutoutPrefix} +
             std::string {displayCutout});
     }
+    /* The network the emulator was asked for (--network-mode), which the
+     * guest's network setup and host network service read as
+     * ro.boot.kernarium.net_mode. */
+    arguments.emplace_back(kernarium::network::bootArgument(networkMode));
 }
 
 #endif
@@ -1609,6 +1616,9 @@ struct GuestRequest final {
     /* The shape of the host's screens (android_display_cutout), empty for
      * none. */
     std::string displayCutout;
+    /* The guest's network, a KERNARIUM_RUNTIME_NETWORK_ value
+     * (network_mode). */
+    std::uint32_t networkMode {KERNARIUM_RUNTIME_NETWORK_HOST};
     /* The guest's storage: the release's system disk and the instance's
      * folders. */
     std::optional<uml::android::Storage> androidStorage;
@@ -2107,7 +2117,8 @@ private:
         else if (hostSockets == KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK)
             arguments.emplace_back("--host-sockets=network");
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-        arguments.emplace_back("--host-network");
+        arguments.emplace_back(
+            kernarium::network::optionArgument(request_.networkMode));
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* Android tags heap pointers, so the guest must run with the top byte
@@ -2297,7 +2308,8 @@ private:
             request_.hostFeatures,
             cameras_.layout,
             request_.identity.serial,
-            request_.displayCutout);
+            request_.displayCutout,
+            request_.networkMode);
 #else
         /* A sealed ext4 derivative is attached read-only; the per-run /init
          * mounts either kind of image beneath the overlay. */
@@ -2522,6 +2534,14 @@ constexpr std::size_t bootSizeWithDisplayCutout =
     sizeof(kernarium_runtime_boot::android_display_cutout);
 #endif
 
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* What a request states with the network mode (runtime API 52). Only an
+ * Android guest reads it. */
+constexpr std::size_t bootSizeWithNetworkMode =
+    offsetof(kernarium_runtime_boot, network_mode) +
+    sizeof(kernarium_runtime_boot::network_mode);
+#endif
+
 /* What a request states with the host video layers (runtime API 47). */
 constexpr std::size_t bootSizeWithHostVideoLayers =
     offsetof(kernarium_runtime_boot, host_video_layers) +
@@ -2718,6 +2738,13 @@ int runtimeRun(
             else
                 std::fputs("Kernarium: ignoring an invalid display cutout\n",
                     stderr);
+        }
+        if (boot->struct_size >= bootSizeWithNetworkMode) {
+            if (kernarium::network::modeName(boot->network_mode).empty()) {
+                std::fputs("Kernarium: invalid network mode\n", stderr);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
+            }
+            request.networkMode = boot->network_mode;
         }
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST

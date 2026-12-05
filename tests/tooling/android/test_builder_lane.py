@@ -3307,7 +3307,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                 strings=[("config_customVpnConfirmDialogComponent",
                                           "com.android.vpndialogs/com.android.vpndialogs.ConfirmDialog"
                                           if vpn_consent_variant == "vpndialogs"
-                                          else "app.iemu.idroid.host/.VpnConsentActivity")]))
+                                          else "app.iemu.idroid.host/.VpnConsentActivity")]
+                                + ([] if vpn_consent_variant == "no-platform"
+                                   else [("config_platformVpnConfirmDialogComponent",
+                                          "app.iemu.idroid.host/.PlatformVpnConsentActivity")])))
                         archive.writestr("SYSTEM_EXT/overlay/IDroidFrameworkOverlay.apk",
                                          consent_apk.getvalue())
                     # Settings offers no screen lock.
@@ -3717,6 +3720,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                else b"Host network: the device's network, as one Wi-Fi station on \x00")
                             + (b"" if services_jar_variant == "no-host-network-setting"
                                else b"host_network_metered\x00")
+                            + (b"" if services_jar_variant == "no-network-mode"
+                               else b"ro.boot.kernarium.net_mode\x00")
                         )
                     archive.writestr("SYSTEM/framework/services.jar", services_jar.getvalue())
                 # libinputflinger.so holds the p0022 pointer capture LED topic's dump line.
@@ -4298,6 +4303,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("host-network-missing", {"host_network_variant": "missing"}),
             ("vpn-consent-missing", {"vpn_consent_variant": "missing"}),
             ("vpn-consent-vpndialogs", {"vpn_consent_variant": "vpndialogs"}),
+            ("vpn-consent-platform-missing", {"vpn_consent_variant": "no-platform"}),
+            ("services-jar-without-the-network-mode", {"services_jar_variant": "no-network-mode"}),
             ("wifi-hal-apex-present", {"entries": {"VENDOR/apex/com.android.hardware.wifi.apex": b"apex"}}),
             ("supplicant-apex-present",
              {"entries": {"VENDOR/apex/com.google.cf.wpa_supplicant.apex": b"apex"}}),
@@ -5262,6 +5269,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("vpn-consent-vpndialogs-cause", {"vpn_consent_variant": "vpndialogs"},
              "no framework overlay names a config_customVpnConfirmDialogComponent outside "
              "com.android.vpndialogs"),
+            ("vpn-consent-platform-missing-cause", {"vpn_consent_variant": "no-platform"},
+             "no framework overlay names a config_platformVpnConfirmDialogComponent outside "
+             "com.android.vpndialogs"),
+            ("services-jar-without-the-network-mode-cause", {"services_jar_variant": "no-network-mode"},
+             "lacks the network mode through which the host network service learns a boot without a network"),
             ("wifi-hal-apex-present-cause",
              {"entries": {"VENDOR/apex/com.android.hardware.wifi.apex": b"apex"}},
              "unneeded APEX payload is forbidden: VENDOR/apex/com.android.hardware.wifi.apex"),

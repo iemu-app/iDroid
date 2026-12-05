@@ -70,10 +70,11 @@ on boot
 on property:init.svc.adbd=stopped
     start adbd
 
-# The kernel mirrors the host's network on hostlink0, and the guest's sockets
-# are the host's. The tool names it wlan0, the interface the framework's host
-# network service leases the host's address on; init waits for the tool, so the
-# framework finds wlan0 in place.
+# The tool gives the framework wlan0 as the boot's network mode wants it
+# (ro.boot.kernarium.net_mode): a mirror of the host's primary path, or the
+# kernel's hostnet0, or nothing without a network. The framework's host network
+# service leases its address on wlan0; init waits for the tool, so the framework
+# finds wlan0 in place.
 service kernarium_net_setup /vendor/bin/kernarium_net_setup
     user root
     oneshot

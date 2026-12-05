@@ -213,10 +213,14 @@ sends none. It also asks whether the guest boots the release's root ramdisk
 the ramdisk is the release's Magisk-patched file and no request names a path
 ([the boot selection](../darwin/device/block/README.md#boot-selection)).
 Since runtime API 47 the request also chooses whether the guest's TCP and UDP
-use the host's own sockets (`host_sockets`); an Android guest always does,
-mirrors the host's network ([host network](../darwin/README.md#host-network))
-and joins no user network, so the Android runtime links no SLiRP and the
-identity's eth0 address has no device to go to. The request also chooses
+use the host's own sockets (`host_sockets`); an Android guest always does and
+joins no user network, so the Android runtime links no SLiRP and the
+identity's eth0 address has no device to go to. Since API 52 it chooses an
+Android guest's network (`network_mode`): the host's mirrored network (zero,
+which Kernarium sends), the guest's own stack over the host's sockets, or none,
+which the runtime passes as `--network-mode` and
+`androidboot.kernarium.net_mode`
+([host network](../darwin/README.md#host-network)). The request also chooses
 whether an Android guest's shared storage is a host directory of its own
 (`android_host_media_path`, through darwinfs); since API 49 it names the data
 and metadata folders (`android_data_folder_path`,
