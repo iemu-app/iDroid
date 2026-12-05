@@ -33,14 +33,15 @@ import android.widget.TextView;
  */
 public final class ProbeActivity extends Activity {
     static final String TAG = "A11yProbe";
-    private int mPresses;
-    private TextView mStatus;
+    // Package-private: the listeners and the delegate below use them.
+    int mPresses;
+    TextView mStatus;
 
     private int dp(int value) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
     }
 
-    private static void log(String what) {
+    static void log(String what) {
         Log.i(TAG, what);
     }
 

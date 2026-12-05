@@ -143,7 +143,8 @@ struct AccessibilityBridgeGuestTests {
         let title = try #require(element("title"))
         #expect(title.accessibilityLabel == "Accessibility probe" && title.accessibilityTraits.contains(.header))
         let press = try #require(element("press"))
-        #expect(press.accessibilityLabel == "Press" && press.accessibilityTraits.contains(.button))
+        // Android's words as Android shows them: the theme writes buttons in capitals.
+        #expect(press.accessibilityLabel?.lowercased() == "press" && press.accessibilityTraits.contains(.button))
         #expect(press.accessibilityCustomActions?.map(\.name).contains("Reset count") == true)
         let status = try #require(element("status"))
         #expect(status.accessibilityLabel == "Pressed 0 times" && status.accessibilityTraits.contains(.staticText))
@@ -160,7 +161,7 @@ struct AccessibilityBridgeGuestTests {
         #expect(name.accessibilityLabel == "Name" && name.accessibilityValue == nil)
         #expect(name.accessibilityTraits.contains(UITextField().accessibilityTraits))
         let open = try #require(element("open_dialog"))
-        #expect(open.accessibilityLabel == "Open dialog" && open.accessibilityTraits.contains(.button))
+        #expect(open.accessibilityLabel?.lowercased() == "open dialog" && open.accessibilityTraits.contains(.button))
         let item = try #require(labelled("Item 1"))
         // The list is no element; its items are.
         #expect(element("list") == nil)
@@ -230,6 +231,7 @@ struct AccessibilityBridgeGuestTests {
         // A dialog's elements, and its button.
         #expect(open.accessibilityActivate())
         #expect(await eventually { labelled("Probe dialog") != nil && labelled("OK") != nil })
+        #expect(labelled("Dialog body") != nil)
         #expect(try #require(labelled("OK")).accessibilityActivate())
         #expect(try await eventually { try await probeLog(operations).contains("dialog ok") })
         #expect(await eventually { element("press") != nil })
