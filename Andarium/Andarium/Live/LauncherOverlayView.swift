@@ -26,7 +26,7 @@ final class LauncherOverlayView: UIView {
     private var shown: UIView?
     /// Whether the swipe was holding at its last move, for the haptic as it begins.
     private var held = false
-    private let haptics = UIImpactFeedbackGenerator(style: .light)
+    private let haptics = InterfaceImpact { !HapticsLaunch.silences(in: ProcessInfo.processInfo.environment) }
     private var overview: LauncherOverviewView?
     private var barView: LauncherBarView?
     private let slideOver: LauncherSlideOverView
@@ -316,7 +316,7 @@ final class LauncherOverlayView: UIView {
         case .vertical:
             if gesture.track.dockStage { launcher.revealDock(gesture.dock) }
             // A pause that would open the cards is felt, as on iOS.
-            if gesture.holding, !held { haptics.impactOccurred() }
+            if gesture.holding, !held { haptics.occur() }
             held = gesture.holding
             guard gesture.card > 0 || motion != nil, let motion = swipeMotion() else { return }
             motion.show(card: gesture.track.frame(distance: gesture.distance, sideways: gesture.sideways,

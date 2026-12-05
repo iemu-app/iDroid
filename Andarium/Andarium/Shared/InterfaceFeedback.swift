@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import SwiftUI
+import UIKit
 
 /// The application's own touch feedback: the click of a side key and the tick
 /// of a ruler. The Haptics switch is the guest's vibrator's and does not
 /// govern it. A launch that silences haptics (`HapticsLaunch`) does, because
 /// the taps and drags of an automated run reach it and must not make the phone
-/// vibrate. Every view plays its feedback through `interfaceFeedback`, which
+/// vibrate. Every SwiftUI view plays its feedback through `interfaceFeedback`
+/// and every UIKit view through `InterfaceImpact`, which
 /// `tests/tooling/andarium/test_interface_feedback.py` holds to.
 enum InterfaceFeedback {
     /// What plays now: `feedback`, or nothing while the launch silences it. A
@@ -32,5 +34,26 @@ extension View {
     /// launch (`InterfaceFeedback`).
     func interfaceFeedback<Trigger: Equatable>(_ feedback: SensoryFeedback, trigger: Trigger) -> some View {
         modifier(InterfaceFeedbackModifier(feedback: feedback, trigger: trigger))
+    }
+}
+
+/// A light impact for the application's own UIKit gestures (the launcher's
+/// swipe as it holds), silenced with the launch like `interfaceFeedback`:
+/// `plays` says whether the launch lets it play.
+@MainActor
+final class InterfaceImpact {
+    private let generator = UIImpactFeedbackGenerator(style: .light)
+    private let plays: () -> Bool
+
+    init(plays: @escaping () -> Bool) {
+        self.plays = plays
+    }
+
+    func prepare() {
+        if plays() { generator.prepare() }
+    }
+
+    func occur() {
+        if plays() { generator.impactOccurred() }
     }
 }

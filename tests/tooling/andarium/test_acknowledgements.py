@@ -30,10 +30,11 @@ import acknowledgements as ack  # noqa: E402
 NOT_ACKNOWLEDGED = ("Andarium", "System", "User-Mode Linux")
 
 # The paragraph the owner approved for the page of Android Open Source Project
-# (British spelling as approved), and the title of the row that opens the
-# notices. The application's code and catalog carry them word for word.
+# (British spelling as approved), after the application's name, and the title of
+# the row that opens the notices. The application's code (with the displayed
+# name, AppName.display) and catalog (with %@ for it) carry them word for word.
 APPROVED_PARAGRAPH = (
-    "Andarium contains machine code translated from the libraries of the Android system it runs, "
+    " contains machine code translated from the libraries of the Android system it runs, "
     "so that those libraries start and run faster. The translated code is derived from the original "
     "libraries and stays under their licences: Apache License 2.0 for the Android Open Source Project "
     "and LineageOS, and the BSD, MIT, zlib and other licences of the libraries they include. Every "
@@ -212,10 +213,10 @@ class TranslatedLibrariesTests(unittest.TestCase):
         self.assertEqual(ack.aot_artifact_directory(root, named), named)
 
     def test_the_applications_text_is_the_approved_paragraph_in_four_languages(self) -> None:
-        self.assertIn(APPROVED_PARAGRAPH, SWIFT.read_text(encoding="utf-8"))
+        self.assertIn("\\(AppName.display)" + APPROVED_PARAGRAPH, SWIFT.read_text(encoding="utf-8"))
         self.assertIn(f'"{ROW_TITLE}"', SWIFT.read_text(encoding="utf-8"))
         strings = json.loads(CATALOG.read_text(encoding="utf-8"))["strings"]
-        for key in (APPROVED_PARAGRAPH, ROW_TITLE):
+        for key in ("%@" + APPROVED_PARAGRAPH, ROW_TITLE):
             entry = strings[key]
             self.assertEqual(sorted(entry["localizations"]), ["ja", "zh-Hans", "zh-Hant"])
             for language, localization in entry["localizations"].items():
