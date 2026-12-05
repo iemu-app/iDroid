@@ -1638,12 +1638,16 @@ that `getCertificate` is the server's certificate. AndariumCore's
 `run_android_netshim.py` is not a CTest either: it needs a running guest and
 network access. It installs the two probes of
 [`netshim/build-apk.sh`](../tests/integration/android/netshim/README.md) on a
-guest (`--serial`) and checks what an application sees of the host's network:
-one validated Wi-Fi network with `wlan0`'s address, routes and name server,
-public names, HTTP, HTTPS, UDP and TCP, `WifiManager` enabled and answering
-every call, a default network callback when the metered state turns on and back
-off, and the refusals an application without the INTERNET permission gets.
-With `--baseline` it lists what differs from an earlier run's results.
+guest (`--serial`) started in the network mode `--mode` names and checks what an
+application sees of it: with a network, one validated Wi-Fi network with
+`wlan0`'s address, routes and name server, public names, HTTP, HTTPS, UDP and
+TCP, `WifiManager` enabled and answering every call, a default network callback
+when the metered state turns on and back off, and the refusals an application
+without the INTERNET permission gets; without one, no network and Wi-Fi
+disabled. The VPN consent screen declines at once, but in the `tproxy` mode,
+where the runner answers Allow and the probe's tunnel must carry its own
+datagram. With `--baseline` it lists what differs from an earlier run's
+results.
 
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only

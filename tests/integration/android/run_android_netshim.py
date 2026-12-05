@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""An ordinary application sees one validated Wi-Fi network whose metered state the host decides, resolves names,
-reaches the network over TCP, UDP, HTTP and HTTPS, and queries WifiManager without failing; one without the
-INTERNET permission is refused.
+"""An ordinary application sees the network of the guest's network mode: one validated Wi-Fi network whose metered
+state the host decides, names resolved, the network reached over TCP, UDP, HTTP and HTTPS, and WifiManager answering
+without failing, or, in a boot without a network, none of it; one without the INTERNET permission is refused.
 
 The probe applications (tests/integration/android/netshim, ``--probe-apk`` and ``--nonet-apk``) report what they
-see. The runner installs both on a running guest (``--serial``), runs each, then watches the default network's
+see. The runner installs both on a running guest (``--serial``) started in the network mode ``--mode`` names (the
+guest's ``ro.boot.kernarium.net_mode`` must agree), runs each, then, with a network, watches the default network's
 callbacks while it turns the guest's metered state on and back off, and checks each case of the run. The metered
 state is the host network service's global setting ``host_network_metered`` on an image whose ``dumpsys wifi``
 names the host network, and the saved network's metered override (``cmd netpolicy``) on an image with the Wi-Fi
-service. With ``--baseline`` (an earlier run's ``--json``) it also compares what applications see of the network
-with that run's and lists each difference. It needs network access (public DNS names, connectivitycheck.gstatic.com,
+service. Last, the probe asks for VPN consent: in the host's network and without a network the consent screen
+declines at once; with the guest's own stack (tproxy) the runner answers Allow on the consent screen and the probe
+brings up a tunnel for itself alone, routed to 192.0.2.0/24, and must read its own datagram out of it. With
+``--baseline`` (an earlier run's ``--json``) it also compares what applications see of the network with that run's
+and lists each difference. With a network it needs network access (public DNS names, connectivitycheck.gstatic.com,
 www.google.com, example.com, 8.8.8.8 and 1.1.1.1). Every wait has a deadline; the probes are uninstalled at the end
 unless ``--keep``. LineageOS keeps restricted networking on, so the runner puts both probes in its allowlist
 (``uids_allowed_on_restricted_networks``) for the run, as Settings' network access switch does, and restores it.
 
-usage: run_android_netshim.py --serial HOST:PORT --probe-apk APK --nonet-apk APK [--adb ADB] [--expect-metered
-       yes|no] [--baseline JSON] [--json FILE] [--keep]
+usage: run_android_netshim.py --serial HOST:PORT --probe-apk APK --nonet-apk APK [--mode host|tproxy|null]
+       [--adb ADB] [--expect-metered yes|no|any] [--baseline JSON] [--json FILE] [--keep]
 """
 
 from __future__ import annotations
@@ -50,8 +54,16 @@ ALLOWED_UIDS_SETTING = "uids_allowed_on_restricted_networks"
 TRANSPORT_WIFI = 1
 CAPABILITY_INTERNET = 12
 CAPABILITY_NOT_RESTRICTED = 13
+WIFI_STATE_DISABLED = 1
 WIFI_STATE_ENABLED = 3
+# The name server the host's sockets answer, which the host network's lease names.
 NAME_SERVER = "10.255.255.254"
+MODES = ("host", "tproxy", "null")
+MODE_PROPERTY = "ro.boot.kernarium.net_mode"
+VPN_CONSENT = "app.iemu.idroid.host/.VpnConsentActivity"
+VPN_SECONDS = 60
+# The consent screen's Allow, as the platform's alert dialog names its positive button.
+ALLOW_BUTTON = "android:id/button1"
 # What the comparison with a baseline covers: what applications see of the network and of WifiManager.
 COMPARED = (
     ("network", "metered"),
@@ -86,7 +98,7 @@ def adb(args: argparse.Namespace, *command: str, check: bool = True) -> str:
 
 
 def run_probe(args: argparse.Namespace, package: str, phase: str, seconds: int = 0) -> None:
-    name = "watch.json" if phase == "watch" else "result.json"
+    name = {"watch": "watch.json", "vpn": "vpn.json"}.get(phase, "result.json")
     adb(args, "shell", "am", "force-stop", package)
     adb(args, "shell", "run-as", package, "rm", "-f", f"files/{name}", check=False)
     command = ["shell", "am", "start", "-n", f"{package}/{ACTIVITY}", "--es", "phase", phase]
@@ -95,14 +107,52 @@ def run_probe(args: argparse.Namespace, package: str, phase: str, seconds: int =
     adb(args, *command)
 
 
+def read_result(args: argparse.Namespace, package: str, name: str) -> dict | None:
+    text = adb(args, "exec-out", "run-as", package, "cat", f"files/{name}", check=False)
+    return json.loads(text) if text.strip().startswith("{") else None
+
+
 def wait_for(args: argparse.Namespace, package: str, name: str, seconds: int) -> dict:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        text = adb(args, "exec-out", "run-as", package, "cat", f"files/{name}", check=False)
-        if text.strip().startswith("{"):
-            return json.loads(text)
+        found = read_result(args, package, name)
+        if found is not None:
+            return found
         time.sleep(2)
     raise TimeoutError(f"{package} wrote no {name} within {seconds} s")
+
+
+def allow_button(args: argparse.Namespace) -> tuple[int, int] | None:
+    """The centre of the consent screen's Allow button, while the screen shows it."""
+    dump = adb(args, "exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+    for node in re.finditer(r"<node [^>]*>", dump):
+        attributes = dict(re.findall(r'([\w-]+)="([^"]*)"', node.group(0)))
+        if attributes.get("resource-id") != ALLOW_BUTTON or attributes.get("package") != "app.iemu.idroid.host":
+            continue
+        bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", attributes.get("bounds", ""))
+        if bounds:
+            left, top, right, bottom = map(int, bounds.groups())
+            return (left + right) // 2, (top + bottom) // 2
+    return None
+
+
+def vpn(args: argparse.Namespace) -> dict:
+    """The probe's VPN phase; with the guest's own stack the runner answers Allow on the consent screen."""
+    run_probe(args, PACKAGE, "vpn")
+    deadline = time.monotonic() + VPN_SECONDS
+    tapped = False
+    while time.monotonic() < deadline:
+        found = read_result(args, PACKAGE, "vpn.json")
+        if found is not None:
+            found["runnerTapped"] = tapped
+            return found
+        if args.mode == "tproxy" and not tapped:
+            button = allow_button(args)
+            if button:
+                adb(args, "shell", "input", "tap", str(button[0]), str(button[1]))
+                tapped = True
+        time.sleep(1)
+    raise TimeoutError(f"{PACKAGE} wrote no vpn.json within {VPN_SECONDS} s")
 
 
 def host_network(args: argparse.Namespace) -> bool:
@@ -172,12 +222,14 @@ def addresses(result: dict, name: str) -> list:
     return dig(result, ("dns", name, "addresses")) or []
 
 
-def cases(result: dict, nonet: dict, watch: dict, expect_metered: str) -> list[tuple[str, bool, str]]:
+def network_cases(result: dict, nonet: dict, watch: dict, mode: str, expect_metered: str) -> list[tuple[str, bool, str]]:
+    """What an application sees with a network: the host's (host) or the guest's own stack's (tproxy)."""
     network = result.get("network", {})
     nc = network.get("capabilities") or {}
     lp = network.get("linkProperties") or {}
     wifi = result.get("wifi", {})
     http = result.get("http", {})
+    dns_servers = lp.get("dnsServers") or []
     out = [
         ("active network", bool(network.get("active")), f"{network.get('active')} {network.get('error', '')}"),
         ("validated", nc.get("validated") is True, f"capabilities {nc.get('capabilities')}"),
@@ -187,9 +239,12 @@ def cases(result: dict, nonet: dict, watch: dict, expect_metered: str) -> list[t
          f"capabilities {nc.get('capabilities')}"),
         ("legacy type WIFI", dig(network, ("activeInfo", "typeName")) == "WIFI"
          and dig(network, ("activeInfo", "connected")) is True, f"{network.get('activeInfo')}"),
+        # The host's network leases the name server its sockets answer; the guest's own stack takes the one its
+        # lease names.
         ("link properties", lp.get("interfaceName") == "wlan0" and any("." in a for a in lp.get("addresses", []))
-         and any(r.startswith("0.0.0.0/0") for r in lp.get("routes", [])) and NAME_SERVER in lp.get("dnsServers", []),
-         f"{lp.get('interfaceName')} {lp.get('addresses')} {lp.get('routes')} dns {lp.get('dnsServers')}"),
+         and any(r.startswith("0.0.0.0/0") for r in lp.get("routes", []))
+         and (NAME_SERVER in dns_servers if mode == "host" else bool(dns_servers)),
+         f"{lp.get('interfaceName')} {lp.get('addresses')} {lp.get('routes')} dns {dns_servers}"),
         ("wlan0 holds the address", any("." in a for a in dig(result, ("interfaces", "wlan0")) or []),
          f"{dig(result, ('interfaces', 'wlan0'))}"),
         ("DNS of public names", all(addresses(result, name) for name in ("www.google.com", "example.com")),
@@ -239,6 +294,50 @@ def cases(result: dict, nonet: dict, watch: dict, expect_metered: str) -> list[t
     return out
 
 
+def no_network_cases(result: dict, nonet: dict) -> list[tuple[str, bool, str]]:
+    """What an application sees in a boot without a network: nothing to reach, Wi-Fi disabled."""
+    network = result.get("network", {})
+    wifi = result.get("wifi", {})
+    names = dig(result, ("interfaces", "names")) or []
+    return [
+        ("no active network", not network.get("active") and network.get("allNetworks") == 0 and not network.get("error"),
+         f"active {network.get('active')}, {network.get('allNetworks')} networks {network.get('error', '')}"),
+        ("loopback only, no wlan0", "wlan0" not in names and "hostnet0" not in names, f"interfaces {names}"),
+        ("public names fail", not addresses(result, "www.google.com") and not addresses(result, "example.com"),
+         f"{dig(result, ('dns', 'www.google.com'))}"),
+        ("DNS of localhost", bool(addresses(result, "localhost")), f"{dig(result, ('dns', 'localhost'))}"),
+        ("HTTP and TCP fail", not dig(result, ("tcp", "connected"))
+         and dig(result, ("http", "http://connectivitycheck.gstatic.com/generate_204", "code")) is None,
+         f"tcp {result.get('tcp')}"),
+        ("WifiManager answers", wifi.get("present") is True and not any(key.endswith("Error") for key in wifi),
+         ", ".join(f"{key}={value}" for key, value in wifi.items() if key.endswith("Error")) or "no call failed"),
+        ("Wi-Fi disabled", wifi.get("enabled") is False and wifi.get("state") == WIFI_STATE_DISABLED
+         and wifi.get("configuredNetworks") == 0 and wifi.get("scanResults") == 0,
+         f"enabled {wifi.get('enabled')} state {wifi.get('state')} saved {wifi.get('configuredNetworks')} "
+         f"scan {wifi.get('scanResults')}"),
+        ("no INTERNET: WifiManager answers", dig(nonet, ("wifi", "present")) is True
+         and not any(key.endswith("Error") for key in nonet.get("wifi", {})), f"{nonet.get('wifi')}"),
+    ]
+
+
+def vpn_cases(found: dict, mode: str) -> list[tuple[str, bool, str]]:
+    """The consent screen declines in the host's network and without one; with the guest's own stack it asks, and
+    the tunnel carries the probe's datagram."""
+    detail = ", ".join(f"{key}={value}" for key, value in found.items())
+    out = [("the iDroid consent screen", found.get("consentComponent") == VPN_CONSENT, detail)]
+    if mode != "tproxy":
+        out.append(("VPN consent declined at once", found.get("consent") == "declined" and not found.get("runnerTapped"),
+                    detail))
+        return out
+    out += [
+        ("VPN consent asked and given", found.get("consent") == "allowed" and found.get("runnerTapped") is True, detail),
+        ("tunnel up as a VPN network", found.get("established") is True and found.get("vpnNetwork") is True
+         and str(found.get("vpnInterface") or "").startswith("tun"), detail),
+        ("the tunnel carries the probe's datagram", found.get("tunnelCarried") is True, detail),
+    ]
+    return out
+
+
 def compare(result: dict, baseline: dict) -> list[str]:
     differences = []
     for path in COMPARED:
@@ -257,6 +356,8 @@ def main() -> int:
     parser.add_argument("--serial", required=True, help="a running guest (host:port)")
     parser.add_argument("--probe-apk", required=True, type=pathlib.Path)
     parser.add_argument("--nonet-apk", required=True, type=pathlib.Path)
+    parser.add_argument("--mode", choices=MODES, default="host",
+                        help="the network mode the guest was started in (the launcher's --network-mode)")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--expect-metered", choices=("yes", "no", "any"), default="no",
                         help="the host's path is metered (expensive or constrained), or not")
@@ -268,7 +369,10 @@ def main() -> int:
     adb(args, "install", "-r", "-t", str(args.probe_apk))
     adb(args, "install", "-r", "-t", str(args.nonet_apk))
     shim = host_network(args)
+    booted_mode = adb(args, "shell", "getprop", MODE_PROPERTY, check=False).strip() or "host"
+    with_network = args.mode != "null"
     disallow = allow_on_restricted_networks(args, (PACKAGE, NONET_PACKAGE))
+    watch: dict = {}
     try:
         # The allowlist reaches the network policy through a settings observer.
         time.sleep(2)
@@ -276,32 +380,37 @@ def main() -> int:
         result = wait_for(args, PACKAGE, "result.json", RESULT_SECONDS)
         run_probe(args, NONET_PACKAGE, "basic")
         nonet = wait_for(args, NONET_PACKAGE, "result.json", RESULT_SECONDS)
-        turn, restore = metered_switch(args, shim)
-        switch_error = None
-        try:
-            run_probe(args, PACKAGE, "watch", WATCH_SECONDS)
-            started = time.monotonic()
-            time.sleep(METERED_ON_AT)
-            turn(True)
-            time.sleep(max(0.0, METERED_OFF_AT - (time.monotonic() - started)))
-            turn(False)
-        except RuntimeError as problem:
-            # The watch still reports what the network did; the metered case fails on its own.
-            switch_error = str(problem)
-        finally:
-            restore()
-        watch = wait_for(args, PACKAGE, "watch.json", WATCH_SECONDS + RESULT_SECONDS)
-        if switch_error:
-            watch["switchError"] = switch_error
+        if with_network:
+            turn, restore = metered_switch(args, shim)
+            switch_error = None
+            try:
+                run_probe(args, PACKAGE, "watch", WATCH_SECONDS)
+                started = time.monotonic()
+                time.sleep(METERED_ON_AT)
+                turn(True)
+                time.sleep(max(0.0, METERED_OFF_AT - (time.monotonic() - started)))
+                turn(False)
+            except RuntimeError as problem:
+                # The watch still reports what the network did; the metered case fails on its own.
+                switch_error = str(problem)
+            finally:
+                restore()
+            watch = wait_for(args, PACKAGE, "watch.json", WATCH_SECONDS + RESULT_SECONDS)
+            if switch_error:
+                watch["switchError"] = switch_error
+        vpn_found = vpn(args)
     finally:
         disallow()
         for package in (PACKAGE, NONET_PACKAGE):
             adb(args, "shell", "am", "force-stop", package, check=False)
             if not args.keep:
                 adb(args, "uninstall", package, check=False)
-    checked = cases(result, nonet, watch, args.expect_metered)
+    checked = [("the guest's network mode", booted_mode == args.mode, f"{MODE_PROPERTY} {booted_mode!r}")]
+    checked += (network_cases(result, nonet, watch, args.mode, args.expect_metered) if with_network
+                else no_network_cases(result, nonet))
+    checked += vpn_cases(vpn_found, args.mode)
     width = max(len(name) for name, _, _ in checked)
-    print(f"image: {'host network service' if shim else 'Wi-Fi service'}")
+    print(f"image: {'host network service' if shim else 'Wi-Fi service'}, mode {args.mode}")
     for name, passed, detail in checked:
         print(f"{'PASS' if passed else 'FAIL'}  {name:<{width}}  {detail}")
     differences = []
@@ -312,7 +421,7 @@ def main() -> int:
             print(f"  {line}")
     if args.json:
         args.json.write_text(json.dumps({
-            "hostNetwork": shim, "result": result, "nonet": nonet, "watch": watch,
+            "hostNetwork": shim, "mode": args.mode, "result": result, "nonet": nonet, "watch": watch, "vpn": vpn_found,
             "cases": [{"case": name, "passed": passed, "detail": detail} for name, passed, detail in checked],
             "differences": differences}, indent=1))
     return 0 if all(passed for _, passed, _ in checked) else 1

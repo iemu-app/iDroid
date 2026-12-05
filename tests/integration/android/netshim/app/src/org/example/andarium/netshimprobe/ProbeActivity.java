@@ -4,6 +4,7 @@ package org.example.andarium.netshimprobe;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.DnsResolver;
@@ -15,6 +16,7 @@ import android.net.NetworkInfo;
 import android.net.ProxyInfo;
 import android.net.RouteInfo;
 import android.net.TransportInfo;
+import android.net.VpnService;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
@@ -52,8 +54,10 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Reports what an ordinary application sees of the device's network, as JSON in files/result.json
  * (phase "basic", the default) or files/watch.json (phase "watch": the default network's
- * callbacks for `seconds` seconds). Every check catches what it throws and records it: an
- * exception is a finding, not a failure of the probe. The same code built without the INTERNET
+ * callbacks for `seconds` seconds). Phase "vpn" asks for VPN consent (VpnService.prepare) and,
+ * once given, has {@link ProbeVpnService} bring a tunnel up; files/vpn.json says what the consent
+ * screen answered and what the tunnel carried. Every check catches what it throws and records it:
+ * an exception is a finding, not a failure of the probe. The same code built without the INTERNET
  * permission (package org.example.andarium.netshimprobe.nonet) shows what such an application is
  * refused.
  */
@@ -68,12 +72,20 @@ public final class ProbeActivity extends Activity {
     };
     private static final String[] UDP_SERVERS = {"8.8.8.8", "1.1.1.1"};
     private static final String TCP_HOST = "1.1.1.1";
+    private static final int VPN_CONSENT_REQUEST = 1;
+
+    private long mConsentAsked;
+    private JSONObject mVpn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         final String phase = getIntent().getStringExtra("phase");
         final int seconds = getIntent().getIntExtra("seconds", 20);
+        if ("vpn".equals(phase)) {
+            askForVpn();
+            return;
+        }
         new Thread(() -> {
             JSONObject result;
             String name = "result.json";
@@ -93,9 +105,70 @@ public final class ProbeActivity extends Activity {
         }, "netshim-probe").start();
     }
 
+    /** Asks for VPN consent as a VPN application does; the answer comes to onActivityResult. */
+    private void askForVpn() {
+        mVpn = new JSONObject();
+        final Intent consent;
+        try {
+            consent = VpnService.prepare(this);
+        } catch (Throwable e) {
+            put(mVpn, "prepareError", failure(e));
+            vpnDone();
+            return;
+        }
+        if (consent == null) {
+            put(mVpn, "consent", "already");
+            startVpn();
+            return;
+        }
+        put(mVpn, "consentComponent",
+                consent.getComponent() == null ? null : consent.getComponent().flattenToShortString());
+        mConsentAsked = SystemClock.elapsedRealtime();
+        try {
+            startActivityForResult(consent, VPN_CONSENT_REQUEST);
+        } catch (Throwable e) {
+            put(mVpn, "consentError", failure(e));
+            vpnDone();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != VPN_CONSENT_REQUEST || mVpn == null) return;
+        put(mVpn, "consent", resultCode == RESULT_OK ? "allowed" : "declined");
+        put(mVpn, "consentMs", SystemClock.elapsedRealtime() - mConsentAsked);
+        if (resultCode == RESULT_OK) {
+            startVpn();
+        } else {
+            vpnDone();
+        }
+    }
+
+    /** The service brings the tunnel up and writes vpn.json with what this phase found. */
+    private void startVpn() {
+        try {
+            startService(new Intent(this, ProbeVpnService.class)
+                    .putExtra(ProbeVpnService.EXTRA_FOUND, mVpn.toString()));
+        } catch (Throwable e) {
+            put(mVpn, "serviceError", failure(e));
+            vpnDone();
+            return;
+        }
+        finish();
+    }
+
+    private void vpnDone() {
+        write(this, "vpn.json", mVpn);
+        finish();
+    }
+
     private void write(String name, JSONObject result) {
-        final File file = new File(getFilesDir(), name);
-        final File partial = new File(getFilesDir(), name + ".partial");
+        write(this, name, result);
+    }
+
+    static void write(Context context, String name, JSONObject result) {
+        final File file = new File(context.getFilesDir(), name);
+        final File partial = new File(context.getFilesDir(), name + ".partial");
         try (OutputStream out = new FileOutputStream(partial)) {
             out.write(result.toString(1).getBytes(StandardCharsets.UTF_8));
         } catch (IOException | JSONException e) {
@@ -105,7 +178,7 @@ public final class ProbeActivity extends Activity {
         if (!partial.renameTo(file)) Log.e(TAG, "cannot rename " + partial);
     }
 
-    private static void put(JSONObject object, String key, Object value) {
+    static void put(JSONObject object, String key, Object value) {
         try {
             object.put(key, value == null ? JSONObject.NULL : value);
         } catch (JSONException e) {
@@ -113,7 +186,7 @@ public final class ProbeActivity extends Activity {
         }
     }
 
-    private static String failure(Throwable e) {
+    static String failure(Throwable e) {
         return e.getClass().getName() + ": " + e.getMessage();
     }
 

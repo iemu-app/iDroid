@@ -4,8 +4,9 @@
 with a baseline.
 
 run_android_netshim.py runs the network probes (tests/integration/android/netshim) on a running guest. The cases
-here hold its verdict to a guest whose one Wi-Fi network works and to the ways one can fail, and its comparison to
-the fields an application sees.
+here hold its verdict, in each network mode, to a guest whose one Wi-Fi network works (or, without a network, that
+has none) and to the ways one can fail, its reading of the VPN consent screen, and its comparison to the fields an
+application sees.
 """
 
 from __future__ import annotations
@@ -99,8 +100,37 @@ def watched(*flips: bool) -> dict:
     return {"seconds": runner.WATCH_SECONDS, "events": events}
 
 
-def verdict(result: dict, nonet: dict, watch: dict, metered: str = "no") -> dict[str, bool]:
-    return {name: passed for name, passed, _ in runner.cases(result, nonet, watch, metered)}
+def verdict(result: dict, nonet: dict, watch: dict, metered: str = "no", mode: str = "host") -> dict[str, bool]:
+    return {name: passed for name, passed, _ in runner.network_cases(result, nonet, watch, mode, metered)}
+
+
+def offline() -> dict:
+    """A result of the probe in a boot without a network."""
+    result = working()
+    error = "java.net.ConnectException: Network is unreachable"
+    result["network"] = {"active": None, "metered": True, "restrictBackground": 1, "allNetworks": 0,
+                         "defaultProxy": None, "activeInfo": None, "wifiInfo": None}
+    result["interfaces"] = {"names": ["lo"]}
+    for name in ("www.google.com", "example.com"):
+        result["dns"][name] = {"error": "java.net.UnknownHostException: no address", "ms": 1}
+    result["http"] = {url: {"error": error, "ms": 1} for url in result["http"]}
+    result["udp"] = {server: {"error": error, "ms": 1} for server in ("8.8.8.8", "1.1.1.1")}
+    result["tcp"] = {"error": error, "ms": 1}
+    result["wifi"].update({"enabled": False, "state": runner.WIFI_STATE_DISABLED, "configuredNetworks": 0,
+                           "scanResults": 0})
+    return result
+
+
+def offline_verdict(result: dict, nonet: dict) -> dict[str, bool]:
+    return {name: passed for name, passed, _ in runner.no_network_cases(result, nonet)}
+
+
+def consent(answer: str, tapped: bool, **found) -> dict:
+    return {"consentComponent": runner.VPN_CONSENT, "consent": answer, "runnerTapped": tapped, **found}
+
+
+def vpn_verdict(found: dict, mode: str) -> dict[str, bool]:
+    return {name: passed for name, passed, _ in runner.vpn_cases(found, mode)}
 
 
 class Verdict(unittest.TestCase):
@@ -149,6 +179,76 @@ class Verdict(unittest.TestCase):
     def test_any_metered_state_is_accepted_when_asked(self) -> None:
         self.assertNotIn("metered as the host says", verdict(working(), refused(), watched(False, True), "any"))
 
+    def test_the_guests_own_stack_takes_the_name_server_of_its_lease(self) -> None:
+        result = working()
+        result["network"]["linkProperties"]["dnsServers"] = ["10.0.2.3"]
+        self.assertTrue(verdict(result, refused(), watched(False, True), mode="tproxy")["link properties"])
+        self.assertFalse(verdict(result, refused(), watched(False, True), mode="host")["link properties"])
+        result["network"]["linkProperties"]["dnsServers"] = []
+        self.assertFalse(verdict(result, refused(), watched(False, True), mode="tproxy")["link properties"])
+
+
+class NoNetwork(unittest.TestCase):
+    def test_a_guest_without_a_network_passes_every_case(self) -> None:
+        nonet = offline()
+        nonet["package"], nonet["internetPermission"] = runner.NONET_PACKAGE, False
+        failed = [name for name, passed in offline_verdict(offline(), nonet).items() if not passed]
+        self.assertEqual(failed, [])
+
+    def test_anything_that_reaches_out_fails_its_case(self) -> None:
+        def broken(change, case: str) -> None:
+            result = offline()
+            change(result)
+            outcome = offline_verdict(result, refused())
+            self.assertFalse(outcome[case], case)
+
+        broken(lambda r: r["network"].update(active="100", allNetworks=1), "no active network")
+        broken(lambda r: r["interfaces"].update(names=["lo", "wlan0"]), "loopback only, no wlan0")
+        broken(lambda r: r["dns"].update({"example.com": {"addresses": ["192.0.2.101"]}}), "public names fail")
+        broken(lambda r: r.update(tcp={"connected": True}), "HTTP and TCP fail")
+        broken(lambda r: r["wifi"].update(enabled=True, state=runner.WIFI_STATE_ENABLED), "Wi-Fi disabled")
+        broken(lambda r: r["wifi"].update(configuredNetworks=1), "Wi-Fi disabled")
+        broken(lambda r: r["wifi"].update(scanResultsError="java.lang.NullPointerException: x"), "WifiManager answers")
+
+
+class Vpn(unittest.TestCase):
+    def test_the_hosts_network_and_none_decline_at_once(self) -> None:
+        for mode in ("host", "null"):
+            self.assertTrue(all(vpn_verdict(consent("declined", False), mode).values()), mode)
+            self.assertFalse(vpn_verdict(consent("allowed", False), mode)["VPN consent declined at once"], mode)
+            self.assertFalse(vpn_verdict(consent("declined", True), mode)["VPN consent declined at once"], mode)
+        other = consent("declined", False, consentComponent="com.android.vpndialogs/.ConfirmDialog")
+        self.assertFalse(vpn_verdict(other, "host")["the iDroid consent screen"])
+
+    def test_the_guests_own_stack_asks_and_carries_the_tunnel(self) -> None:
+        found = consent("allowed", True, established=True, vpnNetwork=True, vpnInterface="tun0", tunnelCarried=True)
+        self.assertTrue(all(vpn_verdict(found, "tproxy").values()))
+        for change, case in (
+                ({"consent": "declined"}, "VPN consent asked and given"),
+                ({"runnerTapped": False}, "VPN consent asked and given"),
+                ({"vpnInterface": "wlan0"}, "tunnel up as a VPN network"),
+                ({"established": False}, "tunnel up as a VPN network"),
+                ({"tunnelCarried": False}, "the tunnel carries the probe's datagram")):
+            self.assertFalse(vpn_verdict({**found, **change}, "tproxy")[case], case)
+
+    def test_the_allow_button_is_found_on_the_consent_screen_only(self) -> None:
+        screen = ('<hierarchy><node index="0" text="Allow" resource-id="android:id/button1" '
+                  'package="app.iemu.idroid.host" bounds="[600,1200][900,1300]" /></hierarchy>')
+        other = screen.replace("app.iemu.idroid.host", "com.example.other")
+
+        class Adb:
+            def __init__(self, dump: str) -> None:
+                self.dump = dump
+
+        original = runner.adb
+        try:
+            runner.adb = lambda args, *command, check=True: args.dump
+            self.assertEqual(runner.allow_button(Adb(screen)), (750, 1250))
+            self.assertIsNone(runner.allow_button(Adb(other)))
+            self.assertIsNone(runner.allow_button(Adb("")))
+        finally:
+            runner.adb = original
+
 
 class Baseline(unittest.TestCase):
     def test_the_same_network_has_no_difference(self) -> None:
@@ -173,6 +273,9 @@ class Probe(unittest.TestCase):
         self.assertIn(f'package="{runner.NONET_PACKAGE}"', nonet)
         self.assertIn(f'android:name="{runner.ACTIVITY}"', main)
         self.assertIn(f'android:name="{runner.ACTIVITY}"', nonet)
+        # Only the probe with the network brings a tunnel up, behind the permission only the system holds.
+        self.assertIn('android:permission="android.permission.BIND_VPN_SERVICE"', main)
+        self.assertNotIn("ProbeVpnService", nonet)
 
 
 if __name__ == "__main__":
