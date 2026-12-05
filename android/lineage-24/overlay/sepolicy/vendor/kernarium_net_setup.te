@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The product's network setup tool runs once at post-fs-data. It renames the
-# kernel's hostlink0 to wlan0, the interface the framework sees, and brings it
-# up. Cuttlefish's setup_wifi needs the same netlink rights for the same link
-# operations.
+# The product's network setup tool runs once at post-fs-data. As the boot's
+# network mode (ro.boot.kernarium.net_mode, readable by every domain) wants, it
+# adds wlan0, a host mirror link of the host's primary path, or renames the
+# kernel's hostnet0 to wlan0, and brings it up. Cuttlefish's setup_wifi needs
+# the same netlink rights for the same link operations.
 type kernarium_net_setup, domain;
 type kernarium_net_setup_exec, exec_type, vendor_file_type, file_type;
 
@@ -21,6 +22,6 @@ allowxperm kernarium_net_setup self:netlink_route_socket nlmsg priv_route_socket
 # The tool logs to the kernel log: logd is not a given this early in boot.
 allow kernarium_net_setup kmsg_device:chr_file w_file_perms;
 
-# disable_ipv6 of eth0 and of the macvlan: a link-local address built from the MAC would
-# show the installation's MACs to every application that lists its interface addresses.
+# disable_ipv6 of wlan0 before it comes up: a link-local address built from its MAC would be
+# on it before the framework leases its address.
 allow kernarium_net_setup proc_net:file { open write };

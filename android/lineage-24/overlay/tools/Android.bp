@@ -40,8 +40,8 @@ cc_binary {
     ],
 }
 
-// Splits the guest's network device into the management NIC and the virtual
-// Wi-Fi the framework sees, with Cuttlefish's netlink library.
+// Gives the framework wlan0 as the boot's network mode wants it, with
+// Cuttlefish's netlink library.
 cc_binary {
     name: "kernarium_net_setup",
     srcs: ["kernarium_net_setup.cpp"],

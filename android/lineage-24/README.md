@@ -523,42 +523,58 @@ and expects the same cameras).
 
 ### Networking
 
-The guest mirrors the host's network (`--host-network`): its TCP, UDP and ping
-sockets are the host's own, and the kernel's `hostlink0` answers DHCP with the
-address of the host's primary interface and the host's name server
-([host network](../../darwin/README.md#host-network)). `kernarium_net_setup`
-(`overlay/tools`) renames `hostlink0` to `wlan0` at `post-fs-data`, and the
-kernel needs `CONFIG_UML_DARWIN_HOST_NETWORK` built in (the verifier requires
-it). The kernel gives `hostlink0` a random hardware address at every boot and no
-IPv6, so no link-local address built from a hardware address is on it; the
-guest's IPv6 is the one the framework enables as it leases the address. adbd
+The launcher states the guest's network mode (`--network-mode`, and to Android
+`androidboot.kernarium.net_mode`, which becomes `ro.boot.kernarium.net_mode`;
+a boot without it is `host`) ([host network](../../darwin/README.md#host-network)):
+
+- `host`, the default: the guest's TCP, UDP and ping sockets are the host's
+  own, and the kernel mirrors the host's interfaces and routes read-only.
+  `kernarium_net_setup` (`overlay/tools`) adds `wlan0` at `post-fs-data`, a
+  `hostmirror` link of the host's primary path that answers DHCP with its
+  address, a router and the host's name server, and ARP.
+- `tproxy`: the guest has its own network stack on the kernel's `hostnet0`,
+  whose traffic the kernel hands to the host's sockets, so tunnels, VPN
+  applications and the guest's firewall work. The tool renames `hostnet0` to
+  `wlan0`.
+- `null`: the guest has only its loopback, and the tool adds nothing.
+
+The tool turns `wlan0`'s IPv6 off before it brings the link up, so no
+link-local address built from its hardware address is on it; the guest's IPv6
+is the one the framework enables as it leases the address. The kernel needs
+`CONFIG_UML_DARWIN_HOST_NETWORK` built in (the verifier requires it). adbd
 listens on TCP at `ro.boot.kernarium.adb_port` (5555 by default), which the
-host's sockets carry to the same port of the host.
+host's sockets carry to the same port of the host in the modes with a network.
 
 The framework's network is the host's (`config_hostNetwork`, route `p0007`):
 the system server starts the host network service in the Wi-Fi service's place.
-It leases the address on `wlan0` through NetworkStack's IpClient and registers
-one Wi-Fi network, the open SSID `VirtWifi` with a `WifiInfo` as its transport
-information, and keeps captive portal detection off (`captive_portal_mode` 0),
-so NetworkMonitor validates the network without probing it. The network is
-metered while its lease carries `ANDROID_METERED` or the global setting
-`host_network_metered` is 1, and either changes its capabilities in place. A
-lease change drops the carrier: the network disconnects, and a new network comes
-up with the new lease. The Wi-Fi switch and airplane mode do not touch it. The
+With a network it leases the address on `wlan0` through NetworkStack's IpClient
+and registers one Wi-Fi network, the open SSID `VirtWifi` with a `WifiInfo` (and
+the open network's key) as its transport information, and keeps captive portal
+detection off (`captive_portal_mode` 0), so NetworkMonitor validates the network
+without probing it. The network is metered while the global setting
+`host_network_metered` is 1, which changes its capabilities in place. A lease
+change drops the carrier: the network disconnects, and a new network comes up
+with the new lease. The Wi-Fi switch and airplane mode do not touch it. The
 service answers `WifiManager` as one station joined to `VirtWifi`; a method it
-does not name returns its type's zero value, or an empty list. The product declares
+does not name returns its type's zero value, or an empty list. In the `null`
+mode no network comes up and Wi-Fi is disabled, with nothing saved or in range.
+The product declares
 `android.hardware.wifi` and not `android.hardware.ethernet`, and ships no Wi-Fi
 HAL, supplicant or wificond; `service-wifi.jar` stays in the Wi-Fi APEX beside
 `framework-wifi.jar` and is never loaded. VpnDialogs, CaptivePortalLogin,
-PacProcessor and ProxyHandler are left out: an application's traffic never
-passes a VPN's tunnel, and the VPN consent screen is a framework overlay's
-(`config_customVpnConfirmDialogComponent`), which the verifier requires outside
-VpnDialogs. With captive portal detection turned on again, NetworkMonitor
-validates a Wi-Fi network before it checks it (route `p0029`) and a failed
+PacProcessor and ProxyHandler are left out. The VPN consent screens are the
+iDroid overlay's (`config_customVpnConfirmDialogComponent` and
+`config_platformVpnConfirmDialogComponent`, which the verifier requires outside
+VpnDialogs): in the `tproxy` mode they ask the person. In the others no
+application's traffic passes a VPN's tunnel: they decline, and the VPN manager
+prepares no application, starts no tunnel and sets no always-on VPN (route
+`p0007`), so no application shows a VPN that its traffic bypasses. With captive
+portal detection turned on again, NetworkMonitor validates a Wi-Fi network
+before it checks it (route `p0029`) and a failed
 check shows a warning in the status bar and the Wi-Fi list (route `p0033`).
 netd puts the UID range rule of a bypassable VPN ahead of the implicit network
 rules (route `p0032`). `tests/integration/android/run_android_netshim.py`
-checks what an application sees on a running guest.
+checks what an application sees on a running guest in each mode.
 
 ### Audio, settings and lock screen defaults
 

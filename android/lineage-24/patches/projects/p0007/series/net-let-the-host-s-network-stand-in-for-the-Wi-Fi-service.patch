@@ -3,52 +3,66 @@ From: HuJK <15907444+HuJK@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 06:07:54 +0800
 Subject: [PATCH] net: let the host's network stand in for the Wi-Fi service
 
-A virtual machine whose host carries every socket needs no Wi-Fi radio,
+A virtual machine whose host carries its network needs no Wi-Fi radio,
 only a network the framework and applications can see. With the new
 config_hostNetwork on, a device that declares Wi-Fi starts the host
 network service in the Wi-Fi service's place.
 
-The service leases an address on config_hostNetworkInterface through
-NetworkStack's IpClient (no provisioning timeout) and registers the
-result as one Wi-Fi network: the open network VirtWifi, with a WifiInfo
-as its transport information, legacy type WIFI, and the capabilities a
-joined Wi-Fi network has. It turns captive portal detection off, so
-NetworkMonitor validates the network without probing it. The network is
-metered when the lease carries ANDROID_METERED or the global setting
+The host states the boot's network mode in ro.boot.kernarium.net_mode:
+host, the default, where the host's sockets carry the guest's; tproxy,
+where the guest has its own network stack on an interface whose traffic
+the host carries; or null, where the guest has no network. With a
+network the service leases an address on config_hostNetworkInterface
+through NetworkStack's IpClient (no provisioning timeout) and registers
+the result as one Wi-Fi network: the open network VirtWifi, with a
+WifiInfo as its transport information (with the network key the Wi-Fi
+service gives an open network, which keys its data usage), legacy type
+WIFI, and the capabilities a joined Wi-Fi network has. It turns captive portal
+detection off, so NetworkMonitor validates the network without probing
+it. The network is metered while the global setting
 host_network_metered is 1, and its capabilities change in place when
-either does. When the interface loses its carrier the network
+the setting does. When the interface loses its carrier the network
 disconnects and IpClient stops; a carrier that comes back leases anew
 and brings up a new network. The Wi-Fi switch and airplane mode do not
 touch it, and the service sends the sticky Wi-Fi state and network
-state broadcasts the Wi-Fi service sends.
+state broadcasts the Wi-Fi service sends. Without a network the service
+registers none, and Wi-Fi is disabled.
+
+Outside tproxy no VPN carries applications' traffic: every socket is the
+host's, or there is no network. The VPN manager then finds no
+application prepared and prepares none, starts no tunnel and no
+platform VPN profile, and sets no always-on VPN, so no application
+shows a VPN that its traffic bypasses; a VPN can still be let go.
 
 The service publishes the Wi-Fi service's binder, which answers
 android.net.wifi.IWifiManager by the transaction codes of the module's
-generated stub: Wi-Fi enabled, the hotspot disabled, the connection's
-WifiInfo redacted for the caller as the Wi-Fi service redacts it, the
-DHCP information, signal levels, one scan result and one saved network
-for the callers allowed to see them, a refused add, scan or switch, and
-the zero value of its type from every other method.
+generated stub: Wi-Fi enabled (disabled without a network), the hotspot
+disabled, the connection's WifiInfo redacted for the caller as the
+Wi-Fi service redacts it, the DHCP information, signal levels, one scan
+result and one saved network for the callers allowed to see them, a
+refused add, scan or switch, and the zero value of its type from every
+other method.
 ---
  core/res/res/values/config.xml                |   9 +
  core/res/res/values/symbols.xml               |   2 +
- .../server/net/HostNetworkService.java        | 642 ++++++++++++++++++
- .../android/server/net/HostWifiBinder.java    | 370 ++++++++++
+ .../com/android/server/VpnManagerService.java |  29 +
+ .../server/net/HostNetworkService.java        | 708 ++++++++++++++++++
+ .../android/server/net/HostWifiBinder.java    | 372 +++++++++
  .../java/com/android/server/SystemServer.java |   9 +-
- 5 files changed, 1031 insertions(+), 1 deletion(-)
+ 6 files changed, 1128 insertions(+), 1 deletion(-)
  create mode 100644 services/core/java/com/android/server/net/HostNetworkService.java
  create mode 100644 services/core/java/com/android/server/net/HostWifiBinder.java
 
 diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
-index 2cc02ad8fc3ee6abbf8babfd60edbbeb2fd5b942..2b65ecb05916a9fae3031b2f3c7790e66de6b72f 100644
+index 2cc02ad8fc3ee6abbf8babfd60edbbeb2fd5b942..5b8aeb41b0d0a462c43bf6a809e92e6133349800 100644
 --- a/core/res/res/values/config.xml
 +++ b/core/res/res/values/config.xml
 @@ -7772,6 +7772,15 @@
      <!--TODO(b/343733988): Remove this allowlisting when GMS is ready with the allowlisting mechanism.-->
      <string-array name="config_defaultAllowlistLaunchOnPrivateDisplayPackages"></string-array>
  
-+    <!-- Whether the device's network is the host's (a virtual machine whose host carries every
-+         socket). When true, and the device declares Wi-Fi, the system server starts the host
++    <!-- Whether the device's network is the host's (a virtual machine whose host carries its
++         network). When true, and the device declares Wi-Fi, the system server starts the host
 +         network service in the Wi-Fi service's place: it leases an address on
 +         config_hostNetworkInterface over DHCP, registers the result as one validated Wi-Fi
 +         network, and answers WifiManager as one station joined to it. -->
@@ -72,12 +86,112 @@ index 975c00afaed4ee005ac63c4a1d3e823aa1aacbb0..d49d57f1cb397d7eaf4dad61563811a7
    <java-symbol type="bool" name="config_enableNetworkWatchlist" />
    <java-symbol type="bool" name="config_watchlistUseFileHashesCache" />
    <java-symbol type="string" name="config_defaultContextualSearchPackageName" />
+diff --git a/services/core/java/com/android/server/VpnManagerService.java b/services/core/java/com/android/server/VpnManagerService.java
+index 6d3bb646188d5f4ddce462dedd3d9a408519b46c..3d17ce7d0e3ab222fa6df1f1d5176ab694bca130 100644
+--- a/services/core/java/com/android/server/VpnManagerService.java
++++ b/services/core/java/com/android/server/VpnManagerService.java
+@@ -68,6 +68,7 @@ import com.android.internal.util.DumpUtils;
+ import com.android.internal.util.IndentingPrintWriter;
+ import com.android.server.connectivity.Vpn;
+ import com.android.server.connectivity.VpnProfileStore;
++import com.android.server.net.HostNetworkService;
+ import com.android.server.net.LockdownVpnTracker;
+ import com.android.server.pm.UserManagerInternal;
+ 
+@@ -158,6 +159,13 @@ public class VpnManagerService extends IVpnManager.Stub {
+         }
+     }
+ 
++    /**
++     * Whether no VPN carries applications' traffic in this boot: the host's sockets carry every
++     * socket, or there is no network (HostNetworkService). No application is then prepared or
++     * starts a tunnel, so none shows a VPN that its traffic bypasses.
++     */
++    private final boolean mVpnBypassed;
++
+     public VpnManagerService(Context context, Dependencies deps) {
+         mContext = context.createAttributionContext(CONTEXT_ATTRIBUTION_TAG);
+         mDeps = deps;
+@@ -171,10 +179,15 @@ public class VpnManagerService extends IVpnManager.Stub {
+         mUserManager = mContext.getSystemService(UserManager.class);
+         mMainUserId = mDeps.getMainUserId();
+         mExposeVpnAppExclusionSettings = exposeVpnAppExclusionSettings();
++        mVpnBypassed = HostNetworkService.vpnBypassed(mContext);
+         registerReceivers();
+         log("VpnManagerService starting up");
+     }
+ 
++    private static boolean isApplication(@Nullable String packageName) {
++        return packageName != null && !VpnConfig.LEGACY_VPN.equals(packageName);
++    }
++
+     /** Creates a new VpnManagerService */
+     public static VpnManagerService create(Context context) {
+         return new VpnManagerService(context, new Dependencies());
+@@ -195,6 +208,7 @@ public class VpnManagerService extends IVpnManager.Stub {
+         IndentingPrintWriter pw = new IndentingPrintWriter(writer, "  ");
+         pw.println("VPNs:");
+         pw.increaseIndent();
++        if (mVpnBypassed) pw.println("none carries traffic: the host's sockets carry every socket");
+         synchronized (mVpns) {
+             for (int i = 0; i < mVpns.size(); i++) {
+                 pw.println(mVpns.keyAt(i) + ": " + mVpns.valueAt(i).getPackage());
+@@ -225,6 +239,11 @@ public class VpnManagerService extends IVpnManager.Stub {
+     public boolean prepareVpn(@Nullable String oldPackage, @Nullable String newPackage,
+             int userId) {
+         enforceCrossUserPermission(userId);
++        // An application is neither found prepared nor prepared; a VPN can still be let go.
++        if (mVpnBypassed && ((isApplication(oldPackage) && newPackage == null)
++                || isApplication(newPackage))) {
++            return false;
++        }
+ 
+         synchronized (mVpns) {
+             throwIfLockdownEnabled();
+@@ -272,6 +291,10 @@ public class VpnManagerService extends IVpnManager.Stub {
+      */
+     @Override
+     public ParcelFileDescriptor establishVpn(VpnConfig config) {
++        if (mVpnBypassed) {
++            logw("no VPN tunnel: the host's sockets carry every application's traffic");
++            return null;
++        }
+         int user = UserHandle.getUserId(mDeps.getCallingUid());
+         synchronized (mVpns) {
+             throwIfLockdownEnabled();
+@@ -321,6 +344,8 @@ public class VpnManagerService extends IVpnManager.Stub {
+      */
+     @Override
+     public boolean provisionVpnProfile(@NonNull VpnProfile profile, @NonNull String packageName) {
++        // Consent is asked for, and the consent screen declines.
++        if (mVpnBypassed) return false;
+         final int user = UserHandle.getUserId(mDeps.getCallingUid());
+         synchronized (mVpns) {
+             return mVpns.get(user).provisionVpnProfile(packageName, profile);
+@@ -379,6 +404,9 @@ public class VpnManagerService extends IVpnManager.Stub {
+     public String startVpnProfile(@NonNull String packageName) {
+         final int callingUid = Binder.getCallingUid();
+         verifyCallingUidAndPackage(packageName, callingUid);
++        if (mVpnBypassed) {
++            throw new SecurityException("no VPN carries traffic on the host's network");
++        }
+         final int user = UserHandle.getUserId(callingUid);
+         synchronized (mVpns) {
+             throwIfLockdownEnabled();
+@@ -621,6 +649,7 @@ public class VpnManagerService extends IVpnManager.Stub {
+             int userId, String packageName, boolean lockdown, List<String> lockdownAllowlist) {
+         enforceControlAlwaysOnVpnPermission();
+         enforceCrossUserPermission(userId);
++        if (mVpnBypassed && packageName != null) return false;
+ 
+         synchronized (mVpns) {
+             // Can't set always-on VPN if legacy VPN is already in lockdown mode.
 diff --git a/services/core/java/com/android/server/net/HostNetworkService.java b/services/core/java/com/android/server/net/HostNetworkService.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30263ecff3
+index 0000000000000000000000000000000000000000..27d4266aab051acda12f3b28a1445ca51deeff91
 --- /dev/null
 +++ b/services/core/java/com/android/server/net/HostNetworkService.java
-@@ -0,0 +1,642 @@
+@@ -0,0 +1,708 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -127,6 +241,7 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +import android.os.Process;
 +import android.os.RemoteException;
 +import android.os.ServiceManager;
++import android.os.SystemProperties;
 +import android.os.UserHandle;
 +import android.provider.Settings;
 +import android.util.Log;
@@ -145,14 +260,18 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 + * The device's network when the host provides it (config_hostNetwork), in the Wi-Fi service's
 + * place.
 + *
-+ * The host's sockets carry every application socket, so the guest needs no radio: only a network
-+ * the framework and applications can see. The kernel answers DHCP on config_hostNetworkInterface
-+ * with the host's own address, NetworkStack's IpClient leases it, and this service registers the
-+ * result as one validated Wi-Fi network, joined to the open network VirtWifi. Whether it is
-+ * metered is the host's: the DHCP lease says so (ANDROID_METERED), and so does the host's
-+ * application through the global setting {@link #METERED_SETTING}. When the interface loses its
-+ * carrier (the host changed networks) the network disconnects, and once the carrier is back a new
-+ * lease brings up a new one. The Wi-Fi switch and airplane mode do not touch it.
++ * The guest needs no radio: only a network the framework and applications can see. The host
++ * chooses the boot's network mode ({@link #MODE_PROPERTY}). With the host's network (host, the
++ * default) the host's sockets carry every application socket; with the guest's own network stack
++ * (tproxy) the kernel hands the traffic of config_hostNetworkInterface to the host's sockets, so
++ * VPN applications and the guest's firewall work. Either way the kernel answers DHCP on that
++ * interface, NetworkStack's IpClient leases the address, and this service registers the result as
++ * one validated Wi-Fi network, joined to the open network VirtWifi. Without a network (null)
++ * there is no interface: Wi-Fi is disabled and no network comes up. Whether the network is
++ * metered is the host's: its application says so through the global setting
++ * {@link #METERED_SETTING}. When the interface loses its carrier (the host changed networks) the
++ * network disconnects, and once the carrier is back a new lease brings up a new one. The Wi-Fi
++ * switch and airplane mode do not touch it.
 + *
 + * The service publishes the Wi-Fi service's binder ({@link HostWifiBinder}), so that WifiManager
 + * describes the same station, and keeps captive portal detection off, so that NetworkMonitor
@@ -163,6 +282,13 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +
 +    /** Set by the host's application: 1 while the host's network is expensive or constrained. */
 +    public static final String METERED_SETTING = "host_network_metered";
++
++    /** The boot's network mode, as the host states it: host (the default), tproxy or null. */
++    static final String MODE_PROPERTY = "ro.boot.kernarium.net_mode";
++    /** The mode in which the guest has no network: only its loopback. */
++    static final String MODE_NONE = "null";
++    /** The mode in which the guest routes applications' traffic on its own stack. */
++    static final String MODE_OWN_STACK = "tproxy";
 +
 +    static final String SSID = "VirtWifi";
 +    static final String QUOTED_SSID = "\"" + SSID + "\"";
@@ -178,14 +304,17 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +    static final int SCORE = 60;
 +    /** The TCP buffer sizes the Wi-Fi service gives a Wi-Fi network. */
 +    static final String TCP_BUFFER_SIZES = "524288,1048576,2097152,262144,524288,1048576";
++    /** The network's key, by which NetworkIdentity keeps its data usage. */
++    static final String NETWORK_KEY = networkKey();
 +
-+    private static final String METERED_HINT = "ANDROID_METERED";
 +    /** How long the service waits before it brings back a network that the framework let go. */
 +    private static final long RECONNECT_DELAY_MS = 1_000;
 +    /** The longest a failed registration waits before the next attempt. */
 +    private static final long MAX_RETRY_MS = 60_000;
 +
 +    private final String mInterface;
++    /** Whether this boot has a network at all; the mode does not change while it runs. */
++    private final boolean mHasNetwork;
 +    private final HostWifiBinder mWifiBinder;
 +    private HandlerThread mThread;
 +    private Handler mHandler;
@@ -197,7 +326,6 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +    private boolean mLinkUp = true;
 +    private boolean mProvisioning;
 +    private LinkProperties mLinkProperties;
-+    private boolean mDhcpMetered;
 +    private boolean mHostMetered;
 +    private int mServerAddress;
 +    private int mLeaseSeconds = -1;
@@ -279,6 +407,7 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +                Hidden.call(info, "setMeteredHint", boolean.class, metered);
 +                Hidden.call(info, "setTrusted", boolean.class, true);
 +                Hidden.call(info, "setIsPrimary", boolean.class, true);
++                Hidden.call(info, "setNetworkKey", String.class, NETWORK_KEY);
 +            } else {
 +                Hidden.call(info, "setSupplicantState", SupplicantState.class,
 +                        SupplicantState.DISCONNECTED);
@@ -288,19 +417,42 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +        }
 +    }
 +
-+    /** Calls a setter the build's API surface does not show, once found. */
++    /** Calls a method the build's API surface does not show, once found. */
 +    static final class Hidden {
 +        private Hidden() {
 +        }
 +
 +        static void call(Object target, String name, Class<?> type, Object value) {
++            get(target, name, type, value);
++        }
++
++        /** The method's result, or null when it cannot be called. */
++        static Object get(Object target, String name, Class<?> type, Object value) {
 +            try {
 +                final Method method = target.getClass().getMethod(name, type);
-+                method.invoke(target, value);
++                return method.invoke(target, value);
 +            } catch (ReflectiveOperationException | RuntimeException e) {
 +                Log.w(TAG, "cannot call " + target.getClass().getSimpleName() + "." + name + ": " + e);
++                return null;
 +            }
 +        }
++    }
++
++    /** VirtWifi as the Wi-Fi service keeps a saved open network. */
++    static WifiConfiguration openNetwork() {
++        final WifiConfiguration network = new WifiConfiguration();
++        network.SSID = QUOTED_SSID;
++        network.networkId = NETWORK_ID;
++        network.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OPEN);
++        network.creatorUid = Process.SYSTEM_UID;
++        return network;
++    }
++
++    /** The key the Wi-Fi service gives the open network it joins (its WifiInfo's network key). */
++    private static String networkKey() {
++        final Object key = Hidden.get(openNetwork(), "getNetworkKeyFromSecurityType", int.class,
++                WifiConfiguration.SECURITY_TYPE_OPEN);
++        return key instanceof String ? (String) key : QUOTED_SSID + "open";
 +    }
 +
 +    public HostNetworkService(Context context) {
@@ -308,6 +460,7 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +        final String configured = context.getResources().getString(
 +                R.string.config_hostNetworkInterface);
 +        mInterface = configured == null || configured.isEmpty() ? "wlan0" : configured;
++        mHasNetwork = !MODE_NONE.equals(SystemProperties.get(MODE_PROPERTY, ""));
 +        mStation = new Station(false, false, null, null, 0, -1);
 +        mWifiBinder = new HostWifiBinder(context, this);
 +    }
@@ -336,12 +489,30 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +        mHandler.post(this::begin);
 +    }
 +
++    /**
++     * Whether no VPN can carry applications' traffic in this boot: the host provides the network
++     * and the guest has no stack of its own, so every socket is the host's, or there is no network.
++     */
++    public static boolean vpnBypassed(Context context) {
++        try {
++            return context.getResources().getBoolean(R.bool.config_hostNetwork)
++                    && !MODE_OWN_STACK.equals(SystemProperties.get(MODE_PROPERTY, ""));
++        } catch (RuntimeException e) {
++            return false;
++        }
++    }
++
 +    Station station() {
 +        return mStation;
 +    }
 +
 +    String interfaceName() {
 +        return mInterface;
++    }
++
++    /** Whether Wi-Fi is enabled: always, but in a boot without a network. */
++    boolean hasNetwork() {
++        return mHasNetwork;
 +    }
 +
 +    private void begin() {
@@ -354,6 +525,15 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +        } catch (RuntimeException e) {
 +            Log.e(TAG, "cannot turn captive portal detection off", e);
 +        }
++        if (!mHasNetwork) {
++            Log.i(TAG, "this boot has no network (" + MODE_PROPERTY + " " + MODE_NONE
++                    + "): Wi-Fi is disabled");
++            broadcastWifiState();
++            updateStation();
++            broadcastNetworkState(false);
++            return;
++        }
++        Log.i(TAG, "network mode " + SystemProperties.get(MODE_PROPERTY, "host"));
 +        context.getContentResolver().registerContentObserver(
 +                Settings.Global.getUriFor(METERED_SETTING), false,
 +                new ContentObserver(mHandler) {
@@ -519,7 +699,6 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +        if (mIpClient != null && mProvisioning) mIpClient.stop();
 +        mProvisioning = false;
 +        mLinkProperties = null;
-+        mDhcpMetered = false;
 +    }
 +
 +    private void onLinkState(boolean up) {
@@ -548,7 +727,6 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +
 +    private void onDhcpResults(DhcpResultsParcelable results) {
 +        if (results == null) return;
-+        mDhcpMetered = results.vendorInfo != null && results.vendorInfo.contains(METERED_HINT);
 +        mServerAddress = 0;
 +        if (results.serverAddress != null) {
 +            try {
@@ -561,7 +739,7 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +            }
 +        }
 +        mLeaseSeconds = results.leaseDuration;
-+        updateCapabilities();
++        updateStation();
 +    }
 +
 +    private void onProvisioned(LinkProperties lp) {
@@ -595,7 +773,7 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +    }
 +
 +    private boolean metered() {
-+        return mDhcpMetered || mHostMetered;
++        return mHostMetered;
 +    }
 +
 +    private NetworkCapabilities capabilities(Station station) {
@@ -697,8 +875,10 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +    private void broadcastWifiState() {
 +        final Intent intent = new Intent(WifiManager.WIFI_STATE_CHANGED_ACTION);
 +        intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT);
-+        intent.putExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_ENABLED);
-+        intent.putExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, WifiManager.WIFI_STATE_ENABLING);
++        intent.putExtra(WifiManager.EXTRA_WIFI_STATE, mHasNetwork
++                ? WifiManager.WIFI_STATE_ENABLED : WifiManager.WIFI_STATE_DISABLED);
++        intent.putExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, mHasNetwork
++                ? WifiManager.WIFI_STATE_ENABLING : WifiManager.WIFI_STATE_UNKNOWN);
 +        sendSticky(intent);
 +    }
 +
@@ -722,10 +902,10 @@ index 0000000000000000000000000000000000000000..0d445e92fc06116ec50f8f7ecc066d30
 +}
 diff --git a/services/core/java/com/android/server/net/HostWifiBinder.java b/services/core/java/com/android/server/net/HostWifiBinder.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1ab41fea3b
+index 0000000000000000000000000000000000000000..c914731b7c84d7ef276ee782edcb774669b6112c
 --- /dev/null
 +++ b/services/core/java/com/android/server/net/HostWifiBinder.java
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,372 @@
 +/*
 + * Copyright (C) 2026 The Android Open Source Project
 + *
@@ -783,7 +963,8 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 +
 +/**
 + * The Wi-Fi service's binder while the host provides the network: one station, enabled and
-+ * joined to the open network VirtWifi while {@link HostNetworkService} has the network up.
++ * joined to the open network VirtWifi while {@link HostNetworkService} has the network up, and
++ * disabled, with nothing saved or in range, in a boot without a network.
 + *
 + * It answers the interface android.net.wifi.IWifiManager by its transaction codes, which it
 + * reads from the module's generated stub by method name, so it follows the interface without
@@ -791,7 +972,8 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 + * feature, no hotspot, no scan started; an empty list where the interface returns a list slice),
 + * a callback it is handed is never called, and a one-way method does nothing. What it names:
 + * <ul>
-+ * <li>the Wi-Fi state is enabled and the hotspot's disabled;</li>
++ * <li>the Wi-Fi state is enabled (disabled in a boot without a network) and the hotspot's
++ *     disabled;</li>
 + * <li>the connection's WifiInfo, redacted for the caller as the Wi-Fi service redacts it: the
 + *     network's name and BSSID need the fine location permission with location on (or a
 + *     network settings permission), the MAC address needs LOCAL_MAC_ADDRESS;</li>
@@ -912,7 +1094,8 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 +        final HostNetworkService.Station station = mService.station();
 +        switch (method) {
 +            case "getWifiEnabledState":
-+                reply.writeInt(WifiManager.WIFI_STATE_ENABLED);
++                reply.writeInt(mService.hasNetwork() ? WifiManager.WIFI_STATE_ENABLED
++                        : WifiManager.WIFI_STATE_DISABLED);
 +                break;
 +            case "getWifiApEnabledState":
 +                reply.writeInt(WIFI_AP_STATE_DISABLED);
@@ -937,7 +1120,9 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 +            case "getConfiguredNetworks":
 +            case "getPrivilegedConfiguredNetworks": {
 +                final List<WifiConfiguration> networks = new ArrayList<>();
-+                if (hasNetworkSettings()) networks.add(savedNetwork(station));
++                if (mService.hasNetwork() && hasNetworkSettings()) {
++                    networks.add(savedNetwork(station));
++                }
 +                reply.writeTypedObject(new ParceledListSlice<>(networks),
 +                        Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
 +                break;
@@ -1037,15 +1222,11 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 +    }
 +
 +    private static WifiConfiguration savedNetwork(HostNetworkService.Station station) {
-+        final WifiConfiguration network = new WifiConfiguration();
-+        network.SSID = HostNetworkService.QUOTED_SSID;
-+        network.networkId = HostNetworkService.NETWORK_ID;
-+        network.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OPEN);
++        final WifiConfiguration network = HostNetworkService.openNetwork();
 +        network.status = station.connected ? WifiConfiguration.Status.CURRENT
 +                : WifiConfiguration.Status.ENABLED;
 +        network.meteredOverride = station.metered ? WifiConfiguration.METERED_OVERRIDE_METERED
 +                : WifiConfiguration.METERED_OVERRIDE_NONE;
-+        network.creatorUid = android.os.Process.SYSTEM_UID;
 +        return network;
 +    }
 +
@@ -1089,7 +1270,8 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 +        final HostNetworkService.Station station = mService.station();
 +        pw.println("Host network: the device's network, as one Wi-Fi station on "
 +                + mService.interfaceName());
-+        pw.println("Wi-Fi is enabled");
++        pw.println(mService.hasNetwork() ? "Wi-Fi is enabled"
++                : "Wi-Fi is disabled: this boot has no network");
 +        pw.println("connected: " + station.connected + " to " + HostNetworkService.QUOTED_SSID);
 +        pw.println("metered: " + station.metered);
 +        pw.println("link properties: " + station.linkProperties);
