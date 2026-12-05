@@ -14,13 +14,18 @@ service. Last, the probe asks for VPN consent: in the host's network and without
 declines at once; with the guest's own stack (tproxy) the runner answers Allow on the consent screen and the probe
 brings up a tunnel for itself alone, routed to 192.0.2.0/24, and must read its own datagram out of it. With
 ``--baseline`` (an earlier run's ``--json``) it also compares what applications see of the network with that run's
-and lists each difference. With a network it needs network access (public DNS names, connectivitycheck.gstatic.com,
+and lists each difference. With ``--host-services PORT`` (a loopback port the macOS launcher forwards to the guest's
+vsock port 5562; the run takes the guest's one host services connection) it is the host end too, offering ``webview``
+and ``net.dns``: each probe then makes a WebView, whose ``webview.create`` must carry the probe's uid and whether it
+holds INTERNET (``internet``), the name servers of ``net.dns`` must be the default network's the probe saw, and with
+the guest's own stack the probe's tunnel (name server 192.0.2.53) must appear among its VPNs with the probe's uid.
+With a network it needs network access (public DNS names, connectivitycheck.gstatic.com,
 www.google.com, example.com, 8.8.8.8 and 1.1.1.1). Every wait has a deadline; the probes are uninstalled at the end
 unless ``--keep``. LineageOS keeps restricted networking on, so the runner puts both probes in its allowlist
 (``uids_allowed_on_restricted_networks``) for the run, as Settings' network access switch does, and restores it.
 
 usage: run_android_netshim.py --serial HOST:PORT --probe-apk APK --nonet-apk APK [--mode host|tproxy|null]
-       [--adb ADB] [--expect-metered yes|no|any] [--baseline JSON] [--json FILE] [--keep]
+       [--host-services PORT] [--adb ADB] [--expect-metered yes|no|any] [--baseline JSON] [--json FILE] [--keep]
 """
 
 from __future__ import annotations
@@ -33,8 +38,11 @@ import json
 import pathlib
 import re
 import shlex
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 PACKAGE = "org.example.andarium.netshimprobe"
@@ -67,6 +75,11 @@ VPN_CONSENT = "app.iemu.idroid.host/.VpnConsentActivity"
 VPN_SECONDS = 60
 # The consent screen's Allow, as the platform's alert dialog names its positive button.
 ALLOW_BUTTON = "android:id/button1"
+# What the runner offers as the host end of the host services channel, and the probe tunnel's name server.
+HOST_CAPABILITIES = ("webview", "net.dns")
+VPN_NAME_SERVER = "192.0.2.53"
+WEBVIEW_SECONDS = 3
+HOST_SERVICES_SECONDS = 10
 # What the comparison with a baseline covers: what applications see of the network and of WifiManager.
 COMPARED = (
     ("network", "metered"),
@@ -101,7 +114,7 @@ def adb(args: argparse.Namespace, *command: str, check: bool = True) -> str:
 
 
 def run_probe(args: argparse.Namespace, package: str, phase: str, seconds: int = 0) -> None:
-    name = {"watch": "watch.json", "vpn": "vpn.json"}.get(phase, "result.json")
+    name = {"watch": "watch.json", "vpn": "vpn.json", "webview": "webview.json"}.get(phase, "result.json")
     adb(args, "shell", "am", "force-stop", package)
     adb(args, "shell", "run-as", package, "rm", "-f", f"files/{name}", check=False)
     command = ["shell", "am", "start", "-n", f"{package}/{ACTIVITY}", "--es", "phase", phase]
@@ -123,6 +136,79 @@ def wait_for(args: argparse.Namespace, package: str, name: str, seconds: int) ->
             return found
         time.sleep(2)
     raise TimeoutError(f"{package} wrote no {name} within {seconds} s")
+
+
+class HostServices:
+    """The host end of the guest's host services channel (protocol/host-services.md of the iDroid tree): it offers
+    HOST_CAPABILITIES and keeps every message the guest sends, with the time it came."""
+
+    def __init__(self, port: int) -> None:
+        self.frames: list[tuple[float, dict]] = []
+        self.lock = threading.Lock()
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=HOST_SERVICES_SECONDS)
+        self.sock.settimeout(None)
+        self.send({"t": "hello", "v": 1, "caps": list(HOST_CAPABILITIES)})
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def send(self, header: dict) -> None:
+        encoded = json.dumps(header).encode()
+        self.sock.sendall(struct.pack("<II", len(encoded), 0) + encoded)
+
+    def exactly(self, count: int) -> bytes:
+        data = bytearray()
+        while len(data) < count:
+            chunk = self.sock.recv(count - len(data))
+            if not chunk:
+                raise EOFError
+            data.extend(chunk)
+        return bytes(data)
+
+    def read(self) -> None:
+        try:
+            while True:
+                header_length, body_length = struct.unpack("<II", self.exactly(8))
+                header = json.loads(self.exactly(header_length))
+                self.exactly(body_length)
+                with self.lock:
+                    self.frames.append((time.monotonic(), header))
+        except (OSError, EOFError, ValueError):
+            pass
+
+    def of(self, kind: str) -> list[dict]:
+        with self.lock:
+            return [header for _, header in self.frames if header.get("t") == kind]
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def host_services_cases(seen: dict, result: dict, mode: str, uids: dict) -> list[tuple[str, bool, str]]:
+    """What the guest told the host: each probe's WebView with its uid and INTERNET permission, the default network's
+    name servers, and, with the guest's own stack, the probe's tunnel among the VPNs."""
+    creates = seen.get("webview.create", [])
+    dns = seen.get("net.dns", [])
+
+    def created(uid: str) -> list:
+        return [frame.get("internet") for frame in creates if str(frame.get("uid")) == uid]
+
+    probe, nonet = created(uids[PACKAGE]), created(uids[NONET_PACKAGE])
+    first = dns[0] if dns else {}
+    expected = (dig(result, ("network", "linkProperties", "dnsServers")) or []) if mode != "null" else []
+    out = [
+        ("WebView of an application with INTERNET", bool(probe) and all(value is True for value in probe),
+         f"uid {uids[PACKAGE]} internet {probe}"),
+        ("WebView of an application without INTERNET", bool(nonet) and all(value is False for value in nonet),
+         f"uid {uids[NONET_PACKAGE]} internet {nonet}"),
+        ("net.dns names the default network's servers", bool(dns) and first.get("default") == expected,
+         f"{len(dns)} messages, first {first}, the probe saw {expected}"),
+    ]
+    if mode == "tproxy":
+        uid = int(uids[PACKAGE])
+        carried = any(VPN_NAME_SERVER in vpn.get("dns", []) and any(low <= uid <= high for low, high in vpn.get("uids", []))
+                      for frame in dns for vpn in frame.get("vpns", []))
+        out.append(("net.dns names the probe's VPN for its uid", carried,
+                    f"{[frame.get('vpns') for frame in dns]}"))
+    return out
 
 
 def allow_button(args: argparse.Namespace) -> tuple[int, int] | None:
@@ -361,6 +447,8 @@ def main() -> int:
     parser.add_argument("--nonet-apk", required=True, type=pathlib.Path)
     parser.add_argument("--mode", choices=MODES, default="host",
                         help="the network mode the guest was started in (the launcher's --network-mode)")
+    parser.add_argument("--host-services", type=int, metavar="PORT",
+                        help="be the host end of the host services channel on this loopback port (macOS launcher)")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--expect-metered", choices=("yes", "no", "any"), default="no",
                         help="the host's path is metered (expensive or constrained), or not")
@@ -376,6 +464,9 @@ def main() -> int:
     with_network = args.mode != "null"
     disallow = allow_on_restricted_networks(args, (PACKAGE, NONET_PACKAGE))
     watch: dict = {}
+    host = HostServices(args.host_services) if args.host_services else None
+    uids = {package: package_uid(args, package) for package in (PACKAGE, NONET_PACKAGE)}
+    seen: dict = {}
     try:
         # The allowlist reaches the network policy through a settings observer.
         time.sleep(2)
@@ -401,8 +492,15 @@ def main() -> int:
             watch = wait_for(args, PACKAGE, "watch.json", WATCH_SECONDS + RESULT_SECONDS)
             if switch_error:
                 watch["switchError"] = switch_error
+        if host:
+            for package in (PACKAGE, NONET_PACKAGE):
+                run_probe(args, package, "webview", WEBVIEW_SECONDS)
+                wait_for(args, package, "webview.json", WEBVIEW_SECONDS + RESULT_SECONDS)
         vpn_found = vpn(args)
     finally:
+        if host:
+            seen = {kind: host.of(kind) for kind in ("webview.create", "net.dns")}
+            host.close()
         disallow()
         for package in (PACKAGE, NONET_PACKAGE):
             adb(args, "shell", "am", "force-stop", package, check=False)
@@ -412,6 +510,8 @@ def main() -> int:
     checked += (network_cases(result, nonet, watch, args.mode, args.expect_metered) if with_network
                 else no_network_cases(result, nonet))
     checked += vpn_cases(vpn_found, args.mode)
+    if host:
+        checked += host_services_cases(seen, result, args.mode, uids)
     width = max(len(name) for name, _, _ in checked)
     print(f"image: {'host network service' if shim else 'Wi-Fi service'}, mode {args.mode}")
     for name, passed, detail in checked:
@@ -424,7 +524,7 @@ def main() -> int:
             print(f"  {line}")
     if args.json:
         args.json.write_text(json.dumps({
-            "hostNetwork": shim, "mode": args.mode, "result": result, "nonet": nonet, "watch": watch, "vpn": vpn_found,
+            "hostNetwork": shim, "mode": args.mode, "result": result, "nonet": nonet, "watch": watch, "vpn": vpn_found, "hostServices": seen,
             "cases": [{"case": name, "passed": passed, "detail": detail} for name, passed, detail in checked],
             "differences": differences}, indent=1))
     return 0 if all(passed for _, passed, _ in checked) else 1
