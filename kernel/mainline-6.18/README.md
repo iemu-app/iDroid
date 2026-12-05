@@ -250,10 +250,13 @@ its system call tables are read-only; it offers neither the run-time patching
 `selinux_hide` nor the preinit runner. The driver trusts only the manager
 signing certificate the fragment names, and recognises the manager the image
 preloads at the path and package the fragment names as well as an update of it
-in `/data/app`. The overlay names nothing but
-KernelSU's symbols and no other fragment names one, so the kernel without it
-carries no KernelSU and every other change of these commits is compiled out
-(`kernel-config-fragments`). Both kernels publish in the `android-6.18`
+in `/data/app`. The driver starts only when the host passes the host-private
+parameter `hostpriv.ksu=1`, or `hostpriv.ksu=safe` for KernelSU's safe mode
+([host-private boot parameters](../../darwin/README.md#host-private-boot-parameters));
+otherwise it logs nothing, and each hook is one untaken branch. The overlay
+names nothing but KernelSU's symbols and no other fragment names one, so the
+kernel without it carries no KernelSU and every other change of these commits
+is compiled out (`kernel-config-fragments`). Both kernels publish in the `android-6.18`
 family; the iDroid build refuses a kernel whose KernelSU settings differ from
 its Root choice, and the accepted Android kernel must be the variant the
 accepted release's Root choice names.

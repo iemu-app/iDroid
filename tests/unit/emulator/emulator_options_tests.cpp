@@ -499,6 +499,41 @@ void test_host_sockets_option()
 		"the host network was mirrored without host sockets");
 }
 
+void test_root_option()
+{
+	const char *absent[]{"uml-test", "ip=dhcp"};
+	const auto off = uml::emulator::prepare_emulator_options(2, absent,
+		"/tmp/rootfs.erofs");
+	require(off.valid && !contains(off, "hostpriv.ksu=1") &&
+		!contains(off, "hostpriv.ksu=safe"),
+		"KernelSU was switched on without --root");
+	const char *on[]{"uml-test", "--root=on", "ip=dhcp"};
+	const auto started = uml::emulator::prepare_emulator_options(3, on,
+		"/tmp/rootfs.erofs");
+	require(started.valid && contains(started, "hostpriv.ksu=1") &&
+		!contains(started, "--root=on") && contains(started, "ip=dhcp"),
+		"--root=on did not become the host-private KernelSU switch");
+	const char *safe[]{"uml-test", "--root=safe"};
+	const auto safe_mode = uml::emulator::prepare_emulator_options(2, safe,
+		"/tmp/rootfs.erofs");
+	require(safe_mode.valid && contains(safe_mode, "hostpriv.ksu=safe") &&
+		!contains(safe_mode, "hostpriv.ksu=1"),
+		"--root=safe did not ask for KernelSU's safe mode");
+	const char *last[]{"uml-test", "--root=on", "hostpriv.ksu=safe",
+		"--root=off"};
+	const auto later = uml::emulator::prepare_emulator_options(4, last,
+		"/tmp/rootfs.erofs");
+	require(later.valid && !contains(later, "hostpriv.ksu=1") &&
+		!contains(later, "hostpriv.ksu=safe") &&
+		!contains(later, "--root=off"),
+		"the last --root did not decide the switch");
+	for (const char *bad : {"--root=", "--root=yes", "--root=ON"}) {
+		const char *arguments[]{"uml-test", bad};
+		require(!uml::emulator::prepare_emulator_options(2, arguments,
+			"/tmp/rootfs.erofs").valid, "an unknown --root value was accepted");
+	}
+}
+
 void test_host_directory_option()
 {
 	const char *shared[]{"uml-test", "--host-directory=data=/shares/data",
@@ -1046,6 +1081,7 @@ int main()
 		test_aot_release_option();
 		test_memory_limit_option();
 		test_host_sockets_option();
+		test_root_option();
 		test_host_directory_option();
 		test_jit_tier_option();
 		test_guest_hibernation_option();
