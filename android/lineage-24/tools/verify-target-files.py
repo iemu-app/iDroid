@@ -2076,13 +2076,15 @@ def check_first_boot_provisioning(infos: dict[str, zipfile.ZipInfo]) -> None:
         fail(f"{PROVISION_APK} is missing: nothing would provision a fresh guest")
 
 
-# The navigation mode is the platform's. A fresh guest runs the framework's default, three buttons,
-# and Settings can switch it to gestures when the home screen answers them: both mode overlays are
-# then in the image, and without such a home screen the gestural one is not. Trebuchet answers them,
-# and so does iDroid's home screen when the service SystemUI binds for recents (QUICKSTEP_SERVICE)
-# declares it, as the host recognises the gestures over its native launcher. No overlay
-# configuration enables a mode overlay, and no property enables one at boot, which would override
-# the default.
+# The navigation mode is the person's. A fresh guest runs the framework's default, three buttons,
+# unless the product's build.prop names the gestural overlay as the default overlay
+# (ro.boot.vendor.overlay.theme, as iDroid does): Android enables a default overlay at boot only
+# while no overlay of its category is on, so a mode chosen in Settings stays. Settings can switch
+# to gestures when the home screen answers them: both mode overlays are then in the image, and
+# without such a home screen the gestural one is not, nor the gestural default. Trebuchet answers
+# them, and so does iDroid's home screen when the service SystemUI binds for recents
+# (QUICKSTEP_SERVICE) declares it, as the host recognises the gestures over its native launcher. No
+# overlay configuration enables a mode overlay, and no other default overlay is named.
 NAVIGATION_OVERLAY_DIRECTORIES = (
     "PRODUCT/overlay/NavigationBarMode3Button/",
     "PRODUCT/overlay/NavigationBarModeGestural/",
@@ -2093,6 +2095,8 @@ QUICKSTEP_SERVICE_ACTION = "android.intent.action.QUICKSTEP_SERVICE"
 RECENTS_GESTURES_METADATA = "app.iemu.idroid.launcher.gestures"
 OVERLAY_CONFIGURATION = re.compile(r"[A-Z_]+/overlay/config/[^/]+\.xml")
 OVERLAY_THEME_PROPERTY = "ro.boot.vendor.overlay.theme"
+NAVIGATION_DEFAULT_FILE = "PRODUCT/etc/build.prop"
+NAVIGATION_GESTURAL_OVERLAY = NAVIGATION_OVERLAY_PACKAGES + "gestural"
 
 
 def recents_answer_gestures(manifest: bytes) -> bool:
@@ -2133,8 +2137,15 @@ def home_answers_gestures(archive: zipfile.ZipFile, infos: dict[str, zipfile.Zip
 
 def check_navigation_mode(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """Both navigation modes stay available with a home screen that answers gestures, three buttons
-    alone with one that does not, and no overlay configuration picks one."""
+    alone with one that does not, no overlay configuration picks one, and only an image whose home
+    screen answers gestures makes them the default."""
     gestures = home_answers_gestures(archive, infos)
+    default = infos.get(NAVIGATION_DEFAULT_FILE)
+    if default is not None and not gestures:
+        theme = parse_properties(read_small(archive, default, 1 << 20).decode("utf-8", errors="replace"))
+        if OVERLAY_THEME_PROPERTY in theme:
+            fail(f"{NAVIGATION_DEFAULT_FILE} makes gesture navigation the default ({OVERLAY_THEME_PROPERTY}) "
+                 f"in an image whose home screen does not answer gestures")
     directories = NAVIGATION_OVERLAY_DIRECTORIES if gestures else NAVIGATION_OVERLAY_DIRECTORIES[:1]
     for directory in directories:
         if not any(name.startswith(directory) and name.endswith(".apk") for name in infos):
@@ -6451,10 +6462,12 @@ def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None
                 fail(f"unexpected ABI in {info.filename}: {key}={value!r}, not {expected!r}")
         if key == "ro.zygote" and value != ABI.vendor_properties["ro.zygote"]:
             fail(f"unexpected zygote in {info.filename}: {value}")
-        if key == OVERLAY_THEME_PROPERTY:
+        if key == OVERLAY_THEME_PROPERTY and (
+            info.filename != NAVIGATION_DEFAULT_FILE or value != NAVIGATION_GESTURAL_OVERLAY
+        ):
             fail(
-                f"{info.filename} sets {key}={value}: a vendor overlay theme enables overlays at "
-                "boot, and the navigation mode overlays are the platform's to choose"
+                f"{info.filename} sets {key}={value}: only {NAVIGATION_DEFAULT_FILE} names a default "
+                f"overlay, and only {NAVIGATION_GESTURAL_OVERLAY}, the gesture navigation default"
             )
         if key == MOTION_ORIENTATION_PROPERTY:
             fail(

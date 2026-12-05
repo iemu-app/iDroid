@@ -1806,8 +1806,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "property-missing": "",
                         "property-off": "ro.lmk.gpu_reclaim=false\n",
                     }.get(lmkd_variant, "ro.lmk.gpu_reclaim=true\n")
-                    + ("ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural\n"
-                       if navigation_variant == "overlay-theme-property" else "")
+                    + {
+                        "gestures-by-default": "ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural\n",
+                        "gestures-by-default-no-gestural-overlay":
+                            "ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural\n",
+                        "three-buttons-by-default":
+                            "ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.threebutton\n",
+                    }.get(navigation_variant, "")
                     + {
                         "lazy-property-missing": "",
                         "lazy-property-off": "ro.camera.enableLazyHal=false\n",
@@ -3100,7 +3105,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # The two navigation mode overlays stay in the product partition, so that Settings can
                 # switch either way; no configuration enables one.
                 for mode in ("3Button", "Gestural"):
-                    if navigation_variant == f"no-{mode.lower()}-overlay":
+                    if navigation_variant == f"no-{mode.lower()}-overlay" or (
+                        mode == "Gestural" and navigation_variant == "gestures-by-default-no-gestural-overlay"
+                    ):
                         continue
                     archive.writestr(
                         f"PRODUCT/overlay/NavigationBarMode{mode}/NavigationBarMode{mode}Overlay.apk",
@@ -3526,6 +3533,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     # A 64-bit-only build writes the bionic variants empty.
                     + ("ro.bionic.2nd_arch=arm\n" if second_arch else "ro.bionic.2nd_arch=\n")
                     + ("ro.bionic.2nd_cpu_variant=cortex-a53\n" if second_arch else "ro.bionic.2nd_cpu_variant=\n")
+                    + ("ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural\n"
+                       if navigation_variant == "gestures-by-default-in-vendor" else "")
                     + ("dalvik.vm.isa.arm.variant=cortex-a53\ndalvik.vm.isa.arm.features=default\n"
                        if thirty_two_bit else "")
                     # post_process_props.py comments out a denylisted vendor property; the
@@ -3863,6 +3872,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         signed_good = root / "signed-good.zip"
         write_fixture(signed_good, signed=True)
         run_tool(verifier, "--target-files", signed_good, "--signed", *kernel_options, check=True)
+        # The product may make gesture navigation the default, with a home screen that answers gestures:
+        # Trebuchet, and iDroid's when its recents service declares it.
+        gestures_default = root / "navigation-gestures-by-default.zip"
+        write_fixture(gestures_default, navigation_variant="gestures-by-default")
+        run_tool(verifier, "--target-files", gestures_default, *kernel_options, check=True)
         # A configuration that names a navigation mode overlay without enabling it enables nothing.
         disabled_configuration = root / "navigation-configuration-disabled.zip"
         write_fixture(disabled_configuration, navigation_variant="config-disables-gestural")
@@ -3927,8 +3941,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         if result.returncode != 0:
             fail(f"a build with iDroid's home screen in place of Trebuchet failed: {result.stdout}")
         # ... and with both navigation mode overlays when its recents service declares that it answers gestures.
+        # iDroid's product makes them the default.
         fixture = root / "with-the-idroid-home-and-gestures.zip"
         write_fixture(fixture, build_variant=tracked_variant, homes=(home_apks[1],),
+                      navigation_variant="gestures-by-default",
                       entries={home_apks[1]: zip_bytes({"AndroidManifest.xml": idroid_launcher_manifest(verifier)})})
         result = run_tool(verifier, "--target-files", fixture, "--build-variant", tracked_variant, *kernel_options)
         if result.returncode != 0:
@@ -4356,7 +4372,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("overlay-configuration-enables-three-button",
              {"navigation_variant": "config-enables-3button-undisabled"}),
             ("overlay-configuration-unreadable", {"navigation_variant": "config-unreadable"}),
-            ("vendor-overlay-theme-property", {"navigation_variant": "overlay-theme-property"}),
+            ("three-buttons-named-as-the-default-overlay", {"navigation_variant": "three-buttons-by-default"}),
+            ("gestures-default-named-by-the-vendor", {"navigation_variant": "gestures-by-default-in-vendor"}),
+            ("gestures-default-without-a-home-answering-gestures",
+             {"homes": (home_apks[1],), "navigation_variant": "gestures-by-default-no-gestural-overlay"}),
             ("missing-launcher-overlay", {"launcher_variant": "no-overlay"}),
             ("launcher-overlay-without-a-grid", {"launcher_variant": "no-6x5"}),
             ("launcher-overlay-with-a-stock-layout", {"launcher_variant": "stock-layout"}),
@@ -5429,8 +5448,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "com.android.internal.systemui.navbar.threebutton"),
             ("overlay-configuration-unreadable-cause", {"navigation_variant": "config-unreadable"},
              "SYSTEM_EXT/overlay/config/config.xml is not well-formed XML"),
-            ("vendor-overlay-theme-property-cause", {"navigation_variant": "overlay-theme-property"},
-             "PRODUCT/etc/build.prop sets ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural"),
+            ("three-buttons-named-as-the-default-overlay-cause", {"navigation_variant": "three-buttons-by-default"},
+             "PRODUCT/etc/build.prop sets ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.threebutton"),
+            ("gestures-default-named-by-the-vendor-cause", {"navigation_variant": "gestures-by-default-in-vendor"},
+             "VENDOR/build.prop sets ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural"),
+            ("gestures-default-without-a-home-answering-gestures-cause",
+             {"homes": (home_apks[1],), "navigation_variant": "gestures-by-default-no-gestural-overlay"},
+             "PRODUCT/etc/build.prop makes gesture navigation the default"),
             ("missing-launcher-overlay-cause", {"launcher_variant": "no-overlay"},
              "Launcher3QuickStep__lineage_andarium__auto_generated_rro_product.apk is missing"),
             ("launcher-overlay-without-a-grid-cause", {"launcher_variant": "no-6x5"},

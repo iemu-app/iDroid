@@ -175,6 +175,10 @@ answers gestures: Trebuchet does, and iDroid's does when the service SystemUI
 binds for recents declares `app.iemu.idroid.launcher.gestures` (its host
 recognises the gestures). The image then carries both navigation mode
 overlays, and otherwise the three-button one alone, as the verifier requires.
+A fresh guest has three buttons unless the product's `build.prop` names the
+gestural overlay in `ro.boot.vendor.overlay.theme` (iDroid's does), which
+Android turns on at boot only while no navigation mode is chosen, so a choice
+made in Settings stays.
 The product declares `android.software.freeform_window_management`, which
 Android's desktop windows need; the overlay that puts iDroid's home screen in
 place turns them on for large screens (a smallest width of 600 dp or more).
