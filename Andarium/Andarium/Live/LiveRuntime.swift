@@ -1186,6 +1186,14 @@ final class LiveRuntime: RuntimeDriver {
 
     var adbListening: Bool { network.isListening }
 
+    var adbKeysOffered: Bool { hostServices.adbKeys.offered }
+
+    func adbKeys(_ request: AdbKeysRequest) async throws -> AdbKeysReply {
+        let reply = try await hostServices.adbKeys.perform(request)
+        guard let own = adbIdentity?.publicKeyLine else { return reply }
+        return reply.excluding(own)
+    }
+
     /// The run's own thread publishes its end (`RunStop.end`) before the main
     /// actor hears of it, and a resume that is under way has not woken the
     /// guest: neither gets a listener. The bind is made inside the run's

@@ -6,6 +6,9 @@ import Testing
 import UIKit
 @testable import Andarium
 
+// The preparation is held through `LiveRuntime.prepareFilesOverride`, which only
+// a debug build has.
+#if DEBUG
 /// The application's hand-over of a start to the runtime, on the real
 /// LiveRuntime with the files' preparation held where a test wants it: a start
 /// the person stopped leaves its preparation to finish and owns the guest's
@@ -524,3 +527,4 @@ struct StartHandoverTests {
         stop.end()
     }
 }
+#endif

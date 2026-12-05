@@ -1,0 +1,410 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 00:05:32 +0800
+Subject: [PATCH] adb: make adb_keys the authority over the user's keys and let
+ a privileged app edit them
+
+Kernarium's host application shows the computers the guest trusts over
+adb and lets the user add and remove them while the guest runs. Those
+are the lines of /data/misc/adb/adb_keys, the file adbd reads, whoever
+added them: the "Allow USB debugging?" prompt with "Always allow", or
+the host.
+
+AdbKeyStore keeps the keys with their last connection times in
+adb_temp_keys.xml and rewrites adb_keys from that map, so a line removed
+from adb_keys came back at the store's next write. adb_keys is now the
+authority. When the store is made, its map holds exactly the file's keys:
+a key only the file has is added, as before, and a key only the map has
+is dropped. A FileObserver on the file's directory applies a change that
+someone else makes to the file while the system runs: a key the file
+gained is trusted as if it had just connected, and a key it lost is
+dropped and its sessions end. The store remembers the keys it last read
+or wrote, so its own writes, and keys it holds but has not written yet,
+are left alone.
+
+IAdbManager gains getUserKeys (each key with the time it last
+connected), addUserKey (one key line, trusted from now on as after
+"Always allow"; false for text that is not an RSA-2048 adb public key)
+and removeUserKey, which ends the key's sessions as revoking every
+authorization does, unless adb_disconnect_sessions_on_revoke is 0. They
+need MANAGE_DEBUGGING and run on the debugging handler. Forgetting a key
+also stops counting its connections, so a session that ends later does
+not trust it again.
+---
+ core/java/android/debug/IAdbManager.aidl      |  19 +++
+ .../server/adb/AdbDebuggingManager.java       | 117 ++++++++++++++++++
+ .../com/android/server/adb/AdbKeyStore.java   |  64 +++++++++-
+ .../com/android/server/adb/AdbService.java    |  21 ++++
+ 4 files changed, 215 insertions(+), 6 deletions(-)
+
+diff --git a/core/java/android/debug/IAdbManager.aidl b/core/java/android/debug/IAdbManager.aidl
+index 16ced734cdb41c13dadb54c05370015361eead95..0c440f3d868ad7032ada35e1e956e39dfe0438d1 100644
+--- a/core/java/android/debug/IAdbManager.aidl
++++ b/core/java/android/debug/IAdbManager.aidl
+@@ -18,6 +18,7 @@ package android.debug;
+ 
+ import android.debug.FingerprintAndPairDevice;
+ import android.debug.IAdbCallback;
++import android.os.Bundle;
+ 
+ /**
+  * Interface to communicate remotely with the {@code AdbService} in the system server.
+@@ -129,4 +130,22 @@ interface IAdbManager {
+      * Unregister callback for ADB debugging changed notification.
+      */
+     void unregisterCallback(IAdbCallback callback);
++
++    /**
++     * Returns the keys of the user key file (/data/misc/adb/adb_keys), the authority over the
++     * keys adbd trusts besides the system's, each mapped to the time it last connected in
++     * milliseconds since the epoch.
++     */
++    Bundle getUserKeys();
++
++    /**
++     * Adds an adb public key line ("base64 comment") to the user key file, trusted from now on as
++     * if it had just connected. Returns false when the text is not one adb public key.
++     */
++    boolean addUserKey(String publicKey);
++
++    /**
++     * Removes a key line from the user key file and ends the sessions that authenticated with it.
++     */
++    void removeUserKey(String publicKey);
+ }
+diff --git a/services/core/java/com/android/server/adb/AdbDebuggingManager.java b/services/core/java/com/android/server/adb/AdbDebuggingManager.java
+index 969571e9c6039c3946ce9e6bb7c238351d93646a..9bc9690213f744f50ecb36fb3c6404ecbe25a222 100644
+--- a/services/core/java/com/android/server/adb/AdbDebuggingManager.java
++++ b/services/core/java/com/android/server/adb/AdbDebuggingManager.java
+@@ -55,6 +55,7 @@ import android.net.wifi.WifiManager;
+ import android.os.Build;
+ import android.os.Bundle;
+ import android.os.Environment;
++import android.os.FileObserver;
+ import android.os.FileUtils;
+ import android.os.Handler;
+ import android.os.Looper;
+@@ -112,6 +113,12 @@ public class AdbDebuggingManager {
+     // as a subsequent connection occurs within the allowed duration.
+     private static final String ADB_TEMP_KEYS_FILE = "adb_temp_keys.xml";
+     private static final int BUFFER_SIZE = 65536;
++    // An adb public key decodes to Android's RSAPublicKey for RSA-2048: a word count of 64, n0inv,
++    // the modulus, R^2 mod N and the exponent.
++    private static final int ADB_PUBLIC_KEY_SIZE = 524;
++    private static final int ADB_PUBLIC_KEY_WORDS = 64;
++    // How long a request to edit the user's keys waits for the handler.
++    private static final long USER_KEY_EDIT_TIMEOUT_MS = 5000;
+     private static final Ticker SYSTEM_TICKER = () -> System.currentTimeMillis();
+ 
+     private final Context mContext;
+@@ -133,6 +140,8 @@ public class AdbDebuggingManager {
+     private final String mConfirmComponent;
+     @Nullable private final File mUserKeyFile;
+     @Nullable private final File mTempKeysFile;
++    // Watches the user key file for changes that others make; kept so that it keeps watching.
++    @Nullable private FileObserver mUserKeyFileObserver;
+ 
+     static final String WIFI_PERSISTENT_GUID = "persist.adb.wifi.guid";
+     private static final int PAIRING_CODE_LENGTH = 6;
+@@ -206,6 +215,31 @@ public class AdbDebuggingManager {
+                 getAdbFile(ADB_TEMP_KEYS_FILE),
+                 /* adbDebuggingThread= */ null,
+                 SYSTEM_TICKER);
++        watchUserKeyFile();
++    }
++
++    /**
++     * Applies the changes that others make to the user key file, the authority over the user's
++     * keys (a root shell can write it, for one), to the key store.
++     */
++    private void watchUserKeyFile() {
++        if (mUserKeyFile == null) {
++            return;
++        }
++        String name = mUserKeyFile.getName();
++        mUserKeyFileObserver =
++                new FileObserver(
++                        mUserKeyFile.getParentFile(),
++                        FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO | FileObserver.DELETE) {
++                    @Override
++                    public void onEvent(int event, @Nullable String path) {
++                        if (name.equals(path)) {
++                            mHandler.sendEmptyMessage(
++                                    AdbDebuggingHandler.MESSAGE_USER_KEY_FILE_CHANGED);
++                        }
++                    }
++                };
++        mUserKeyFileObserver.startWatching();
+     }
+ 
+     /**
+@@ -688,6 +722,9 @@ public class AdbDebuggingManager {
+         // Event sent a while after a confirmation dialog was started, to start it again if gone.
+         static final int MESSAGE_ADB_CONFIRM_RECHECK = 35;
+ 
++        // Event sent when the user key file changed, maybe by someone else.
++        static final int MESSAGE_USER_KEY_FILE_CHANGED = 36;
++
+         // === Messages we can send to adbd ===========
+         static final String MSG_DISCONNECT_DEVICE = "DD";
+         static final String MSG_START_ADB_WIFI = "W1";
+@@ -1203,6 +1240,10 @@ public class AdbDebuggingManager {
+                 case MESSAGE_KEY_FILES_UPDATED -> {
+                     mAdbKeyStore.reloadKeyMap();
+                 }
++                case MESSAGE_USER_KEY_FILE_CHANGED -> {
++                    forgetKeys(mAdbKeyStore.followUserKeyFile());
++                    scheduleJobToUpdateAdbKeyStore();
++                }
+                 case MSG_REGISTER_SERVICE -> {
+                     Bundle bundle = (Bundle) msg.obj;
+                     String instanceName = bundle.getString("instanceName");
+@@ -1235,6 +1276,26 @@ public class AdbDebuggingManager {
+             }
+         }
+ 
++        /**
++         * Stops counting the connections of keys that are no longer trusted, so that their end
++         * does not trust them again, and ends their sessions unless the user opted out of that
++         * through Settings.
++         */
++        void forgetKeys(Set<String> keys) {
++            boolean disconnect =
++                    Settings.Global.getInt(
++                                    mContentResolver,
++                                    Settings.Global.ADB_DISCONNECT_SESSIONS_ON_REVOKE,
++                                    1)
++                            == 1;
++            for (String key : keys) {
++                mConnectedKeys.remove(key);
++                if (disconnect) {
++                    mThread.sendResponse(MSG_DISCONNECT_DEVICE + key);
++                }
++            }
++        }
++
+         void registerForAuthTimeChanges() {
+             Uri uri = Settings.Global.getUriFor(Settings.Global.ADB_ALLOWED_CONNECTION_TIME);
+             mContext.getContentResolver().registerContentObserver(uri, false, mAuthTimeObserver);
+@@ -1728,6 +1789,62 @@ public class AdbDebuggingManager {
+         mHandler.sendEmptyMessage(AdbDebuggingHandler.MESSAGE_ADB_CLEAR);
+     }
+ 
++    /**
++     * Returns the keys of the user key file, the authority over the keys adbd trusts besides the
++     * system's, each mapped to the time it last connected in milliseconds since the epoch.
++     */
++    public Bundle getUserKeys() {
++        Bundle keys = new Bundle();
++        mHandler.mAdbKeyStore.getKeyTimes().forEach(keys::putLong);
++        return keys;
++    }
++
++    /**
++     * Trusts an adb public key line ("base64 comment") from now on, as if it had just connected
++     * after "Always allow". Returns false, changing nothing, when the text is not one adb public
++     * key.
++     */
++    public boolean addUserKey(@NonNull String publicKey) {
++        String key = publicKey.trim();
++        if (!isPublicKey(key)) {
++            return false;
++        }
++        mHandler.runWithScissors(
++                () -> {
++                    mHandler.mAdbKeyStore.addKey(key);
++                    mHandler.scheduleJobToUpdateAdbKeyStore();
++                },
++                USER_KEY_EDIT_TIMEOUT_MS);
++        return true;
++    }
++
++    /** Stops trusting a key line of the user key file and ends its sessions. */
++    public void removeUserKey(@NonNull String publicKey) {
++        mHandler.runWithScissors(
++                () -> {
++                    mHandler.mAdbKeyStore.removeKey(publicKey);
++                    mHandler.forgetKeys(Set.of(publicKey));
++                    mHandler.scheduleJobToUpdateAdbKeyStore();
++                },
++                USER_KEY_EDIT_TIMEOUT_MS);
++    }
++
++    /** Whether the line is one adb public key: base64 of an RSA-2048 key, then any comment. */
++    static boolean isPublicKey(String line) {
++        if (line.isEmpty() || line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) {
++            return false;
++        }
++        byte[] data;
++        try {
++            data = Base64.decode(line.split("\\s+", 2)[0], Base64.DEFAULT);
++        } catch (IllegalArgumentException e) {
++            return false;
++        }
++        return data.length == ADB_PUBLIC_KEY_SIZE
++                && ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
++                        == ADB_PUBLIC_KEY_WORDS;
++    }
++
+     /**
+      * Allows wireless debugging on the network identified by {@code bssid} either once or always if
+      * {@code alwaysAllow} is {@code true}.
+diff --git a/services/core/java/com/android/server/adb/AdbKeyStore.java b/services/core/java/com/android/server/adb/AdbKeyStore.java
+index e0542eda5a9d5e9a8504cb2637734c5db0081035..6347daf2856a19c2b9cf7ee039b87b95ea31ad26 100644
+--- a/services/core/java/com/android/server/adb/AdbKeyStore.java
++++ b/services/core/java/com/android/server/adb/AdbKeyStore.java
+@@ -23,6 +23,7 @@ import android.text.TextUtils;
+ import com.android.internal.annotations.VisibleForTesting;
+ 
+ import java.io.File;
++import java.util.HashMap;
+ import java.util.HashSet;
+ import java.util.Iterator;
+ import java.util.Map;
+@@ -46,7 +47,11 @@ import java.util.Set;
+  *   <li>Managing authorized WiFi access points for ADB over WiFi
+  * </ol>
+  *
+- * This class is thread safe. All of the API methods are synchronized.
++ * <p>adb_keys is the authority over the user's keys: the key map holds exactly its keys when the
++ * store is made, and a change someone else makes to the file afterwards is applied to the map
++ * ({@link #followUserKeyFile}).
++ *
++ * <p>This class is thread safe. All of the API methods are synchronized.
+  */
+ class AdbKeyStore {
+     private static final String TAG = AdbKeyStore.class.getSimpleName();
+@@ -62,6 +67,9 @@ class AdbKeyStore {
+      */
+     private final AdbdKeyStoreStorage mAdbKeyUser;
+ 
++    /** The keys adb_keys held when this store last read or wrote it. */
++    private Set<String> mUserFileKeys = new HashSet<>();
++
+     /**
+      * Manages the list of temporary keys, including their last connection time, and the list of
+      * trusted networks.
+@@ -156,12 +164,14 @@ class AdbKeyStore {
+     }
+ 
+     /**
+-     * Copies keys from the user key file to the temp authorization store. This ensures that keys
+-     * that were previously authorized before the introduction of the keystore are still authorized.
++     * Makes the key map hold exactly the keys of the user key file, which is their authority. A key
++     * only the file has is added, which also keeps the keys authorized before the introduction of
++     * the keystore; a key only the map has is dropped.
+      */
+     private void copyUserKeysToTempAuthorizationStore() {
+         Set<String> keys = mAdbKeyUser.loadKeys();
+-        boolean mapUpdated = false;
++        mUserFileKeys = new HashSet<>(keys);
++        boolean mapUpdated = mAuthEntries.keys().keySet().retainAll(keys);
+         for (String key : keys) {
+             if (!mAuthEntries.keys().containsKey(key)) {
+                 // if the keystore does not contain the key from the user key file then add
+@@ -186,7 +196,48 @@ class AdbKeyStore {
+             return;
+         }
+         mAuthStore.save(mAuthEntries);
+-        mAdbKeyUser.saveKeys(mAuthEntries.keys().keySet());
++        saveUserKeys(mAuthEntries.keys().keySet());
++    }
++
++    private void saveUserKeys(Set<String> keys) {
++        mAdbKeyUser.saveKeys(keys);
++        mUserFileKeys = new HashSet<>(keys);
++    }
++
++    /**
++     * Applies a change someone else made to the user key file since this store last read or wrote
++     * it: a key the file gained is trusted from now on, as if it had just connected, and a key it
++     * lost is dropped. A key the map gained since then (one not yet written) stays. Returns the
++     * keys the file lost.
++     */
++    synchronized Set<String> followUserKeyFile() {
++        Set<String> keys = mAdbKeyUser.loadKeys();
++        Set<String> lost = new HashSet<>(mUserFileKeys);
++        lost.removeAll(keys);
++        Set<String> gained = new HashSet<>(keys);
++        gained.removeAll(mUserFileKeys);
++        mUserFileKeys = keys;
++        if (lost.isEmpty() && gained.isEmpty()) {
++            return lost;
++        }
++        mAuthEntries.keys().keySet().removeAll(lost);
++        long now = mTicker.currentTimeMillis();
++        for (String key : gained) {
++            mAuthEntries.keys().putIfAbsent(key, now);
++        }
++        persistKeyStore();
++        return lost;
++    }
++
++    /** Returns the user's keys, each with the time it last connected. */
++    synchronized Map<String, Long> getKeyTimes() {
++        return new HashMap<>(mAuthEntries.keys());
++    }
++
++    /** Trusts a key from now on, as if it had just connected, and writes the key files. */
++    synchronized void addKey(String key) {
++        mAuthEntries.keys().put(key, mTicker.currentTimeMillis());
++        persistKeyStore();
+     }
+ 
+     private boolean filterOutOldKeys() {
+@@ -209,7 +260,7 @@ class AdbKeyStore {
+         // if any keys were deleted then the key file should be rewritten with the active keys
+         // to prevent authorizing a key that is now beyond the allowed window.
+         if (keysDeleted) {
+-            mAdbKeyUser.saveKeys(mAuthEntries.keys().keySet());
++            saveUserKeys(mAuthEntries.keys().keySet());
+         }
+         return keysDeleted;
+     }
+@@ -246,6 +297,7 @@ class AdbKeyStore {
+         mAuthEntries.clear();
+         mAuthStore.delete();
+         mAdbKeyUser.delete();
++        mUserFileKeys = new HashSet<>();
+     }
+ 
+     /**
+diff --git a/services/core/java/com/android/server/adb/AdbService.java b/services/core/java/com/android/server/adb/AdbService.java
+index 7795dc06cc06d935b06934d6fa359857ec51a300..a709e532af50b4b787faff78ccb974d385c2cc9d 100644
+--- a/services/core/java/com/android/server/adb/AdbService.java
++++ b/services/core/java/com/android/server/adb/AdbService.java
+@@ -33,6 +33,7 @@ import android.debug.PairDevice;
+ import android.hardware.usb.UsbManager;
+ import android.net.Uri;
+ import android.os.Binder;
++import android.os.Bundle;
+ import android.os.IBinder;
+ import android.os.ParcelFileDescriptor;
+ import android.os.RemoteCallbackList;
+@@ -295,6 +296,26 @@ public class AdbService extends IAdbManager.Stub {
+         mDebuggingManager.clearDebuggingKeys();
+     }
+ 
++    @Override
++    public Bundle getUserKeys() {
++        mContext.enforceCallingOrSelfPermission(android.Manifest.permission.MANAGE_DEBUGGING, null);
++        return mDebuggingManager.getUserKeys();
++    }
++
++    @Override
++    public boolean addUserKey(@NonNull String publicKey) {
++        mContext.enforceCallingOrSelfPermission(android.Manifest.permission.MANAGE_DEBUGGING, null);
++        Preconditions.checkStringNotEmpty(publicKey);
++        return mDebuggingManager.addUserKey(publicKey);
++    }
++
++    @Override
++    public void removeUserKey(@NonNull String publicKey) {
++        mContext.enforceCallingOrSelfPermission(android.Manifest.permission.MANAGE_DEBUGGING, null);
++        Preconditions.checkStringNotEmpty(publicKey);
++        mDebuggingManager.removeUserKey(publicKey);
++    }
++
+     /**
+      * @return true if the device supports secure ADB over Wi-Fi or Ethernet.
+      * @hide

@@ -246,6 +246,13 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     /// The device's IPv4 address on a local network, which a computer
     /// connects to; nil without one.
     func localNetworkAddress() -> String?
+    /// The running guest offers its adb keys (`adb.keys`) through its host
+    /// services now.
+    var adbKeysOffered: Bool { get }
+    /// The running guest's adb keys after `request`, without the
+    /// application's own key, which adbd trusts anyway. Throws when no guest
+    /// that offers them is connected or it did not answer.
+    func adbKeys(_ request: AdbKeysRequest) async throws -> AdbKeysReply
     /// One reading of the running guest's host-side figures, taken off the
     /// main thread; nil when no guest runs.
     func readStatistics() async -> StatsSample?
@@ -328,6 +335,9 @@ extension RuntimeDriver {
     var rootApkURL: URL? { nil }
     func installRootApp() async throws { throw CancellationError() }
     var guestShell: (any GuestShell)? { nil }
+    /// A driver with no guest has no adb keys to show.
+    var adbKeysOffered: Bool { false }
+    func adbKeys(_ request: AdbKeysRequest) async throws -> AdbKeysReply { throw CancellationError() }
     func currentSessionRecord() -> SessionRecord? { nil }
     func retireRunRecord() {}
     var retiredAnEarlierRun: Bool { false }

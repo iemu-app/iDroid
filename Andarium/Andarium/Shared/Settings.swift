@@ -25,6 +25,8 @@ struct SessionSettingsSheet: View {
     @State private var detent: PresentationDetent
     /// The Add to Home Screen page is pushed.
     @State private var addToHomeOpen = false
+    /// The ADB Keys page is pushed.
+    @State private var adbKeysOpen = false
     @AppStorage(LauncherMode.desktopKey) private var pcModeOn = false
 
     init(large: Bool) {
@@ -77,6 +79,9 @@ struct SessionSettingsSheet: View {
             }
             .navigationDestination(isPresented: $addToHomeOpen) {
                 AddToHomeScreenPage(query: model.sessionPreset.addToHomeQuery ?? "")
+            }
+            .navigationDestination(isPresented: $adbKeysOpen) {
+                AdbKeysPage()
             }
         }
         // A picker that failed (Install APK and the file browser's Import are
@@ -377,6 +382,7 @@ struct SessionSettingsSheet: View {
             }
             .disabled(!session.adb && !model.adbOverNetworkAvailable)
             AdbPortField(port: model.adbNetworkPort) { model.setAdbNetworkPort($0) }
+            AdbKeysRow { adbKeysOpen = true }
             if session.adb {
                 if let address = session.adbAddress {
                     connectCommand(
