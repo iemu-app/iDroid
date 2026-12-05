@@ -18,6 +18,7 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -413,10 +414,14 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
     )
     parser.add_argument(
         "--root",
-        action="store_true",
+        nargs="?",
+        const="on",
+        choices=("on", "safe"),
         help=(
-            "boot the release's Magisk-patched ramdisk in place of its own "
-            "(only a release that carries root/ has one)"
+            "boot with root: the release's Magisk-patched ramdisk in place of "
+            "its own (only a release that carries root/ has one), or, for a "
+            "release with KernelSU, KernelSU on (safe: on with its modules off); "
+            "a KernelSU release boots with it off otherwise"
         ),
     )
     parser.add_argument(
@@ -528,6 +533,28 @@ def identity_arguments(options: argparse.Namespace, instance: Path) -> list[str]
     return [f"--android-identity={instance / android_instance.IDENTITY_FILE}"]
 
 
+def release_carries_kernelsu(release: Path) -> bool:
+    """Whether the release's manifest records KernelSU as its root (schema 9),
+    whose kernel the emulator switches with --root=."""
+    try:
+        manifest = json.loads((release / "release-manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    root = manifest.get("root") if isinstance(manifest, dict) else None
+    return isinstance(root, dict) and "kernelsu" in root
+
+
+def root_arguments(options: argparse.Namespace, release: Path) -> list[str]:
+    """The emulator's root arguments: KernelSU's switch for a release with
+    KernelSU, stated whether on or off, or the Magisk ramdisk for --root."""
+    root = getattr(options, "root", None)
+    if release_carries_kernelsu(release):
+        return [f"--root={root or 'off'}"]
+    if root == "safe":
+        raise LauncherError("--root=safe is KernelSU's safe mode, and this release has no KernelSU")
+    return ["--android-root"] if root else []
+
+
 def emulator_command(
     options: argparse.Namespace,
     release: Path,
@@ -541,7 +568,7 @@ def emulator_command(
         f"--android-metadata-folder={instance / android_instance.METADATA_FOLDER}",
         *identity_arguments(options, instance),
         *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
-        *(["--android-root"] if getattr(options, "root", False) else []),
+        *root_arguments(options, release),
         # The guest mirrors the Mac's network: its sockets are the Mac's, and
         # its listeners stay on the Mac's loopback, since this launcher turns
         # ADB authorization off.
