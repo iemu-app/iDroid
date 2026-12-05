@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.example.andarium.arm32probe;
 
-/** The calls into libarm32probe.so (native/arm32probe.c). */
+/** The calls into libarm32probe.so (native/arm32probe.cpp). */
 final class Native {
     private Native() {}
 

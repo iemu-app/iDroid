@@ -410,7 +410,7 @@ static void check_signal(long pid) {
 
 // --- Entry --------------------------------------------------------------------------------------------------------
 
-int arm32exec_main(void) __attribute__((used));
+extern "C" int arm32exec_main(void) __attribute__((used));
 
 int arm32exec_main(void) {
     check_write();
@@ -434,7 +434,7 @@ int arm32exec_main(void) {
     return failures == 0 ? 0 : 1;
 }
 
-__attribute__((naked, noreturn)) void _start(void) {
+extern "C" __attribute__((naked, noreturn)) void _start(void) {
     __asm__ volatile("bic sp, sp, #7\n\t"
                      "bl arm32exec_main\n\t"
                      "mov r7, %0\n\t"

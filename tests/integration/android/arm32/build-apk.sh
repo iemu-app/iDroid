@@ -39,16 +39,17 @@ done
 work=$(mktemp -d "$OUT/.work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/probe/lib/armeabi-v7a" "$work/exec/lib/arm64-v8a"
-CC=("$LLVM/clang" "--target=armv7a-linux-androideabi$API" "--sysroot=$SYSROOT" -O2 -Wall -Wextra -Werror)
+CC=("$LLVM/clang" "--target=armv7a-linux-androideabi$API" "--sysroot=$SYSROOT" -std=c++20 -fno-exceptions -fno-rtti -O2
+	-Wall -Wextra -Werror)
 
 # The JNI library as the NDK builds one for armeabi-v7a: Thumb-2, softfp, NEON. The sysroot keeps its CRT objects
-# only under current/.
-"${CC[@]}" -fPIC -shared -ffp-contract=off -isystem "$VULKAN" -B "$ARMLIB/current" \
+# only under current/. Its Vulkan structures name only the fields they set; the rest are zero.
+"${CC[@]}" -Wno-missing-field-initializers -fPIC -shared -ffp-contract=off -isystem "$VULKAN" -B "$ARMLIB/current" \
 	-Wl,-soname,libarm32probe.so -Wl,--no-undefined -o "$work/probe/lib/armeabi-v7a/libarm32probe.so" \
-	"$HERE/probe/native/arm32probe.c" -llog -lEGL -lGLESv2 -lvulkan
+	"$HERE/probe/native/arm32probe.cpp" -llog -lEGL -lGLESv2 -lvulkan
 # The static program: A32 code, no C library, its own entry point.
 "${CC[@]}" -marm -mfpu=neon -ffreestanding -fno-builtin -nostdlib -static -fno-pic -fno-stack-protector \
-	-fno-unwind-tables -fno-asynchronous-unwind-tables -o "$OUT/arm32exec" "$HERE/exec/native/arm32exec.c"
+	-fno-unwind-tables -fno-asynchronous-unwind-tables -o "$OUT/arm32exec" "$HERE/exec/native/arm32exec.cpp"
 cp "$OUT/arm32exec" "$work/exec/lib/arm64-v8a/libarm32exec.so"
 
 # ELF32, ARM, of the type asked for, with the flags of EABI version 5 and the soft-float ABI (EF_ARM_ABI_FLOAT_SOFT,

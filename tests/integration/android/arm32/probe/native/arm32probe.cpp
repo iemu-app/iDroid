@@ -17,17 +17,18 @@ static jstring answer(JNIEnv *env, int ok, const char *format, ...) {
     va_start(arguments, format);
     vsnprintf(text + used, sizeof text - (size_t)used, format, arguments);
     va_end(arguments);
-    return (*env)->NewStringUTF(env, text);
+    return env->NewStringUTF(text);
 }
 
-JNIEXPORT jint JNICALL Java_org_example_andarium_arm32probe_Native_pointerSize(JNIEnv *env, jclass type) {
+extern "C" JNIEXPORT jint JNICALL Java_org_example_andarium_arm32probe_Native_pointerSize(JNIEnv *env, jclass type) {
     (void)env, (void)type;
     return (jint)sizeof(void *);
 }
 
 // 64-bit multiplication, division and shifts, which a 32-bit ABI spreads over register pairs and helper calls;
 // Native.mixInJava is the same computation.
-JNIEXPORT jlong JNICALL Java_org_example_andarium_arm32probe_Native_mix(JNIEnv *env, jclass type, jlong a, jint b) {
+extern "C" JNIEXPORT jlong JNICALL Java_org_example_andarium_arm32probe_Native_mix(JNIEnv *env, jclass type, jlong a,
+                                                                                 jint b) {
     (void)env, (void)type;
     uint64_t x = (uint64_t)a * 6364136223846793005ull + (uint64_t)(int64_t)b;
     int64_t q = (int64_t)x / (int64_t)(b | 1);
@@ -35,8 +36,8 @@ JNIEXPORT jlong JNICALL Java_org_example_andarium_arm32probe_Native_mix(JNIEnv *
 }
 
 // Floating-point arguments and a double result, which armeabi-v7a passes in core registers (softfp).
-JNIEXPORT jdouble JNICALL Java_org_example_andarium_arm32probe_Native_scale(JNIEnv *env, jclass type, jdouble v,
-                                                                           jfloat f, jint i) {
+extern "C" JNIEXPORT jdouble JNICALL Java_org_example_andarium_arm32probe_Native_scale(JNIEnv *env, jclass type,
+                                                                                      jdouble v, jfloat f, jint i) {
     (void)env, (void)type;
     return v * (double)f + (double)i;
 }
@@ -109,7 +110,7 @@ static jstring render(JNIEnv *env) {
                   drawn[0], drawn[1], drawn[2], drawn[3], linked ? "linked" : "failed", error);
 }
 
-JNIEXPORT jstring JNICALL Java_org_example_andarium_arm32probe_Native_gles(JNIEnv *env, jclass type) {
+extern "C" JNIEXPORT jstring JNICALL Java_org_example_andarium_arm32probe_Native_gles(JNIEnv *env, jclass type) {
     (void)type;
     EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLint major = 0, minor = 0;
@@ -246,9 +247,9 @@ static const char *fill(struct vulkan *v, uint32_t family, char *why, size_t siz
     return NULL;
 }
 
-JNIEXPORT jstring JNICALL Java_org_example_andarium_arm32probe_Native_vulkan(JNIEnv *env, jclass type) {
+extern "C" JNIEXPORT jstring JNICALL Java_org_example_andarium_arm32probe_Native_vulkan(JNIEnv *env, jclass type) {
     (void)type;
-    struct vulkan v = {0};
+    struct vulkan v = {};
     VkApplicationInfo application = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
                                      .pApplicationName = "AndariumArm32Probe",
                                      .apiVersion = VK_API_VERSION_1_1};
