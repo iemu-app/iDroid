@@ -48,6 +48,10 @@ public struct Guest: Equatable, Codable, Sendable {
     /// /data. Decided when the guest is created, so a guest never loses sight
     /// of its files; a guest stored before it existed keeps it in /data.
     public var sharedStorageInFiles: Bool
+    /// How the guest reaches the network, read when it starts. The host's
+    /// network for a new guest and for one stored before the choice existed;
+    /// a guest keeps it through a factory reset.
+    public var network: GuestNetworkMode
 
     // Measured when the guest is loaded; never stored.
 
@@ -58,14 +62,14 @@ public struct Guest: Equatable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case cores, memoryMiB, microphone
         case includeInBackups, location, haptics, camera, root
-        case sharedStorageInFiles
+        case sharedStorageInFiles, network
     }
 
     public init(
         cores: Int, memoryMiB: Int, microphone: PermissionChoice = .ask, includeInBackups: Bool = false,
         location: PermissionChoice = .ask, haptics: Bool = true, camera: PermissionChoice = .ask,
         root: RootState = RootState(),
-        sharedStorageInFiles: Bool = false, usedBytes: UInt64 = 0
+        sharedStorageInFiles: Bool = false, network: GuestNetworkMode = .standard, usedBytes: UInt64 = 0
     ) {
         self.cores = cores
         self.memoryMiB = memoryMiB
@@ -76,6 +80,7 @@ public struct Guest: Equatable, Codable, Sendable {
         self.root = root
         self.includeInBackups = includeInBackups
         self.sharedStorageInFiles = sharedStorageInFiles
+        self.network = network
         self.usedBytes = usedBytes
     }
 
@@ -90,6 +95,7 @@ public struct Guest: Equatable, Codable, Sendable {
         camera = PermissionChoice.decode(.camera, in: values)
         root = try values.decodeIfPresent(RootState.self, forKey: .root) ?? RootState()
         sharedStorageInFiles = try values.decodeIfPresent(Bool.self, forKey: .sharedStorageInFiles) ?? false
+        network = GuestNetworkMode(stored: try? values.decodeIfPresent(String.self, forKey: .network))
     }
 
     public var usedGiB: Double { Double(usedBytes) / Double(Limits.bytesPerGiB) }

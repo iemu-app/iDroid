@@ -784,6 +784,9 @@ final class LiveRuntime: RuntimeDriver {
         // Root: the release's Magisk ramdisk for every normal boot of this run;
         // the model decided it before the start and wrote it with the guest.
         let rootBoot = run.mode == .normal && run.guest.root.startRooted && rootRelease != nil
+        // The network the person chose, which holds for the whole run.
+        let networkMode = Self.networkBootMode(run.guest.network)
+        print("Andarium: network \(run.guest.network.rawValue)")
         let memoryMiB = UInt32(run.guest.memoryMiB)
         runMemoryMiB = run.guest.memoryMiB
         let processorCount = UInt32(run.guest.cores)
@@ -825,7 +828,7 @@ final class LiveRuntime: RuntimeDriver {
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
                 sessionRecordPath: sessionRecordPath, hostFeatures: hostFeatures, cameraMode: cameraMode,
                 cameraPath: cameraPath, extras: extras, rootBoot: rootBoot,
-                sharedStoragePath: sharedStoragePath, displayCutout: displayCutout
+                sharedStoragePath: sharedStoragePath, displayCutout: displayCutout, networkMode: networkMode
             )
             stop.end()
             Task { @MainActor in self.finished(result: result) }
@@ -839,7 +842,7 @@ final class LiveRuntime: RuntimeDriver {
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
         hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBoot: Bool,
-        sharedStoragePath: String?, displayCutout: String?
+        sharedStoragePath: String?, displayCutout: String?, networkMode: UInt32
     ) -> Int32 {
         dataFolderPath.withCString { dataFolder in
             releasePath.withCString { release in
@@ -902,6 +905,8 @@ final class LiveRuntime: RuntimeDriver {
                                 request.android_host_media_path = shared
                                 // The shape of the screens the display can cover.
                                 request.android_display_cutout = cutout
+                                // How Android reaches the network.
+                                request.network_mode = networkMode
                                 return withUnsafePointer(to: &request) { kernarium_runtime_loader_run(view, $0) }
                             }
                         }
@@ -934,6 +939,16 @@ final class LiveRuntime: RuntimeDriver {
             | (followsDeviceOrientation ? UInt32(KERNARIUM_RUNTIME_ANDROID_HOST_ORIENTATION) : 0)
             | (compassAvailable ? UInt32(KERNARIUM_RUNTIME_ANDROID_HOST_COMPASS) : 0)
             | (highRefresh ? UInt32(KERNARIUM_RUNTIME_ANDROID_HOST_HIGH_REFRESH) : 0)
+    }
+
+    /// The runtime's word for the network a run starts with
+    /// (`network_mode`, KernariumRuntime.h).
+    nonisolated static func networkBootMode(_ mode: GuestNetworkMode) -> UInt32 {
+        switch mode {
+        case .host: UInt32(KERNARIUM_RUNTIME_NETWORK_HOST)
+        case .transparentProxy: UInt32(KERNARIUM_RUNTIME_NETWORK_TPROXY)
+        case .none: UInt32(KERNARIUM_RUNTIME_NETWORK_NONE)
+        }
     }
 
     /// The camera mode the boot request states. iOS may have changed the
