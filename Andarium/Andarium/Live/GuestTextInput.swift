@@ -165,9 +165,10 @@ final class GuestTextInputView: UIView, UITextInput {
         }
     }
 
-    /// Android owns the selection: a move the device's keyboard makes goes
-    /// to Android's editor as arrow presses, and Android's report of the
-    /// selection comes back.
+    /// Android owns the caret: a move the device's keyboard makes goes to
+    /// Android's editor as arrow presses, and Android's report of the
+    /// selection comes back. A range it selects stays the mirror's until the
+    /// next edit (`GuestTextMirror.select`).
     var selectedTextRange: UITextRange? {
         get { GuestTextRange(mirror.selection) }
         set {
@@ -185,6 +186,8 @@ final class GuestTextInputView: UIView, UITextInput {
         let selected = selectedRange.location == NSNotFound
             ? text.utf16.count..<text.utf16.count
             : selectedRange.location..<(selectedRange.location + selectedRange.length)
+        // A range the keyboard selected goes first; the composition takes its place.
+        if let (message, sequence) = mirror.settle() { send?(message, sequence) }
         edit { $0.setMarked(text, selected: selected) }
     }
 

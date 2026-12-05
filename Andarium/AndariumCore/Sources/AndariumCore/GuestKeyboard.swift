@@ -72,9 +72,19 @@ public enum GuestKeyboardEdit: Equatable, Sendable {
 /// is set aside, since that edit has not reached the editor yet; so is every
 /// report while text is being composed here, where the device's keyboard owns
 /// the composition.
+///
+/// A range the device's keyboard selects stays the host's: Android's editors
+/// extend a selection with Shift only after a Shift key press of their own,
+/// so an arrow sent with Shift would only move the caret. The guest's caret
+/// goes to the range's end instead (`guestSelection`), and the next edit
+/// removes the range itself (iOS selects the character before the caret,
+/// then deletes, for one press of its delete key).
 public struct GuestTextMirror: Equatable, Sendable {
     public private(set) var units: [UInt16] = []
     public private(set) var selection: Range<Int> = 0..<0
+    /// The guest's selection as the edits sent leave it: `selection`, except
+    /// while the device's keyboard holds a range of its own.
+    public private(set) var guestSelection: Range<Int> = 0..<0
     public private(set) var marked: Range<Int>?
     /// The last edit sent.
     public private(set) var sequence = 0
@@ -108,6 +118,7 @@ public struct GuestTextMirror: Equatable, Sendable {
         editor = nil
         units = []
         selection = 0..<0
+        guestSelection = 0..<0
         marked = nil
     }
 
@@ -116,7 +127,13 @@ public struct GuestTextMirror: Equatable, Sendable {
         let selected = Array(context.selected.utf16)
         units = before + selected + Array(context.after.utf16)
         selection = before.count..<(before.count + selected.count)
+        guestSelection = selection
         marked = context.composing.flatMap { $0.lowerBound >= 0 && $0.upperBound <= units.count ? $0 : nil }
+    }
+
+    /// The range the device's keyboard selected that the guest has not.
+    private var hostRange: Range<Int>? {
+        marked == nil && selection != guestSelection ? selection : nil
     }
 
     /// Whether a newline is the editor's action rather than text.
@@ -137,20 +154,41 @@ public struct GuestTextMirror: Equatable, Sendable {
         units.replaceSubrange(range, with: new)
         let end = range.lowerBound + new.count
         selection = end..<end
+        guestSelection = selection
+    }
+
+    /// The edit that types `text` over the keyboard's own range, which ends
+    /// at the guest's caret.
+    private mutating func overwrite(_ range: Range<Int>, with text: String) -> (GuestKeyboardEdit, Int) {
+        let before = guestSelection.lowerBound - range.lowerBound
+        replace(range, with: Array(text.utf16))
+        return next(.replace(before: before, after: 0, text: text))
     }
 
     public mutating func insert(_ text: String) -> (GuestKeyboardEdit, Int) {
-        if !(text == "\n" && newlineIsAction) {
+        let action = text == "\n" && newlineIsAction
+        if !action, let range = hostRange { return overwrite(range, with: text) }
+        if !action {
             replace(marked ?? selection, with: Array(text.utf16))
         }
         marked = nil
         return next(.commit(text))
     }
 
+    /// Removes the keyboard's own range from the guest's editor, before a
+    /// composition takes its place; nil without one.
+    public mutating func settle() -> (GuestKeyboardEdit, Int)? {
+        guard let range = hostRange else { return nil }
+        return overwrite(range, with: "")
+    }
+
     /// Composed text; `selected` is where the device's keyboard puts the
     /// cursor within it, which the mirror keeps (the guest puts it at the end).
+    /// A range of the keyboard's own goes first (`settle`): without that, the
+    /// composition starts at the guest's caret.
     public mutating func setMarked(_ text: String, selected: Range<Int>) -> (GuestKeyboardEdit, Int) {
         let new = Array(text.utf16)
+        if hostRange != nil { selection = guestSelection }
         let range = marked ?? selection
         units.replaceSubrange(range, with: new)
         if new.isEmpty {
@@ -161,6 +199,8 @@ public struct GuestTextMirror: Equatable, Sendable {
             let clamped = selected.clamped(to: 0..<new.count)
             selection = (range.lowerBound + clamped.lowerBound)..<(range.lowerBound + clamped.upperBound)
         }
+        let end = marked?.upperBound ?? range.lowerBound
+        guestSelection = end..<end
         return next(.compose(text))
     }
 
@@ -168,10 +208,12 @@ public struct GuestTextMirror: Equatable, Sendable {
         guard let marked else { return nil }
         self.marked = nil
         selection = marked.upperBound..<marked.upperBound
+        guestSelection = selection
         return next(.finish)
     }
 
     public mutating func deleteBackward() -> (GuestKeyboardEdit, Int) {
+        if let range = hostRange { return overwrite(range, with: "") }
         if !selection.isEmpty {
             replace(selection, with: [])
         } else if selection.lowerBound > 0 {
@@ -190,12 +232,13 @@ public struct GuestTextMirror: Equatable, Sendable {
     /// again, so the units between them stay.
     public mutating func replace(_ range: Range<Int>, with text: String) -> (GuestKeyboardEdit, Int) {
         let range = range.clamped(to: 0..<units.count)
-        let caret = selection.lowerBound
+        // Around the guest's selection, which the edit applies to.
+        let caret = guestSelection.lowerBound
         let low = min(range.lowerBound, caret)
-        let high = max(range.upperBound, selection.upperBound)
+        let high = max(range.upperBound, guestSelection.upperBound)
         let typed = Array(units[low..<range.lowerBound]) + Array(text.utf16) + Array(units[range.upperBound..<high])
         let before = caret - low
-        let after = high - selection.upperBound
+        let after = high - guestSelection.upperBound
         replace(low..<high, with: typed)
         marked = nil
         return next(.replace(before: before, after: after, text: String(decoding: typed, as: UTF16.self)))
@@ -205,12 +248,12 @@ public struct GuestTextMirror: Equatable, Sendable {
         next(.key(code: code, meta: meta))
     }
 
-    private static let left = 21, right = 22, shift = 0x41
+    private static let left = 21, right = 22
 
     /// The characters before the selection and after it: as many arrow
     /// presses as the editor's text can take before one leaves the editor.
     public var charactersAround: (before: Int, after: Int) {
-        (characters(0, selection.lowerBound), characters(selection.upperBound, units.count))
+        (characters(0, guestSelection.lowerBound), characters(guestSelection.upperBound, units.count))
     }
 
     /// Whether the editor takes more than one line, where up and down move
@@ -226,42 +269,32 @@ public struct GuestTextMirror: Equatable, Sendable {
         return String(decoding: units[range.clamped(to: 0..<units.count)], as: UTF16.self).count
     }
 
-    private mutating func arrows(from: Int, to: Int, meta: Int) -> [(GuestKeyboardEdit, Int)] {
+    private mutating func arrows(from: Int, to: Int) -> [(GuestKeyboardEdit, Int)] {
         let code = to < from ? Self.left : Self.right
-        return (0..<characters(from, to)).map { _ in next(.key(code: code, meta: meta)) }
+        return (0..<characters(from, to)).map { _ in next(.key(code: code, meta: 0)) }
     }
 
     /// The device's keyboard moved the selection to `target` (its arrow keys,
-    /// or the trackpad of its space bar). Android owns the selection, so the
-    /// move goes to its editor as arrow presses, one per character, with Shift
-    /// for a range, and the mirror shows the target until the guest reports.
-    /// A selection made in a range starts at its lower end. Nothing moves
-    /// while text is composed.
+    /// the trackpad of its space bar, or the character it selects before a
+    /// delete). Android owns the caret, so the move goes to its editor as
+    /// arrow presses, one per character, and the mirror shows the target
+    /// until the guest reports. The guest's caret goes to a range's end and
+    /// the range stays the mirror's (`guestSelection`). An arrow first
+    /// collapses a selection of the guest's to the end it points at. Nothing
+    /// moves while text is composed.
     public mutating func select(_ target: Range<Int>) -> [(GuestKeyboardEdit, Int)] {
         let target = target.clamped(to: 0..<units.count)
         guard editor != nil, marked == nil, target != selection else { return [] }
+        let destination = target.upperBound
         var edits: [(GuestKeyboardEdit, Int)] = []
-        var caret = selection.lowerBound
-        if !selection.isEmpty {
-            if !target.isEmpty, target.lowerBound == selection.lowerBound {
-                // The same start: Shift moves the selection's end.
-                edits = arrows(from: selection.upperBound, to: target.upperBound, meta: Self.shift)
-                selection = target
-                return edits
-            }
-            // An arrow first collapses a selection to the end it points at.
-            let toward = target.lowerBound <= selection.lowerBound ? Self.left : Self.right
+        var caret = guestSelection.lowerBound
+        if !guestSelection.isEmpty {
+            let toward = destination <= guestSelection.lowerBound ? Self.left : Self.right
             edits.append(next(.key(code: toward, meta: 0)))
-            caret = toward == Self.left ? selection.lowerBound : selection.upperBound
+            caret = toward == Self.left ? guestSelection.lowerBound : guestSelection.upperBound
         }
-        if target.isEmpty {
-            edits += arrows(from: caret, to: target.lowerBound, meta: 0)
-        } else if caret == target.upperBound {
-            edits += arrows(from: caret, to: target.lowerBound, meta: Self.shift)
-        } else {
-            edits += arrows(from: caret, to: target.lowerBound, meta: 0)
-            edits += arrows(from: target.lowerBound, to: target.upperBound, meta: Self.shift)
-        }
+        edits += arrows(from: caret, to: destination)
+        guestSelection = destination..<destination
         selection = target
         return edits
     }

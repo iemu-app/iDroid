@@ -127,28 +127,86 @@ struct GuestKeyboardTests {
         // "ab👋" then " c": the wave is one character of two units.
         var mirror = editing("ab👋", " c")
         let left = GuestKeyboardEdit.key(code: 21, meta: 0), right = GuestKeyboardEdit.key(code: 22, meta: 0)
-        let shiftLeft = GuestKeyboardEdit.key(code: 21, meta: 0x41)
-        let shiftRight = GuestKeyboardEdit.key(code: 22, meta: 0x41)
 
         var edits = mirror.select(1..<1)
         #expect(edits.map(\.0) == [left, left])
         #expect(edits.map(\.1) == [1, 2])
-        #expect(mirror.selection == 1..<1)
+        #expect(mirror.selection == 1..<1 && mirror.guestSelection == 1..<1)
 
         edits = mirror.select(4..<4)
         #expect(edits.map(\.0) == [right, right])
         #expect(mirror.selection == 4..<4)
 
-        // From the caret back over the wave, and on to the end of the text.
-        #expect(mirror.select(2..<4).map(\.0) == [shiftLeft])
-        #expect(mirror.selection == 2..<4)
-        // The same start: Shift moves the end.
-        #expect(mirror.select(2..<6).map(\.0) == [shiftRight, shiftRight])
-        // An arrow collapses the selection to the end it points at.
-        #expect(mirror.select(6..<6).map(\.0) == [right])
-        #expect(mirror.select(0..<1).map(\.0) == [left, left, left, left, left, shiftRight])
-        #expect(mirror.selection == 0..<1)
+        // A range stays the mirror's; the guest's caret goes to its end.
+        #expect(mirror.select(2..<4).isEmpty)
+        #expect(mirror.selection == 2..<4 && mirror.guestSelection == 4..<4)
+        #expect(mirror.select(2..<6).map(\.0) == [right, right])
+        #expect(mirror.selection == 2..<6 && mirror.guestSelection == 6..<6)
+        #expect(mirror.select(6..<6).isEmpty)
+        #expect(mirror.select(0..<1).map(\.0) == [left, left, left, left])
+        #expect(mirror.selection == 0..<1 && mirror.guestSelection == 1..<1)
         #expect(mirror.select(0..<1).isEmpty)
+    }
+
+    @Test func anArrowCollapsesTheGuestsOwnSelectionFirst() {
+        var mirror = GuestTextMirror()
+        mirror.start(GuestKeyboardEditor(inputType: 1), GuestKeyboardContext(before: "a", selected: "bc", after: "d"))
+        let left = GuestKeyboardEdit.key(code: 21, meta: 0), right = GuestKeyboardEdit.key(code: 22, meta: 0)
+        #expect(mirror.select(0..<0).map(\.0) == [left, left])
+        mirror.start(GuestKeyboardEditor(inputType: 1), GuestKeyboardContext(before: "a", selected: "bc", after: "d"))
+        #expect(mirror.select(4..<4).map(\.0) == [right, right])
+    }
+
+    /// iOS selects the character before the caret, then deletes: the guest
+    /// removes that character, not the one before it.
+    @Test func aDeleteOfTheKeyboardsRangeRemovesTheRange() {
+        var mirror = editing("iDroid Emu")
+        #expect(mirror.select(9..<10).isEmpty)
+        let deleted = mirror.deleteBackward()
+        #expect(deleted == (.replace(before: 1, after: 0, text: ""), 1))
+        #expect(mirror.text == "iDroid Em" && mirror.selection == 9..<9 && mirror.guestSelection == 9..<9)
+        // A character of two units.
+        var wave = editing("a😀")
+        _ = wave.select(1..<3)
+        #expect(wave.deleteBackward().0 == .replace(before: 2, after: 0, text: ""))
+        #expect(wave.text == "a")
+        // Afterwards a delete is the key again.
+        #expect(wave.deleteBackward().0 == .delete)
+    }
+
+    @Test func typingOverTheKeyboardsRangeReplacesIt() {
+        var mirror = editing("hello world")
+        let edits = mirror.select(0..<5)
+        #expect(edits.count == 6)
+        let typed = mirror.insert("HELLO")
+        #expect(typed == (.replace(before: 5, after: 0, text: "HELLO"), 7))
+        #expect(mirror.text == "HELLO world" && mirror.selection == 5..<5 && mirror.guestSelection == 5..<5)
+        // The editor's action leaves the range.
+        var action = editing("go", action: 3)
+        _ = action.select(0..<2)
+        #expect(action.insert("\n").0 == .commit("\n"))
+    }
+
+    @Test func aCompositionTakesTheKeyboardsRangesPlaceOnceSettled() {
+        var mirror = editing("ab")
+        #expect(mirror.settle() == nil)
+        _ = mirror.select(0..<2)
+        let settled = mirror.settle()
+        #expect(settled?.0 == .replace(before: 2, after: 0, text: "") && settled?.1 == 1)
+        #expect(mirror.settle() == nil)
+        let composed = mirror.setMarked("ㄅ", selected: 1..<1)
+        #expect(composed == (.compose("ㄅ"), 2))
+        #expect(mirror.text == "ㄅ" && mirror.marked == 0..<1 && mirror.guestSelection == 1..<1)
+        _ = mirror.unmark()
+        #expect(mirror.selection == 1..<1 && mirror.guestSelection == 1..<1)
+    }
+
+    @Test func anAutocorrectionIsAroundTheGuestsCaret() {
+        var mirror = editing("I teh ")
+        _ = mirror.select(2..<5)
+        let (edit, _) = mirror.replace(2..<5, with: "the")
+        #expect(edit == .replace(before: 3, after: 0, text: "the"))
+        #expect(mirror.text == "I the " && mirror.selection == 5..<5)
     }
 
     @Test func theTextAroundTheSelectionBoundsTheArrows() {
