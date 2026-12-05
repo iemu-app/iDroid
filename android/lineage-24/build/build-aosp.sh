@@ -118,6 +118,22 @@ if f"{listings}/boot-image-profile.txt" not in (config.get("BootImageProfiles") 
         "generated dexpreopt config has BootImageProfiles "
         f"{config.get('BootImageProfiles')!r} without the product's boot image listing"
     )
+# The boot image's profile-only jars (tools/boot-image-methods.py, route p0049) compile the
+# methods their listing names and nothing else.
+if f"{listings}/boot-image-methods.txt" not in (config.get("BootImageProfiles") or []):
+    raise SystemExit(
+        "generated dexpreopt config has BootImageProfiles "
+        f"{config.get('BootImageProfiles')!r} without the boot-run methods of the profile-only jars"
+    )
+profile_only = sorted(flag for flag in str(config.get("BootFlags", "")).split()
+                      if flag.startswith("--profile-only-dex-location="))
+expected_only = sorted(f"--profile-only-dex-location=/system/framework/{jar}.jar"
+                       for jar in ("telephony-common", "ims-common", "voip-common"))
+if profile_only != expected_only:
+    raise SystemExit(
+        f"generated dexpreopt config has BootFlags profile-only jars {profile_only!r}, "
+        f"expected {expected_only!r}"
+    )
 # Every application whose odex the AOT artifact rewrites compiles speed.
 rewritten = re.findall(
     r"^partial /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$",

@@ -9763,6 +9763,21 @@ def verify_compiler_filters(android_root: Path) -> None:
             fail(f"lineage_andarium.mk lacks '{line}'")
     if re.search(r"^PRODUCT_DEX_PREOPT_DEFAULT_FLAGS\b.*--compiler-filter", product, re.MULTILINE):
         fail("lineage_andarium.mk names a filter in the default dex2oat flags, which replaces Soong's choice")
+    # The boot image's profile-only jars (route p0049) are the ones the boot-run method tool lists, and their
+    # listing joins the boot image's profile.
+    methods_tool = load_tool(android_root / "tools/boot-image-methods.py")
+    flagged = re.findall(r"^    --profile-only-dex-location=(\S+)(?: \\)?$", product, re.MULTILINE)
+    listed = [location for location, _ in methods_tool.PROFILE_ONLY]
+    if flagged != listed:
+        fail(f"lineage_andarium.mk compiles {flagged} from the profile alone, not the tool's {listed}")
+    if not re.search(r"^PRODUCT_DEX_PREOPT_BOOT_FLAGS \+= \\\n    --profile-only-dex-location=", product, re.MULTILINE):
+        fail("lineage_andarium.mk does not pass the profile-only jars in the boot image flags")
+    if not re.search(r"^    device/kernarium/andarium/profiles/boot-image-methods\.txt$", product, re.MULTILINE):
+        fail("lineage_andarium.mk does not add the boot-run methods to the boot image's profile")
+    methods = (android_root / "overlay/profiles/boot-image-methods.txt").read_text()
+    if [line[len(methods_tool.ONLY_LINE):] for line in methods.splitlines()
+            if line.startswith(methods_tool.ONLY_LINE)] != listed:
+        fail("overlay/profiles/boot-image-methods.txt was written for other profile-only jars")
     # The odex reader takes the value after the key, up to its NUL.
     for payload, expected in ((b"x\x00compiler-filter\x00verify\x00next\x00", "verify"),
                               (b"compiler-filter\x00", None), (b"no key", None)):

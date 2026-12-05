@@ -4585,6 +4585,9 @@ SYSTEM_SERVER_ODEX = "SYSTEM/framework/oat/arm64/services.odex"
 # The modules' class listings (tools/class-profiles.py) and the dex files each names.
 CLASS_LISTINGS = Path(__file__).resolve().parents[1] / "overlay/profiles"
 BOOT_IMAGE_LISTING = "boot-image-profile.txt"
+# The boot-run methods of the boot image's profile-only jars (tools/boot-image-methods.py), which
+# also join the boot image's profile and name no module.
+BOOT_IMAGE_METHODS = "boot-image-methods.txt"
 CLASS_LISTING_DEX = re.compile(r"^# dex: (/\S+)$", re.MULTILINE)
 APEX_SYSTEM_SERVER_ODEX = re.compile(r"SYSTEM/framework/oat/arm64/apex@[^@]+@javalib@[^@]+\.jar@classes\.odex")
 
@@ -4616,7 +4619,7 @@ def class_listings() -> dict[str, tuple[str, ...]]:
     """The dex files each module's class listing names, by module."""
     found = {}
     for path in sorted(CLASS_LISTINGS.glob("*.txt")):
-        if path.name == BOOT_IMAGE_LISTING:
+        if path.name in (BOOT_IMAGE_LISTING, BOOT_IMAGE_METHODS):
             continue
         try:
             dex_files = tuple(CLASS_LISTING_DEX.findall(path.read_text(encoding="utf-8")))

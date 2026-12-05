@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 05:59:50 +0800
+Subject: [PATCH] dex2oat: compile the named dex files from the profile alone
+
+--profile-only-dex-location=<location> names a dex file, by the location
+--dex-location gives it, that compiles only the methods the profile marks
+hot or startup, and none when the profile has no data for it, whatever
+the compiler filter says. Every other dex file follows the filter as
+before, so a boot image can compile most of its jars speed and leave a
+few, which the device hardly runs, to the methods its profile lists. The
+option may be given more than once and covers every dex file of a
+multidex container; a location that names no dex file being compiled is
+ignored, so one set of boot image flags serves every image. Without the
+option nothing changes.
+---
+ compiler/driver/compiler_options.h | 10 ++++++++++
+ dex2oat/dex2oat.cc                 | 11 +++++++++++
+ dex2oat/dex2oat_options.cc         | 10 +++++++++-
+ dex2oat/dex2oat_options.def        |  1 +
+ dex2oat/driver/compiler_driver.cc  | 24 ++++++++++++++++--------
+ 5 files changed, 47 insertions(+), 9 deletions(-)
+
+diff --git a/compiler/driver/compiler_options.h b/compiler/driver/compiler_options.h
+index c40722e4e37165885c37fbec438b08ff64e4f6cb..f202ebb0d0859648241a3712ef8043e291bba999 100644
+--- a/compiler/driver/compiler_options.h
++++ b/compiler/driver/compiler_options.h
+@@ -347,6 +347,12 @@ class CompilerOptions final {
+     return no_inline_from_;
+   }
+ 
++  // Whether the dex file compiles only the methods the profile marks hot or startup, whatever the
++  // compiler filter (--profile-only-dex-location).
++  bool IsProfileOnlyDexFile(const DexFile* dex_file) const {
++    return ContainsElement(profile_only_dex_files_, dex_file);
++  }
++
+   const std::vector<const DexFile*>& GetDexFilesForOatFile() const {
+     return dex_files_for_oat_file_;
+   }
+@@ -564,6 +570,10 @@ class CompilerOptions final {
+   // Generate code for low-overhead tracing
+   bool enable_profile_code_;
+ 
++  // Dex files that compile only the methods the profile marks hot or startup, whatever the
++  // compiler filter. Does not own the dex files. Like `no_inline_from_`, a very short list.
++  std::vector<const DexFile*> profile_only_dex_files_;
++
+   friend class Dex2Oat;
+   friend class CommonCompilerDriverTest;
+   friend class CommonCompilerTestImpl;
+diff --git a/dex2oat/dex2oat.cc b/dex2oat/dex2oat.cc
+index 16e9c66fc895ad682b00a9e8d7c0890f033ee453..b02d4fb93f6a64cc2dc3553f2fa42c795ffb9888 100644
+--- a/dex2oat/dex2oat.cc
++++ b/dex2oat/dex2oat.cc
+@@ -1107,6 +1107,7 @@ class Dex2Oat final {
+     AssignIfExists(args, M::AppImageFile, &app_image_file_name_);
+     AssignIfExists(args, M::AppImageFileFd, &app_image_fd_);
+     AssignIfExists(args, M::NoInlineFrom, &no_inline_from_string_);
++    AssignIfExists(args, M::ProfileOnlyDexLocations, &profile_only_dex_locations_);
+     AssignIfExists(args, M::ClasspathDir, &classpath_dir_);
+     AssignIfExists(args, M::DirtyImageObjects, &dirty_image_objects_filenames_);
+     AssignIfExists(args, M::DirtyImageObjectsFd, &dirty_image_objects_fds_);
+@@ -1947,6 +1948,15 @@ class Dex2Oat final {
+         compiler_options_->no_inline_from_.swap(no_inline_from_dex_files);
+       }
+     }
++    // The dex files compiled from the profile alone, by their base location: every dex file of a
++    // multidex container goes with it.
++    for (const DexFile* dex_file : compiler_options_->dex_files_for_oat_file_) {
++      if (ContainsElement(profile_only_dex_locations_,
++                          DexFileLoader::GetBaseLocation(dex_file->GetLocation()))) {
++        VLOG(compiler) << "Compiling " << dex_file->GetLocation() << " from the profile alone";
++        compiler_options_->profile_only_dex_files_.push_back(dex_file);
++      }
++    }
+     compiler_options_->profile_compilation_info_ = profile_compilation_info_.get();
+ 
+     driver_.reset(new CompilerDriver(compiler_options_.get(),
+@@ -3020,6 +3030,7 @@ class Dex2Oat final {
+   bool is_host_;
+   std::string android_root_;
+   std::string no_inline_from_string_;
++  std::vector<std::string> profile_only_dex_locations_;
+   bool force_allow_oj_inlines_ = false;
+ 
+   std::vector<std::unique_ptr<linker::ElfWriter>> elf_writers_;
+diff --git a/dex2oat/dex2oat_options.cc b/dex2oat/dex2oat_options.cc
+index 635961e5f805e561522618d51672225c3a59645e..32a2b400d15c67fb0c4ec90d12843338298746ba 100644
+--- a/dex2oat/dex2oat_options.cc
++++ b/dex2oat/dex2oat_options.cc
+@@ -272,7 +272,15 @@ static void AddCompilerMappings(Builder& builder) {
+       .Define("--preloaded-classes-fds=_")
+           .WithType<std::vector<int>>().AppendValues()
+           .WithHelp("Specify files containing list of classes preloaded in the zygote.")
+-          .IntoKey(M::PreloadedClassesFds);
++          .IntoKey(M::PreloadedClassesFds)
++      .Define("--profile-only-dex-location=_")
++          .WithType<std::vector<std::string>>().AppendValues()
++          .WithHelp("Compile the dex file at this location (as --dex-location gives it) from the\n"
++                    "profile alone: only the methods the profile marks hot or startup, none when\n"
++                    "the profile has no data for it, whatever --compiler-filter says. Every other\n"
++                    "dex file follows the filter. May be given more than once; a location that\n"
++                    "names no dex file being compiled is ignored.")
++          .IntoKey(M::ProfileOnlyDexLocations);
+   // clang-format on
+ }
+ 
+diff --git a/dex2oat/dex2oat_options.def b/dex2oat/dex2oat_options.def
+index 10c4eccfa03359e8d9d8a70ef5d32b0caa0de8b5..40ef548a7e7deda66485e336c1b448fee4709843 100644
+--- a/dex2oat/dex2oat_options.def
++++ b/dex2oat/dex2oat_options.def
+@@ -104,5 +104,6 @@ DEX2OAT_OPTIONS_KEY (std::string,                    ApexVersions)
+ DEX2OAT_OPTIONS_KEY (Unit,                           ForcePaletteCompilationHooks)
+ DEX2OAT_OPTIONS_KEY (std::vector<std::string>,       PreloadedClasses)
+ DEX2OAT_OPTIONS_KEY (std::vector<int>,               PreloadedClassesFds)
++DEX2OAT_OPTIONS_KEY (std::vector<std::string>,       ProfileOnlyDexLocations)
+ 
+ #undef DEX2OAT_OPTIONS_KEY
+diff --git a/dex2oat/driver/compiler_driver.cc b/dex2oat/driver/compiler_driver.cc
+index ccfa31ff26ec82ee69778fee8ce57d44b95e322d..cd0734a0cd2c466fe122a28ee663dd44b987b404 100644
+--- a/dex2oat/driver/compiler_driver.cc
++++ b/dex2oat/driver/compiler_driver.cc
+@@ -389,13 +389,15 @@ static void CompileMethodHarness(
+ }
+ 
+ // Checks whether profile guided compilation is enabled and if the method should be compiled
+-// according to the profile file.
++// according to the profile file. A dex file compiled from the profile alone (`profile_only`)
++// follows the profile whatever the compiler filter.
+ static bool ShouldCompileBasedOnProfile(const CompilerOptions& compiler_options,
++                                        bool profile_only,
+                                         ProfileCompilationInfo::ProfileIndexType profile_index,
+                                         MethodReference method_ref) {
+   if (profile_index == ProfileCompilationInfo::MaxProfileIndex()) {
+     // No profile for this dex file. Check if we're actually compiling based on a profile.
+-    if (!CompilerFilter::DependsOnProfile(compiler_options.GetCompilerFilter())) {
++    if (!profile_only && !CompilerFilter::DependsOnProfile(compiler_options.GetCompilerFilter())) {
+       return true;
+     }
+     // Profile-based compilation without profile for this dex file. Do not compile the method.
+@@ -404,7 +406,7 @@ static bool ShouldCompileBasedOnProfile(const CompilerOptions& compiler_options,
+                ProfileCompilationInfo::MaxProfileIndex());
+     return false;
+   } else {
+-    DCHECK(CompilerFilter::DependsOnProfile(compiler_options.GetCompilerFilter()));
++    DCHECK(profile_only || CompilerFilter::DependsOnProfile(compiler_options.GetCompilerFilter()));
+     const ProfileCompilationInfo* profile_compilation_info =
+         compiler_options.GetProfileCompilationInfo();
+     DCHECK(profile_compilation_info != nullptr);
+@@ -437,8 +439,9 @@ static void CompileMethodQuick(
+     Handle<mirror::ClassLoader> class_loader,
+     const DexFile& dex_file,
+     Handle<mirror::DexCache> dex_cache,
++    bool profile_only,
+     ProfileCompilationInfo::ProfileIndexType profile_index) {
+-  auto quick_fn = [profile_index]([[maybe_unused]] Thread* self,
++  auto quick_fn = [profile_only, profile_index]([[maybe_unused]] Thread* self,
+                                   CompilerDriver* driver,
+                                   const dex::CodeItem* code_item,
+                                   uint32_t access_flags,
+@@ -491,7 +494,8 @@ static void CompileMethodQuick(
+       bool compile = (compiler_options.GetCompilerFilter() == CompilerFilter::kEverything) ||
+          ((access_flags & kAccConstructor) == 0) || ((access_flags & kAccStatic) == 0);
+       // Check if we should compile based on the profile.
+-      compile = compile && ShouldCompileBasedOnProfile(compiler_options, profile_index, method_ref);
++      compile = compile &&
++          ShouldCompileBasedOnProfile(compiler_options, profile_only, profile_index, method_ref);
+ 
+       if (compile) {
+         // NOTE: if compiler declines to compile this method, it will return null.
+@@ -504,7 +508,8 @@ static void CompileMethodQuick(
+                                                          dex_cache);
+         ProfileMethodsCheck check_type = compiler_options.CheckProfiledMethodsCompiled();
+         if (UNLIKELY(check_type != ProfileMethodsCheck::kNone)) {
+-          DCHECK(ShouldCompileBasedOnProfile(compiler_options, profile_index, method_ref));
++          DCHECK(ShouldCompileBasedOnProfile(
++              compiler_options, profile_only, profile_index, method_ref));
+           bool violation = (compiled_method == nullptr);
+           if (violation) {
+             std::ostringstream oss;
+@@ -2796,12 +2801,14 @@ static void CompileDexFile(CompilerDriver* driver,
+                                      thread_pool);
+   const CompilerOptions& compiler_options = driver->GetCompilerOptions();
+   bool have_profile = (compiler_options.GetProfileCompilationInfo() != nullptr);
+-  bool use_profile = CompilerFilter::DependsOnProfile(compiler_options.GetCompilerFilter());
++  bool profile_only = compiler_options.IsProfileOnlyDexFile(&dex_file);
++  bool use_profile =
++      profile_only || CompilerFilter::DependsOnProfile(compiler_options.GetCompilerFilter());
+   ProfileCompilationInfo::ProfileIndexType profile_index = (have_profile && use_profile)
+       ? compiler_options.GetProfileCompilationInfo()->FindDexFile(dex_file)
+       : ProfileCompilationInfo::MaxProfileIndex();
+ 
+-  auto compile = [&context, &compile_fn, profile_index](size_t class_def_index) {
++  auto compile = [&context, &compile_fn, profile_only, profile_index](size_t class_def_index) {
+     const DexFile& dex_file = *context.GetDexFile();
+     SCOPED_TRACE << "compile " << dex_file.GetLocation() << "@" << class_def_index;
+     ClassLinker* class_linker = context.GetClassLinker();
+@@ -2861,6 +2868,7 @@ static void CompileDexFile(CompilerDriver* driver,
+                  class_loader,
+                  dex_file,
+                  dex_cache,
++                 profile_only,
+                  profile_index);
+     }
+   };

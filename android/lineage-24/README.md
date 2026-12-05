@@ -766,8 +766,8 @@ outcomes are known and not defects of the image:
 - ART runs without its JIT (`dalvik.vm.usejit=false` among the vendor
   properties): code it made at run time could only run on the gadget engine,
   while the image's compiled code and ART's interpreter run as the release's AOT
-  artifact. The boot images and the system server's jars and applications are
-  compiled `speed`, and so are the applications that run heavy code of their
+  artifact. The boot images (but for their telephony jars, below) and the
+  system server's jars and applications are compiled `speed`, and so are the applications that run heavy code of their
   own (TalkBack, MediaProvider, and the DuckDuckGo and microG applications that
   iDroid's overlay preloads) and the ones whose odex the AOT artifact rewrites
   (`tools/aot/libraries.txt`). Every other
@@ -786,6 +786,16 @@ outcomes are known and not defects of the image:
   compiles `speed-profile` from classes alone, which compiles no method. The
   target-files verifier requires an app image beside the odex of each listing's
   dex file.
+- The boot image's telephony jars (`telephony-common`, `ims-common` and
+  `voip-common`) compile only the methods a boot runs: route `p0049` gives
+  dex2oat `--profile-only-dex-location`, which compiles a named jar from its
+  profile alone while every other jar follows the filter, and
+  `tools/boot-image-methods.py` writes those methods, with every overload of
+  each name the AoT coverage lists of their OAT files hold, to
+  `overlay/profiles/boot-image-methods.txt`, which joins the boot image's
+  profile. Any other method of theirs runs in ART's interpreter, which no
+  coverage recording sees, so their coverage lists come from an image that
+  compiles them whole.
 - The boot animation is off, and boot runs with expedited RCU grace periods that
   the vendor init script turns off at `sys.boot_completed`. The Mac launcher and
   Kernarium read the release's one command line file.

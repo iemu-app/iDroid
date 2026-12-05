@@ -1053,6 +1053,16 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
 PRODUCT_DEX_PREOPT_PROFILE_DIR := device/kernarium/andarium/profiles
 PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
     device/kernarium/andarium/profiles/boot-image-profile.txt
+# The boot image's telephony jars, which nothing on this machine uses beyond a
+# boot, compile only the methods a boot runs (tools/boot-image-methods.py writes
+# them from the AoT coverage lists); every other boot jar compiles all of its
+# methods (route p0049's --profile-only-dex-location).
+PRODUCT_DEX_PREOPT_BOOT_FLAGS += \
+    --profile-only-dex-location=/system/framework/telephony-common.jar \
+    --profile-only-dex-location=/system/framework/ims-common.jar \
+    --profile-only-dex-location=/system/framework/voip-common.jar
+PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
+    device/kernarium/andarium/profiles/boot-image-methods.txt
 # LineageOS allows its platform jar's odex and vdex on the generic system's
 # paths; a listing adds its app image and profile.
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += \
