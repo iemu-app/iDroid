@@ -4776,6 +4776,7 @@ def check_kernel_policy(
     check_lmkd_gpu_policy(contexts, (platform_policy, vendor_policy, system_ext_policy), vendor_policy)
     check_venus_option_policy(contexts, (platform_policy, vendor_policy, system_ext_policy))
     check_audio_ring_policy(contexts, (platform_policy, vendor_policy, system_ext_policy))
+    check_dexopt_filter_policy(contexts, (platform_policy, vendor_policy, system_ext_policy))
     check_vsock_policy(
         contexts,
         (platform_policy, vendor_policy, system_ext_policy)
@@ -6198,8 +6199,9 @@ BOOT_IMAGE_MAGIC = b"art\n"
 BOOT_IMAGE_SIZE_OFFSET = 20
 DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
 # Every reason ART Service compiles for, with the filter the product gives it: verify at first boot, after an
-# update and in idle maintenance, which leave the system's verify applications as they are, and speed for the
-# others, among them every installation.
+# update and in idle maintenance, which leave the system's verify applications as they are, and for every
+# installation, which the system server compiles speed afterwards in the background (after-install, route
+# p0007); speed for the others.
 DEXOPT_FILTERS = {
     "post-boot": "speed", "first-boot": "verify", "boot-after-ota": "verify",
     "boot-after-mainline-update": "verify", "install": "verify", "install-fast": "verify",
@@ -6886,6 +6888,22 @@ AUDIO_RING_PROPERTIES = {
     "ro.hardware.audio.tinyalsa.period_size_multiplier": "4",
 }
 AUDIO_HAL_DOMAIN = "hal_audio_default"
+
+
+def check_dexopt_filter_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None:
+    """init may load every dexopt filter from the vendor build.prop, and the system server, which compiles
+    with them, may read each. A pm.dexopt. property the platform does not list is future_pm_prop, which
+    init refuses to set."""
+    for reason in DEXOPT_FILTERS:
+        name = f"pm.dexopt.{reason}"
+        label = property_label(name, contexts) or "default_prop"
+        if not cil_allows_property_set(policies, "vendor_init", label):
+            fail(
+                f"vendor_init may not set {name}, labelled {label}: init skips it in the vendor "
+                "build.prop"
+            )
+        if not cil_allows_file_read(policies, "system_server", label):
+            fail(f"system_server may not read {name}, labelled {label}: it would not compile with it")
 
 
 def check_audio_ring_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None:

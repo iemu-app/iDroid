@@ -2486,6 +2486,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + ("" if audio_ring_variant == "vendor-init-cannot-set"
                        else "(allow vendor_init vendor_default_prop (property_service (set)))\n")
                     +
+                    "(allow vendor_init exported_pm_prop (property_service (set)))\n"
+                    "(allow coredomain exported_pm_prop (file (read getattr map open)))\n"
                     "(allow domain boot_status_prop (file (read getattr map open)))\n"
                     "(allow domain bootloader_prop (file (read getattr map open)))\n"
                     "(allow domain system_prop (file (read getattr map open)))\n"
@@ -2519,6 +2521,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "debug.  u:object_r:debug_prop:s0\n"
                     "ro.hardware.  u:object_r:vendor_default_prop:s0\n"
                     "ro.hardware.audio.primary  u:object_r:exported_default_prop:s0 exact string\n"
+                    # The platform lists every pm.dexopt. property it knows; any other is future_pm_prop.
+                    + "".join(
+                        f"pm.dexopt.{reason}  u:object_r:exported_pm_prop:s0 exact string\n"
+                        for reason in (
+                            "post-boot", "first-boot", "boot-after-ota", "boot-after-mainline-update",
+                            "install", "install-fast", "install-bulk", "install-bulk-secondary",
+                            "install-bulk-downgraded", "install-bulk-secondary-downgraded", "bg-dexopt",
+                            "ab-ota", "inactive", "cmdline", "shared",
+                        )
+                    )
+                    + "pm.dexopt.  u:object_r:future_pm_prop:s0 prefix\n"
                     + vsock_policy["property_context"]
                     + ("ro.lmk.low  u:object_r:lmkd_config_prop:s0 exact int\n"
                        if lmkd_variant == "no-property-label" else
@@ -2565,6 +2578,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         if screen_default_variant == "missing-marker-context"
                         else "persist.sys.kernarium.screen_default    "
                         "u:object_r:kernarium_screen_default_prop:s0 exact bool\n"
+                    )
+                    + (
+                        ""
+                        if boot_tuning_variant == "dexopt-after-install-unlabelled"
+                        else "pm.dexopt.after-install    u:object_r:exported_pm_prop:s0 exact string\n"
                     ),
                 )
                 archive.writestr(
@@ -4435,6 +4453,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("dexopt-install-profile", {"boot_tuning_variant": "dexopt-install-profile"}),
             ("dexopt-first-boot-speed", {"boot_tuning_variant": "dexopt-first-boot-speed"}),
             ("dexopt-in-product", {"boot_tuning_variant": "dexopt-in-product"}),
+            ("dexopt-after-install-unlabelled", {"boot_tuning_variant": "dexopt-after-install-unlabelled"}),
             ("reclaim-not-oneshot", {"reclaim_variant": "not-oneshot"}),
             ("reclaim-not-disabled", {"reclaim_variant": "not-disabled"}),
             ("reclaim-started-at-boot", {"reclaim_variant": "started-at-boot"}),
@@ -4774,6 +4793,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "PRODUCT/etc/build.prop sets pm.dexopt.bg-dexopt after the vendor's"),
             ("dexopt-first-boot-speed-cause", {"boot_tuning_variant": "dexopt-first-boot-speed"},
              r"unexpected vendor pm\.dexopt\.first-boot: \['speed'\], expected 'verify'"),
+            ("dexopt-after-install-unlabelled-cause", {"boot_tuning_variant": "dexopt-after-install-unlabelled"},
+             r"vendor_init may not set pm\.dexopt\.after-install, labelled future_pm_prop"),
             # Each application's odex records the filter the product gives it: verify for the light
             # system applications, speed for the heavy ones and the ones the AOT artifact rewrites
             # (tools/aot/libraries.txt); the system server's jars speed.
