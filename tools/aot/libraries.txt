@@ -147,8 +147,8 @@ partial /system/framework/arm64/boot-voip-common.oat
 # The rest of the system server's code a boot runs (its mainline modules'
 # services and the settings provider it hosts) and the home screen's,
 # rewritten the same way for the methods a boot ran. LineageOS's services
-# stay out: the image's NOTICE does not list their odex.
-partial /system/framework/oat/arm64/apex@com.android.wifi@javalib@service-wifi.jar@classes.odex
+# stay out: the image's NOTICE does not list their odex. So does the Wi-Fi
+# service, which never runs: the host network service stands in for it.
 partial /system/framework/oat/arm64/apex@com.android.tethering@javalib@service-connectivity.jar@classes.odex
 partial /system/framework/oat/arm64/apex@com.android.appsearch@javalib@service-appsearch.jar@classes.odex
 partial /system/framework/oat/arm64/apex@com.android.permission@javalib@service-permission.jar@classes.odex
