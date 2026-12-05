@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "guest_sockets.hpp"
+#include "guest_socket_open.hpp"
 
 #include "host_sockets/translation.hpp"
 
+#include <arpa/inet.h>
 #include <sys/event.h>
 #include <sys/socket.h>
 #include <pthread.h>
@@ -56,6 +58,33 @@ void GuestSockets::publish(std::shared_ptr<GuestSockets> sockets) noexcept
 {
 	const std::lock_guard lock{active_mutex};
 	active_sockets = std::move(sockets);
+}
+
+bool guest_sockets_running() noexcept
+{
+	return GuestSockets::active() != nullptr;
+}
+
+int connect_guest_socket(uml::platform::UniqueDescriptor descriptor,
+			 std::uint32_t uid, bool stream, const char *address,
+			 std::uint16_t port,
+			 std::chrono::milliseconds timeout) noexcept
+{
+	darwin_uml_hsock_address peer{};
+	peer.port = htons(port);
+	if (inet_pton(AF_INET, address, peer.address) == 1)
+		peer.family = DARWIN_UML_HSOCK_INET;
+	else if (inet_pton(AF_INET6, address, peer.address) == 1)
+		peer.family = DARWIN_UML_HSOCK_INET6;
+	else
+		return -linux_errno::einval;
+	const auto sockets = GuestSockets::active();
+	if (sockets == nullptr)
+		return -linux_errno::enodev;
+	return sockets->connect(std::move(descriptor), uid,
+				stream ? DARWIN_UML_HSOCK_STREAM :
+					 DARWIN_UML_HSOCK_DGRAM,
+				peer, timeout);
 }
 
 int GuestSockets::start()

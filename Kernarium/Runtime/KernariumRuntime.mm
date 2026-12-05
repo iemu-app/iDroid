@@ -43,7 +43,7 @@
 #include "video/virtio_video_encoder_device.hpp"
 #include "audio_codec/protocol.hpp"
 #include "audio_codec/service.hpp"
-#include "network/guest_sockets/guest_sockets.hpp"
+#include "network/guest_sockets/guest_socket_open.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
 #include "audio/protocol.hpp"
@@ -118,7 +118,6 @@
 #include <map>
 #include <sys/resource.h>
 #include <sys/socket.h>
-#include <arpa/inet.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <thread>
@@ -3854,16 +3853,7 @@ int runtimeConnectGuestSocket(uint32_t uid, uint32_t type, const char* address,
         (type != KERNARIUM_RUNTIME_GUEST_SOCKET_TCP &&
          type != KERNARIUM_RUNTIME_GUEST_SOCKET_UDP))
         return -EINVAL;
-    darwin_uml_hsock_address peer {};
-    peer.port = htons(static_cast<std::uint16_t>(port));
-    if (inet_pton(AF_INET, address, peer.address) == 1)
-        peer.family = DARWIN_UML_HSOCK_INET;
-    else if (inet_pton(AF_INET6, address, peer.address) == 1)
-        peer.family = DARWIN_UML_HSOCK_INET6;
-    else
-        return -EINVAL;
-    const auto sockets = uml::network::GuestSockets::active();
-    if (sockets == nullptr)
+    if (!uml::network::guest_sockets_running())
         return -ENODEV;
     const bool stream = type == KERNARIUM_RUNTIME_GUEST_SOCKET_TCP;
     int ends[2] {-1, -1};
@@ -3877,9 +3867,9 @@ int runtimeConnectGuestSocket(uint32_t uid, uint32_t type, const char* address,
         if (activeEmulator != nullptr)
             uml_emulator_wake(activeEmulator);
     }
-    const int result = sockets->connect(
-        uml::platform::UniqueDescriptor {ends[0]}, uid,
-        stream ? DARWIN_UML_HSOCK_STREAM : DARWIN_UML_HSOCK_DGRAM, peer,
+    const int result = uml::network::connect_guest_socket(
+        uml::platform::UniqueDescriptor {ends[0]}, uid, stream, address,
+        static_cast<std::uint16_t>(port),
         std::chrono::milliseconds(timeoutMilliseconds));
     if (result != 0) {
         close(ends[1]);
