@@ -58,6 +58,8 @@ std::atomic<bool> boot_reported{false};
 std::atomic<std::uint32_t> boot_restarts{0};
 /* The ramdisk the boot that begins uses (set_session_boot_ramdisk). */
 std::atomic<BootRamdisk> boot_ramdisk{BootRamdisk::unreported};
+/* The KernelSU switch of the boot that begins (set_session_boot_kernelsu). */
+std::atomic<BootKernelSU> boot_kernelsu{BootKernelSU::unreported};
 std::atomic<int> console_descriptors[console_slots] = {-1, -1, -1, -1};
 
 std::atomic<int> record_descriptor{-1};
@@ -1520,6 +1522,12 @@ std::size_t format_state(char *buffer, char *scratch, SessionEnd end,
 		case BootRamdisk::root: record.text("\nramdisk root"); break;
 		case BootRamdisk::unreported: break;
 		}
+		switch (boot_kernelsu.load(std::memory_order_relaxed)) {
+		case BootKernelSU::off: record.text("\nkernelsu off"); break;
+		case BootKernelSU::on: record.text("\nkernelsu on"); break;
+		case BootKernelSU::safe: record.text("\nkernelsu safe"); break;
+		case BootKernelSU::unreported: break;
+		}
 	}
 	if (!message.empty()) {
 		record.text("\nmessage ");
@@ -1977,11 +1985,17 @@ void set_session_boot_facts(bool console_reports_completion,
 		std::memory_order_relaxed);
 	boot_restarts.store(restarts, std::memory_order_relaxed);
 	boot_ramdisk.store(BootRamdisk::unreported, std::memory_order_relaxed);
+	boot_kernelsu.store(BootKernelSU::unreported, std::memory_order_relaxed);
 }
 
 void set_session_boot_ramdisk(BootRamdisk ramdisk) noexcept
 {
 	boot_ramdisk.store(ramdisk, std::memory_order_relaxed);
+}
+
+void set_session_boot_kernelsu(BootKernelSU kernelsu) noexcept
+{
+	boot_kernelsu.store(kernelsu, std::memory_order_relaxed);
 }
 
 void set_network_notice(NetworkNotice notice) noexcept
@@ -2112,6 +2126,7 @@ void reset_session_record() noexcept
 	boot_reported.store(false, std::memory_order_relaxed);
 	boot_restarts.store(0, std::memory_order_relaxed);
 	boot_ramdisk.store(BootRamdisk::unreported, std::memory_order_relaxed);
+	boot_kernelsu.store(BootKernelSU::unreported, std::memory_order_relaxed);
 	crash_recorded.store(false, std::memory_order_release);
 	while (state_checkpointing.test_and_set(std::memory_order_seq_cst))
 		sched_yield();

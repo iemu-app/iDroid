@@ -177,7 +177,8 @@ disk, partition layout, kernel command line and manifest into
 that carries Magisk root files (a `root/` directory and the manifest's `root`
 record) has them verified by this checkout's `verify-magisk-boot.py`, first at
 the source and again on the staged copy, and staged with the rest; a `root/`
-with no record is refused.
+with no record is refused. A KernelSU release's `root` record names no file, so
+it stages without `root/`, and a `root/` beside it is refused.
 A developer build can stage an unsigned proof image instead
 (`stage-system-image.py --release DIR --unsigned-proof`), whose manifest stays
 a proof's, completed from the tracked image line and the accepted Android
@@ -250,16 +251,20 @@ the iPad harness reads, as Debug does. A launch that sets no `ANDARIUM_` or
   descriptors, and fails naming the changed paths and commits. The staged and
   packaged system disk must be the one of the accepted release installed below
   `.build/android/releases`, not only the one their own layout names, and the
-  Magisk root files and `root` record they carry are the installed release's
-  (none when it has none). It also
+  `root` record they carry, with its Magisk root files, is the installed
+  release's (none when it has none). The packaged system's record is KernelSU's
+  exactly when the packaged Android kernel has `CONFIG_KSU=y`, and names the
+  manager that kernel preloads; such a kernel is also checked against the
+  checkout's KernelSU fragment. It also
   refuses a packaged kernel whose Linux banner names a build user or host other
   than the neutral `kernarium@kernarium`. With `--aot` it also checks the AOT
   artifact: an archive embeds `UmlArm64Aot.framework` (made by the packaging
   step when the runtime links it, and embedded only then) only when
   `android/lineage-24/metadata/accepted-aot.env` accepts it for archives, and
   the framework's blob is the accepted one. A release that records no input trees, a
-  dirty input, or a staged or packaged artifact that is not the accepted one
-  (an unsigned proof image included) stops the archive; only the user decides to
+  dirty input, a staged or packaged artifact that is not the accepted one
+  (an unsigned proof image included), or a system and kernel of different
+  roots stops the archive; only the user decides to
   ship pending changes, by naming the release ID in `PENDING_INPUTS_DECISION`.
 - [Follow developer on X](#follow-developer-on-x) is carried by Release when
   the handle is in the ignored `Config/Developer.local.xcconfig` and the logo
@@ -863,6 +868,26 @@ address space holds, so this is a fallback.
   when an absent Magisk app is installed again (`RootInstallRule`), what becomes
   of the app when root is off (`RootOffRule`), and what a failed start with root
   does to the switch (`RootFallbackRule`).
+
+  A release with KernelSU (`KernelSURelease`: the manifest's KernelSU `root`
+  record, whose kernel the archive check holds to it) has the same switch,
+  warning, pause and cards, in the KernelSU manager's words (`RootKind`). Every
+  start of it states KernelSU's switch to the runtime (`android_kernelsu`,
+  runtime API 52: off, on, or safe), which reaches the kernel as a host-private
+  parameter (`--root=`); no Android property or command line carries it. The
+  record names the switch each boot stated (`SessionRecord.kernelSU`), and the
+  fallback, the boot step and the bug report read it as they read the ramdisk.
+  Before the boot screen ends, a boot with KernelSU on or in its safe mode
+  installs the preloaded manager for user 0 again from the image and, the first
+  time in a period of root being on and at every start in safe mode, opens it
+  (`KernelSUManagerStep`, through `MagiskAppOpening` with the manager's
+  package); the screen adds its step only when it does either, and a failure is
+  an alert. A boot with KernelSU off uninstalls the manager for user 0 with its
+  data kept, so that apps and the launcher do not see it, and does not ask the
+  guest again until a start with root has shown it. The pause also offers Start
+  in safe mode (KernelSU on with its modules off, for that start alone; the
+  pause stays) and Start without root. Magisk's and BusyBox's acknowledgements
+  are listed only for a release with Magisk.
 - **Input.** The shared [GuestHost input](../GuestHost/README.md) maps up to
   ten fingers onto the guest's display; the hardware keyboard and mouse are
   the next item. A touch the system takes over reaches
@@ -1667,9 +1692,9 @@ them). A tooling test fails when the Andarium project embeds a framework, or an
 iOS device prefix contract declares a component, that no entry covers
 ([`docs/testing.md`](../docs/testing.md#andarium)). Adding a library therefore
 means adding its entry to the script's table and running it. Magisk and BusyBox,
-which the Android release carries only with root, are listed only where the
-release the application carries has root (`requires_root`, answered from
-`AppModel.rootAvailable`): Magisk's page holds the GPL-3.0 text, which the
+which the Android release carries only with Magisk's root, are listed only where
+the release the application carries has it (`requires_root`, answered from
+`AppModel.rootAvailable` and `rootKind`): Magisk's page holds the GPL-3.0 text, which the
 generator takes from two upstream projects' own copies and refuses unless they
 agree, and each page says where the source of both is available (the Magisk
 project, at the tag of the version the release carries). The machine code

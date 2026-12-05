@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace {
 
@@ -64,6 +65,68 @@ void theWordComesBeforeTheLaterApisFields()
     require(KERNARIUM_RUNTIME_API_VERSION >= 47U);
 }
 
+/* A request of the current layout that states the KernelSU word `word`, and
+ * the Magisk word `root`. */
+kernarium_runtime_boot kernelSURequest(std::uint32_t word, std::uint32_t root = 0U)
+{
+    kernarium_runtime_boot boot = request(root);
+    boot.android_kernelsu = word;
+    return boot;
+}
+
+void eachKernelSUWordIsItsSwitchAndItsEmulatorArgument()
+{
+    struct Case {
+        std::uint32_t word;
+        KernelSU switch_;
+        std::string_view argument;
+    };
+    for (const Case& item : {
+             Case {KERNARIUM_RUNTIME_ANDROID_KERNELSU_UNSTATED, KernelSU::unstated, ""},
+             Case {KERNARIUM_RUNTIME_ANDROID_KERNELSU_OFF, KernelSU::off, "--root=off"},
+             Case {KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON, KernelSU::on, "--root=on"},
+             Case {KERNARIUM_RUNTIME_ANDROID_KERNELSU_SAFE, KernelSU::safe, "--root=safe"},
+         }) {
+        const auto switch_ = kernelSU(kernelSURequest(item.word));
+        require(switch_ && *switch_ == item.switch_);
+        require(emulatorArgument(*switch_) == item.argument);
+    }
+    /* A zeroed request, as Kernarium makes one, states none. */
+    kernarium_runtime_boot zeroed {};
+    zeroed.struct_size = static_cast<std::uint32_t>(sizeof(zeroed));
+    require(kernelSU(zeroed) == KernelSU::unstated);
+}
+
+void aWordThatIsNoSwitchOrTwoRootsCannotBeRun()
+{
+    require(!kernelSU(kernelSURequest(4U)));
+    require(!kernelSU(kernelSURequest(0xffffffffU)));
+    /* KernelSU on, or in safe mode, beside the Magisk ramdisk is two roots;
+     * off beside it states only that the kernel's is off. */
+    require(!kernelSU(kernelSURequest(KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON, 1U)));
+    require(!kernelSU(kernelSURequest(KERNARIUM_RUNTIME_ANDROID_KERNELSU_SAFE, 1U)));
+    require(kernelSU(kernelSURequest(KERNARIUM_RUNTIME_ANDROID_KERNELSU_OFF, 1U)) ==
+            KernelSU::off);
+}
+
+void aRequestThatEndsBeforeTheKernelSUWordNeverStatesIt()
+{
+    kernarium_runtime_boot boot = kernelSURequest(KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON);
+    boot.struct_size = static_cast<std::uint32_t>(bootSizeBeforeKernelSU);
+    require(kernelSU(boot) == KernelSU::unstated);
+    boot.struct_size = static_cast<std::uint32_t>(
+        bootSizeBeforeKernelSU + sizeof(boot.android_kernelsu) - 1U);
+    require(kernelSU(boot) == KernelSU::unstated);
+    /* Bytes past an older request are not read, whatever they hold. */
+    boot.android_kernelsu = 0xffffffffU;
+    require(kernelSU(boot) == KernelSU::unstated);
+    boot = kernelSURequest(KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON);
+    boot.struct_size = static_cast<std::uint32_t>(
+        bootSizeBeforeKernelSU + sizeof(boot.android_kernelsu));
+    require(kernelSU(boot) == KernelSU::on);
+    require(KERNARIUM_RUNTIME_API_VERSION >= 52U);
+}
+
 } // namespace
 
 int main()
@@ -77,6 +140,12 @@ int main()
          aRequestThatEndsBeforeTheWordNeverStatesIt},
         {"the-word-comes-before-the-later-apis-fields",
          theWordComesBeforeTheLaterApisFields},
+        {"each-kernelsu-word-is-its-switch-and-its-emulator-argument",
+         eachKernelSUWordIsItsSwitchAndItsEmulatorArgument},
+        {"a-word-that-is-no-switch-or-two-roots-cannot-be-run",
+         aWordThatIsNoSwitchOrTwoRootsCannotBeRun},
+        {"a-request-that-ends-before-the-kernelsu-word-never-states-it",
+         aRequestThatEndsBeforeTheKernelSUWordNeverStatesIt},
     };
     return uml::testing::runNamedTests(tests);
 }

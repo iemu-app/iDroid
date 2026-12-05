@@ -8,8 +8,11 @@ installed release: the read-only system disk `guest/system.img`, its
 `release-manifest.json`, and, when the release carries them, the Magisk root
 files under `root/` (a patched copy of its `init_boot` and the official APK),
 which are checked against the manifest's root record, the release's own
-`init_boot` and the APK. The runtime boots from that directory and keeps the
-guest's /data and /metadata in folders of their own. The staged files are copies of
+`init_boot` and the APK. A release whose root is KernelSU has a root record
+that names no file and no `root/`: the record is checked for its form, and
+scripts/check-embedded-artifacts.py ties it to the packaged kernel. The runtime
+boots from that directory and keeps the guest's /data and /metadata in folders
+of their own. The staged files are copies of
 an accepted release, which is checked against its own manifest and layout; this
 script neither builds nor signs anything.
 
@@ -52,6 +55,7 @@ for _tools in (ROOT / "kernel/common/artifacts", ROOT / "android/lineage-24/tool
     if str(_tools) not in sys.path:
         sys.path.insert(0, str(_tools))
 import contract_checks  # noqa: E402
+import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 
 MANIFEST = "release-manifest.json"
@@ -211,14 +215,19 @@ def check_root(release: Path, manifest: dict) -> list[str]:
     (the record, both files, and the patched image against the release's own
     init_boot and the APK), the same check the installer runs, which stage() runs
     again on the staged copy; the pinned Magisk release is the producer's rule, not
-    asked here. A root/ directory without a record is refused.
+    asked here. A root/ directory without a record, or beside a KernelSU record,
+    which declares no file, is refused.
     """
     record = manifest.get(ROOT_RECORD)
     if record is None:
         if os.path.lexists(release / ROOT_DIRECTORY):
             raise StageError("the release has a root/ its manifest does not declare a root record for")
         return []
-    magisk_image.validate_root_record(record, lambda message: StageError(f"the manifest's root record: {message}"))
+    kernelsu_root.validate_root_record(record, lambda message: StageError(f"the manifest's root record: {message}"))
+    if kernelsu_root.is_kernelsu(record):
+        if os.path.lexists(release / ROOT_DIRECTORY):
+            raise StageError("the release has a root/ beside its KernelSU root record, which declares no root files")
+        return []
     verify_root_files(release)
     return [record["boot_image"]["path"], record["apk"]["path"]]
 
@@ -497,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
 
     notes: list[str] = []
     root_files: list[str] = []
+    root_record = None
     try:
         accepted = None
         release = arguments.release
@@ -530,12 +540,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             check_release(release, manifest, accepted)
         root_files = check_root(release, manifest)
+        root_record = manifest.get(ROOT_RECORD)
         if notes and root_files:
             notes.append("root files: checked against the proof's own init_boot and the APK, as a release's are")
         stage(release, arguments.output, staged_manifest, root_files)
     except StageError as error:
         fail(str(error))
-    with_root = " with Magisk root files" if root_files else ""
+    with_root = (
+        " with KernelSU root" if kernelsu_root.is_kernelsu(root_record)
+        else " with Magisk root files" if root_files else "")
     if notes:
         print(f"staged UNSIGNED PROOF {manifest['product_family']} {manifest['release_id']}{with_root}: {arguments.output}")
         for note in notes:

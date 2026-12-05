@@ -280,7 +280,17 @@ enum {
  * applications and the guest's firewall work; _NONE leaves the guest only
  * its loopback. Zero, and a request whose struct_size does not cover the
  * field, is _HOST; another value fails the run with
- * -UML_EMULATOR_INVALID_ARGUMENT. A Linux guest ignores it. */
+ * -UML_EMULATOR_INVALID_ARGUMENT. A Linux guest ignores it.
+ *
+ * android_kernelsu (runtime API 52) is the KernelSU switch of a kernel built
+ * with KernelSU, for every boot and restart of the run: OFF, ON, or SAFE (on,
+ * with its modules disabled), which the runtime gives the emulator as
+ * --root=off|on|safe, a host-private kernel parameter the guest cannot read
+ * (darwin/README.md). UNSTATED, and a request whose struct_size does not cover
+ * the field, pass nothing, which a KernelSU kernel takes as off. ON and SAFE
+ * with android_root, two root solutions at once, and any other value fail the
+ * run with -UML_EMULATOR_INVALID_ARGUMENT. Each boot's session record names
+ * the stated switch ("kernelsu off|on|safe"). A Linux guest ignores it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
@@ -291,6 +301,13 @@ enum {
     KERNARIUM_RUNTIME_NETWORK_HOST = 0,
     KERNARIUM_RUNTIME_NETWORK_TPROXY = 1,
     KERNARIUM_RUNTIME_NETWORK_NONE = 2,
+};
+
+enum {
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_UNSTATED = 0,
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_OFF = 1,
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON = 2,
+    KERNARIUM_RUNTIME_ANDROID_KERNELSU_SAFE = 3,
 };
 
 typedef struct kernarium_runtime_boot {
@@ -325,6 +342,7 @@ typedef struct kernarium_runtime_boot {
     const char* android_host_media_path;
     const char* android_display_cutout;
     uint32_t network_mode;
+    uint32_t android_kernelsu;
 } kernarium_runtime_boot;
 
 /* What a launch's host GPU budget comes to, as the runtime evaluates it for

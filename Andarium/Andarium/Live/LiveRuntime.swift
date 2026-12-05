@@ -781,12 +781,16 @@ final class LiveRuntime: RuntimeDriver {
             compassAvailable: motion.compassAvailable, highRefresh: asksForHighRefresh)
         let cameraMode = cameraBootMode()
         let cameraPath = cameraDirectory.map { Self.prepareCalibrationDirectory($0) }?.path
-        // Root: the release's Magisk ramdisk for every normal boot of this run;
-        // the model decided it before the start and wrote it with the guest.
+        // Root: the release's Magisk ramdisk, or KernelSU's switch, for every
+        // normal boot of this run; the model decided it before the start and
+        // wrote it with the guest.
         let rootBoot = run.mode == .normal && run.guest.root.startRooted && rootRelease != nil
         // The network the person chose, which holds for the whole run.
         let networkMode = Self.networkBootMode(run.guest.network)
         print("Andarium: network \(run.guest.network.rawValue)")
+        let kernelSU = Self.kernelSUWord(
+            releaseCarriesKernelSU: kernelSURelease != nil,
+            rooted: run.mode == .normal && run.guest.root.startRooted, safeMode: run.guest.root.startSafeMode)
         let memoryMiB = UInt32(run.guest.memoryMiB)
         runMemoryMiB = run.guest.memoryMiB
         let processorCount = UInt32(run.guest.cores)
@@ -827,7 +831,7 @@ final class LiveRuntime: RuntimeDriver {
                 width: width, height: height, dotsPerInch: dotsPerInch, memoryMiB: memoryMiB,
                 processorCount: processorCount, adbKeyLine: adbKeyLine, timeZone: timeZone,
                 sessionRecordPath: sessionRecordPath, hostFeatures: hostFeatures, cameraMode: cameraMode,
-                cameraPath: cameraPath, extras: extras, rootBoot: rootBoot,
+                cameraPath: cameraPath, extras: extras, rootBoot: rootBoot, kernelSU: kernelSU,
                 sharedStoragePath: sharedStoragePath, displayCutout: displayCutout, networkMode: networkMode
             )
             stop.end()
@@ -842,7 +846,7 @@ final class LiveRuntime: RuntimeDriver {
         width: UInt32, height: UInt32, dotsPerInch: UInt32, memoryMiB: UInt32,
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
         hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBoot: Bool,
-        sharedStoragePath: String?, displayCutout: String?, networkMode: UInt32
+        kernelSU: UInt32, sharedStoragePath: String?, displayCutout: String?, networkMode: UInt32
     ) -> Int32 {
         dataFolderPath.withCString { dataFolder in
             releasePath.withCString { release in
@@ -892,6 +896,8 @@ final class LiveRuntime: RuntimeDriver {
                                 request.use_jit = extras.jit ? 1 : 0
                                 // The release's Magisk-patched ramdisk, or its own.
                                 request.android_root = rootBoot ? 1 : 0
+                                // KernelSU's switch, for a release whose kernel has it.
+                                request.android_kernelsu = kernelSU
                                 // The guest's TCP and UDP on the device's own sockets, bound as
                                 // Android binds them: a listener on 127.0.0.1 serves this device,
                                 // one on 0.0.0.0 or :: the network too, as on a phone.
@@ -959,6 +965,15 @@ final class LiveRuntime: RuntimeDriver {
         model?.camera?.refresh()
         guard let model else { return UInt32(KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED) }
         return Self.cameraBootMode(model.cameraMode, mayTurnLive: model.cameraMayTurnLive)
+    }
+
+    /// The KernelSU switch the boot request states (`android_kernelsu`): none
+    /// for a release without KernelSU, and for one with it off, on, or in its
+    /// safe mode, as the model decided the start.
+    nonisolated static func kernelSUWord(releaseCarriesKernelSU: Bool, rooted: Bool, safeMode: Bool) -> UInt32 {
+        guard releaseCarriesKernelSU else { return UInt32(KERNARIUM_RUNTIME_ANDROID_KERNELSU_UNSTATED) }
+        guard rooted else { return UInt32(KERNARIUM_RUNTIME_ANDROID_KERNELSU_OFF) }
+        return safeMode ? UInt32(KERNARIUM_RUNTIME_ANDROID_KERNELSU_SAFE) : UInt32(KERNARIUM_RUNTIME_ANDROID_KERNELSU_ON)
     }
 
     /// The runtime's word for the mode a run starts with (KernariumRuntime.h).
@@ -1110,6 +1125,10 @@ final class LiveRuntime: RuntimeDriver {
     /// with none. The run asks the runtime for the release's own Magisk ramdisk
     /// only while `Guest.root.startRooted` says so.
     var rootRelease: RootRelease?
+    /// The KernelSU root the carried release holds, read at launch; nil for a
+    /// release with none. Every run of such a release states KernelSU's switch
+    /// (`kernelSUWord`).
+    var kernelSURelease: KernelSURelease?
 
     var rootApkURL: URL? { rootRelease?.apkURL(in: storage.releaseDirectory) }
 

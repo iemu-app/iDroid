@@ -332,6 +332,26 @@ class BootAndroidTests(unittest.TestCase):
         self.assertFalse(any(argument.startswith("--android-root=") for argument in command))
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--root=/some/boot.img"])
+        # KernelSU's safe mode is no Magisk boot.
+        with self.assertRaises(boot_android.LauncherError):
+            boot_android.emulator_command(
+                boot_android.parse_arguments(["--root=safe"]), Path("/r"), Path("/i"), Path("/e"))
+
+    def test_a_kernelsu_release_states_its_switch_on_off_or_safe(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+            release = Path(temporary)
+            (release / "release-manifest.json").write_text(json.dumps({
+                "schema_version": 9,
+                "root": {"kernelsu": {
+                    "manager_package": "com.resukisu.resukisu",
+                    "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk",
+                }},
+            }))
+            for arguments, switch in (([], "off"), (["--root"], "on"), (["--root=safe"], "safe")):
+                command = boot_android.emulator_command(
+                    boot_android.parse_arguments(arguments), release, Path("/i"), Path("/e"))
+                self.assertEqual([a for a in command if a.startswith("--root")], [f"--root={switch}"])
+                self.assertNotIn("--android-root", command)
 
     def test_accepted_descriptor_selects_installed_release(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:

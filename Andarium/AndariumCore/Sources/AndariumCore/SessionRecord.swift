@@ -52,6 +52,11 @@ public struct SessionRecord: Equatable, Sendable {
     /// Magisk-patched one. The record of a boot the runtime never began has
     /// none, and neither has a word this reader does not know.
     public var ramdisk: BootRamdisk?
+    /// The KernelSU switch the boot stated to a kernel built with it, when the
+    /// record says (the runtime writes it for a boot that stated one, after the
+    /// ramdisk). A boot that stated none has none, and neither has a word this
+    /// reader does not know.
+    public var kernelSU: BootKernelSU?
 
     public enum BootProgress: String, Equatable, Sendable {
         case completed, unfinished, unobserved
@@ -60,6 +65,17 @@ public struct SessionRecord: Equatable, Sendable {
     public enum BootRamdisk: String, Equatable, Sendable {
         case stock, root
     }
+
+    public enum BootKernelSU: String, Equatable, Sendable {
+        case off, on, safe
+
+        /// The boot ran with KernelSU: on, or in its safe mode.
+        public var rooted: Bool { self != .off }
+    }
+
+    /// The boot ran with root: the Magisk ramdisk, or KernelSU on or in its
+    /// safe mode.
+    public var bootedRooted: Bool { ramdisk == .root || kernelSU?.rooted == true }
     /// How many times the guest had restarted in the process before this
     /// session, for a guest whose boot the record follows.
     public var restarts: Int?
@@ -140,6 +156,7 @@ public struct SessionRecord: Equatable, Sendable {
         bootFinished = fields["boot"].flatMap { ["completed": true, "unfinished": false][$0] }
         bootProgress = fields["boot"].flatMap(BootProgress.init(rawValue:))
         ramdisk = fields["ramdisk"].flatMap(BootRamdisk.init(rawValue:))
+        kernelSU = fields["kernelsu"].flatMap(BootKernelSU.init(rawValue:))
         restarts = fields["restarts"].flatMap { Int($0) }
         terms = fields["terms"]
         peakTerms = fields["peak-terms"]

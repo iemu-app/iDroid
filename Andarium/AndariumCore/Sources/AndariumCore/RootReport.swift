@@ -11,27 +11,31 @@ public enum RootReport {
     public static let name = "andarium/root.txt"
 
     /// `lastBoot` is the ramdisk the last boot used as the runtime's record of
-    /// that boot says (`SessionRecord.ramdisk`), nil when no record says.
+    /// that boot says (`SessionRecord.ramdisk`), nil when no record says. A
+    /// release with KernelSU (`kernelSU`) is reported by its own lines, with
+    /// the switch the last boot stated (`lastKernelSU`, `SessionRecord.kernelSU`).
     public static func entry(
-        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil
+        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil,
+        kernelSU: KernelSURelease? = nil, lastKernelSU: SessionRecord.BootKernelSU? = nil
     ) -> BugReportArchive.Entry {
-        .init(name: name, data: Data(text(state: state, release: release, lastBoot: lastBoot).utf8))
+        .init(
+            name: name,
+            data: Data(
+                text(state: state, release: release, lastBoot: lastBoot, kernelSU: kernelSU, lastKernelSU: lastKernelSU)
+                    .utf8))
     }
 
     public static func text(
-        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil
+        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil,
+        kernelSU: KernelSURelease? = nil, lastKernelSU: SessionRecord.BootKernelSU? = nil
     ) -> String {
+        if let kernelSU { return kernelSUText(state: state, release: kernelSU, lastBoot: lastKernelSU) }
         let booted = lastBoot.map { $0 == .root ? "yes" : "no" } ?? "unknown"
         var lines = [
             "root switch: \(state.on ? "on" : "off")",
             "last start booted the Magisk ramdisk: \(booted)",
         ]
-        switch state.attention {
-        case .failedStart?: lines.append("paused: a start with root ended before Android booted")
-        case .turnedOffAfterFailure?: lines.append("turned off: a start with root ended before Android booted")
-        case .stoppedStart?: lines.append("a start with root was stopped before Android booted")
-        case nil: break
-        }
+        lines.append(contentsOf: attentionLines(state.attention))
         lines.append("the release carries root: \(release.map { "Magisk \($0.versionName) (\($0.versionCode))" } ?? "no")")
         lines.append(
             "Magisk app version code the application recorded: \(state.appVersionCode.map(String.init) ?? "none")")
@@ -48,5 +52,27 @@ public enum RootReport {
             }
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func kernelSUText(state: RootState, release: KernelSURelease, lastBoot: SessionRecord.BootKernelSU?) -> String {
+        var lines = [
+            "root switch: \(state.on ? "on" : "off")",
+            "last start's KernelSU switch: \(lastBoot?.rawValue ?? "unknown")",
+        ]
+        lines.append(contentsOf: attentionLines(state.attention))
+        lines.append("the release carries root: KernelSU (manager \(release.managerPackage))")
+        lines.append(
+            "KernelSU manager opened in this period of root: \(state.managerOpened.map { $0 ? "yes" : "tried, not on the screen" } ?? "no")")
+        lines.append("KernelSU manager hidden for starts without root: \(state.managerHidden ? "yes" : "no")")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func attentionLines(_ attention: RootState.Attention?) -> [String] {
+        switch attention {
+        case .failedStart?: ["paused: a start with root ended before Android booted"]
+        case .turnedOffAfterFailure?: ["turned off: a start with root ended before Android booted"]
+        case .stoppedStart?: ["a start with root was stopped before Android booted"]
+        case nil: []
+        }
     }
 }

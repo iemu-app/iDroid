@@ -50,7 +50,10 @@ final class StubDriver: RuntimeDriver {
         // uses; a test that plays a boot that never began, or one of
         // another ramdisk, sets `sessionRecord` itself.
         if recordsTheBoot {
-            let ramdisk = guest.root.startRooted ? "root" : "stock"
+            // A release with KernelSU boots its own ramdisk and states the switch.
+            let ramdisk = guest.root.startRooted && kernelSURelease == nil ? "root" : "stock"
+            let kernelSU = kernelSURelease == nil
+                ? "" : "kernelsu \(guest.root.startRooted ? (guest.root.startSafeMode ? "safe" : "on") : "off")\n"
             sessionRecord = SessionRecord(text: """
                 uml-session 8
                 state running
@@ -61,7 +64,7 @@ final class StubDriver: RuntimeDriver {
                 boot unobserved
                 restarts 0
                 ramdisk \(ramdisk)
-
+                \(kernelSU)
                 """)
         }
     }
@@ -98,6 +101,7 @@ final class StubDriver: RuntimeDriver {
     /// test with root plays them (`RootStartTests`); none for any other.
     var rootRelease: RootRelease?
     var rootApkURL: URL?
+    var kernelSURelease: KernelSURelease?
     var guestShell: (any GuestShell)?
     /// The runtime's record of the run that was begun, as the test plays it.
     var sessionRecord: SessionRecord?

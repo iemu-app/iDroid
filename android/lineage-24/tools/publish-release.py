@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pinned_source  # noqa: E402
 import sign_release  # noqa: E402
+import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 from release_common import (  # noqa: E402
     DIRECTORY_PREFIX,
@@ -31,6 +32,7 @@ from release_common import (  # noqa: E402
     SCHEMA_VERSION,
     error,
     fail,
+    parse_config,
     parse_env,
     payload_specs,
     read_routes,
@@ -172,6 +174,69 @@ def sdk_identity(darwin_sdk: Path) -> str:
     return "MacOSX.sdk (version unavailable)"
 
 
+def kernel_root_record(kernelsu: bool, config: dict[str, str]) -> dict | None:
+    """The KernelSU root record of a release whose kernel has `config`: with
+    --kernelsu, the manager the kernel preloads; otherwise none, and the kernel
+    carries no KernelSU."""
+    record = kernelsu_root.kernel_record(config)
+    if not kernelsu:
+        if record is not None:
+            fail(
+                "the kernel artifact carries KernelSU (CONFIG_KSU=y), the root of a release "
+                "published with --kernelsu"
+            )
+        return None
+    if record is None:
+        fail(
+            "--kernelsu publishes the KernelSU kernel (build-kernel.sh --product android "
+            f"--kernelsu), and the kernel artifact has CONFIG_KSU={config.get('CONFIG_KSU', 'absent')}"
+        )
+    return kernelsu_root.validate_kernelsu_record(
+        record, lambda message: error(f"the kernel artifact's preloaded KernelSU manager: {message}"))
+
+
+def check_build_root(archive: zipfile.ZipFile, record: dict | None) -> None:
+    """The image's build configuration makes the root the publisher was given: a
+    KernelSU release (`record`) is an image built with KernelSU and its manager,
+    which it holds at the path the kernel preloads; any other is an image built
+    without KernelSU. An image without the record (an upstream build) has no root."""
+    try:
+        info = archive.getinfo(kernelsu_root.BUILD_CONFIG_MEMBER)
+    except KeyError:
+        data = None
+    else:
+        if info.is_dir() or info.file_size > 1 << 20:
+            fail(f"{kernelsu_root.BUILD_CONFIG_MEMBER} has an unsafe size")
+        data = archive.read(info)
+    chosen, manager = kernelsu_root.build_root(data, error)
+    if record is None:
+        if chosen:
+            fail(
+                f"the image is built with KernelSU ({kernelsu_root.ROOT_OPTION}=y in "
+                f"{kernelsu_root.BUILD_CONFIG_MEMBER}): publish it with --kernelsu"
+            )
+        return
+    if not chosen:
+        fail(
+            f"--kernelsu publishes an image built with KernelSU, and {kernelsu_root.BUILD_CONFIG_MEMBER} "
+            f"{'does not set' if data is not None else 'is missing, so it cannot set'} "
+            f"{kernelsu_root.ROOT_OPTION}=y"
+        )
+    if not manager:
+        fail(
+            f"--kernelsu publishes KernelSU with its manager, and the image is built without it "
+            f"({kernelsu_root.BUILD_CONFIG_MEMBER} does not set {kernelsu_root.MANAGER_OPTION}=y)"
+        )
+    path = record[kernelsu_root.KERNELSU_KEY]["manager_path"]
+    member = kernelsu_root.archive_member(path)
+    try:
+        apk = archive.getinfo(member)
+    except KeyError:
+        fail(f"the image does not preload the KernelSU manager the kernel names: no {member} for {path}")
+    if apk.is_dir() or apk.file_size <= 0:
+        fail(f"the preloaded KernelSU manager {member} is not a nonempty file")
+
+
 def write_receipt(path: Path, rows: list[tuple[str, object]]) -> None:
     lines = ["key\tvalue"]
     for key, raw_value in rows:
@@ -246,7 +311,16 @@ def main() -> None:
     root.add_argument(
         "--without-root",
         action="store_true",
-        help="publish a release without root/: it has no Magisk root files",
+        help="publish a release without root: no root/ files and a kernel without KernelSU",
+    )
+    root.add_argument(
+        "--kernelsu",
+        action="store_true",
+        help=(
+            "publish a KernelSU release: the kernel artifact is the KernelSU kernel, the "
+            "image is built with KernelSU and its manager, and the manifest's root record "
+            "names the manager the kernel preloads; the release has no root/ files"
+        ),
     )
     args = parser.parse_args()
 
@@ -323,6 +397,7 @@ def main() -> None:
     kernel_config = kernel_payload / "config"
     kernel_release_file = kernel_payload / "kernel.release"
     verify_kernel_config(kernel_artifact, android_root, enforce_tracked_policy=True)
+    kernelsu = kernel_root_record(args.kernelsu, parse_config(kernel_config))
     # The unsigned build is the input. Signing rebuilds its images, and the
     # disk is assembled from the signed archive, so everything below
     # verifies and publishes the signed artifacts.
@@ -391,7 +466,7 @@ def main() -> None:
     ])
     verify_disk_boot_payloads(disk, disk_layout, android_root, structural=False)
     root_dir = disk_dir / magisk_image.ROOT_DIRECTORY
-    root = None
+    root = kernelsu
     if magisk_apk is not None:
         # The files assemble-image.sh made from the signed disk, and the record the
         # manifest keeps of them; verify_release below checks them against the
@@ -399,7 +474,10 @@ def main() -> None:
         root_dir = regular_directory(root_dir, "root files directory")
         root = root_record(root_dir, disk, disk_layout)
     elif root_dir.exists() or root_dir.is_symlink():
-        fail("assemble-image.sh made root files that --without-root does not publish")
+        fail(
+            "assemble-image.sh made root files that "
+            f"{'--kernelsu' if kernelsu is not None else '--without-root'} does not publish"
+        )
 
     java_candidates = (
         aosp_source / "prebuilts/jdk/jdk21/linux-x86/bin/java",
@@ -414,6 +492,7 @@ def main() -> None:
     except (OSError, zipfile.BadZipFile) as error:
         fail(f"cannot open target-files archive: {error}")
     with archive:
+        check_build_root(archive, kernelsu)
         system_properties = read_properties(archive, "SYSTEM/build.prop")
         vendor_properties = read_properties(archive, "VENDOR/build.prop")
         build_id = property_value(
@@ -498,7 +577,7 @@ def main() -> None:
 
             copy_regular(disk, staging / "guest/system.img")
             if root is not None:
-                for relative in magisk_image.root_payload_specs(root):
+                for relative in kernelsu_root.root_payload_specs(root):
                     copy_regular(disk_dir / relative, staging / relative)
 
             resolved_manifest = run(
@@ -548,7 +627,12 @@ def main() -> None:
                     for name, digest in sorted(certificate_digests.items())
                 ),
             ]
-            if root is not None:
+            if kernelsu is not None:
+                receipt_rows += [
+                    ("root_kernelsu_manager_package", kernelsu["kernelsu"]["manager_package"]),
+                    ("root_kernelsu_manager_path", kernelsu["kernelsu"]["manager_path"]),
+                ]
+            elif root is not None:
                 receipt_rows += [
                     ("root_magisk", f"{root['magisk']['name']} {root['magisk']['version_name']}"),
                     ("root_apk_sha256", root["apk"]["sha256"]),
@@ -603,7 +687,8 @@ def main() -> None:
                         "explicit pinned linker",
                         "explicit AOSP VINTF checker",
                         "signed with a private release key set",
-                        *(["pinned Magisk root files"] if root is not None else []),
+                        *(["pinned Magisk root files"] if magisk_apk is not None else []),
+                        *(["KernelSU kernel with its preloaded manager"] if kernelsu is not None else []),
                     ],
                     "builder": {
                         "os": platform.platform(),

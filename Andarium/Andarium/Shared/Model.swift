@@ -597,6 +597,10 @@ final class AppModel {
     /// The device application reads it from the staged release; nothing else
     /// sets it.
     var rootAvailable = false
+    /// Which root that release holds, while `rootAvailable`: the words Home
+    /// and the boot screen use, the boot step and the starts a pause offers
+    /// follow it. The device application reads it with `rootAvailable`.
+    var rootKind: RootKind = .magisk
     /// The alert that asks before root is turned on is up (`Model+Root.swift`).
     var rootWarningShowing = false
     /// The boot screen's Magisk app step is under way: Android has booted with
@@ -631,6 +635,10 @@ final class AppModel {
     /// was moved aside.
     @ObservationIgnored
     var previousBootRamdisk: SessionRecord.BootRamdisk?
+    /// The KernelSU switch the last boot before the run under way stated, as
+    /// its record said, the same way.
+    @ObservationIgnored
+    var previousBootKernelSU: SessionRecord.BootKernelSU?
     /// The running guest's screen is a tablet's, by its resolution and
     /// density, and its launcher opens desktop windows
     /// (`LauncherMode.offersChoice`): its Settings switch tablet and PC mode.
@@ -998,6 +1006,7 @@ final class AppModel {
         print("Andarium: \(previous.record.summary)")
         if guest != nil, let notice = previous.notice { self.notice = notice }
         previousBootRamdisk = previous.record.ramdisk
+        previousBootKernelSU = previous.record.kernelSU
         // A start with root that ended before Android booted is told by the
         // record alone, which names the ramdisk of the boot that ended: a
         // guest kernel's panic ends the process, so no run end is seen
@@ -2000,7 +2009,7 @@ final class AppModel {
     /// operation under way is not a reason to say anything: the start is
     /// ignored, as the screens offer none while one runs (`snapshotGate`); a
     /// rename is not one, and the start waits for it.
-    func start(_ mode: StartMode, withoutRoot: Bool = false) {
+    func start(_ mode: StartMode, withoutRoot: Bool = false, rootSafeMode: Bool = false) {
         guard !snapshotActivity.holdsGuestFiles else { return }
         // A pause of root decided from the previous session's record and not
         // saved yet is settled first: the run's own record replaces that one.
@@ -2024,12 +2033,17 @@ final class AppModel {
             if case let .update(from, _) = plan { bootFrom = from } else { bootFrom = nil }
             rootAppInstalling = false
             bootRun &+= 1
-            // Whether this start asks for the Magisk ramdisk. Nothing of it is
-            // saved: which ramdisk a boot used is the runtime's record of that
-            // boot (`SessionRecord.ramdisk`).
+            // Whether this start asks for root: the Magisk ramdisk, or KernelSU
+            // on or in its safe mode. Nothing of it is saved: what a boot used
+            // is the runtime's record of that boot (`SessionRecord.ramdisk`,
+            // `.kernelSU`).
             if let current = guest {
-                guest?.root.startRooted = current.bootsRooted(
-                    mode: mode, releaseCarriesRoot: rootAvailable, withoutRootOnce: withoutRoot)
+                // "Start in safe mode" is KernelSU's, for this start alone.
+                let asked = current.rootStart(
+                    mode: mode, releaseRoot: rootAvailable ? rootKind : nil, withoutRootOnce: withoutRoot,
+                    safeModeOnce: rootSafeMode)
+                guest?.root.startRooted = asked != .off
+                guest?.root.startSafeMode = asked == .safe
                 // "Start without root" is the person's answer to a stopped start.
                 if withoutRoot, current.root.attention == .stoppedStart { guest?.root.attention = nil }
             }
@@ -2039,7 +2053,9 @@ final class AppModel {
                 // root (the alert says the settings were not saved).
                 if !persistNow(), begun.root.startRooted {
                     begun.root.startRooted = false
+                    begun.root.startSafeMode = false
                     guest?.root.startRooted = false
+                    guest?.root.startSafeMode = false
                 }
                 driver.begin(guest: begun, mode: mode, kind: kind)
             }

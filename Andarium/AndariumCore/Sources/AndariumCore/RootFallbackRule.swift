@@ -8,8 +8,9 @@ import Foundation
 public enum RootFallbackRule {
     public enum Behaviour: Sendable {
         /// Starts boot without root until the person says what to do. The
-        /// switch stays on and Home marks it paused, with the two ways out:
-        /// try with root again, or turn it off.
+        /// switch stays on and Home marks it paused, with the ways out: try
+        /// with root again, or turn it off (and, with KernelSU, start once in
+        /// its safe mode or without root).
         case bootStockOnce
         /// The switch turns itself off, and Home says so.
         case turnOff
@@ -22,7 +23,8 @@ public enum RootFallbackRule {
 
     /// Whether a session record, read at the next launch or at the end of a
     /// run, is the end of a start with root that never finished booting: the
-    /// record says the boot used the Magisk ramdisk, the guest's kernel
+    /// record says the boot used the Magisk ramdisk or ran with KernelSU on or
+    /// in its safe mode (`SessionRecord.bootedRooted`), the guest's kernel
     /// panicked, crashed or ended the process with an error status, and the
     /// console had not said that Android booted, whether or not init had
     /// printed anything ("boot unobserved" is a failed start, as the first
@@ -34,7 +36,7 @@ public enum RootFallbackRule {
     /// system or the person ended the process), a host fault, an orderly end
     /// and a hibernation failure are ordinary and take today's paths.
     public static func endedBeforeBoot(_ record: SessionRecord) -> Bool {
-        guard !record.running, record.ramdisk == .root else { return false }
+        guard !record.running, record.bootedRooted else { return false }
         switch record.bootProgress {
         case .unfinished?, .unobserved?: break
         case .completed?, nil: return false
@@ -57,6 +59,7 @@ public enum RootFallbackRule {
     @discardableResult
     public static func failed(_ state: inout RootState, behaviour: Behaviour = RootFallbackRule.behaviour) -> Bool {
         state.startRooted = false
+        state.startSafeMode = false
         switch behaviour {
         case .bootStockOnce:
             state.attention = .failedStart

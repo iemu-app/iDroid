@@ -24,6 +24,7 @@ if _ARTIFACTS not in sys.path:
 from contract_checks import ContractChecks, parse_config, parse_json_object, sha256_path  # noqa: E402
 from kernel_artifact import verify_config_policy  # noqa: E402
 
+import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 import release_inputs  # noqa: E402
 
@@ -40,14 +41,16 @@ parse_env = _CHECKS.parse_env
 # Schema 7 records the object IDs of the release's input paths (outer.input_trees,
 # android/lineage-24/support/release/input-paths.tsv). Schema 8 may also carry the
 # Magisk root files of the release (the `root` record and its two files under
-# root/); a release without them is valid. Releases of schema 6 were published
-# before the input trees and stay valid as history, and so do those of schema 7;
-# a release is built as the newest schema.
+# root/), and schema 9 that or a KernelSU root record, which names no file
+# (kernelsu_root.py); a release without root is valid. Releases of schema 6 were
+# published before the input trees and stay valid as history, and so do those of
+# schema 7 and 8; a release is built as the newest schema.
 LEGACY_SCHEMA_VERSION = 6
 INPUT_TREES_SCHEMA = 7
 ROOT_SCHEMA = magisk_image.ROOT_SCHEMA
-SCHEMA_VERSION = ROOT_SCHEMA
-SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, INPUT_TREES_SCHEMA, ROOT_SCHEMA)
+KERNELSU_SCHEMA = kernelsu_root.KERNELSU_SCHEMA
+SCHEMA_VERSION = KERNELSU_SCHEMA
+SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, INPUT_TREES_SCHEMA, ROOT_SCHEMA, KERNELSU_SCHEMA)
 ROOT_KEY = "root"
 PRODUCT_FAMILY = "lineage-24-mainline-6.18-4k"
 DIRECTORY_PREFIX = "lineage24-mainline6.18-4k-"
@@ -237,8 +240,8 @@ ACCEPTANCE_FIELDS = (
 )
 LEGACY_ACCEPTANCE_KEYS = {key for key, _ in ACCEPTANCE_FIELDS}
 INPUT_TREES_ACCEPTANCE_KEYS = LEGACY_ACCEPTANCE_KEYS | {INPUT_TREES_KEY}
-# A schema 8 descriptor also binds the root record the reviewer saw, or its absence,
-# so a release with root files and one without never share a descriptor.
+# A descriptor of schema 8 and later also binds the root record the reviewer saw, or
+# its absence, so releases with different roots, or none, never share a descriptor.
 ACCEPTANCE_KEYS = INPUT_TREES_ACCEPTANCE_KEYS | {ROOT_RECORD_KEY}
 
 
@@ -246,7 +249,7 @@ def payload_specs(manifest: dict) -> dict[str, tuple[str, str]]:
     """The inventory role and format of every file a manifest's release holds."""
     specs = dict(PAYLOAD_SPECS)
     if ROOT_KEY in manifest:
-        specs.update(magisk_image.root_payload_specs(manifest[ROOT_KEY]))
+        specs.update(kernelsu_root.root_payload_specs(manifest[ROOT_KEY]))
     return specs
 
 
@@ -270,7 +273,7 @@ def validate_manifest(value: object) -> dict:
     if ROOT_KEY in manifest:
         if schema_version < ROOT_SCHEMA:
             fail(f"a schema {schema_version} release manifest cannot carry a root record")
-        magisk_image.validate_root_record(manifest[ROOT_KEY], error)
+        kernelsu_root.validate_root_record(manifest[ROOT_KEY], error, schema_version)
     release_id = require_string(manifest["release_id"], "release ID")
     if RELEASE_ID_RE.fullmatch(release_id) is None:
         fail("release ID has an unsafe format")
@@ -659,6 +662,11 @@ def verify_inventory(release_root: Path, manifest: dict) -> None:
             if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
                 fail(f"unsafe release payload: {path.relative_to(release_root)}")
             actual_files.add(str((relative_root / name).as_posix()))
+    # A KernelSU root record declares no file, so its release has no root/ at all.
+    if kernelsu_root.is_kernelsu(manifest.get(ROOT_KEY)) and os.path.lexists(
+        release_root / magisk_image.ROOT_DIRECTORY
+    ):
+        fail("release has a root/ beside its KernelSU root record, which declares no root files")
     # root/ is all or nothing: its two files are declared by the root record, and
     # a file of it without the record, or the record without a file, is refused by name.
     declared_root = {path for path in specs if path.startswith(f"{magisk_image.ROOT_DIRECTORY}/")}
@@ -688,7 +696,7 @@ def verify_inventory(release_root: Path, manifest: dict) -> None:
         observed = (release_root / relative).stat().st_size
         if observed != entries[relative]["size"]:
             fail(f"release payload size differs for {relative}")
-    if ROOT_KEY in manifest:
+    if ROOT_KEY in manifest and not kernelsu_root.is_kernelsu(manifest[ROOT_KEY]):
         magisk_image.check_root_files(release_root, manifest[ROOT_KEY], error)
 
 
@@ -787,14 +795,24 @@ def verify_disk_boot_payloads(
     run_checked(arguments)
 
 
+def verify_kernel_root(release_root: Path, manifest: dict) -> None:
+    """The release's own kernel carries KernelSU exactly when its root record is
+    KernelSU's, and then preloads the manager the record names: a release has one
+    root, and declares the one its kernel carries."""
+    problems = kernelsu_root.kernel_mismatches(
+        manifest.get(ROOT_KEY), parse_config(release_root / "kernel/config"))
+    if problems:
+        fail("release root record and kernel/config disagree: " + "; ".join(problems))
+
+
 def verify_root(release_root: Path, manifest: dict, *, pin: Path | None) -> None:
-    """The release's root files verify against its own init_boot and the APK.
+    """The release's Magisk root files verify against its own init_boot and the APK.
 
     A release the tracked tree builds is also the pinned Magisk release (`pin`,
     metadata/magisk.env): an accepted release, which is history, is not held to
-    a pin that has moved since.
+    a pin that has moved since. A KernelSU root record has no files to verify.
     """
-    if ROOT_KEY not in manifest:
+    if ROOT_KEY not in manifest or kernelsu_root.is_kernelsu(manifest[ROOT_KEY]):
         return
     # The record verified is the manifest's own, as already read and compared with the
     # descriptor: a manifest the path holds later is not what was accepted.
@@ -865,6 +883,7 @@ def verify_semantics(
         android_root,
         enforce_tracked_policy=enforce_tracked_policy,
     )
+    verify_kernel_root(release_root, manifest)
     if enforce_tracked_policy:
         if (release_root / "boot/kernel-command-line.txt").read_bytes() != (
             android_root / "support/boot/kernel-command-line.txt"

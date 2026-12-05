@@ -60,7 +60,7 @@ nonisolated struct Acknowledgements: Decodable, Sendable {
         /// The framework the app must embed for this project to be shown.
         let requiresFramework: String?
         /// Whether the project is shown only where the Android release the app
-        /// carries has root (Magisk's files, and BusyBox with them).
+        /// carries has Magisk's root (Magisk's files, and BusyBox with them).
         let requiresRoot: Bool?
 
         private enum CodingKeys: String, CodingKey {
@@ -97,7 +97,8 @@ nonisolated struct Acknowledgements: Decodable, Sendable {
 
     /// Whether this build shows a project: one that needs a framework is shown
     /// only by an app that embeds it, and one that needs root only where the
-    /// release the app carries has it (`rootCarried`, `AppModel.rootAvailable`).
+    /// release the app carries has Magisk's (`rootCarried`, `AppModel.rootAvailable`
+    /// with `rootKind` Magisk).
     func isShown(_ project: Project, in bundle: Bundle = .main, rootCarried: Bool = false) -> Bool {
         if project.requiresRoot == true, !rootCarried { return false }
         guard let framework = project.requiresFramework else { return true }
@@ -197,7 +198,7 @@ struct AcknowledgementsView: View {
     var body: some View {
         List {
             ForEach(acknowledgements.groups) { group in
-                let projects = acknowledgements.projects(in: group, rootCarried: model.rootAvailable)
+                let projects = acknowledgements.projects(in: group, rootCarried: model.rootAvailable && model.rootKind == .magisk)
                 Section {
                     ForEach(projects) { project in
                         NavigationLink(value: InfoPage.license(project.id)) {
@@ -234,11 +235,11 @@ struct LicenseView: View {
     var body: some View {
         ScrollView {
             if let project = acknowledgements.project(projectID),
-               acknowledgements.isShown(project, rootCarried: model.rootAvailable)
+               acknowledgements.isShown(project, rootCarried: model.rootAvailable && model.rootKind == .magisk)
             {
                 VStack(alignment: .leading, spacing: 22) {
                     summary(project)
-                    ForEach(acknowledgements.children(of: project, rootCarried: model.rootAvailable)) { child in
+                    ForEach(acknowledgements.children(of: project, rootCarried: model.rootAvailable && model.rootKind == .magisk)) { child in
                         translated(child)
                     }
                     ForEach(acknowledgements.blocks(of: project)) { block in
