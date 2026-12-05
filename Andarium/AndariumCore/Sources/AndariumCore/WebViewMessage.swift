@@ -10,7 +10,11 @@ public enum WebViewMessage: Equatable, Sendable {
     // The guest's requests.
     /// A WebView of the application with Linux user `uid` exists; its pages
     /// keep that application's cookies and storage, apart from the others'.
-    case create(id: Int, uid: Int)
+    /// `internet`, on every message that names an application's `uid`:
+    /// whether the application holds Android's INTERNET permission as the
+    /// guest sends it (a guest that does not say holds it); the latest holds
+    /// (`application`).
+    case create(id: Int, uid: Int, internet: Bool = true)
     case destroy(id: Int)
     case load(id: Int, url: String, headers: [String: String])
     /// A form the application posts (`postUrl`): the body is
@@ -36,11 +40,11 @@ public enum WebViewMessage: Equatable, Sendable {
     case invoked(request: Int, result: String?)
     /// The application of Linux user `uid` follows its cookies: the device
     /// sends them now and whenever they change (`cookies`).
-    case watchCookies(uid: Int)
+    case watchCookies(uid: Int, internet: Bool = true)
     /// A cookie the application sets for `url`, as a Set-Cookie header's value.
-    case setCookie(uid: Int, url: String, value: String)
+    case setCookie(uid: Int, url: String, value: String, internet: Bool = true)
     /// The application removes its cookies, or only those without an expiry.
-    case removeCookies(uid: Int, sessionOnly: Bool)
+    case removeCookies(uid: Int, sessionOnly: Bool, internet: Bool = true)
     /// The answer to `request`: its status, type and header fields. The body
     /// follows in `data`, and `end` closes it.
     case response(request: Int, status: Int, mime: String, encoding: String?, headers: [String: String])
@@ -193,11 +197,23 @@ public enum WebViewMessage: Equatable, Sendable {
         case back, forward, reload, stop
     }
 
+    /// The application a guest's message names, and whether it holds
+    /// INTERNET; nil for a message about a view or from the device.
+    public var application: (uid: Int, internet: Bool)? {
+        switch self {
+        case let .create(_, uid, internet), let .watchCookies(uid, internet), let .setCookie(uid, _, _, internet),
+             let .removeCookies(uid, _, internet), let .api(.storage(uid, _, _, _, internet)):
+            return (uid, internet)
+        default:
+            return nil
+        }
+    }
+
     /// The header fields and body of the message's frame.
     func encoded() -> ([String: Any], Data) {
         switch self {
-        case let .create(id, uid):
-            return (["t": "webview.create", "id": id, "uid": uid], Data())
+        case let .create(id, uid, internet):
+            return (["t": "webview.create", "id": id, "uid": uid, "internet": internet], Data())
         case let .destroy(id):
             return (["t": "webview.destroy", "id": id], Data())
         case let .load(id, url, headers):
@@ -225,12 +241,12 @@ public enum WebViewMessage: Equatable, Sendable {
             var header: [String: Any] = ["t": "webview.invoked", "req": request]
             if result == nil { header["undefined"] = true }
             return (header, Data((result ?? "").utf8))
-        case let .watchCookies(uid):
-            return (["t": "webview.cookies.watch", "uid": uid], Data())
-        case let .setCookie(uid, url, value):
-            return (["t": "webview.cookie.set", "uid": uid, "url": url, "value": value], Data())
-        case let .removeCookies(uid, sessionOnly):
-            return (["t": "webview.cookies.remove", "uid": uid, "session": sessionOnly], Data())
+        case let .watchCookies(uid, internet):
+            return (["t": "webview.cookies.watch", "uid": uid, "internet": internet], Data())
+        case let .setCookie(uid, url, value, internet):
+            return (["t": "webview.cookie.set", "uid": uid, "url": url, "value": value, "internet": internet], Data())
+        case let .removeCookies(uid, sessionOnly, internet):
+            return (["t": "webview.cookies.remove", "uid": uid, "session": sessionOnly, "internet": internet], Data())
         case let .response(request, status, mime, encoding, headers):
             var header: [String: Any] = ["t": "webview.response", "req": request, "status": status, "mime": mime,
                                          "headers": headers]
@@ -372,12 +388,14 @@ public enum WebViewMessage: Equatable, Sendable {
             return value
         }
         func strings(_ key: String) -> [String] { fields[key] as? [String] ?? [] }
+        let internet = fields["internet"] as? Bool ?? true
         func text() throws -> String {
             guard let text = String(data: body, encoding: .utf8) else { throw HostServicesMessage.Failure.malformed }
             return text
         }
         switch type {
-        case "webview.create": return .create(id: try int("id"), uid: try int("uid"))
+        case "webview.create":
+            return .create(id: try int("id"), uid: try int("uid"), internet: internet)
         case "webview.destroy": return .destroy(id: try int("id"))
         case "webview.load":
             return .load(id: try int("id"), url: try string("url"), headers: fields["headers"] as? [String: String] ?? [:])
@@ -398,11 +416,13 @@ public enum WebViewMessage: Equatable, Sendable {
             return .interfaces(id: try int("id"), interfaces: fields["interfaces"] as? [String: [String]] ?? [:])
         case "webview.invoked":
             return .invoked(request: try int("req"), result: fields["undefined"] as? Bool == true ? nil : try text())
-        case "webview.cookies.watch": return .watchCookies(uid: try int("uid"))
+        case "webview.cookies.watch": return .watchCookies(uid: try int("uid"), internet: internet)
         case "webview.cookie.set":
-            return .setCookie(uid: try int("uid"), url: try string("url"), value: try string("value"))
+            return .setCookie(uid: try int("uid"), url: try string("url"), value: try string("value"),
+                              internet: internet)
         case "webview.cookies.remove":
-            return .removeCookies(uid: try int("uid"), sessionOnly: fields["session"] as? Bool ?? false)
+            return .removeCookies(uid: try int("uid"), sessionOnly: fields["session"] as? Bool ?? false,
+                                  internet: internet)
         case "webview.response":
             return .response(request: try int("req"), status: fields["status"] as? Int ?? 200,
                              mime: fields["mime"] as? String ?? "", encoding: fields["encoding"] as? String,

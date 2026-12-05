@@ -40,8 +40,9 @@ public enum WebViewAPIMessage: Equatable, Sendable {
     case exitFullscreen(id: Int)
     /// Whether the device loads the page again after `gone`.
     case goneAnswer(id: Int, request: Int, reload: Bool)
-    /// A question about the storage of the application's pages (`WebStorage`), answered with `storageReply`.
-    case storage(uid: Int, request: Int, operation: WebViewStorageOperation, origin: String?)
+    /// A question about the storage of the application's pages (`WebStorage`), answered with `storageReply`;
+    /// `internet` as on `WebViewMessage.create`.
+    case storage(uid: Int, request: Int, operation: WebViewStorageOperation, origin: String?, internet: Bool = true)
 
     // The device's messages.
     /// The origins of the sites the application's pages store data for.
@@ -111,8 +112,9 @@ public enum WebViewAPIMessage: Equatable, Sendable {
             return (["t": "webview.fullscreen.exit", "id": id], Data())
         case let .goneAnswer(id, request, reload):
             return (["t": "webview.gone.answer", "id": id, "req": request, "reload": reload], Data())
-        case let .storage(uid, request, operation, origin):
-            var header: [String: Any] = ["t": "webview.storage", "uid": uid, "req": request, "op": operation.rawValue]
+        case let .storage(uid, request, operation, origin, internet):
+            var header: [String: Any] = ["t": "webview.storage", "uid": uid, "req": request, "op": operation.rawValue,
+                                         "internet": internet]
             if let origin { header["origin"] = origin }
             return (header, Data())
         case let .storageReply(request, origins):
@@ -190,7 +192,7 @@ public enum WebViewAPIMessage: Equatable, Sendable {
                 throw HostServicesMessage.Failure.malformed
             }
             return .storage(uid: try int("uid"), request: try int("req"), operation: operation,
-                            origin: fields["origin"] as? String)
+                            origin: fields["origin"] as? String, internet: fields["internet"] as? Bool ?? true)
         case "webview.storage.reply":
             return .storageReply(request: try int("req"), origins: fields["origins"] as? [String] ?? [])
         case "webview.visited": return .visited(id: try int("id"), url: string("url"), reload: bool("reload"))

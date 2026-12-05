@@ -67,6 +67,26 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     public let credential: WebProxyCredential
     /// Hosts the proxy reaches at another address (tests).
     public var addresses: [String: String] = [:]
+    /// The guest's network, which a user whose upstream is `.guest` reaches
+    /// the network through; without it such a user reaches nothing.
+    public var guestNetwork: WebProxyGuestNetwork?
+
+    /// What the proxy does for an application's data store: whether it asks
+    /// the application about each request (else it only carries the
+    /// store's tunnels), and where what the application does not answer goes.
+    public struct Policy: Equatable, Sendable {
+        public var intercepts: Bool
+        public var upstream: WebProxyNetworkPolicy.Upstream
+
+        public init(intercepts: Bool, upstream: WebProxyNetworkPolicy.Upstream) {
+            self.intercepts = intercepts
+            self.upstream = upstream
+        }
+
+        /// A user the proxy has no policy for: the application answers, and
+        /// the device's connections carry the rest.
+        public static let standard = Policy(intercepts: true, upstream: .device)
+    }
 
     private weak var handler: (any WebProxyHandler)?
     /// Called once, on the proxy's queue, when a listener fails, as iOS's
@@ -89,6 +109,9 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     private var failures: [(url: String, code: URLError.Code)] = []
     private var session: URLSession?
     private var forwardings: [Int: Forwarding] = [:]
+    private var policies: [Int: Policy] = [:]
+    /// URL sessions whose connections go through the guest, by Linux user.
+    private var guestSessions: [Int: URLSession] = [:]
     private var stopped = false
 
     public init(key: WebProxyKey, credential: WebProxyCredential, handler: any WebProxyHandler) {
@@ -190,6 +213,45 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
         connections.removeAll()
         session?.invalidateAndCancel()
         session = nil
+        for session in guestSessions.values { session.invalidateAndCancel() }
+        guestSessions.removeAll()
+    }
+
+    /// Sets what the proxy does for the data store of Linux user `uid`.
+    public func setPolicy(_ policy: Policy, uid: Int) {
+        queue.sync {
+            if policies[uid]?.upstream != policy.upstream, let session = guestSessions.removeValue(forKey: uid) {
+                session.finishTasksAndInvalidate()
+            }
+            policies[uid] = policy
+        }
+    }
+
+    public func policy(uid: Int) -> Policy {
+        queue.sync { policies[uid] ?? .standard }
+    }
+
+    /// The proxy configuration of a data store that reaches no proxy, so
+    /// that its loads fail at once: nothing listens on loopback port 1.
+    public static let unreachableConfiguration: ProxyConfiguration = {
+        var configuration = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 1))
+        configuration.allowFailover = false
+        return configuration
+    }()
+
+    /// The proxy configuration through which the proxy's own connections of
+    /// Linux user `uid` reach the guest's network: a CONNECT there becomes
+    /// a guest socket of the user.
+    func tunnelConfiguration(uid: Int) -> ProxyConfiguration {
+        tunnelConfiguration(uid: uid, port: port)
+    }
+
+    private func tunnelConfiguration(uid: Int, port: UInt16) -> ProxyConfiguration {
+        var configuration = ProxyConfiguration(
+            httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? .any))
+        configuration.applyCredential(username: credential.tunnelUser(uid: uid), password: credential.secret)
+        configuration.allowFailover = false
+        return configuration
     }
 
     /// The proxy configuration of the data store of Linux user `uid`: no
@@ -280,7 +342,7 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     private func greet(_ stream: WebProxyStream) async throws {
         while true {
             guard let head = try await stream.head() else { return stream.close() }
-            guard let uid = credential.uid(authorization: head.field("Proxy-Authorization")) else {
+            guard let user = credential.user(authorization: head.field("Proxy-Authorization")) else {
                 // WebKit asks without the credential first, then on the same connection with it.
                 stream.write(WebProxyHead.response(status: 407, fields: [
                     .init("Proxy-Authenticate", "Basic realm=\"iDroid\""), .init("Content-Length", "0"),
@@ -293,6 +355,17 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
                 ]).serialized)
                 return stream.close()
             }
+            let uid = user.uid
+            let policy = self.policy(uid: uid)
+            // The proxy's own connections through the guest, and the stores
+            // whose applications answer nothing, get a tunnel to the server.
+            if user.tunnel {
+                return await tunnel(stream, to: authority, uid: uid,
+                                    upstream: policy.upstream == .guest ? .guest : .refused)
+            }
+            if !policy.intercepts {
+                return await tunnel(stream, to: authority, uid: uid, upstream: policy.upstream)
+            }
             stream.write(Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8))
             guard try await stream.fill() else { return stream.close() }
             if stream.buffer.first == 0x16 {
@@ -302,6 +375,43 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
             }
             return
         }
+    }
+
+    /// Answers a CONNECT with a tunnel to `authority` through `upstream`:
+    /// 403 when the user reaches no network, 502 when the server cannot be
+    /// reached. TLS inside is the client's and the server's.
+    private func tunnel(_ client: WebProxyStream, to authority: WebProxyAuthority, uid: Int,
+                        upstream: WebProxyNetworkPolicy.Upstream) async {
+        let server: WebProxyStream
+        do {
+            switch upstream {
+            case .refused:
+                throw URLError(.notConnectedToInternet)
+            case .guest:
+                guard let guestNetwork else { throw URLError(.notConnectedToInternet) }
+                server = try await guestNetwork.connect(authority, uid: uid)
+            case .device:
+                let connection = NWConnection(host: NWEndpoint.Host(address(of: authority.host)),
+                                              port: NWEndpoint.Port(rawValue: UInt16(authority.port)) ?? .any,
+                                              using: .tcp)
+                guard tracked(connection) else { throw CancellationError() }
+                server = WebProxyStream(connection)
+                try await server.open(queue)
+            }
+        } catch {
+            let status = upstream == .refused ? 403 : 502
+            client.finish(WebProxyHead.response(status: status, fields: [
+                .init("Content-Length", "0"), .init("Connection", "close"),
+            ]).serialized)
+            return
+        }
+        client.write(Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8))
+        if !client.buffer.isEmpty {
+            server.write(client.buffer)
+            client.buffer.removeAll()
+        }
+        WebProxyStream.pump(client, server)
+        WebProxyStream.pump(server, client)
     }
 
     /// Hands a TLS tunnel to the TLS listener, which ends TLS with the host's leaf.
@@ -382,6 +492,11 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
                     keep = try await write(answer, to: stream, method: head.method)
                 } else {
                     if request.document { queue.sync { served.removeAll { $0 == url } } }
+                    if policy(uid: uid).upstream == .refused {
+                        // The user reaches no network: the load fails as without one.
+                        if request.document { queue.sync { note(failure: .notConnectedToInternet, for: url) } }
+                        return
+                    }
                     // A host at an address of the proxy's own takes its own connection.
                     let session = secure && address(of: authority.host) == authority.host
                     var outcome = session ? await forward(request, body: body, to: stream) : .refused
@@ -510,13 +625,26 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
         let sent = urlRequest
         return await withCheckedContinuation { (done: CheckedContinuation<Outcome, Never>) in
             queue.async {
-                guard let session = self.session else { return done.resume(returning: .broken) }
+                guard let session = self.session(uid: request.uid) else { return done.resume(returning: .broken) }
                 let task = session.dataTask(with: sent)
                 forwarding.done = done
                 self.forwardings[task.taskIdentifier] = forwarding
                 task.resume()
             }
         }
+    }
+
+    /// The URL session for Linux user `uid`'s requests: the device's, or one
+    /// through the guest. On `queue`.
+    private func session(uid: Int) -> URLSession? {
+        guard let session else { return nil }
+        guard policies[uid]?.upstream == .guest else { return session }
+        if let guest = guestSessions[uid] { return guest }
+        let configuration = session.configuration
+        configuration.proxyConfigurations = [tunnelConfiguration(uid: uid, port: _port)]
+        let guest = URLSession(configuration: configuration, delegate: self, delegateQueue: session.delegateQueue)
+        guestSessions[uid] = guest
+        return guest
     }
 
     // MARK: Shared with the proxy's own connections (on `queue`)
@@ -649,6 +777,9 @@ final class WebProxyUpstream: @unchecked Sendable {
 
     static func open(_ authority: WebProxyAuthority, secure: Bool, server: WebProxyServer,
                      request: WebProxyRequest) async throws -> WebProxyUpstream {
+        let upstream = server.policy(uid: request.uid).upstream
+        // A user without the network opens nothing, a WebSocket included.
+        guard upstream != .refused else { throw URLError(.notConnectedToInternet) }
         let parameters: NWParameters
         if secure {
             let tls = NWProtocolTLS.Options()
@@ -676,6 +807,12 @@ final class WebProxyUpstream: @unchecked Sendable {
             parameters = NWParameters(tls: tls, tcp: .init())
         } else {
             parameters = .tcp
+        }
+        if upstream == .guest {
+            // Through the proxy's tunnel to a guest socket of the user.
+            let context = NWParameters.PrivacyContext(description: "andarium.web-proxy.guest")
+            context.proxyConfigurations = [server.tunnelConfiguration(uid: request.uid)]
+            parameters.setPrivacyContext(context)
         }
         let connection = NWConnection(host: NWEndpoint.Host(server.address(of: authority.host)),
                                       port: NWEndpoint.Port(rawValue: UInt16(authority.port)) ?? .any,
@@ -752,19 +889,27 @@ private final class Completion: @unchecked Sendable {
     func call(_ trusted: Bool) { complete(trusted) }
 }
 
-/// An NWConnection read as a byte stream with a buffer. One task reads it
-/// at a time; writes queue in order.
+/// An NWConnection, or a guest socket's descriptor, read as a byte stream
+/// with a buffer. One task reads it at a time; writes queue in order.
 final class WebProxyStream: @unchecked Sendable {
-    let connection: NWConnection
+    let connection: NWConnection?
+    let descriptor: WebProxyDescriptor?
     var buffer = Data()
     private(set) var ended = false
 
     init(_ connection: NWConnection) {
         self.connection = connection
+        descriptor = nil
     }
 
-    /// Starts the connection and waits until it is ready.
+    init(descriptor: WebProxyDescriptor) {
+        connection = nil
+        self.descriptor = descriptor
+    }
+
+    /// Starts the connection and waits until it is ready; a descriptor is.
     func open(_ queue: DispatchQueue) async throws {
+        guard let connection else { return }
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
             let previous = connection.stateUpdateHandler
             connection.stateUpdateHandler = { [connection] state in
@@ -791,6 +936,20 @@ final class WebProxyStream: @unchecked Sendable {
     /// Reads what arrives next into the buffer; false at the end.
     func fill() async throws -> Bool {
         if ended { return false }
+        if let descriptor {
+            do {
+                guard let data = try await descriptor.read(maximum: 256 * 1024) else {
+                    ended = true
+                    return false
+                }
+                buffer.append(data)
+                return true
+            } catch {
+                ended = true
+                throw error
+            }
+        }
+        guard let connection else { return false }
         return try await withCheckedThrowingContinuation { (done: CheckedContinuation<Bool, any Error>) in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { data, _, complete, error in
                 if let data, !data.isEmpty { self.buffer.append(data) }
@@ -820,12 +979,26 @@ final class WebProxyStream: @unchecked Sendable {
 
     func write(_ data: Data) {
         guard !data.isEmpty else { return }
-        connection.send(content: data, completion: .idempotent)
+        descriptor?.write(data)
+        connection?.send(content: data, completion: .idempotent)
     }
 
     func close() {
         ended = true
-        connection.cancel()
+        descriptor?.close()
+        connection?.cancel()
+    }
+
+    /// Writes `data` and closes once it has gone.
+    func finish(_ data: Data) {
+        ended = true
+        if let descriptor {
+            descriptor.write(data)
+            descriptor.closeAfterWriting()
+        }
+        guard let connection else { return }
+        connection.send(content: data, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in connection.cancel() })
     }
 
     /// Copies what `from` reads to `to` until either ends.
