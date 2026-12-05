@@ -1233,9 +1233,10 @@ public:
 	 * fails. */
 	[[nodiscard]] bool create()
 	{
-		/* A guest that mirrors the host's network has no user network. */
-		const bool host_network = std::ranges::find(prepared_.kernel,
-			std::string_view{"--host-network"}) != prepared_.kernel.end();
+		/* A guest that states a network mode has no user network. */
+		const bool host_network =
+			uml::emulator::stated_network_mode(prepared_.kernel) !=
+			uml::emulator::NetworkMode::unstated;
 		if (user_network_enabled() && !host_network) {
 			try {
 				network_ = std::make_unique<AppNetwork>();

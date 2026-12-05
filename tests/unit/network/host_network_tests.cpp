@@ -15,8 +15,11 @@
 #include <poll.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <net/route.h>
+#include <vector>
 
 namespace {
 
@@ -132,6 +135,136 @@ void snapshotsDescribeTheList()
 		"the path's cost and gateway");
 }
 
+/* Appends one routing message: the header, then each address padded to
+ * four bytes. */
+void appendRoute(std::vector<std::uint8_t> &dump, unsigned short index,
+		 int flags, const std::vector<std::vector<std::uint8_t>> &addresses,
+		 int which)
+{
+	rt_msghdr header{};
+	header.rtm_version = RTM_VERSION;
+	header.rtm_type = RTM_GET;
+	header.rtm_index = index;
+	header.rtm_flags = flags;
+	header.rtm_addrs = which;
+	std::vector<std::uint8_t> message(sizeof(header));
+	for (const auto &address : addresses) {
+		message.insert(message.end(), address.begin(), address.end());
+		message.resize((message.size() + 3) & ~std::size_t{3});
+	}
+	header.rtm_msglen = static_cast<unsigned short>(message.size());
+	std::memcpy(message.data(), &header, sizeof(header));
+	dump.insert(dump.end(), message.begin(), message.end());
+}
+
+std::vector<std::uint8_t> inet(std::uint32_t address)
+{
+	sockaddr_in in{.sin_len = sizeof(sockaddr_in), .sin_family = AF_INET};
+	in.sin_addr.s_addr = htonl(address);
+	const auto *bytes = reinterpret_cast<const std::uint8_t *>(&in);
+	return {bytes, bytes + sizeof(in)};
+}
+
+std::vector<std::uint8_t> inet6(std::array<std::uint8_t, 16> address)
+{
+	sockaddr_in6 in6{.sin6_len = sizeof(sockaddr_in6),
+			 .sin6_family = AF_INET6};
+	std::memcpy(in6.sin6_addr.s6_addr, address.data(), 16);
+	const auto *bytes = reinterpret_cast<const std::uint8_t *>(&in6);
+	return {bytes, bytes + sizeof(in6)};
+}
+
+void routesComeFromTheTable()
+{
+	std::vector<std::uint8_t> dump;
+	/* default via 192.0.2.1 on 4: the mask is the empty sockaddr Darwin
+	 * gives a default route. */
+	appendRoute(dump, 4, RTF_UP | RTF_GATEWAY | RTF_STATIC,
+		    {inet(0), inet(0xc0000201), {0, 0}},
+		    RTA_DST | RTA_GATEWAY | RTA_NETMASK);
+	/* 192.0.2.0/24 on link: a shortened mask, a link-layer gateway. */
+	sockaddr_dl link{};
+	link.sdl_len = 20;
+	link.sdl_family = AF_LINK;
+	link.sdl_index = 4;
+	const auto *link_bytes = reinterpret_cast<const std::uint8_t *>(&link);
+	appendRoute(dump, 4, RTF_UP | RTF_CLONING,
+		    {inet(0xc0000207), {link_bytes, link_bytes + 20},
+		     {7, 0, 0, 0, 255, 255, 255}},
+		    RTA_DST | RTA_GATEWAY | RTA_NETMASK);
+	/* What the guest never sees: a neighbour, a clone, a scoped default,
+	 * a local address, an interface the message does not name. */
+	appendRoute(dump, 4, RTF_UP | RTF_HOST | RTF_LLINFO, {inet(0xc0000209)},
+		    RTA_DST);
+	appendRoute(dump, 4, RTF_UP | RTF_HOST | RTF_WASCLONED,
+		    {inet(0x08080808)}, RTA_DST);
+	appendRoute(dump, 5, RTF_UP | RTF_GATEWAY | RTF_IFSCOPE,
+		    {inet(0), inet(0x0a000001), {0, 0}},
+		    RTA_DST | RTA_GATEWAY | RTA_NETMASK);
+	appendRoute(dump, 4, RTF_UP | RTF_HOST | RTF_LOCAL,
+		    {inet(0xc0000205)}, RTA_DST);
+	appendRoute(dump, 0, RTF_UP, {inet(0x0a000000), {5, 0, 0, 0, 255}},
+		    RTA_DST | RTA_NETMASK);
+	/* A VPN's host route stays. */
+	appendRoute(dump, 6, RTF_UP | RTF_HOST | RTF_STATIC,
+		    {inet(0xcb007105)}, RTA_DST);
+	/* ::/0 via fe80::1%4, whose scope Darwin embeds. */
+	std::array<std::uint8_t, 16> router{0xfe, 0x80, 0, 4};
+	router[15] = 1;
+	appendRoute(dump, 4, RTF_UP | RTF_GATEWAY,
+		    {inet6({}), inet6(router), {0, 0}},
+		    RTA_DST | RTA_GATEWAY | RTA_NETMASK);
+
+	const auto routes = uml::network::parse_routes(dump);
+	require(routes.size() == 4, "four routes of the table remain");
+	require(routes[0].family == DARWIN_UML_HSOCK_INET &&
+			routes[0].prefix == 0 && routes[0].interface == 4 &&
+			routes[0].flags == DARWIN_UML_HNET_ROUTE_GATEWAY &&
+			routes[0].gateway[0] == 192 && routes[0].gateway[3] == 1,
+		"the default route and its gateway");
+	require(routes[1].prefix == 24 && routes[1].flags == 0 &&
+			routes[1].destination[3] == 0 &&
+			routes[1].destination[2] == 2,
+		"the subnet on link, its destination masked");
+	require(routes[2].interface == 6 && routes[2].prefix == 32 &&
+			routes[2].destination[0] == 203,
+		"a host route");
+	require(routes[3].family == DARWIN_UML_HSOCK_INET6 &&
+			routes[3].prefix == 0 &&
+			routes[3].gateway[0] == 0xfe &&
+			routes[3].gateway[3] == 0 && routes[3].gateway[15] == 1,
+		"the IPv6 default route loses the gateway's embedded scope");
+
+	dump.resize(dump.size() - 3);
+	require(uml::network::parse_routes(dump).size() == 3,
+		"a cut message is not read");
+
+	HostNetworkSnapshot snapshot;
+	snapshot.state.primary = 4;
+	const std::uint8_t gateway[4]{192, 0, 2, 1};
+	std::memcpy(snapshot.state.gateway, gateway, sizeof(gateway));
+	darwin_uml_hnet_address address{.interface = 4,
+					.family = DARWIN_UML_HSOCK_INET,
+					.prefix = 24};
+	address.address[0] = 192;
+	address.address[3] = 5;
+	snapshot.addresses.push_back(address);
+	const auto implied = uml::network::implied_routes(snapshot);
+	require(implied.size() == 2 && implied[0].prefix == 24 &&
+			implied[0].destination[3] == 0 &&
+			implied[1].prefix == 0 && implied[1].gateway[3] == 1,
+		"a refused table leaves the subnets and the path's gateway");
+
+	const auto table = uml::network::read_routes();
+	require(table.has_value(), "this host dumps its routing table");
+	char name[] = "lo0";
+	const unsigned int loopback = if_nametoindex(name);
+	bool found = false;
+	for (const auto &route : *table)
+		found |= route.interface == loopback;
+	require(found, "the table routes through lo0");
+}
+
 void readsFollowPublishedChanges()
 {
 	HostNetwork network{{.name_server = {10, 255, 255, 254},
@@ -149,15 +282,20 @@ void readsFollowPublishedChanges()
 	snapshot.state.primary = 7;
 	snapshot.interfaces.resize(3);
 	snapshot.addresses.resize(5);
+	snapshot.routes.resize(4);
+	snapshot.routes[1].prefix = 8;
 	network.publish(snapshot);
 	require(readable(network.irq_fd()), "a new snapshot waits");
 	std::array<darwin_uml_hnet_interface, 2> interfaces{};
 	std::array<darwin_uml_hnet_address, 2> addresses{};
+	std::array<darwin_uml_hnet_route, 2> routes{};
 	require(network.read(&state, interfaces.data(), interfaces.size(),
-			     addresses.data(), addresses.size()) == 0,
+			     addresses.data(), addresses.size(), routes.data(),
+			     routes.size()) == 0,
 		"read into small lists");
 	require(state.generation == first + 1 && state.primary == 7 &&
-			state.interfaces == 3 && state.addresses == 5,
+			state.interfaces == 3 && state.addresses == 5 &&
+			state.routes == 4 && routes[1].prefix == 8,
 		"the state counts the whole snapshot");
 	network.publish(snapshot);
 	require(!readable(network.irq_fd()), "the same network is no news");
@@ -189,6 +327,7 @@ int main()
 {
 	kindsComeFromNames();
 	snapshotsDescribeTheList();
+	routesComeFromTheTable();
 	readsFollowPublishedChanges();
 	theSystemPathArrives();
 	return 0;

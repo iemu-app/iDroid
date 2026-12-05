@@ -285,11 +285,13 @@ extern "C" int darwin_uml_hnet_read(struct darwin_uml_hnet_state *state,
 				    struct darwin_uml_hnet_interface *interfaces,
 				    unsigned int interface_capacity,
 				    struct darwin_uml_hnet_address *addresses,
-				    unsigned int address_capacity)
+				    unsigned int address_capacity,
+				    struct darwin_uml_hnet_route *routes,
+				    unsigned int route_capacity)
 {
 	auto *network = uml::network::resolve_host_network();
 	if (network == nullptr)
 		return -linux_enodev;
 	return network->read(state, interfaces, interface_capacity, addresses,
-			     address_capacity);
+			     address_capacity, routes, route_capacity);
 }

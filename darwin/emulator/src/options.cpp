@@ -33,6 +33,52 @@ constexpr std::string_view host_directory_read_only_prefix{
 /* The kernel parameter that turns the guest's host sockets on. */
 constexpr std::string_view host_sockets_kernel_argument{
 	"darwin_hostsock_kern.enable=1"};
+/* The kernel parameter that states the network mode. */
+constexpr std::string_view network_mode_kernel_prefix{"darwin_net.mode="};
+
+std::string_view network_mode_name(NetworkMode mode) noexcept
+{
+	switch (mode) {
+	case NetworkMode::null:
+		return "null";
+	case NetworkMode::host:
+		return "host";
+	case NetworkMode::tproxy:
+		return "tproxy";
+	case NetworkMode::unstated:
+		break;
+	}
+	return {};
+}
+
+namespace {
+
+[[nodiscard]] std::optional<NetworkMode> parse_network_mode(
+	std::string_view name) noexcept
+{
+	for (const auto mode : {NetworkMode::null, NetworkMode::host,
+				NetworkMode::tproxy})
+		if (name == network_mode_name(mode))
+			return mode;
+	return std::nullopt;
+}
+
+} // namespace
+
+NetworkMode stated_network_mode(
+	const std::vector<std::string> &arguments) noexcept
+{
+	auto stated = NetworkMode::unstated;
+	for (const std::string_view argument : arguments) {
+		if (argument == host_network_option)
+			stated = NetworkMode::host;
+		else if (argument.starts_with(network_mode_prefix))
+			stated = parse_network_mode(argument.substr(
+				network_mode_prefix.size())).value_or(stated);
+	}
+	return stated;
+}
+
 namespace {
 
 [[nodiscard]] bool has_argument(
@@ -308,6 +354,8 @@ EmulatorOptions prepare_emulator_options(
 	int argc, const char *const argv[], std::string_view rootfs)
 {
 	EmulatorOptions prepared;
+	bool legacy_host_network = false;
+	bool host_sockets_stated = false;
 	/* Policy can append at most nine kernel arguments. Keep the final argc
 	 * representable by the fixed-width kernel entry ABI before allocating or
 	 * inspecting a caller-supplied vector. */
@@ -467,9 +515,19 @@ EmulatorOptions prepare_emulator_options(
 			continue;
 		}
 		if (argument == host_network_option) {
-			/* --host-network mirrors the host's network instead of
-			 * a user network; it needs host sockets. */
-			prepared.host_network = true;
+			/* --host-network, from before the modes, is host mode;
+			 * it needs host sockets. */
+			legacy_host_network = true;
+			continue;
+		}
+		if (argument.starts_with(network_mode_prefix)) {
+			const auto mode = parse_network_mode(
+				argument.substr(network_mode_prefix.size()));
+			if (!mode) {
+				prepared.valid = false;
+				return prepared;
+			}
+			prepared.network_mode = *mode;
 			continue;
 		}
 		if (argument == host_sockets_option ||
@@ -485,7 +543,7 @@ EmulatorOptions prepare_emulator_options(
 				prepared.valid = false;
 				return prepared;
 			}
-			prepared.host_sockets = true;
+			host_sockets_stated = true;
 			prepared.host_sockets_reach_network = value == "network";
 			continue;
 		}
@@ -551,13 +609,41 @@ EmulatorOptions prepare_emulator_options(
 	if (!has_prefix(prepared.arguments, "cgroup.memory="))
 		prepared.arguments.emplace_back("cgroup.memory=nokmem");
 #endif
-	if (prepared.host_network && !prepared.host_sockets) {
-		prepared.valid = false;
-		return prepared;
+	if (legacy_host_network) {
+		/* As before the modes, the mirrored network needs host
+		 * sockets, and it contradicts any other mode. */
+		if (!host_sockets_stated ||
+		    (prepared.network_mode != NetworkMode::unstated &&
+		     prepared.network_mode != NetworkMode::host)) {
+			prepared.valid = false;
+			return prepared;
+		}
+		prepared.network_mode = NetworkMode::host;
 	}
-	if (prepared.host_sockets &&
-	    !has_argument(prepared.arguments, host_sockets_kernel_argument))
-		prepared.arguments.emplace_back(host_sockets_kernel_argument);
+	switch (prepared.network_mode) {
+	case NetworkMode::unstated:
+		prepared.host_sockets = host_sockets_stated;
+		if (prepared.host_sockets &&
+		    !has_argument(prepared.arguments,
+				  host_sockets_kernel_argument))
+			prepared.arguments.emplace_back(
+				host_sockets_kernel_argument);
+		break;
+	case NetworkMode::null:
+		/* --host-sockets has nothing to reach. */
+		prepared.host_sockets_reach_network = false;
+		break;
+	case NetworkMode::host:
+	case NetworkMode::tproxy:
+		prepared.host_sockets = true;
+		prepared.host_network = true;
+		break;
+	}
+	if (prepared.network_mode != NetworkMode::unstated &&
+	    !has_prefix(prepared.arguments, network_mode_kernel_prefix))
+		prepared.arguments.emplace_back(
+			std::string{network_mode_kernel_prefix} +
+			std::string{network_mode_name(prepared.network_mode)});
 	prepared.guest_cpus = guest_cpu_count(prepared.arguments);
 	prepared.guest_memory_bytes =
 		configured_guest_memory_bytes(prepared.arguments);

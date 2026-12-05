@@ -190,7 +190,7 @@ the product sets `sys.use_memfd`, and the recovery image must set it itself.
 Boot keeps RCU grace periods expedited until it completes, as the
 [LineageOS README](../../android/lineage-24/README.md#android-product) states.
 
-Eleven of this line's commits change behavior only when the Android overlay
+Ten of this line's commits change behavior only when the Android overlay
 switches them on, or only under Android's SELinux policy, because each depends
 on the guest OS:
 
@@ -219,9 +219,6 @@ on the guest OS:
   which upstream refuses.
 - `CONFIG_INCREMENTAL_FS`: the Android common kernel's Incremental file system
   that the package manager mounts; upstream Linux has none.
-- `CONFIG_CFG80211` and `CONFIG_VIRT_WIFI`: Android's Wi-Fi framework needs an
-  nl80211 interface; a desktop guest has no Wi-Fi manager, and the code adds
-  about 1.5 MB to `vmlinux` and a phy nothing uses.
 
 A game controller of the host reaches the Android guest as a uhid device, which
 the kernel's own driver binds and drives for force feedback: the Android overlay
@@ -232,10 +229,10 @@ the Linux overlay builds neither.
 The cgroup, FUSE, `quota2`, `IDLETIMER`, and Incremental file system commits
 come from the Android common kernel. The line also carries commits only the
 Android product exercises, each inert in a Linux guest: the `XFRM_SPI_PER_DESTINATION`
-option, the per-device autoconf route table (`accept_ra_rt_table`), and
-virt_wifi's off-channel operation, address-list propagation, lockdep
-classes and wake-on-WLAN default, which keeps its station joined through a
-system suspend.
+option and the per-device autoconf route table (`accept_ra_rt_table`). The
+Darwin network modes (`darwin_net.mode=`, [network modes](../../darwin/README.md#network-modes))
+are the guest OS's choice of the host, not the product's: every product
+builds the host mirrors and the proxy.
 
 The iOS runtime framework for this product is `KRuntime_Android_6_18_4K`;
 [Kernarium](../../Kernarium/README.md#runtimes-and-runs) owns its packaging.

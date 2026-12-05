@@ -49,6 +49,10 @@ constexpr std::string_view net_mac_option{"--net-mac="};
 constexpr std::string_view dpi_option{"--gpu-dpi="};
 constexpr std::string_view adb_authorization_prefix{
 	"androidboot.kernarium.adb_auth="};
+/* The network mode the launch states, which Android reads as
+ * ro.boot.kernarium.net_mode. */
+constexpr std::string_view network_mode_prefix{
+	"androidboot.kernarium.net_mode="};
 /* The hardware SKU that tells the guest what the host has (the iOS runtime's
  * KernariumHostFeatures.hpp states it from the boot request). A Mac has no
  * Taptic Engine, so this launcher states none itself; a run that wants the
@@ -352,7 +356,8 @@ std::vector<std::string> boot_command_line(
 		high_refresh_prefix,
 		uml::android::lcdDensityPrefix,
 		uml::android::hwTimeoutMultiplierPrefix,
-		uml::android::displayCutoutPrefix};
+		uml::android::displayCutoutPrefix,
+		network_mode_prefix};
 	/* A run that has a serial number of its own drops the release's fixed
 	 * one; a run with none leaves the release's command line as it is. */
 	if (serial)
@@ -374,6 +379,11 @@ std::vector<std::string> boot_command_line(
 	/* The kernel skips the calibration of its delay loop. */
 	forwarded.emplace_back(uml::android::presetLoopsPerJiffyArgument);
 	forwarded.emplace_back(std::string{adb_authorization_prefix} + "0");
+	if (const auto mode = uml::emulator::network_mode_name(
+		    uml::emulator::stated_network_mode(host_arguments));
+	    !mode.empty())
+		forwarded.emplace_back(std::string{network_mode_prefix} +
+				       std::string{mode});
 	/* Android init imports this as ro.boot.serialno and ro.serialno. */
 	if (serial)
 		forwarded.emplace_back(uml::android::serialArgument(*serial));
@@ -518,13 +528,11 @@ int main(int argc, char *argv[], char *envp[])
 			const auto &resolved = installation.identity;
 			announce_folders(installation.folders);
 			announce_identity(resolved.outcome);
-			/* The address is the user network's eth0. A guest that
-			 * mirrors the host's network has no user network: its
-			 * interface is hostlink0, whose address the kernel picks. */
+			/* The address is the user network's eth0, which a run
+			 * that states a network mode does not have. */
 			if (resolved.identity.ethernetMac &&
-			    std::ranges::find(options.forwarded,
-					      std::string_view{"--host-network"}) ==
-				    options.forwarded.end())
+			    uml::emulator::stated_network_mode(options.forwarded) ==
+				    uml::emulator::NetworkMode::unstated)
 				options.forwarded.emplace_back(
 					std::string{net_mac_option} +
 					uml::android::formatMac(

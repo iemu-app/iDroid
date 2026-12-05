@@ -256,6 +256,16 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         ),
     )
     parser.add_argument(
+        "--network-mode",
+        choices=("host", "tproxy"),
+        default="host",
+        help=(
+            "host: the guest's sockets are the Mac's and its interfaces "
+            "mirror the Mac's; tproxy: the guest's own stack sends through "
+            "hostnet0 to the kernel's proxy (default: host)"
+        ),
+    )
+    parser.add_argument(
         "--adb-timeout",
         type=positive_integer,
         default=300,
@@ -542,11 +552,11 @@ def emulator_command(
         *identity_arguments(options, instance),
         *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
         *(["--android-root"] if getattr(options, "root", False) else []),
-        # The guest mirrors the Mac's network: its sockets are the Mac's, and
-        # its listeners stay on the Mac's loopback, since this launcher turns
-        # ADB authorization off.
+        # The guest reaches the Mac's network through host sockets, and its
+        # listeners stay on the Mac's loopback, since this launcher turns ADB
+        # authorization off.
         "--host-sockets",
-        "--host-network",
+        f"--network-mode={getattr(options, 'network_mode', 'host')}",
         f"androidboot.kernarium.adb_port={options.adb_port}",
         "--gpu",
         f"--gpu-display={options.display}",

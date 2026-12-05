@@ -262,9 +262,29 @@ patches provide the behaviors the `slirp-network-*` tests check.
 - The guest network driver has no transmit flow control, so a guest transmit
   into a full ring waits briefly for the SLiRP loop (`guest-slirp-network-transfer`).
 
+### Network modes
+
+`--network-mode=null|host|tproxy` (the kernel's `darwin_net.mode=`, which the
+guest reads back from `/sys/module/darwin_net/parameters/mode`) states how the
+guest reaches the network; a run that states none has the user network, with
+host sockets beside it when `--host-sockets` asks. `--host-network` is host
+mode. `--host-sockets=loopback|network` sets the reach of a listener on a
+wildcard address in host and tproxy modes and is ignored in null mode. The
+macOS Android launcher passes a stated mode on to Android as
+`androidboot.kernarium.net_mode`.
+
+- null: the guest has loopback alone.
+- host: the guest's sockets are host sockets and its interfaces mirror the
+  host's ([host network](#host-network)); no frame leaves the guest, so a tun
+  or WireGuard device cannot be created.
+- tproxy: the guest's own stack routes, filters and sends through `hostnet0`,
+  behind which the kernel carries each flow on a host socket
+  ([proxy](#proxy)).
+
 ### Host sockets
 
-With `--host-sockets` (the kernel's `darwin_hostsock_kern.enable=1`), a
+With host sockets (host mode, or `--host-sockets` in a run that states no mode,
+the kernel's `darwin_hostsock_kern.enable=1`), a
 userspace TCP, UDP or ping socket of the guest's initial network namespace
 carries its data on a non-blocking Darwin socket that `network/host_sockets`
 owns, so a
@@ -275,7 +295,12 @@ crossing them is neutral, and every result is a Linux errno.
 
 - The guest's own socket stays the shadow: LSM labels, the cgroup programs that
   admit a socket, credentials, mark, cookie and every `SOL_SOCKET` option live
-  there, and the guest's firewall rules apply to nothing the host carries.
+  there. The guest's firewall sees the traffic through packets that stand for
+  it: a connection's first packet, or a datagram to or from a new peer,
+  passes routing and the netfilter hooks a local packet passes, and every send
+  and receive passes the socket's cgroup skb programs; a drop fails the call
+  with `EPERM`. Matches on later packets (counts, lengths, flags) and NAT see
+  nothing; `darwin_hostsock_kern.filter=0` turns the stand-ins off.
 - A socket that, before it has connected, listened or moved data, addresses
   the user network (10.0.2.0/24, in a run that has one), a link-local,
   multicast or broadcast address, binds a privileged UDP port, binds a device
@@ -310,27 +335,46 @@ crossing them is neutral, and every result is a Linux errno.
 
 ### Host network
 
-With `--host-network` (which needs `--host-sockets`) the guest mirrors the
-host's network instead of joining the user network: the run has no user
-network, and its host sockets answer DNS on 10.255.255.254. `network/host_network`
-takes snapshots of the host's interfaces and addresses (getifaddrs) and of the
+In host and tproxy modes the run has no user network, and its host sockets
+answer DNS on 10.255.255.254. `network/host_network` takes snapshots of the
+host's interfaces and addresses (getifaddrs), its routing table (the routing
+socket's `NET_RT_DUMP` sysctl; where the system refuses it, the subnets of the
+addresses and a default route through the path's gateway stand in) and of the
 system's path (Network.framework), when the path changes and every 30
-seconds; the bridge entries are `darwin_uml_hnet_*`.
+seconds; the bridge entries are `darwin_uml_hnet_*`. `network-host-network`
+checks the host side.
 
-The kernel then registers `hostlink0`, the device the guest leases its
-address on (Android names it `wlan0`), and no user-network device. It sends
-nothing on: it answers the guest's DHCP with the IPv4 address of the path's
-first Wi-Fi, Ethernet or cellular interface, a router on its subnet, the name
-server, an infinite lease and Android's metered hint on an expensive or
-constrained path, and ARP for every address but the guest's own. When that
-lease changes, its carrier drops for two seconds, so the guest's network goes
-down and asks anew; while the host has no network the lease stays. Without an IPv4 address the lease is
-192.0.0.2/29. The host's other interfaces that are up and have an address
-beyond link-local (cellular beside Wi-Fi, a VPN's tunnel) are mirrored under
-their own names for the programs that list the guest's interfaces: the kernel
-gives each the host's addresses, and a request that would change them (an
-address, `disable_ipv6`) succeeds and changes nothing. They send nothing.
-`network-host-network` checks the host side.
+In host mode the kernel shows each host interface as a `hostmirror` device
+(`ip link add NAME type hostmirror host IFNAME|primary [fakedhcp on]`, or
+`/sys/class/net/NAME/host` and `fakedhcp`). At boot, and when one appears,
+every interface that is up, is not loopback and has an address beyond
+link-local gets one under its own name, except `ipsec*` names and, while a
+`primary` mirror exists, the interface that is primary. A mirror
+follows its interface by host index, so the guest may rename or delete it; a
+`primary` mirror follows the system's path, and its carrier drops for two
+seconds when the path moves. A mirror's addresses and routes are the host's,
+and a request that would change them (an address, a route, `disable_ipv6`)
+succeeds and changes nothing. With `fakedhcp` a mirror is an ordinary device
+instead, which answers DHCP with the interface's IPv4 address (192.0.0.2/29
+when it has none), a router on its subnet, the name
+server and an infinite lease, and ARP for every address but the guest's own;
+its carrier drops when that lease changes. Mirrors send nothing.
+
+### Proxy
+
+In tproxy mode the kernel registers `hostnet0` (kind `hostnet`), which
+answers DHCP as a `fakedhcp` mirror of the primary does, and router
+solicitations with the primary's IPv6 prefixes, not on link. What it
+transmits enters a network namespace of the kernel's own, whose transparent
+proxy terminates each TCP connection once the host's connect succeeds (a
+refused connect resets the guest's, an unreachable destination answers with
+ICMP) and carries each UDP flow and ping on a host socket; replies enter
+through `hostnet0`, so the guest's own routing, firewall, tun devices and
+WireGuard apply. A guest TCP listener on `hostnet0`'s address or any gets a
+host listener on the same port, whose connections enter from the peer's
+address (the router's for a peer on the host's loopback). Other IP protocols,
+multicast and broadcast do not leave the guest, and the host's own services
+are reachable only through the address of another of its interfaces.
 
 ### Host directories
 

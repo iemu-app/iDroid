@@ -499,6 +499,82 @@ void test_host_sockets_option()
 		"the host network was mirrored without host sockets");
 }
 
+void test_network_mode_option()
+{
+	using uml::emulator::NetworkMode;
+	const auto prepare = [](std::vector<const char *> arguments) {
+		arguments.insert(arguments.begin(), "uml-test");
+		return uml::emulator::prepare_emulator_options(
+			static_cast<int>(arguments.size()), arguments.data(),
+			"/tmp/rootfs.erofs");
+	};
+	const auto unstated = prepare({});
+	require(unstated.valid &&
+		unstated.network_mode == NetworkMode::unstated &&
+		!unstated.host_network && !unstated.host_sockets &&
+		count_prefixed(unstated, "darwin_net.mode=") == 0,
+		"a launch that states no mode got one");
+	const auto beside = prepare({"--host-sockets"});
+	require(beside.valid && beside.network_mode == NetworkMode::unstated &&
+		beside.host_sockets && !beside.host_network &&
+		contains(beside, "darwin_hostsock_kern.enable=1") &&
+		count_prefixed(beside, "darwin_net.mode=") == 0,
+		"host sockets beside a user network changed");
+
+	const auto none = prepare({"--network-mode=null", "--host-sockets"});
+	require(none.valid && none.network_mode == NetworkMode::null &&
+		!none.host_sockets && !none.host_network &&
+		contains(none, "darwin_net.mode=null") &&
+		!contains(none, "darwin_hostsock_kern.enable=1") &&
+		count_prefixed(none, "--network-mode=") == 0,
+		"null mode kept host sockets or did not tell the kernel");
+
+	const auto host = prepare({"--network-mode=host"});
+	require(host.valid && host.network_mode == NetworkMode::host &&
+		host.host_sockets && host.host_network &&
+		!host.host_sockets_reach_network &&
+		contains(host, "darwin_net.mode=host"),
+		"host mode did not run host sockets and the host network");
+	const auto legacy = prepare({"--host-sockets=network", "--host-network"});
+	require(legacy.valid && legacy.network_mode == NetworkMode::host &&
+		legacy.host_sockets_reach_network &&
+		contains(legacy, "darwin_net.mode=host") &&
+		!contains(legacy, "darwin_hostsock_kern.enable=1"),
+		"--host-network was not host mode");
+	const auto same = prepare({"--host-sockets", "--host-network",
+				   "--network-mode=host"});
+	require(same.valid && same.network_mode == NetworkMode::host,
+		"--host-network and host mode disagreed");
+
+	const auto proxy = prepare({"--network-mode=tproxy",
+				    "--host-sockets=network"});
+	require(proxy.valid && proxy.network_mode == NetworkMode::tproxy &&
+		proxy.host_sockets && proxy.host_network &&
+		proxy.host_sockets_reach_network &&
+		contains(proxy, "darwin_net.mode=tproxy") &&
+		!contains(proxy, "darwin_hostsock_kern.enable=1"),
+		"tproxy mode did not run the proxy's host sockets");
+
+	const auto stated = prepare({"--network-mode=host", "darwin_net.mode=null"});
+	require(stated.valid && contains(stated, "darwin_net.mode=null") &&
+		!contains(stated, "darwin_net.mode=host"),
+		"the kernel's own mode argument was overridden");
+	require(!prepare({"--network-mode=user"}).valid,
+		"an unknown network mode was accepted");
+	require(!prepare({"--host-sockets", "--host-network",
+			  "--network-mode=tproxy"}).valid,
+		"--host-network was accepted beside another mode");
+
+	require(uml::emulator::stated_network_mode(
+			{"x", "--network-mode=tproxy"}) == NetworkMode::tproxy &&
+		uml::emulator::stated_network_mode(
+			{"x", "--host-network"}) == NetworkMode::host &&
+		uml::emulator::stated_network_mode({"x", "--host-sockets"}) ==
+			NetworkMode::unstated &&
+		uml::emulator::network_mode_name(NetworkMode::null) == "null",
+		"a launcher read the stated mode wrongly");
+}
+
 void test_host_directory_option()
 {
 	const char *shared[]{"uml-test", "--host-directory=data=/shares/data",
@@ -1046,6 +1122,7 @@ int main()
 		test_aot_release_option();
 		test_memory_limit_option();
 		test_host_sockets_option();
+		test_network_mode_option();
 		test_host_directory_option();
 		test_jit_tier_option();
 		test_guest_hibernation_option();
