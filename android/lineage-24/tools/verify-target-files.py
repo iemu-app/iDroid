@@ -6202,10 +6202,10 @@ DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
 # others, among them every installation.
 DEXOPT_FILTERS = {
     "post-boot": "speed", "first-boot": "verify", "boot-after-ota": "verify",
-    "boot-after-mainline-update": "verify", "install": "speed", "install-fast": "speed",
-    "install-bulk": "speed", "install-bulk-secondary": "speed", "install-bulk-downgraded": "speed",
-    "install-bulk-secondary-downgraded": "speed", "bg-dexopt": "verify", "ab-ota": "speed",
-    "inactive": "speed", "cmdline": "speed", "shared": "speed",
+    "boot-after-mainline-update": "verify", "install": "verify", "install-fast": "verify",
+    "install-bulk": "verify", "install-bulk-secondary": "verify", "install-bulk-downgraded": "verify",
+    "install-bulk-secondary-downgraded": "verify", "after-install": "speed", "bg-dexopt": "verify",
+    "ab-ota": "speed", "inactive": "speed", "cmdline": "speed", "shared": "speed",
 }
 DALVIK_HEAP_PROPERTIES = {
     "dalvik.vm.heaptargetutilization": "0.6",

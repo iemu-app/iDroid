@@ -1083,22 +1083,27 @@ PRODUCT_DEX_PREOPT_BOOT_IMAGE_PROFILE_LOCATION += \
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += \
     system/framework/oat/%/org.lineageos.platform.art \
     system/framework/org.lineageos.platform.jar.prof
-# On the device, ART Service compiles user-installed applications speed and
-# leaves the system's verify applications as they are at first boot, after an
-# update and in idle maintenance; it never compiles an application below the
-# filter it already has. The values replace the inherited system values
+# On the device, ART Service only verifies an application a person installs,
+# so the install ends in seconds, and then compiles it speed in the background
+# (pm.dexopt.after-install, route p0007) with two threads, so its peak memory
+# stays small; the application runs interpreted until that ends. It leaves the
+# system's verify applications as they are at first boot, after an update and
+# in idle maintenance, and never compiles an application below the filter it
+# already has. The values replace the inherited system values
 # (build/make/target/product/runtime_libart.mk).
 PRODUCT_VENDOR_PROPERTIES += \
     pm.dexopt.post-boot=speed \
     pm.dexopt.first-boot=verify \
     pm.dexopt.boot-after-ota=verify \
     pm.dexopt.boot-after-mainline-update=verify \
-    pm.dexopt.install=speed \
-    pm.dexopt.install-fast=speed \
-    pm.dexopt.install-bulk=speed \
-    pm.dexopt.install-bulk-secondary=speed \
-    pm.dexopt.install-bulk-downgraded=speed \
-    pm.dexopt.install-bulk-secondary-downgraded=speed \
+    pm.dexopt.install=verify \
+    pm.dexopt.install-fast=verify \
+    pm.dexopt.install-bulk=verify \
+    pm.dexopt.install-bulk-secondary=verify \
+    pm.dexopt.install-bulk-downgraded=verify \
+    pm.dexopt.install-bulk-secondary-downgraded=verify \
+    pm.dexopt.after-install=speed \
+    dalvik.vm.background-dex2oat-threads=2 \
     pm.dexopt.bg-dexopt=verify \
     pm.dexopt.ab-ota=speed \
     pm.dexopt.inactive=speed \

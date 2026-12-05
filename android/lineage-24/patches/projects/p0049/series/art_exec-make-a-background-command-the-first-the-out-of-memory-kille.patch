@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 03:34:23 +0800
+Subject: [PATCH] art_exec: make a background command the first the
+ out-of-memory killer ends
+
+artd runs with init's oom_score_adj of -1000, and every dex2oat it
+starts kept that score, so when memory ran out the kernel ended
+applications, and even the system server, before a dexopt that only
+optimises one. With --set-priority=background art_exec now raises the
+command's score to 800. A dexopt that ends this way leaves its
+application as it was compiled before, which ART Service already
+handles as a failed dexopt.
+---
+ libarttools/art_exec.cc | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/libarttools/art_exec.cc b/libarttools/art_exec.cc
+index f27824a03f88891435c7cb1bc5a9b764a71d63a0..a10c2fc2c7feb38042c747e979f66b5511acb3ff 100644
+--- a/libarttools/art_exec.cc
++++ b/libarttools/art_exec.cc
+@@ -30,6 +30,7 @@
+ #include <unordered_set>
+ #include <vector>
+ 
++#include "android-base/file.h"
+ #include "android-base/logging.h"
+ #include "android-base/parseint.h"
+ #include "android-base/result.h"
+@@ -63,7 +64,8 @@ Supported options:
+       https://source.android.com/devices/tech/perf/cgroups). Requires root access. PROFILES can be a
+       comma-separated list of task profile names.
+   --set-priority=PRIORITY: Apply the process priority. Currently, the only supported value of
+-      PRIORITY is "background".
++      PRIORITY is "background", which also makes the command the first process the kernel's
++      out-of-memory killer ends (oom_score_adj 800).
+   --drop-capabilities: Drop all root capabilities. Note that this has effect only if `art_exec` runs
+       with some root capabilities but not as the root user.
+   --keep-fds=FILE_DESCRIPTORS: A semicolon-separated list of file descriptors to keep open.
+@@ -228,6 +230,12 @@ int main(int argc, char** argv) {
+       PLOG(ERROR) << "Failed to setpriority";
+       return kErrorOther;
+     }
++    // artd's score (-1000, init's) would keep a background dexopt over every application when
++    // memory runs out; a dexopt that ends leaves its application as it was compiled before.
++    if (options.priority.value() == ANDROID_PRIORITY_BACKGROUND &&
++        !android::base::WriteStringToFile("800", "/proc/self/oom_score_adj")) {
++      PLOG(WARNING) << "Failed to raise oom_score_adj";
++    }
+   }
+ 
+   if (options.drop_capabilities) {

@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 03:31:18 +0800
+Subject: [PATCH] pm: let a product compile an application again after its
+ install
+
+An emulated device compiles slowly: a large application compiled speed
+at its install keeps the install going for minutes. With the new
+pm.dexopt.after-install a product names the filter of a second dexopt
+that ART Service runs once the install has finished, one application at
+a time at background priority, so pm.dexopt.install can be a quick
+filter such as verify and the application is usable at once, running
+interpreted until the second dexopt ends. A product that names none
+keeps the one dexopt of an install.
+---
+ .../com/android/server/pm/DexOptHelper.java   | 50 +++++++++++++++++++
+ .../server/pm/InstallPackageHelper.java       |  5 ++
+ 2 files changed, 55 insertions(+)
+
+diff --git a/services/core/java/com/android/server/pm/DexOptHelper.java b/services/core/java/com/android/server/pm/DexOptHelper.java
+index 3e0f5416eeec87223c520e0e31dac3663d6d65c8..cf9f0897844e8bf45a5de1abf54ff1457847d8cb 100644
+--- a/services/core/java/com/android/server/pm/DexOptHelper.java
++++ b/services/core/java/com/android/server/pm/DexOptHelper.java
+@@ -64,6 +64,7 @@ import com.android.server.pinner.PinnerService;
+ import com.android.server.pm.dex.InstallScenarioHelper;
+ import com.android.server.pm.local.PackageManagerLocalImpl;
+ import com.android.server.pm.pkg.AndroidPackage;
++import com.android.server.pm.pkg.PackageState;
+ import com.android.server.pm.snapshot.PackageDataSnapshot;
+ 
+ import java.io.File;
+@@ -89,6 +90,20 @@ public final class DexOptHelper {
+             new ThreadPoolExecutor(1 /* corePoolSize */, 1 /* maximumPoolSize */,
+                     60 /* keepAliveTime */, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>());
+ 
++    /**
++     * The compiler filter of a second dexopt an application gets in the background once its
++     * install has finished, or empty for none. A product sets it when its install filter
++     * (pm.dexopt.install) is a quick one, so that the install ends sooner and the application
++     * reaches this filter while it is already usable.
++     */
++    private static final String AFTER_INSTALL_FILTER_PROPERTY = "pm.dexopt.after-install";
++
++    /** One application after another, each at background priority. */
++    @NonNull
++    private static final ThreadPoolExecutor sAfterInstallExecutor =
++            new ThreadPoolExecutor(1 /* corePoolSize */, 1 /* maximumPoolSize */,
++                    60 /* keepAliveTime */, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>());
++
+     private static boolean sArtManagerLocalIsInitialized = false;
+ 
+     private final PackageManagerService mPm;
+@@ -97,6 +112,7 @@ public final class DexOptHelper {
+     static {
+         // Recycle the thread if it's not used for `keepAliveTime`.
+         sDexoptExecutor.allowsCoreThreadTimeOut();
++        sAfterInstallExecutor.allowCoreThreadTimeOut(true);
+     }
+ 
+     DexOptHelper(PackageManagerService pm) {
+@@ -370,6 +386,40 @@ public final class DexOptHelper {
+                         });
+     }
+ 
++    /**
++     * Compiles an installed application again in the background with the product's after-install
++     * filter (pm.dexopt.after-install), and does nothing when the product names none. ART Service
++     * never lowers the filter the install gave, and a failure, such as a compiler the kernel ends
++     * for its memory, leaves the application as the install compiled it.
++     */
++    void dexoptAfterInstall(@NonNull String packageName) {
++        final String filter = SystemProperties.get(AFTER_INSTALL_FILTER_PROPERTY, "");
++        if (filter.isEmpty()) {
++            return;
++        }
++        sAfterInstallExecutor.execute(() -> {
++            try (PackageManagerLocal.FilteredSnapshot snapshot =
++                         getPackageManagerLocal().withFilteredSnapshot()) {
++                PackageState state = snapshot.getPackageState(packageName);
++                AndroidPackage pkg = state == null ? null : state.getAndroidPackage();
++                if (pkg == null || pkg.isDebuggable()
++                        || isIncrementalPath(state.getPath().getPath())) {
++                    return;
++                }
++                DexoptParams params = new DexoptParams.Builder(ReasonMapping.REASON_BG_DEXOPT)
++                        .setCompilerFilter(filter)
++                        .setPriorityClass(ArtFlags.PRIORITY_BACKGROUND)
++                        .build();
++                DexoptResult result =
++                        getArtManagerLocal().dexoptPackage(snapshot, packageName, params);
++                Log.i(TAG, "Dexopt after the install of " + packageName + " (" + filter
++                        + "): status " + result.getFinalStatus());
++            } catch (RuntimeException e) {
++                Slog.w(TAG, "Dexopt after the install of " + packageName + " failed", e);
++            }
++        });
++    }
++
+     /** Use ArtService to perform dexopt by the given InstallRequest. */
+     private DexoptResult dexoptPackageUsingArtService(InstallRequest installRequest) {
+         final PackageSetting ps = installRequest.getScannedPackageSetting();
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index c392c8de66eacdfdabc07c47b6b17daf13873b1e..76a8ff320f1d501fba8c6a980f1d743aa9b13797 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -3241,6 +3241,11 @@ final class InstallPackageHelper {
+             Slog.i(TAG, "installation completed for package:" + packageName
+                     + ". Final code path: " + pkgSetting.getPath().getPath());
+ 
++            // A product may compile the application again in the background now.
++            if (!archived) {
++                mPm.getDexOptHelper().dexoptAfterInstall(packageName);
++            }
++
+             if (Flags.aslInApkAppMetadataSource()
+                     && pkgSetting.getAppMetadataSource() == APP_METADATA_SOURCE_APK) {
+                 if (!extractAppMetadataFromApk(request.getPkg(),

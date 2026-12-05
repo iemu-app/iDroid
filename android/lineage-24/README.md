@@ -793,9 +793,10 @@ outcomes are known and not defects of the image:
   and so are the jars outside the system server.
   `build-aosp.sh` verifies the filters in Soong's dexpreopt configuration and
   the target-files verifier the filter each odex records. On the device, ART
-  Service compiles what a person installs `speed` and compiles `verify` at
-  first boot, after an update and in idle maintenance (`pm.dexopt.*`), which
-  never lowers an application's filter.
+  Service verifies what a person installs and then compiles it `speed` in the
+  background with two threads (`pm.dexopt.after-install`, route p0007), and
+  compiles `verify` at first boot, after an update and in idle maintenance
+  (`pm.dexopt.*`), which never lowers an application's filter.
 - The classes a boot defines from dex files, captured with
   `tools/class-profiles.py` into `overlay/profiles/`, join the boot image's
   profile for the jars it holds and, through route `p0047`, the dexpreopt

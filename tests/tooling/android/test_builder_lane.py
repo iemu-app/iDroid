@@ -3593,8 +3593,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     # ART reads no odex or vdex file ahead.
                     + ("" if boot_tuning_variant == "madvising"
                        else "dalvik.vm.madvise.odexfile.size=0\ndalvik.vm.madvise.vdexfile.size=0\n")
-                    # Every dexopt reason has the product's filter: verify at first boot, after an update
-                    # and in idle maintenance, speed for the others.
+                    # Every dexopt reason has the product's filter: verify at first boot, after an update,
+                    # in idle maintenance and at an install, speed after the install and for the others.
                     + "".join(
                         f"pm.dexopt.{reason}="
                         + ("speed-profile" if boot_tuning_variant == "dexopt-install-profile"
@@ -3603,14 +3603,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                            and reason == "first-boot"
                            else "verify" if reason in ("first-boot", "boot-after-ota",
                                                        "boot-after-mainline-update", "bg-dexopt")
+                           or reason.startswith("install")
                            else "speed")
                         + "\n"
                         for reason in (
                             "post-boot", "first-boot", "boot-after-ota",
                             "boot-after-mainline-update", "install", "install-fast",
                             "install-bulk", "install-bulk-secondary", "install-bulk-downgraded",
-                            "install-bulk-secondary-downgraded", "bg-dexopt", "ab-ota",
-                            "inactive", "cmdline", "shared",
+                            "install-bulk-secondary-downgraded", "after-install", "bg-dexopt",
+                            "ab-ota", "inactive", "cmdline", "shared",
                         )
                     )
                     + (
@@ -4768,7 +4769,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("relocating-in-product-cause", {"boot_tuning_variant": "relocating-in-product"},
              "PRODUCT/etc/build.prop sets dalvik.vm.extra-opts after the vendor's"),
             ("dexopt-install-profile-cause", {"boot_tuning_variant": "dexopt-install-profile"},
-             r"unexpected vendor pm\.dexopt\.install: \['speed-profile'\], expected 'speed'"),
+             r"unexpected vendor pm\.dexopt\.install: \['speed-profile'\], expected 'verify'"),
             ("dexopt-in-product-cause", {"boot_tuning_variant": "dexopt-in-product"},
              "PRODUCT/etc/build.prop sets pm.dexopt.bg-dexopt after the vendor's"),
             ("dexopt-first-boot-speed-cause", {"boot_tuning_variant": "dexopt-first-boot-speed"},
