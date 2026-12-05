@@ -68,6 +68,123 @@
         }
       }
     },
+    "%@ contains machine code translated from the libraries of the Android system it runs, so that those libraries start and run faster. The translated code is derived from the original libraries and stays under their licences: Apache License 2.0 for the Android Open Source Project and LineageOS, and the BSD, MIT, zlib and other licences of the libraries they include. Every notice that applies to a translated library is listed under Translated system libraries." : {
+      "comment" : "Paragraph on the Android Open Source Project page of Acknowledgements about the translated system libraries. The last words are the title of the row below it, Translated system libraries.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@には、実行するAndroidシステムのライブラリから変換されたマシンコードが含まれており、それらのライブラリがより速く起動・動作するようになっています。変換されたコードは元のライブラリから派生したもので、元のライセンスが引き続き適用されます。Android Open Source ProjectとLineageOSにはApache License 2.0、それらに含まれるライブラリにはBSD、MIT、zlib、およびその他のライセンスが適用されます。変換された各ライブラリに適用されるすべての告知は、“変換されたシステムライブラリ”に記載されています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@包含由其所运行的Android系统的库转译而成的机器码，使这些库启动更快、运行更快。转译后的代码衍生自原始库，仍受其许可证约束：Android Open Source Project和LineageOS采用Apache License 2.0，它们所含的库采用BSD、MIT、zlib及其他许可证。适用于每个转译后的库的所有声明均列于“转译的系统库”之下。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@包含由其所執行之Android系統的程式庫轉譯而成的機器碼，使這些程式庫啟動更快、執行更快。轉譯後的程式碼衍生自原始程式庫，仍受其授權約束：Android Open Source Project和LineageOS採用Apache License 2.0，它們所含的程式庫則採用BSD、MIT、zlib及其他授權。適用於每個轉譯後的程式庫的所有聲明，皆列於「轉譯的系統程式庫」之下。"
+          }
+        }
+      }
+    },
+    "%@ could not finish restoring the snapshot from %@. Starting finishes it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@は%@のスナップショットの復元を完了できませんでした。起動すると復元が完了します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未能完成恢复%@的快照。启动将完成恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未能完成回復%@的快照。啟動將完成回復。"
+          }
+        }
+      }
+    },
+    "%@ could not finish restoring “%@” from %@. Starting finishes it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ could not finish restoring “%2$@” from %3$@. Start finishes it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@は“%2$@”（%3$@）の復元を完了できませんでした。起動すると復元が完了します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@未能完成恢复“%2$@”（%3$@）。启动将完成恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@未能完成回復「%2$@」（%3$@）。啟動將完成回復。"
+          }
+        }
+      }
+    },
+    "%@ couldn’t make room for the copy." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はコピー用の空き領域を確保できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@无法为副本腾出空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@無法為拷貝騰出空間。"
+          }
+        }
+      }
+    },
+    "%@ couldn’t take the file from Files." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@は“ファイル”からそのファイルを取得できませんでした。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@无法从“文件”取得该文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@無法從「檔案」取得該檔案。"
+          }
+        }
+      }
+    },
     "%@ exported" : {
       "localizations" : {
         "ja" : {
@@ -135,6 +252,28 @@
         }
       }
     },
+    "%@ is incomplete" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@が不完全です"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@不完整"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@不完整"
+          }
+        }
+      }
+    },
     "%@ is installed in the virtual machine, but not all of its data files were copied. The app may not work without them." : {
       "localizations" : {
         "ja" : {
@@ -197,6 +336,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@已安裝到虛擬機器中。"
+          }
+        }
+      }
+    },
+    "%@ is not allowed to use the camera. Turning this on offers to open Settings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はカメラの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未获准使用相机。打开此开关会提示你前往“设置”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未獲允許使用相機。開啟此開關會提示你前往「設定」。"
+          }
+        }
+      }
+    },
+    "%@ is not allowed to use the location. Turning this on offers to open Settings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@は位置情報の使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未获准使用位置。打开此开关会提示你前往“设置”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未獲允許使用位置。開啟此開關會提示你前往「設定」。"
+          }
+        }
+      }
+    },
+    "%@ is not allowed to use the microphone. Turning this on offers to open Settings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はマイクの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未获准使用麦克风。打开此开关会提示你前往“设置”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未獲允許使用麥克風。開啟此開關會提示你前往「設定」。"
           }
         }
       }
@@ -354,6 +559,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@已就緒"
+          }
+        }
+      }
+    },
+    "%@ system image is updated to %@. The next start finishes the update and takes a little longer." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@のシステムイメージが%@にアップデートされました。次回の起動でアップデートが完了するため、通常より少し時間がかかります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@系统镜像已更新到%@。下次启动将完成更新，耗时会稍长一些。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@系統映像檔已更新到%@。下次啟動將完成更新，所需時間會稍長一些。"
           }
         }
       }
@@ -1029,6 +1256,28 @@
         }
       }
     },
+    "A change of Camera applies the next time the virtual machine starts." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“カメラ”の変更は、次回仮想マシンを起動したときに適用されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对“相机”的更改将在下次启动虚拟机时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對「相機」的更改將在下次啟動虛擬機器時生效。"
+          }
+        }
+      }
+    },
     "A file with that name is already there." : {
       "localizations" : {
         "ja" : {
@@ -1271,51 +1520,6 @@
         }
       }
     },
-    "Accessibility" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アクセシビリティ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "辅助功能"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "輔助使用"
-          }
-        }
-      }
-    },
-    "Acknowledgements" : {
-      "comment" : "Credits and licenses of the projects the app carries.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "謝辞"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "版权声明"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "版權宣告"
-          }
-        }
-      }
-    },
     "ADB Keys" : {
       "localizations" : {
         "ja" : {
@@ -1382,6 +1586,51 @@
         }
       }
     },
+    "Accessibility" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセシビリティ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輔助使用"
+          }
+        }
+      }
+    },
+    "Acknowledgements" : {
+      "comment" : "Credits and licenses of the projects the app carries.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "謝辞"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版权声明"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版權宣告"
+          }
+        }
+      }
+    },
     "Add" : {
       "localizations" : {
         "ja" : {
@@ -1400,28 +1649,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入"
-          }
-        }
-      }
-    },
-    "Add a name" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "名前を追加"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加名称"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增名稱"
           }
         }
       }
@@ -1448,28 +1675,6 @@
         }
       }
     },
-    "Add to Home Screen" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ホーム画面に追加"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加到主屏幕"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "加入主畫面"
-          }
-        }
-      }
-    },
     "Add Widget" : {
       "comment" : "The title of the widget picker of the native Home, which a long press on an empty place opens.",
       "localizations" : {
@@ -1489,6 +1694,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "加入小工具"
+          }
+        }
+      }
+    },
+    "Add a name" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前を追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加名称"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增名稱"
+          }
+        }
+      }
+    },
+    "Add to Home Screen" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホーム画面に追加"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加到主屏幕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入主畫面"
           }
         }
       }
@@ -1560,28 +1809,6 @@
         }
       }
     },
-    "Allow camera access" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "カメラへのアクセスを許可"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允许访问相机"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允許取用相機"
-          }
-        }
-      }
-    },
     "Allow Location" : {
       "comment" : "The weather widget before iOS has asked for the location: a tap asks.",
       "localizations" : {
@@ -1601,6 +1828,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許使用位置"
+          }
+        }
+      }
+    },
+    "Allow camera access" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラへのアクセスを許可"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许访问相机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許取用相機"
           }
         }
       }
@@ -1649,229 +1898,25 @@
         }
       }
     },
-    "%@ contains machine code translated from the libraries of the Android system it runs, so that those libraries start and run faster. The translated code is derived from the original libraries and stays under their licences: Apache License 2.0 for the Android Open Source Project and LineageOS, and the BSD, MIT, zlib and other licences of the libraries they include. Every notice that applies to a translated library is listed under Translated system libraries." : {
-      "comment" : "Paragraph on the Android Open Source Project page of Acknowledgements about the translated system libraries. The last words are the title of the row below it, Translated system libraries.",
+    "An app in Android asks you to confirm it’s you." : {
+      "comment" : "Reason the Face ID or Touch ID prompt shows when an app in Android asks for biometric authentication.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@には、実行するAndroidシステムのライブラリから変換されたマシンコードが含まれており、それらのライブラリがより速く起動・動作するようになっています。変換されたコードは元のライブラリから派生したもので、元のライセンスが引き続き適用されます。Android Open Source ProjectとLineageOSにはApache License 2.0、それらに含まれるライブラリにはBSD、MIT、zlib、およびその他のライセンスが適用されます。変換された各ライブラリに適用されるすべての告知は、“変換されたシステムライブラリ”に記載されています。"
+            "value" : "Androidのアプリが本人確認を求めています。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@包含由其所运行的Android系统的库转译而成的机器码，使这些库启动更快、运行更快。转译后的代码衍生自原始库，仍受其许可证约束：Android Open Source Project和LineageOS采用Apache License 2.0，它们所含的库采用BSD、MIT、zlib及其他许可证。适用于每个转译后的库的所有声明均列于“转译的系统库”之下。"
+            "value" : "Android中的应用要求你确认身份。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@包含由其所執行之Android系統的程式庫轉譯而成的機器碼，使這些程式庫啟動更快、執行更快。轉譯後的程式碼衍生自原始程式庫，仍受其授權約束：Android Open Source Project和LineageOS採用Apache License 2.0，它們所含的程式庫則採用BSD、MIT、zlib及其他授權。適用於每個轉譯後的程式庫的所有聲明，皆列於「轉譯的系統程式庫」之下。"
-          }
-        }
-      }
-    },
-    "%@ could not finish restoring the snapshot from %@. Starting finishes it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@は%@のスナップショットの復元を完了できませんでした。起動すると復元が完了します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未能完成恢复%@的快照。启动将完成恢复。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未能完成回復%@的快照。啟動將完成回復。"
-          }
-        }
-      }
-    },
-    "%@ could not finish restoring “%@” from %@. Starting finishes it." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ could not finish restoring “%2$@” from %3$@. Start finishes it."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@は“%2$@”（%3$@）の復元を完了できませんでした。起動すると復元が完了します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@未能完成恢复“%2$@”（%3$@）。启动将完成恢复。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@未能完成回復「%2$@」（%3$@）。啟動將完成回復。"
-          }
-        }
-      }
-    },
-    "%@ couldn’t make room for the copy." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@はコピー用の空き領域を確保できませんでした。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@无法为副本腾出空间。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@無法為拷貝騰出空間。"
-          }
-        }
-      }
-    },
-    "%@ couldn’t take the file from Files." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@は“ファイル”からそのファイルを取得できませんでした。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@无法从“文件”取得该文件。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@無法從「檔案」取得該檔案。"
-          }
-        }
-      }
-    },
-    "%@ is incomplete" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@が不完全です"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@不完整"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@不完整"
-          }
-        }
-      }
-    },
-    "%@ is not allowed to use the camera. Turning this on offers to open Settings." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@はカメラの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未获准使用相机。打开此开关会提示你前往“设置”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未獲允許使用相機。開啟此開關會提示你前往「設定」。"
-          }
-        }
-      }
-    },
-    "%@ is not allowed to use the location. Turning this on offers to open Settings." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@は位置情報の使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未获准使用位置。打开此开关会提示你前往“设置”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未獲允許使用位置。開啟此開關會提示你前往「設定」。"
-          }
-        }
-      }
-    },
-    "%@ is not allowed to use the microphone. Turning this on offers to open Settings." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@はマイクの使用を許可されていません。オンにすると“設定”を開くよう案内されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未获准使用麦克风。打开此开关会提示你前往“设置”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@未獲允許使用麥克風。開啟此開關會提示你前往「設定」。"
-          }
-        }
-      }
-    },
-    "%@ system image is updated to %@. The next start finishes the update and takes a little longer." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@のシステムイメージが%@にアップデートされました。次回の起動でアップデートが完了するため、通常より少し時間がかかります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@系统镜像已更新到%@。下次启动将完成更新，耗时会稍长一些。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@系統映像檔已更新到%@。下次啟動將完成更新，所需時間會稍長一些。"
+            "value" : "Android中的應用程式要求你確認身分。"
           }
         }
       }
@@ -1916,6 +1961,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android應用程式"
+          }
+        }
+      }
+    },
+    "Android Widget" : {
+      "comment" : "The placeholder of an Android widget on the native Home, which nothing shows.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidウィジェット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android小组件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android小工具"
           }
         }
       }
@@ -2342,6 +2410,28 @@
         }
       }
     },
+    "Android shuts down, and everything the virtual machine has stored is deleted, its snapshots included. Then you choose its specs and permissions again, starting from the ones it has now. This can’t be undone." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidがシャットダウンし、仮想マシンに保存されているすべての内容がスナップショットも含めて削除されます。その後、現在の構成と権限をもとに、もう一度選び直します。この操作は取り消せません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android将关机，虚拟机存储的所有内容（包括快照）都将被删除。之后你将以当前的配置和权限为起点重新选择。此操作无法撤销。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android將關機，虛擬機器儲存的所有內容（包括快照）都會被刪除。之後你將以目前的配置和權限為起點重新選擇。此動作無法還原。"
+          }
+        }
+      }
+    },
     "Android stopped several times while starting. Try again with its data as it is, or erase Android’s apps and data to start it afresh." : {
       "localizations" : {
         "ja" : {
@@ -2426,29 +2516,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬機器上次執行時，Android未正常關機。請啟動虛擬機器並從Android中將其關機，然後再建立快照。"
-          }
-        }
-      }
-    },
-    "Android Widget" : {
-      "comment" : "The placeholder of an Android widget on the native Home, which nothing shows.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidウィジェット"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android小组件"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android小工具"
           }
         }
       }
@@ -2806,6 +2873,29 @@
         }
       }
     },
+    "App Library" : {
+      "comment" : "The App Library, the native Home's last page; the placeholder of its search field, its button in a tablet's dock.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appライブラリ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App资源库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App資料庫"
+          }
+        }
+      }
+    },
     "App installed" : {
       "localizations" : {
         "ja" : {
@@ -2847,29 +2937,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "應用程式已安裝，部分資料缺失"
-          }
-        }
-      }
-    },
-    "App Library" : {
-      "comment" : "The App Library, the native Home's last page; the placeholder of its search field, its button in a tablet's dock.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Appライブラリ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App资源库"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App資料庫"
           }
         }
       }
@@ -3033,6 +3100,51 @@
         }
       }
     },
+    "Ask" : {
+      "comment" : "A permission's choice: iOS asks for access the first time Android uses this device.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "询问"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詢問"
+          }
+        }
+      }
+    },
+    "Ask: iOS asks for access the first time Android uses it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認：Androidが最初に使用するときに、iOSがアクセスの許可を求めます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "询问：Android首次使用时，iOS会请求访问权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詢問：Android首次使用時，iOS會要求取用權限。"
+          }
+        }
+      }
+    },
     "Asks to turn off the frame rate limit" : {
       "comment" : "VoiceOver hint of the heat notice's words, which are a button that opens the alert.",
       "localizations" : {
@@ -3058,1316 +3170,6 @@
     },
     "At least %@" : {
       "comment" : "A size that is only a lower bound, at the start of a sentence or label.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@以上"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "至少%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "至少%@"
-          }
-        }
-      }
-    },
-    "Choose a port from 1024 to 65535." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1024から65535までのポートを選んでください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请选择1024到65535之间的端口。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請選擇1024到65535之間的連接埠。"
-          }
-        }
-      }
-    },
-    "Choose the app to show beside %@" : {
-      "comment" : "What the multitasking cards ask after Split Screen. The argument is the name of the app chosen first.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@の横に表示するアプリを選択"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择要在%@旁边显示的应用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇要在%@旁邊顯示的應用程式"
-          }
-        }
-      }
-    },
-    "Clear All" : {
-      "comment" : "The button under the multitasking cards that removes every recent app.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "すべて消去"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全部清除"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全部清除"
-          }
-        }
-      }
-    },
-    "Clear Text" : {
-      "comment" : "The button that empties the search field of the app drawer, as VoiceOver reads it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "テキストを消去"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清除文本"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清除文字"
-          }
-        }
-      }
-    },
-    "Clock" : {
-      "comment" : "A widget of the native Home: the time and the date.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "時計"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "时钟"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "時鐘"
-          }
-        }
-      }
-    },
-    "Cloudy" : {
-      "comment" : "The weather widget's sky: overcast (WMO code 3).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "曇り"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "阴天"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "陰天"
-          }
-        }
-      }
-    },
-    "Collapse" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "折りたたむ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收起"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收合"
-          }
-        }
-      }
-    },
-    "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンの“USBデバッグを許可しますか？”で許可したコンピュータもここに表示されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在虚拟机的“要允许USB调试吗？”中允许的电脑也会列在这里。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在虛擬機器的「要允許USB偵錯嗎？」中允許的電腦也會列在這裡。"
-          }
-        }
-      }
-    },
-    "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too. Android removes a key whose computer hasn’t connected for %@." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンの“USBデバッグを許可しますか？”で許可したコンピュータもここに表示されます。%@以上接続していないコンピュータのキーは、Androidが削除します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在虚拟机的“要允许USB调试吗？”中允许的电脑也会列在这里。电脑超过%@没有连接时，Android会移除它的密钥。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在虛擬機器的「要允許USB偵錯嗎？」中允許的電腦也會列在這裡。電腦超過%@沒有連線時，Android會移除它的金鑰。"
-          }
-        }
-      }
-    },
-    "Creativity" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クリエイティビティ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创意"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "創意"
-          }
-        }
-      }
-    },
-    "Dock" : {
-      "comment" : "The dock of the native Home, as VoiceOver names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dock"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "程序坞"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dock"
-          }
-        }
-      }
-    },
-    "Doesn’t expire" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "期限なし"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不会过期"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不會過期"
-          }
-        }
-      }
-    },
-    "Drizzle" : {
-      "comment" : "The weather widget's sky (WMO codes 51 to 55).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "霧雨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "毛毛雨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "毛毛雨"
-          }
-        }
-      }
-    },
-    "Education" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "教育"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "教育"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "教育"
-          }
-        }
-      }
-    },
-    "Entertainment" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "エンターテインメント"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "娱乐"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "娛樂"
-          }
-        }
-      }
-    },
-    "Expires %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@に期限切れ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@到期"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@到期"
-          }
-        }
-      }
-    },
-    "Fingerprint" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フィンガープリント"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指纹"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指紋"
-          }
-        }
-      }
-    },
-    "Fog" : {
-      "comment" : "The weather widget's sky (WMO codes 45, 48).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "霧"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "雾"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "霧"
-          }
-        }
-      }
-    },
-    "Folder" : {
-      "comment" : "The name of a folder on the native Home that has none; also what VoiceOver says a folder is.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォルダ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件夹"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "資料夾"
-          }
-        }
-      }
-    },
-    "Folder Name" : {
-      "comment" : "The placeholder of the field that renames a folder on the native Home.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォルダ名"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件夹名称"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "資料夾名稱"
-          }
-        }
-      }
-    },
-    "Freezing Drizzle" : {
-      "comment" : "The weather widget's sky (WMO codes 56, 57).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "着氷性の霧雨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "冻毛毛雨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "凍毛毛雨"
-          }
-        }
-      }
-    },
-    "Freezing Rain" : {
-      "comment" : "The weather widget's sky (WMO codes 66, 67).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "着氷性の雨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "冻雨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "凍雨"
-          }
-        }
-      }
-    },
-    "Full Screen" : {
-      "comment" : "A VoiceOver action of Slide Over's handle: the app leaves the panel and fills the screen.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フルスクリーン"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全屏"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全螢幕"
-          }
-        }
-      }
-    },
-    "Games" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲーム"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "游戏"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "遊戲"
-          }
-        }
-      }
-    },
-    "Health & Fitness" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ヘルスケア／フィットネス"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "健康与健身"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "健康與健身"
-          }
-        }
-      }
-    },
-    "Information & Reading" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "情報と読書"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "信息与阅读"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "資訊與閱讀"
-          }
-        }
-      }
-    },
-    "library.other" : {
-      "comment" : "A folder of the App Library on the native Home: the apps of no other category.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Other"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他"
-          }
-        }
-      }
-    },
-    "library.social" : {
-      "comment" : "A folder of the App Library on the native Home: social apps, as iOS names it.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Social"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ソーシャル"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "社交"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "社交"
-          }
-        }
-      }
-    },
-    "Location Is Off" : {
-      "comment" : "The weather widget when Andarium may not use the location: a tap opens Settings.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "位置情報はオフです"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "位置已关闭"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "位置已關閉"
-          }
-        }
-      }
-    },
-    "Mostly Clear" : {
-      "comment" : "The weather widget's sky (WMO code 1).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "おおむね晴れ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "大部晴朗"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "大致晴朗"
-          }
-        }
-      }
-    },
-    "Move to Other Side" : {
-      "comment" : "A VoiceOver action of Slide Over's handle: moves the panel to the other side of the screen.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "反対側に移動"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移到另一侧"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移到另一側"
-          }
-        }
-      }
-    },
-    "No keys" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "キーはありません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有密钥"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有金鑰"
-          }
-        }
-      }
-    },
-    "No Recent Items" : {
-      "comment" : "What the multitasking cards show when Android has no recent apps.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近の項目はありません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无最近项目"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有最近項目"
-          }
-        }
-      }
-    },
-    "Notifications" : {
-      "comment" : "What VoiceOver says for the button of PC mode's taskbar that opens Android's notifications.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通知"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通知"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通知"
-          }
-        }
-      }
-    },
-    "Open in Slide Over" : {
-      "comment" : "A command in the menu of an app on the native Home in tablet mode: opens the app in a panel at the side of the screen, over the other apps (iPadOS's Slide Over, Android's app bubble).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Slide Overで開く"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在侧拉中打开"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以「滑動顯示」打開"
-          }
-        }
-      }
-    },
-    "Paste adbkey.pub from the computer: %@ on macOS and Linux, %@ on Windows." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コンピュータのadbkey.pubを貼り付けてください。macOSとLinuxでは%1$@、Windowsでは%2$@にあります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "粘贴电脑上的adbkey.pub：macOS和Linux在%1$@，Windows在%2$@。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "貼上電腦上的adbkey.pub：macOS和Linux在%1$@，Windows在%2$@。"
-          }
-        }
-      }
-    },
-    "PC Mode" : {
-      "comment" : "The name of the option on a tablet in which Android's apps open as desktop windows over a taskbar the app draws, and the label of its switch.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PCモード"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC模式"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC模式"
-          }
-        }
-      }
-    },
-    "Public Key" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開鍵"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公钥"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開金鑰"
-          }
-        }
-      }
-    },
-    "Put Away" : {
-      "comment" : "A VoiceOver action of Slide Over's handle: hides the panel at the side of the screen; the tab at the screen's edge brings it back.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "隠す"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收起"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收起"
-          }
-        }
-      }
-    },
-    "Productivity & Finance" : {
-      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仕事効率化とファイナンス"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "效率与财务"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "生產力與財務"
-          }
-        }
-      }
-    },
-    "Quick Settings" : {
-      "comment" : "What VoiceOver says for the button of PC mode's taskbar that opens Android's quick settings.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クイック設定"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快捷设置"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快速設定"
-          }
-        }
-      }
-    },
-    "Recent Apps" : {
-      "comment" : "What VoiceOver says for the Recents button of the navigation bar the app draws for Android on a large screen.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近使ったアプリ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近使用的应用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近使用的應用程式"
-          }
-        }
-      }
-    },
-    "No Results" : {
-      "comment" : "The app drawer of the native Home when no app's name holds what was typed.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "結果なし"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无结果"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有結果"
-          }
-        }
-      }
-    },
-    "Not Available" : {
-      "comment" : "Under an Android widget's placeholder on the native Home: Android's widgets are not shown.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "利用できません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不可用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法使用"
-          }
-        }
-      }
-    },
-    "Partly Cloudy" : {
-      "comment" : "The weather widget's sky (WMO code 2).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部曇り"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "局部多云"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "局部多雲"
-          }
-        }
-      }
-    },
-    "Rain" : {
-      "comment" : "The weather widget's sky (WMO codes 61 to 65).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "雨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "雨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "雨"
-          }
-        }
-      }
-    },
-    "Rain Showers" : {
-      "comment" : "The weather widget's sky (WMO codes 80 to 82).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "にわか雨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "阵雨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "陣雨"
-          }
-        }
-      }
-    },
-    "Recently Added" : {
-      "comment" : "A folder of the App Library on the native Home: the apps installed lately.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近追加した項目"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近添加"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近加入"
-          }
-        }
-      }
-    },
-    "Remove" : {
-      "comment" : "The VoiceOver action on a multitasking card that removes its app from the recent apps.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "削除"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除"
-          }
-        }
-      }
-    },
-    "Remove from Folder" : {
-      "comment" : "A command in the menu of an app in a folder on the native Home: takes it out of the folder onto Home.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォルダから取り除く"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从文件夹移除"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "從資料夾移除"
-          }
-        }
-      }
-    },
-    "Remove from Home Screen" : {
-      "comment" : "A command in the menu of an app on the native Home: takes its icon off Home; the app stays installed.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ホーム画面から取り除く"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从主屏幕移除"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "從主畫面移除"
-          }
-        }
-      }
-    },
-    "Remove Widget" : {
-      "comment" : "A command in the menu of a widget on the native Home: takes it off Home.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ウィジェットを取り除く"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除小组件"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除小工具"
-          }
-        }
-      }
-    },
-    "Rename" : {
-      "comment" : "A command in the menu of a folder on the native Home: edits its name.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "名称変更"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重命名"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新命名"
-          }
-        }
-      }
-    },
-    "Deleting Android’s apps and data. Android then starts as it did the first time." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidのアプリとデータを削除しています。その後、Androidは初回と同じように起動します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在删除Android的应用和数据。之后Android会像第一次那样启动。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在刪除Android的應用程式和資料。之後Android會像第一次那樣啟動。"
-          }
-        }
-      }
-    },
-    "Erase Data" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "データを消去"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "抹掉数据"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清除資料"
-          }
-        }
-      }
-    },
-    "Erasing Android’s data" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidのデータを消去中"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在抹掉Android的数据"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在清除Android的資料"
-          }
-        }
-      }
-    },
-    "at least %@" : {
-      "comment" : "A size that is only a lower bound, inside a line.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -4519,6 +3321,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android內建"
+          }
+        }
+      }
+    },
+    "CPU" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU"
+          }
+        }
+      }
+    },
+    "CPU %@" : {
+      "comment" : "VoiceOver: processor load, as in CPU 24%.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %@"
+          }
+        }
+      }
+    },
+    "CPU and memory" : {
+      "comment" : "Row of the Virtual machine section: virtual processors and RAM of the virtual machine.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPUとメモリ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU和内存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU與記憶體"
           }
         }
       }
@@ -4856,6 +3726,73 @@
         }
       }
     },
+    "Choose a port from 1024 to 65535." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1024から65535までのポートを選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择1024到65535之间的端口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇1024到65535之間的連接埠。"
+          }
+        }
+      }
+    },
+    "Choose the app to show beside %@" : {
+      "comment" : "What the multitasking cards ask after Split Screen. The argument is the name of the app chosen first.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の横に表示するアプリを選択"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择要在%@旁边显示的应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇要在%@旁邊顯示的應用程式"
+          }
+        }
+      }
+    },
+    "Choose what it runs with. You can change these later." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの構成を選んでください。あとで変更できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择它的配置。之后可以更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇它的配置。之後可以更改。"
+          }
+        }
+      }
+    },
     "Choose what to do with the unfinished update below. The app opens once Android has started." : {
       "localizations" : {
         "ja" : {
@@ -4900,6 +3837,29 @@
         }
       }
     },
+    "Clear All" : {
+      "comment" : "The button under the multitasking cards that removes every recent app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて消去"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部清除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部清除"
+          }
+        }
+      }
+    },
     "Clear Selection" : {
       "localizations" : {
         "ja" : {
@@ -4918,6 +3878,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消全選"
+          }
+        }
+      }
+    },
+    "Clear Text" : {
+      "comment" : "The button that empties the search field of the app drawer, as VoiceOver reads it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキストを消去"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除文字"
+          }
+        }
+      }
+    },
+    "Clock" : {
+      "comment" : "A widget of the native Home: the time and the date.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時計"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时钟"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時鐘"
           }
         }
       }
@@ -4962,6 +3968,95 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉「新功能」"
+          }
+        }
+      }
+    },
+    "Cloudy" : {
+      "comment" : "The weather widget's sky: overcast (WMO code 3).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曇り"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阴天"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "陰天"
+          }
+        }
+      }
+    },
+    "Collapse" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折りたたむ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收合"
+          }
+        }
+      }
+    },
+    "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの“USBデバッグを許可しますか？”で許可したコンピュータもここに表示されます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虚拟机的“要允许USB调试吗？”中允许的电脑也会列在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虛擬機器的「要允許USB偵錯嗎？」中允許的電腦也會列在這裡。"
+          }
+        }
+      }
+    },
+    "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too. Android removes a key whose computer hasn’t connected for %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの“USBデバッグを許可しますか？”で許可したコンピュータもここに表示されます。%@以上接続していないコンピュータのキーは、Androidが削除します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虚拟机的“要允许USB调试吗？”中允许的电脑也会列在这里。电脑超过%@没有连接时，Android会移除它的密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在虛擬機器的「要允許USB偵錯嗎？」中允許的電腦也會列在這裡。電腦超過%@沒有連線時，Android會移除它的金鑰。"
           }
         }
       }
@@ -5230,74 +4325,6 @@
         }
       }
     },
-    "CPU" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU"
-          }
-        }
-      }
-    },
-    "CPU %@" : {
-      "comment" : "VoiceOver: processor load, as in CPU 24%.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU %@"
-          }
-        }
-      }
-    },
-    "CPU and memory" : {
-      "comment" : "Row of the Virtual machine section: virtual processors and RAM of the virtual machine.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPUとメモリ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU和内存"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU與記憶體"
-          }
-        }
-      }
-    },
     "Create bug report…" : {
       "localizations" : {
         "ja" : {
@@ -5360,6 +4387,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在建立虛擬機器"
+          }
+        }
+      }
+    },
+    "Creativity" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリエイティビティ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创意"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "創意"
           }
         }
       }
@@ -5514,6 +4564,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除…"
+          }
+        }
+      }
+    },
+    "Deleting Android’s apps and data. Android then starts as it did the first time." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidのアプリとデータを削除しています。その後、Androidは初回と同じように起動します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在删除Android的应用和数据。之后Android会像第一次那样启动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在刪除Android的應用程式和資料。之後Android會像第一次那樣啟動。"
           }
         }
       }
@@ -5849,6 +4921,51 @@
         }
       }
     },
+    "Dock" : {
+      "comment" : "The dock of the native Home, as VoiceOver names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程序坞"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock"
+          }
+        }
+      }
+    },
+    "Doesn’t expire" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "期限なし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不会过期"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不會過期"
+          }
+        }
+      }
+    },
     "Done" : {
       "localizations" : {
         "ja" : {
@@ -5889,6 +5006,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不要打開"
+          }
+        }
+      }
+    },
+    "Drizzle" : {
+      "comment" : "The weather widget's sky (WMO codes 51 to 55).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "霧雨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毛毛雨"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毛毛雨"
           }
         }
       }
@@ -5939,6 +5079,29 @@
         }
       }
     },
+    "Education" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "教育"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "教育"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "教育"
+          }
+        }
+      }
+    },
     "Empty folder" : {
       "localizations" : {
         "ja" : {
@@ -5957,6 +5120,51 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "空檔案夾"
+          }
+        }
+      }
+    },
+    "Entertainment" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エンターテインメント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "娱乐"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "娛樂"
+          }
+        }
+      }
+    },
+    "Erase Data" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データを消去"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "抹掉数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除資料"
           }
         }
       }
@@ -6024,6 +5232,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "清除虛擬機器…"
+          }
+        }
+      }
+    },
+    "Erasing Android’s data" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidのデータを消去中"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在抹掉Android的数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在清除Android的資料"
           }
         }
       }
@@ -6160,6 +5390,28 @@
         }
       }
     },
+    "Expires %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に期限切れ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@到期"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@到期"
+          }
+        }
+      }
+    },
     "Export" : {
       "localizations" : {
         "ja" : {
@@ -6200,6 +5452,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在匯出%@"
+          }
+        }
+      }
+    },
+    "Factory Reset" : {
+      "comment" : "Destructive button of the confirmation.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出荷時の状態にリセット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复出厂设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復原廠設定"
+          }
+        }
+      }
+    },
+    "Factory Reset?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出荷時の状態にリセットしますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要恢复出厂设置吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要恢復原廠設定嗎？"
+          }
+        }
+      }
+    },
+    "Factory Reset…" : {
+      "comment" : "The last row of the session's Settings: Android shuts down and the virtual machine is erased.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出荷時の状態にリセット…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复出厂设置…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復原廠設定…"
           }
         }
       }
@@ -6272,6 +5592,28 @@
         }
       }
     },
+    "Fingerprint" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フィンガープリント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指纹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指紋"
+          }
+        }
+      }
+    },
     "Finish setting up Android, then open “%@” again." : {
       "localizations" : {
         "ja" : {
@@ -6316,6 +5658,75 @@
         }
       }
     },
+    "Fog" : {
+      "comment" : "The weather widget's sky (WMO codes 45, 48).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "霧"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雾"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "霧"
+          }
+        }
+      }
+    },
+    "Folder" : {
+      "comment" : "The name of a folder on the native Home that has none; also what VoiceOver says a folder is.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資料夾"
+          }
+        }
+      }
+    },
+    "Folder Name" : {
+      "comment" : "The placeholder of the field that renames a folder on the native Home.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ名"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹名称"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資料夾名稱"
+          }
+        }
+      }
+    },
     "Folders and packages can’t be imported." : {
       "localizations" : {
         "ja" : {
@@ -6356,29 +5767,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "影格速率"
-          }
-        }
-      }
-    },
-    "frame rate %@" : {
-      "comment" : "VoiceOver: the frames drawn per second, as in frame rate 58 fps.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フレームレート%@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帧速率%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "影格速率%@"
           }
         }
       }
@@ -6493,6 +5881,52 @@
         }
       }
     },
+    "Freezing Drizzle" : {
+      "comment" : "The weather widget's sky (WMO codes 56, 57).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着氷性の霧雨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冻毛毛雨"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凍毛毛雨"
+          }
+        }
+      }
+    },
+    "Freezing Rain" : {
+      "comment" : "The weather widget's sky (WMO codes 66, 67).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "着氷性の雨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冻雨"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "凍雨"
+          }
+        }
+      }
+    },
     "From Files" : {
       "comment" : "Install an APK picked in the Files app.",
       "localizations" : {
@@ -6516,6 +5950,29 @@
         }
       }
     },
+    "Full Screen" : {
+      "comment" : "A VoiceOver action of Slide Over's handle: the app leaves the panel and fills the screen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フルスクリーン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全螢幕"
+          }
+        }
+      }
+    },
     "Full frame rate" : {
       "comment" : "A choice of the When hot menu, and the row's value while it is chosen: Android is told nothing of the heat, so games keep their full frame rate while the device is hot.",
       "localizations" : {
@@ -6535,6 +5992,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不限制影格速率"
+          }
+        }
+      }
+    },
+    "Games" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲーム"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遊戲"
           }
         }
       }
@@ -6607,29 +6087,6 @@
         }
       }
     },
-    "graphics memory %@" : {
-      "comment" : "VoiceOver: the virtual machine's graphics memory in use.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "グラフィックスメモリ%@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显存%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "繪圖記憶體%@"
-          }
-        }
-      }
-    },
     "Haptics" : {
       "comment" : "A switch under Capabilities: the virtual machine's vibration and haptic feedback play on this device's Taptic Engine. Haptics is iOS's own name (Sounds & Haptics).",
       "localizations" : {
@@ -6649,6 +6106,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "觸覺回饋"
+          }
+        }
+      }
+    },
+    "Health & Fitness" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヘルスケア／フィットネス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康与健身"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康與健身"
           }
         }
       }
@@ -6964,24 +6444,25 @@
         }
       }
     },
-    "Install anyway" : {
+    "Information & Reading" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "それでもインストール"
+            "value" : "情報と読書"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仍要安装"
+            "value" : "信息与阅读"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仍要安裝"
+            "value" : "資訊與閱讀"
           }
         }
       }
@@ -7004,6 +6485,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安裝APK…"
+          }
+        }
+      }
+    },
+    "Install anyway" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "それでもインストール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍要安装"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍要安裝"
           }
         }
       }
@@ -7138,138 +6641,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "內部儲存空間"
-          }
-        }
-      }
-    },
-    "iOS closed %@" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSが%@を終了しました"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS已关闭%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS已關閉%@"
-          }
-        }
-      }
-    },
-    "iOS gives only an approximate location. Activate the line under the title to see why." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSはおおよその位置情報のみ提供しています。タイトルの下の行をアクティブにすると、理由を確認できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS仅提供大致位置。激活标题下方的这一行可了解原因。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS僅提供大約位置。啟用標題下方的這一行即可了解原因。"
-          }
-        }
-      }
-    },
-    "iOS is giving %@ only the area you are in, because Precise Location is off for it. Apps in the virtual machine see a wide area. To share the exact position, turn on Precise Location for %@ in Settings." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“正確な位置情報”がオフになっているため、iOSからはおおよその現在地のみが%@に提供されています。仮想マシン内のアプリはおおよその範囲しか取得できません。正確な位置を共有するには、“設定”で%@の“正確な位置情報”をオンにしてください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由于%@的“精确位置”已关闭，iOS仅向其提供你所在的区域。虚拟机中的应用只能看到较大的范围。要共享确切位置，请在“设置”中为%@打开“精确位置”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由於%@的「準確位置」已關閉，iOS僅向其提供你所在的區域。虛擬機器中的應用程式只能看到較大的範圍。若要分享確切位置，請在「設定」中為%@開啟「準確位置」。"
-          }
-        }
-      }
-    },
-    "iOS is not allowing %@ to use the camera. Turn on Camera for %@ in Settings, then come back to use it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSは%@によるカメラの使用を許可していません。“設定”で%@の“カメラ”をオンにしてから、このアプリに戻って使用してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS不允许%@使用相机。请在“设置”中为%@打开“相机”，然后返回使用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS不允許%@使用相機。請在「設定」中為%@開啟「相機」，然後回來使用。"
-          }
-        }
-      }
-    },
-    "iOS is not allowing %@ to use the microphone. Turn on Microphone for %@ in Settings, then come back to use it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSは%@によるマイクの使用を許可していません。“設定”で%@の“マイク”をオンにしてから、このアプリに戻って使用してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS不允许%@使用麦克风。请在“设置”中为%@打开“麦克风”，然后返回使用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS不允許%@使用麥克風。請在「設定」中為%@開啟「麥克風」，然後回來使用。"
-          }
-        }
-      }
-    },
-    "iOS is not allowing %@ to use this device’s location. Turn on Location for %@ in Settings, then come back to use it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOSは%@によるこのデバイスの位置情報の使用を許可していません。“設定”で%@の“位置情報”をオンにしてから、このアプリに戻って使用してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS不允许%@使用此设备的位置。请在“设置”中为%@打开“位置”，然后返回使用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS不允許%@使用此裝置的位置。請在「設定」中為%@開啟「位置」，然後回來使用。"
           }
         }
       }
@@ -7630,46 +7001,25 @@
         }
       }
     },
-    "Location is restricted" : {
+    "Location Is Off" : {
+      "comment" : "The weather widget when Andarium may not use the location: a tap opens Settings.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "位置情報が制限されています"
+            "value" : "位置情報はオフです"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "位置受限"
+            "value" : "位置已关闭"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "位置受到限制"
-          }
-        }
-      }
-    },
-    "Long Press" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "長押し"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "长按"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "長按"
+            "value" : "位置已關閉"
           }
         }
       }
@@ -7736,6 +7086,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此裝置上的定位服務已關閉。請在「設定」的「隱私權與安全性」中將其開啟，然後回來使用位置功能。"
+          }
+        }
+      }
+    },
+    "Location is restricted" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置情報が制限されています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置受限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置受到限制"
+          }
+        }
+      }
+    },
+    "Long Press" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長押し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "长按"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長按"
           }
         }
       }
@@ -7900,51 +7294,6 @@
         }
       }
     },
-    "memory %@" : {
-      "comment" : "VoiceOver: the virtual machine's memory in use, as in memory 1.4 GiB of 2.5 GiB.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "メモリ%@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内存%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "記憶體%@"
-          }
-        }
-      }
-    },
-    "Message" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本文"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内容"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "內容"
-          }
-        }
-      }
-    },
     "Microphone" : {
       "localizations" : {
         "ja" : {
@@ -8011,6 +7360,29 @@
         }
       }
     },
+    "Mostly Clear" : {
+      "comment" : "The weather widget's sky (WMO code 1).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "おおむね晴れ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大部晴朗"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大致晴朗"
+          }
+        }
+      }
+    },
     "Move down" : {
       "localizations" : {
         "ja" : {
@@ -8029,6 +7401,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下移"
+          }
+        }
+      }
+    },
+    "Move to Other Side" : {
+      "comment" : "A VoiceOver action of Slide Over's handle: moves the panel to the other side of the screen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "反対側に移動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到另一侧"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到另一側"
           }
         }
       }
@@ -8232,28 +7627,6 @@
         }
       }
     },
-    "No access" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アクセスできません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法访问"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法取用"
-          }
-        }
-      }
-    },
     "No Android apps yet" : {
       "localizations" : {
         "ja" : {
@@ -8272,28 +7645,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無Android應用程式"
-          }
-        }
-      }
-    },
-    "No app in Android has this name." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この名前のアプリはAndroidにありません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android中没有这个名称的应用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android中沒有這個名稱的應用程式。"
           }
         }
       }
@@ -8321,47 +7672,48 @@
         }
       }
     },
-    "No license" : {
+    "No Recent Items" : {
+      "comment" : "What the multitasking cards show when Android has no recent apps.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライセンスなし"
+            "value" : "最近の項目はありません"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无许可证"
+            "value" : "无最近项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無授權"
+            "value" : "沒有最近項目"
           }
         }
       }
     },
-    "no reading yet" : {
-      "comment" : "What VoiceOver says for a figure that has no value yet.",
+    "No Results" : {
+      "comment" : "The app drawer of the native Home when no app's name holds what was typed.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "まだ値がありません"
+            "value" : "結果なし"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "暂无读数"
+            "value" : "无结果"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚無讀數"
+            "value" : "沒有結果"
           }
         }
       }
@@ -8384,6 +7736,94 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有「%@」的結果"
+          }
+        }
+      }
+    },
+    "No access" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセスできません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法访问"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法取用"
+          }
+        }
+      }
+    },
+    "No app in Android has this name." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この名前のアプリはAndroidにありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android中没有这个名称的应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android中沒有這個名稱的應用程式。"
+          }
+        }
+      }
+    },
+    "No keys" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーはありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有金鑰"
+          }
+        }
+      }
+    },
+    "No license" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライセンスなし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无许可证"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無授權"
           }
         }
       }
@@ -8473,6 +7913,51 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無"
+          }
+        }
+      }
+    },
+    "Not Available" : {
+      "comment" : "Under an Android widget's placeholder on the native Home: Android's widgets are not shown.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用できません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法使用"
+          }
+        }
+      }
+    },
+    "Not Now" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はしない"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以后"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍後再說"
           }
         }
       }
@@ -8653,28 +8138,6 @@
         }
       }
     },
-    "Not Now" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今はしない"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以后"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "稍後再說"
-          }
-        }
-      }
-    },
     "Not while the system image update is unfinished. Update and start tries it again, or use Restore on Home." : {
       "localizations" : {
         "ja" : {
@@ -8741,6 +8204,29 @@
         }
       }
     },
+    "Notifications" : {
+      "comment" : "What VoiceOver says for the button of PC mode's taskbar that opens Android's notifications.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        }
+      }
+    },
     "OK" : {
       "localizations" : {
         "ja" : {
@@ -8759,6 +8245,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "好"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "comment" : "A permission's choice: the virtual machine never gets this device (location, microphone, camera).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉"
+          }
+        }
+      }
+    },
+    "On" : {
+      "comment" : "A permission's choice: iOS asks for access now, and the virtual machine gets this device.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟"
           }
         }
       }
@@ -8940,6 +8472,29 @@
         }
       }
     },
+    "Open in Slide Over" : {
+      "comment" : "A command in the menu of an app on the native Home in tablet mode: opens the app in a panel at the side of the screen, over the other apps (iPadOS's Slide Over, Android's app bubble).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slide Overで開く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在侧拉中打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以「滑動顯示」打開"
+          }
+        }
+      }
+    },
     "Opening “%@”" : {
       "localizations" : {
         "ja" : {
@@ -8980,28 +8535,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在打開「%@」…"
-          }
-        }
-      }
-    },
-    "Opens an app in Android." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidでアプリを開きます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在Android中打开应用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在Android中打開應用程式。"
           }
         }
       }
@@ -9073,6 +8606,28 @@
         }
       }
     },
+    "Opens an app in Android." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidでアプリを開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在Android中打开应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在Android中打開應用程式。"
+          }
+        }
+      }
+    },
     "Operating system" : {
       "comment" : "Heading of the group of Acknowledgements with Android, LineageOS and Linux.",
       "localizations" : {
@@ -9092,6 +8647,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作業系統"
+          }
+        }
+      }
+    },
+    "PC Mode" : {
+      "comment" : "The name of the option on a tablet in which Android's apps open as desktop windows over a taskbar the app draws, and the label of its switch.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PCモード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC模式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC模式"
+          }
+        }
+      }
+    },
+    "Partly Cloudy" : {
+      "comment" : "The weather widget's sky (WMO code 2).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部曇り"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局部多云"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局部多雲"
+          }
+        }
+      }
+    },
+    "Paste adbkey.pub from the computer: %@ on macOS and Linux, %@ on Windows." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンピュータのadbkey.pubを貼り付けてください。macOSとLinuxでは%1$@、Windowsでは%2$@にあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴电脑上的adbkey.pub：macOS和Linux在%1$@，Windows在%2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上電腦上的adbkey.pub：macOS和Linux在%1$@，Windows在%2$@。"
           }
         }
       }
@@ -9186,6 +8809,29 @@
         }
       }
     },
+    "Permissions" : {
+      "comment" : "The section of Home, the specs page and the session's Settings with Location, Microphone, Camera and Haptics.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセス許可"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "權限"
+          }
+        }
+      }
+    },
     "Port" : {
       "localizations" : {
         "ja" : {
@@ -9209,6 +8855,7 @@
       }
     },
     "Port %@ is already in use on this device." : {
+      "comment" : "The ADB over network port, written as plain digits (5555), never grouped.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -9228,8 +8875,7 @@
             "value" : "此裝置上的連接埠%@已被佔用。"
           }
         }
-      },
-      "comment" : "The ADB over network port, written as plain digits (5555), never grouped."
+      }
     },
     "Power" : {
       "localizations" : {
@@ -9342,6 +8988,29 @@
         }
       }
     },
+    "Productivity & Finance" : {
+      "comment" : "A folder of the App Library on the native Home, as iOS names it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仕事効率化とファイナンス"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "效率与财务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生產力與財務"
+          }
+        }
+      }
+    },
     "Progress" : {
       "localizations" : {
         "ja" : {
@@ -9386,6 +9055,51 @@
         }
       }
     },
+    "Public Key" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開鍵"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開金鑰"
+          }
+        }
+      }
+    },
+    "Put Away" : {
+      "comment" : "A VoiceOver action of Slide Over's handle: hides the panel at the side of the screen; the tab at the screen's edge brings it back.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隠す"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        }
+      }
+    },
     "Puts the virtual machine’s apps and files in iCloud and computer backups of this %@." : {
       "comment" : "%@ is the device name: iPhone, iPad or Mac.",
       "localizations" : {
@@ -9405,6 +9119,75 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "將虛擬機器的應用程式和檔案納入此%@的iCloud備份和電腦備份。"
+          }
+        }
+      }
+    },
+    "Quick Settings" : {
+      "comment" : "What VoiceOver says for the button of PC mode's taskbar that opens Android's quick settings.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイック設定"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速設定"
+          }
+        }
+      }
+    },
+    "Rain" : {
+      "comment" : "The weather widget's sky (WMO codes 61 to 65).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雨"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雨"
+          }
+        }
+      }
+    },
+    "Rain Showers" : {
+      "comment" : "The weather widget's sky (WMO codes 80 to 82).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "にわか雨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阵雨"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "陣雨"
           }
         }
       }
@@ -9453,6 +9236,75 @@
         }
       }
     },
+    "Recent Apps" : {
+      "comment" : "What VoiceOver says for the Recents button of the navigation bar the app draws for Android on a large screen.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使ったアプリ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使用的应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近使用的應用程式"
+          }
+        }
+      }
+    },
+    "Recently Added" : {
+      "comment" : "A folder of the App Library on the native Home: the apps installed lately.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近追加した項目"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近添加"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近加入"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "comment" : "The VoiceOver action on a multitasking card that removes its app from the recent apps.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
+          }
+        }
+      }
+    },
     "Remove %@" : {
       "localizations" : {
         "ja" : {
@@ -9471,6 +9323,98 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除%@"
+          }
+        }
+      }
+    },
+    "Remove Widget" : {
+      "comment" : "A command in the menu of a widget on the native Home: takes it off Home.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウィジェットを取り除く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除小组件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除小工具"
+          }
+        }
+      }
+    },
+    "Remove from Folder" : {
+      "comment" : "A command in the menu of an app in a folder on the native Home: takes it out of the folder onto Home.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダから取り除く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从文件夹移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從資料夾移除"
+          }
+        }
+      }
+    },
+    "Remove from Home Screen" : {
+      "comment" : "A command in the menu of an app on the native Home: takes its icon off Home; the app stays installed.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホーム画面から取り除く"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从主屏幕移除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從主畫面移除"
+          }
+        }
+      }
+    },
+    "Rename" : {
+      "comment" : "A command in the menu of a folder on the native Home: edits its name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称変更"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重命名"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新命名"
           }
         }
       }
@@ -10101,28 +10045,6 @@
         }
       }
     },
-    "Send" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "送信"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发送"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "傳送"
-          }
-        }
-      }
-    },
     "Sending part %lld of %lld…" : {
       "localizations" : {
         "ja" : {
@@ -10141,6 +10063,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在傳送第%1$lld部分，共%2$lld部分…"
+          }
+        }
+      }
+    },
+    "Set up your virtual machine" : {
+      "comment" : "The title of the specs page, the first screen before any virtual machine exists.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンを準備"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置你的虚拟机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定你的虛擬機器"
           }
         }
       }
@@ -10435,6 +10380,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關機"
+          }
+        }
+      }
+    },
+    "Shutting down Android." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidをシャットダウンしています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在将Android关机。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在將Android關機。"
           }
         }
       }
@@ -10952,35 +10919,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以分割畫面顯示在右側"
-          }
-        }
-      }
-    },
-    "spoken.of" : {
-      "comment" : "What VoiceOver says for a part of a whole, as memory 1.4 GiB of 2.5 GiB; the meters on screen use another key.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ of %2$@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%2$@中%1$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@（共%2$@）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@（共%2$@）"
           }
         }
       }
@@ -11747,6 +11685,29 @@
         }
       }
     },
+    "The Magisk app couldn’t be installed. Root is on, but no app can be given root until it is. %@ tries again at the next start." : {
+      "comment" : "Text of the alert after the official Magisk app could not be put into the virtual machine.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Magiskアプリをインストールできませんでした。rootはオンですが、インストールされるまでアプリにrootを許可できません。次回の起動時に%@が再試行します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法安装Magisk应用。Root已开启，但在安装之前无法为任何应用授予Root。下次启动时%@会重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法安裝Magisk應用程式。Root已開啟，但安裝完成前無法為任何應用程式授予Root。下次啟動時%@會重試。"
+          }
+        }
+      }
+    },
     "The app conflicts with an app that’s already installed." : {
       "localizations" : {
         "ja" : {
@@ -12011,29 +11972,6 @@
         }
       }
     },
-    "The Magisk app couldn’t be installed. Root is on, but no app can be given root until it is. %@ tries again at the next start." : {
-      "comment" : "Text of the alert after the official Magisk app could not be put into the virtual machine.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Magiskアプリをインストールできませんでした。rootはオンですが、インストールされるまでアプリにrootを許可できません。次回の起動時に%@が再試行します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法安装Magisk应用。Root已开启，但在安装之前无法为任何应用授予Root。下次启动时%@会重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法安裝Magisk應用程式。Root已開啟，但安裝完成前無法為任何應用程式授予Root。下次啟動時%@會重試。"
-          }
-        }
-      }
-    },
     "The next start updates it to %@." : {
       "comment" : "Follows the note above when a restore brings an older system back; %@ is the release.",
       "localizations" : {
@@ -12234,28 +12172,6 @@
         }
       }
     },
-    "The update to %@ did not finish. Update and start tries it again, or erase the virtual machine to start over." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@へのアップデートが完了しませんでした。“アップデートして起動”で再試行するか、仮想マシンを消去して最初からやり直してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@的更新未能完成。使用“更新并启动”可重试，或抹掉虚拟机以重新开始。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@的更新未能完成。使用「更新並啟動」可重試，或清除虛擬機器以重新開始。"
-          }
-        }
-      }
-    },
     "The update to %@ did not finish. Update and start tries it again, or Restore puts back your data from before the update." : {
       "localizations" : {
         "ja" : {
@@ -12274,6 +12190,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@的更新未能完成。使用「更新並啟動」可重試，使用「回復」可找回更新前的資料。"
+          }
+        }
+      }
+    },
+    "The update to %@ did not finish. Update and start tries it again, or erase the virtual machine to start over." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@へのアップデートが完了しませんでした。“アップデートして起動”で再試行するか、仮想マシンを消去して最初からやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@的更新未能完成。使用“更新并启动”可重试，或抹掉虚拟机以重新开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@的更新未能完成。使用「更新並啟動」可重試，或清除虛擬機器以重新開始。"
           }
         }
       }
@@ -13580,28 +13518,6 @@
         }
       }
     },
-    "This app was built for a much older version of Android. Android blocks apps like this because they predate its newer privacy and security protections. If you install it anyway, it may not work properly." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このアプリは、はるかに古いバージョンのAndroid向けに作られています。Androidは、新しいプライバシー保護やセキュリティ保護より前に作られたこのようなアプリのインストールをブロックします。それでもインストールすると、正しく動作しない場合があります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此应用是为非常旧的Android版本开发的。Android会阻止安装这类应用，因为它们是在Android推出较新的隐私和安全保护之前开发的。如果仍要安装，此应用可能无法正常运行。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此應用程式是為非常舊的Android版本所開發。Android會阻擋安裝這類應用程式，因為它們是在Android推出較新的隱私權與安全性保護之前開發的。若仍要安裝，此應用程式可能無法正常運作。"
-          }
-        }
-      }
-    },
     "This app was built for API level %lld. Android in this virtual machine normally installs only apps built for API level %lld or later." : {
       "comment" : "API level is Android's number for a version; both are plain numbers (7, 24).",
       "localizations" : {
@@ -13621,6 +13537,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此應用程式是為API級別%1$lld所開發。此虛擬機器中的Android通常只會安裝為API級別%2$lld或更高級別所開發的應用程式。"
+          }
+        }
+      }
+    },
+    "This app was built for a much older version of Android. Android blocks apps like this because they predate its newer privacy and security protections. If you install it anyway, it may not work properly." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアプリは、はるかに古いバージョンのAndroid向けに作られています。Androidは、新しいプライバシー保護やセキュリティ保護より前に作られたこのようなアプリのインストールをブロックします。それでもインストールすると、正しく動作しない場合があります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用是为非常旧的Android版本开发的。Android会阻止安装这类应用，因为它们是在Android推出较新的隐私和安全保护之前开发的。如果仍要安装，此应用可能无法正常运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此應用程式是為非常舊的Android版本所開發。Android會阻擋安裝這類應用程式，因為它們是在Android推出較新的隱私權與安全性保護之前開發的。若仍要安裝，此應用程式可能無法正常運作。"
           }
         }
       }
@@ -13847,28 +13785,6 @@
         }
       }
     },
-    "This device has no camera to share." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このデバイスには利用可能なカメラがありません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此设备没有可供使用的相机。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此裝置沒有可供使用的相機。"
-          }
-        }
-      }
-    },
     "This device has no Wi-Fi address, so only apps on this device can connect. Connect to Wi-Fi to let a computer on the network connect." : {
       "localizations" : {
         "ja" : {
@@ -13887,6 +13803,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此裝置沒有Wi-Fi位址，只有此裝置上的應用程式可以連線。連接Wi-Fi後，網路上的電腦也可以連線。"
+          }
+        }
+      }
+    },
+    "This device has no camera to share." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスには利用可能なカメラがありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备没有可供使用的相机。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置沒有可供使用的相機。"
           }
         }
       }
@@ -13981,28 +13919,6 @@
         }
       }
     },
-    "This isn’t an adb public key." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "adbの公開鍵ではありません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这不是adb公钥。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這不是adb公開金鑰。"
-          }
-        }
-      }
-    },
     "This isn’t an Android app that %@ can open." : {
       "localizations" : {
         "ja" : {
@@ -14021,6 +13937,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這不是%@可以打開的Android應用程式。"
+          }
+        }
+      }
+    },
+    "This isn’t an adb public key." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "adbの公開鍵ではありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这不是adb公钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這不是adb公開金鑰。"
           }
         }
       }
@@ -14613,6 +14551,28 @@
         }
       }
     },
+    "Turn On" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにする"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟"
+          }
+        }
+      }
+    },
     "Turn off root" : {
       "comment" : "Button on Home's card: turns root access off.",
       "localizations" : {
@@ -14659,47 +14619,24 @@
         }
       }
     },
-    "Turn On" : {
+    "Turn on Camera in Settings. It applies the next time the virtual machine starts." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オンにする"
+            "value" : "“設定”で“カメラ”をオンにしてください。次回仮想マシンを起動したときに適用されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启"
+            "value" : "请在“设置”中打开“相机”。下次启动虚拟机时生效。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟"
-          }
-        }
-      }
-    },
-    "Turn on root access?" : {
-      "comment" : "Title of the alert that asks before root access is turned on.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "rootアクセスをオンにしますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要开启Root权限吗？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要開啟Root權限嗎？"
+            "value" : "請在「設定」中開啟「相機」。下次啟動虛擬機器時生效。"
           }
         }
       }
@@ -14744,6 +14681,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "若要透過網路使用ADB，請在虛擬機器的「開發人員選項」中開啟USB偵錯。"
+          }
+        }
+      }
+    },
+    "Turn on root access?" : {
+      "comment" : "Title of the alert that asks before root access is turned on.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "rootアクセスをオンにしますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要开启Root权限吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要開啟Root權限嗎？"
           }
         }
       }
@@ -14832,6 +14792,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在開啟…"
+          }
+        }
+      }
+    },
+    "USB debugging is off in the virtual machine, so it trusts none of these keys." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンのUSBデバッグがオフのため、これらのキーはどれも使えません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机的USB调试已关闭，所以这些密钥都不会生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬機器的USB偵錯已關閉，所以這些金鑰都不會生效。"
           }
         }
       }
@@ -15013,28 +14995,6 @@
         }
       }
     },
-    "USB debugging is off in the virtual machine, so it trusts none of these keys." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンのUSBデバッグがオフのため、これらのキーはどれも使えません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虚拟机的USB调试已关闭，所以这些密钥都不会生效。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虛擬機器的USB偵錯已關閉，所以這些金鑰都不會生效。"
-          }
-        }
-      }
-    },
     "Use the pointer as touch" : {
       "comment" : "Switch: clicks of a mouse or trackpad are touches of the screen.",
       "localizations" : {
@@ -15077,6 +15037,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工具程式"
+          }
+        }
+      }
+    },
+    "VRAM" : {
+      "comment" : "Graphics memory of the virtual machine (video RAM).",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VRAM"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VRAM"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VRAM"
           }
         }
       }
@@ -15236,29 +15219,6 @@
         }
       }
     },
-    "VRAM" : {
-      "comment" : "Graphics memory of the virtual machine (video RAM).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VRAM"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VRAM"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VRAM"
-          }
-        }
-      }
-    },
     "Wait for the file transfer to finish, then install the app." : {
       "localizations" : {
         "ja" : {
@@ -15326,29 +15286,6 @@
         }
       }
     },
-    "Weather data by Open-Meteo.com" : {
-      "comment" : "The attribution under the widget picker of the native Home for the weather widget's source.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "気象データ：Open-Meteo.com"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "天气数据来自Open-Meteo.com"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "天氣資料來自Open-Meteo.com"
-          }
-        }
-      }
-    },
     "Weather Unavailable" : {
       "comment" : "The weather widget when no forecast could be read.",
       "localizations" : {
@@ -15372,31 +15309,25 @@
         }
       }
     },
-    "weather.clear" : {
-      "comment" : "The weather widget's sky: clear (WMO code 0).",
+    "Weather data by Open-Meteo.com" : {
+      "comment" : "The attribution under the widget picker of the native Home for the weather widget's source.",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clear"
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "快晴"
+            "value" : "気象データ：Open-Meteo.com"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "晴"
+            "value" : "天气数据来自Open-Meteo.com"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "晴"
+            "value" : "天氣資料來自Open-Meteo.com"
           }
         }
       }
@@ -15560,6 +15491,369 @@
         }
       }
     },
+    "at least %@" : {
+      "comment" : "A size that is only a lower bound, inside a line.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@以上"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "至少%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "至少%@"
+          }
+        }
+      }
+    },
+    "frame rate %@" : {
+      "comment" : "VoiceOver: the frames drawn per second, as in frame rate 58 fps.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フレームレート%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帧速率%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "影格速率%@"
+          }
+        }
+      }
+    },
+    "graphics memory %@" : {
+      "comment" : "VoiceOver: the virtual machine's graphics memory in use.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グラフィックスメモリ%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显存%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繪圖記憶體%@"
+          }
+        }
+      }
+    },
+    "iOS closed %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSが%@を終了しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS已关闭%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS已關閉%@"
+          }
+        }
+      }
+    },
+    "iOS gives only an approximate location. Activate the line under the title to see why." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSはおおよその位置情報のみ提供しています。タイトルの下の行をアクティブにすると、理由を確認できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS仅提供大致位置。激活标题下方的这一行可了解原因。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS僅提供大約位置。啟用標題下方的這一行即可了解原因。"
+          }
+        }
+      }
+    },
+    "iOS is giving %@ only the area you are in, because Precise Location is off for it. Apps in the virtual machine see a wide area. To share the exact position, turn on Precise Location for %@ in Settings." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“正確な位置情報”がオフになっているため、iOSからはおおよその現在地のみが%@に提供されています。仮想マシン内のアプリはおおよその範囲しか取得できません。正確な位置を共有するには、“設定”で%@の“正確な位置情報”をオンにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由于%@的“精确位置”已关闭，iOS仅向其提供你所在的区域。虚拟机中的应用只能看到较大的范围。要共享确切位置，请在“设置”中为%@打开“精确位置”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由於%@的「準確位置」已關閉，iOS僅向其提供你所在的區域。虛擬機器中的應用程式只能看到較大的範圍。若要分享確切位置，請在「設定」中為%@開啟「準確位置」。"
+          }
+        }
+      }
+    },
+    "iOS is not allowing %@ to use the camera. Turn on Camera for %@ in Settings, then come back to use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSは%@によるカメラの使用を許可していません。“設定”で%@の“カメラ”をオンにしてから、このアプリに戻って使用してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS不允许%@使用相机。请在“设置”中为%@打开“相机”，然后返回使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS不允許%@使用相機。請在「設定」中為%@開啟「相機」，然後回來使用。"
+          }
+        }
+      }
+    },
+    "iOS is not allowing %@ to use the microphone. Turn on Microphone for %@ in Settings, then come back to use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSは%@によるマイクの使用を許可していません。“設定”で%@の“マイク”をオンにしてから、このアプリに戻って使用してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS不允许%@使用麦克风。请在“设置”中为%@打开“麦克风”，然后返回使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS不允許%@使用麥克風。請在「設定」中為%@開啟「麥克風」，然後回來使用。"
+          }
+        }
+      }
+    },
+    "iOS is not allowing %@ to use this device’s location. Turn on Location for %@ in Settings, then come back to use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOSは%@によるこのデバイスの位置情報の使用を許可していません。“設定”で%@の“位置情報”をオンにしてから、このアプリに戻って使用してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS不允许%@使用此设备的位置。请在“设置”中为%@打开“位置”，然后返回使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS不允許%@使用此裝置的位置。請在「設定」中為%@開啟「位置」，然後回來使用。"
+          }
+        }
+      }
+    },
+    "library.other" : {
+      "comment" : "A folder of the App Library on the native Home: the apps of no other category.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その他"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他"
+          }
+        }
+      }
+    },
+    "library.social" : {
+      "comment" : "A folder of the App Library on the native Home: social apps, as iOS names it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Social"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソーシャル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "社交"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "社交"
+          }
+        }
+      }
+    },
+    "memory %@" : {
+      "comment" : "VoiceOver: the virtual machine's memory in use, as in memory 1.4 GiB of 2.5 GiB.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリ%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内存%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記憶體%@"
+          }
+        }
+      }
+    },
+    "no reading yet" : {
+      "comment" : "What VoiceOver says for a figure that has no value yet.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ値がありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无读数"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚無讀數"
+          }
+        }
+      }
+    },
+    "spoken.of" : {
+      "comment" : "What VoiceOver says for a part of a whole, as memory 1.4 GiB of 2.5 GiB; the meters on screen use another key.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ of %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@中%1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（共%2$@）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@（共%2$@）"
+          }
+        }
+      }
+    },
+    "weather.clear" : {
+      "comment" : "The weather widget's sky: clear (WMO code 0).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快晴"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "晴"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "晴"
+          }
+        }
+      }
+    },
     "“%@” didn’t open" : {
       "localizations" : {
         "ja" : {
@@ -15717,321 +16011,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "約%@"
-          }
-        }
-      }
-    },
-    "Permissions" : {
-      "comment" : "The section of Home, the specs page and the session's Settings with Location, Microphone, Camera and Haptics.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アクセス許可"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "权限"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "權限"
-          }
-        }
-      }
-    },
-    "Off" : {
-      "comment" : "A permission's choice: the virtual machine never gets this device (location, microphone, camera).",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オフ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "關閉"
-          }
-        }
-      }
-    },
-    "Ask" : {
-      "comment" : "A permission's choice: iOS asks for access the first time Android uses this device.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "確認"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "询问"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "詢問"
-          }
-        }
-      }
-    },
-    "On" : {
-      "comment" : "A permission's choice: iOS asks for access now, and the virtual machine gets this device.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オン"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟"
-          }
-        }
-      }
-    },
-    "Ask: iOS asks for access the first time Android uses it." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "確認：Androidが最初に使用するときに、iOSがアクセスの許可を求めます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "询问：Android首次使用时，iOS会请求访问权限。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "詢問：Android首次使用時，iOS會要求取用權限。"
-          }
-        }
-      }
-    },
-    "A change of Camera applies the next time the virtual machine starts." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“カメラ”の変更は、次回仮想マシンを起動したときに適用されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对“相机”的更改将在下次启动虚拟机时生效。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "對「相機」的更改將在下次啟動虛擬機器時生效。"
-          }
-        }
-      }
-    },
-    "Set up your virtual machine" : {
-      "comment" : "The title of the specs page, the first screen before any virtual machine exists.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンを準備"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "设置你的虚拟机"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定你的虛擬機器"
-          }
-        }
-      }
-    },
-    "Choose what it runs with. You can change these later." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンの構成を選んでください。あとで変更できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择它的配置。之后可以更改。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇它的配置。之後可以更改。"
-          }
-        }
-      }
-    },
-    "Shutting down Android." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidをシャットダウンしています。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在将Android关机。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在將Android關機。"
-          }
-        }
-      }
-    },
-    "Factory Reset…" : {
-      "comment" : "The last row of the session's Settings: Android shuts down and the virtual machine is erased.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "出荷時の状態にリセット…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢复出厂设置…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢復原廠設定…"
-          }
-        }
-      }
-    },
-    "Factory Reset?" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "出荷時の状態にリセットしますか？"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要恢复出厂设置吗？"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "要恢復原廠設定嗎？"
-          }
-        }
-      }
-    },
-    "Factory Reset" : {
-      "comment" : "Destructive button of the confirmation.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "出荷時の状態にリセット"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢复出厂设置"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢復原廠設定"
-          }
-        }
-      }
-    },
-    "Android shuts down, and everything the virtual machine has stored is deleted, its snapshots included. Then you choose its specs and permissions again, starting from the ones it has now. This can’t be undone." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidがシャットダウンし、仮想マシンに保存されているすべての内容がスナップショットも含めて削除されます。その後、現在の構成と権限をもとに、もう一度選び直します。この操作は取り消せません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android将关机，虚拟机存储的所有内容（包括快照）都将被删除。之后你将以当前的配置和权限为起点重新选择。此操作无法撤销。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android將關機，虛擬機器儲存的所有內容（包括快照）都會被刪除。之後你將以目前的配置和權限為起點重新選擇。此動作無法還原。"
-          }
-        }
-      }
-    },
-    "Turn on Camera in Settings. It applies the next time the virtual machine starts." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“設定”で“カメラ”をオンにしてください。次回仮想マシンを起動したときに適用されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在“设置”中打开“相机”。下次启动虚拟机时生效。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請在「設定」中開啟「相機」。下次啟動虛擬機器時生效。"
           }
         }
       }
