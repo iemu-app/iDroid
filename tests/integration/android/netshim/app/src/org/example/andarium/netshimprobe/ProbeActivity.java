@@ -23,6 +23,7 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.SystemClock;
 import android.util.Log;
+import android.webkit.WebView;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -56,7 +57,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * (phase "basic", the default) or files/watch.json (phase "watch": the default network's
  * callbacks for `seconds` seconds). Phase "vpn" asks for VPN consent (VpnService.prepare) and,
  * once given, has {@link ProbeVpnService} bring a tunnel up; files/vpn.json says what the consent
- * screen answered and what the tunnel carried. Every check catches what it throws and records it:
+ * screen answered and what the tunnel carried. Phase "webview" makes a WebView, which the iDroid
+ * provider announces to the host with the application's uid and INTERNET permission, keeps it for
+ * `seconds` seconds and writes files/webview.json. Every check catches what it throws and records it:
  * an exception is a finding, not a failure of the probe. The same code built without the INTERNET
  * permission (package org.example.andarium.netshimprobe.nonet) shows what such an application is
  * refused.
@@ -86,6 +89,10 @@ public final class ProbeActivity extends Activity {
             askForVpn();
             return;
         }
+        if ("webview".equals(phase)) {
+            showWebView(seconds);
+            return;
+        }
         new Thread(() -> {
             JSONObject result;
             String name = "result.json";
@@ -103,6 +110,28 @@ public final class ProbeActivity extends Activity {
             write(name, result);
             runOnUiThread(this::finish);
         }, "netshim-probe").start();
+    }
+
+    /** A WebView for `seconds` seconds; webview.json says whether one was made. */
+    private void showWebView(int seconds) {
+        final JSONObject out = new JSONObject();
+        final WebView view;
+        try {
+            view = new WebView(this);
+            setContentView(view);
+            put(out, "created", true);
+        } catch (Throwable e) {
+            put(out, "created", false);
+            put(out, "error", failure(e));
+            write(this, "webview.json", out);
+            finish();
+            return;
+        }
+        new android.os.Handler(getMainLooper()).postDelayed(() -> {
+            view.destroy();
+            write(this, "webview.json", out);
+            finish();
+        }, seconds * 1000L);
     }
 
     /** Asks for VPN consent as a VPN application does; the answer comes to onActivityResult. */

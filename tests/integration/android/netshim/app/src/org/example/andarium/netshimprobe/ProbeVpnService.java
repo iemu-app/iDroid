@@ -26,8 +26,8 @@ import java.nio.charset.StandardCharsets;
  * The probe's VPN: a tunnel for the probe alone with one route, to TEST-NET-1 (192.0.2.0/24), so
  * no other application's traffic changes. It waits for the framework to report a VPN network,
  * sends a UDP datagram to 192.0.2.1 and reads the tunnel for it: a guest whose own stack routes
- * applications' traffic hands the datagram to the tunnel. It then closes the tunnel and adds what
- * it found to vpn.json.
+ * applications' traffic hands the datagram to the tunnel. It keeps the tunnel, whose name server is
+ * 192.0.2.53, a few seconds more, then closes it and adds what it found to vpn.json.
  */
 public final class ProbeVpnService extends VpnService {
     static final String EXTRA_FOUND = "found";
@@ -37,6 +37,10 @@ public final class ProbeVpnService extends VpnService {
     private static final int PORT = 9;
     private static final byte[] MARKER = "netshim-vpn-probe".getBytes(StandardCharsets.UTF_8);
     private static final int WAIT_MS = 10_000;
+    /** The tunnel's name server, which the host learns with the users the tunnel carries (net.dns). */
+    private static final String NAME_SERVER = "192.0.2.53";
+    /** How long the tunnel stays up after its check, for a host to see it among the VPNs. */
+    private static final int HOLD_MS = 3_000;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -62,6 +66,7 @@ public final class ProbeVpnService extends VpnService {
                     .setSession("netshim probe")
                     .addAddress(TUNNEL_ADDRESS, 32)
                     .addRoute(ROUTE, 24)
+                    .addDnsServer(NAME_SERVER)
                     .addAllowedApplication(getPackageName())
                     .establish();
         } catch (Throwable e) {
@@ -79,6 +84,7 @@ public final class ProbeVpnService extends VpnService {
                 ProbeActivity.put(out, "vpnInterface", lp == null ? null : lp.getInterfaceName());
             }
             ProbeActivity.put(out, "tunnelCarried", carried(tunnel.getFileDescriptor(), out));
+            SystemClock.sleep(HOLD_MS);
         } finally {
             try {
                 tunnel.close();

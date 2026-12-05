@@ -1646,8 +1646,11 @@ when the metered state turns on and back off, and the refusals an application
 without the INTERNET permission gets; without one, no network and Wi-Fi
 disabled. The VPN consent screen declines at once, but in the `tproxy` mode,
 where the runner answers Allow and the probe's tunnel must carry its own
-datagram. With `--baseline` it lists what differs from an earlier run's
-results.
+datagram. With `--host-services PORT` (the macOS launcher's forward of vsock
+5562) it is also the host end of the host services channel: each probe's
+WebView must be announced with its uid and INTERNET permission, and `net.dns`
+must name the default network's servers and, in `tproxy`, the probe's tunnel.
+With `--baseline` it lists what differs from an earlier run's results.
 
 Every first-party script that reaches a guest over adb uses the one shared adb
 server, names the guest with `-s 127.0.0.1:<port>` and at the end only

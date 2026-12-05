@@ -263,6 +263,78 @@ class Baseline(unittest.TestCase):
         self.assertIn("wifi.connectionInfo: ", "\n".join(differences))
 
 
+class HostServicesSeen(unittest.TestCase):
+    UIDS = {runner.PACKAGE: "10123", runner.NONET_PACKAGE: "10124"}
+
+    def seen(self, **change) -> dict:
+        seen = {"webview.create": [{"t": "webview.create", "id": 65536, "uid": 10123, "internet": True},
+                                   {"t": "webview.create", "id": 65537, "uid": 10124, "internet": False}],
+                "net.dns": [{"t": "net.dns", "default": ["10.255.255.254"], "vpns": []},
+                            {"t": "net.dns", "default": ["10.255.255.254"],
+                             "vpns": [{"dns": [runner.VPN_NAME_SERVER], "uids": [[10123, 10123]]}]}]}
+        seen.update(change)
+        return seen
+
+    def verdict(self, seen: dict, mode: str = "host", result: dict | None = None) -> dict[str, bool]:
+        return {name: passed for name, passed, _ in
+                runner.host_services_cases(seen, result or working(), mode, self.UIDS)}
+
+    def test_what_the_guest_says_passes(self) -> None:
+        for mode in ("host", "tproxy"):
+            self.assertTrue(all(self.verdict(self.seen(), mode).values()), mode)
+        self.assertNotIn("net.dns names the probe's VPN for its uid", self.verdict(self.seen(), "host"))
+        offline = self.seen(**{"net.dns": [{"t": "net.dns", "default": [], "vpns": []}]})
+        self.assertTrue(all(self.verdict(offline, "null").values()))
+
+    def test_each_omission_fails_its_case(self) -> None:
+        creates = self.seen()["webview.create"]
+        for change, case in (
+                ({"webview.create": creates[1:]}, "WebView of an application with INTERNET"),
+                ({"webview.create": [dict(creates[0]), dict(creates[1], internet=True)]},
+                 "WebView of an application without INTERNET"),
+                ({"webview.create": [dict(creates[0]), {key: value for key, value in creates[1].items()
+                                                        if key != "internet"}]},
+                 "WebView of an application without INTERNET"),
+                ({"net.dns": []}, "net.dns names the default network's servers"),
+                ({"net.dns": [{"t": "net.dns", "default": ["8.8.8.8"], "vpns": []}]},
+                 "net.dns names the default network's servers"),
+                ({"net.dns": [{"t": "net.dns", "default": ["10.255.255.254"],
+                               "vpns": [{"dns": [runner.VPN_NAME_SERVER], "uids": [[10124, 10124]]}]}]},
+                 "net.dns names the probe's VPN for its uid")):
+            self.assertFalse(self.verdict(self.seen(**change), "tproxy")[case], case)
+
+
+class HostServicesEnd(unittest.TestCase):
+    def test_it_offers_its_capabilities_and_keeps_what_the_guest_sends(self) -> None:
+        import json
+        import socket
+        import struct
+        import time
+
+        server = socket.create_server(("127.0.0.1", 0))
+        port = server.getsockname()[1]
+        host = runner.HostServices(port)
+        guest, _ = server.accept()
+        try:
+            lengths = guest.recv(8, socket.MSG_WAITALL)
+            header_length, body_length = struct.unpack("<II", lengths)
+            hello = json.loads(guest.recv(header_length, socket.MSG_WAITALL))
+            self.assertEqual(hello, {"t": "hello", "v": 1, "caps": list(runner.HOST_CAPABILITIES)})
+            self.assertEqual(body_length, 0)
+            for header, body in (({"t": "hello", "v": 1, "caps": ["net.dns"]}, b""),
+                                 ({"t": "net.dns", "default": ["10.255.255.254"], "vpns": []}, b"x")):
+                encoded = json.dumps(header).encode()
+                guest.sendall(struct.pack("<II", len(encoded), len(body)) + encoded + body)
+            deadline = time.monotonic() + 5
+            while not host.of("net.dns") and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(host.of("net.dns"), [{"t": "net.dns", "default": ["10.255.255.254"], "vpns": []}])
+        finally:
+            host.close()
+            guest.close()
+            server.close()
+
+
 class Probe(unittest.TestCase):
     def test_the_two_manifests_differ_only_in_package_label_and_internet(self) -> None:
         main = (PROBE / "AndroidManifest.xml").read_text()
@@ -275,6 +347,9 @@ class Probe(unittest.TestCase):
         self.assertIn(f'android:name="{runner.ACTIVITY}"', nonet)
         # Only the probe with the network brings a tunnel up, behind the permission only the system holds.
         self.assertIn('android:permission="android.permission.BIND_VPN_SERVICE"', main)
+        # The webview phase is the probe's own; the host learns its uid and INTERNET from the provider.
+        source = (PROBE / "src/org/example/andarium/netshimprobe/ProbeActivity.java").read_text()
+        self.assertIn('"webview".equals(phase)', source)
         self.assertNotIn("ProbeVpnService", nonet)
 
 
