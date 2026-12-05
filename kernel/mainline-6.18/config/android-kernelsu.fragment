@@ -14,10 +14,13 @@ CONFIG_KSU_MANUAL_HOOK=y
 # CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK is not set
 # CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK is not set
 CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
-# The manager is trusted by iDroid's own signing certificate only.
+# The manager is trusted by iDroid's own signing certificate only: the size
+# in bytes and the SHA-256 of the certificate that signs the iDroid KernelSU
+# manager.
 # CONFIG_KSU_MANAGER_BUILTIN_KEYS is not set
-# PLACEHOLDER: no iDroid manager signing key exists yet. 0 and an empty digest
-# trust no manager; set the size in bytes and the SHA-256 (64 lower-case hex
-# digits) of the certificate that signs the iDroid KernelSU manager.
-CONFIG_KSU_MANAGER_CERT_SIZE=0
-CONFIG_KSU_MANAGER_CERT_SHA256=""
+CONFIG_KSU_MANAGER_CERT_SIZE=749
+CONFIG_KSU_MANAGER_CERT_SHA256="320ab07bd2862fa04721df9a3933d9fb59f01f9c4e8c3bf4d65ccb37ed96637e"
+# The manager the image preloads, recognised before any update of it is
+# installed in /data/app.
+CONFIG_KSU_MANAGER_PRELOAD_PATH="/product/app/KernelSUManager/KernelSUManager.apk"
+CONFIG_KSU_MANAGER_PRELOAD_PACKAGE="com.resukisu.resukisu"

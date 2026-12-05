@@ -248,7 +248,9 @@ ksud and the manager must share. The kernel calls the driver's manual hooks
 both ABIs, `read`, `setresuid` and `reboot`, because arch/um has no kprobes and
 its system call tables are read-only; it offers neither the run-time patching
 `selinux_hide` nor the preinit runner. The driver trusts only the manager
-signing certificate the fragment names. The overlay names nothing but
+signing certificate the fragment names, and recognises the manager the image
+preloads at the path and package the fragment names as well as an update of it
+in `/data/app`. The overlay names nothing but
 KernelSU's symbols and no other fragment names one, so the kernel without it
 carries no KernelSU and every other change of these commits is compiled out
 (`kernel-config-fragments`). Both kernels publish in the `android-6.18`
