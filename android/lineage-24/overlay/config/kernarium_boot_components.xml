@@ -21,7 +21,9 @@
      KeyMint here has no provisioned keys), the privacy sandbox's
      upgrade-from-S cleanup, the reminder to resume an interrupted managed
      provisioning, Health Connect's safety source, every receiver Settings
-     runs at each boot, and the boot work of the calendar provider, domain
+     runs at each boot (and the battery usage one, which every change of the
+     battery level would start Settings for, while its periodic collection is
+     off), and the boot work of the calendar provider, domain
      verification, LineageParts, Shell and the package installer. A
      receiver that also listens for another broadcast misses that one too.
      These are manifest defaults: the package manager applies them at every
@@ -52,6 +54,7 @@
         <component class="com.android.settings.safetycenter.SafetySourceBroadcastReceiver" enabled="false" />
         <component class="com.android.settings.privatespace.PrivateSpaceBroadcastReceiver" enabled="false" />
         <component class="com.android.settings.shortcut.ShortcutsUpdateReceiver" enabled="false" />
+        <component class="com.android.settings.fuelgauge.batteryusage.BatteryUsageBroadcastReceiver" enabled="false" />
     </component-override>
     <component-override package="com.android.providers.calendar">
         <component class=".CalendarReceiver" enabled="false" />

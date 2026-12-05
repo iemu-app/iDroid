@@ -6280,6 +6280,7 @@ BOOT_COMPONENTS = (
     ("com.android.settings", "com.android.settings.safetycenter.SafetySourceBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.privatespace.PrivateSpaceBroadcastReceiver"),
     ("com.android.settings", "com.android.settings.shortcut.ShortcutsUpdateReceiver"),
+    ("com.android.settings", "com.android.settings.fuelgauge.batteryusage.BatteryUsageBroadcastReceiver"),
     ("com.android.providers.calendar", ".CalendarReceiver"),
     ("com.android.statementservice", "com.android.statementservice.domain.BootCompletedReceiver"),
     ("org.lineageos.lineageparts", "org.lineageos.lineageparts.BootReceiver"),
