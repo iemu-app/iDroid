@@ -42,6 +42,9 @@ WATCH_SECONDS = 24
 # When the runner turns the metered state on, and back off, within the watch.
 METERED_ON_AT = 6
 METERED_OFF_AT = 14
+# The watch's clock starts when the probe does, a little after the runner's, so a
+# change the runner makes shows up to this much earlier on the probe's clock.
+CLOCK_SLACK_MS = 1500
 METERED_SETTING = "host_network_metered"
 HOST_NETWORK_DUMP = "Host network:"
 # LineageOS keeps restricted networking on: an application reaches a network only once its uid is in this list,
@@ -231,7 +234,7 @@ def cases(result: dict, nonet: dict, watch: dict, expect_metered: str) -> list[t
     events = [event for event in watch.get("events", []) if event.get("kind") == "capabilities"]
     flips = [event.get("notMetered") for event in events]
     turned_on = any(event.get("notMetered") is False for event in events
-                    if METERED_ON_AT * 1000 <= event.get("ms", 0))
+                    if METERED_ON_AT * 1000 - CLOCK_SLACK_MS <= event.get("ms", 0))
     turned_off = turned_on and flips and flips[-1] is True
     lost = [event for event in watch.get("events", []) if event.get("kind") == "lost"]
     out.append(("callback on the metered change", turned_on and bool(turned_off),
