@@ -314,7 +314,10 @@ crossing them is neutral, and every result is a Linux errno.
   passes routing and the netfilter hooks a local packet passes, and every send
   and receive passes the socket's cgroup skb programs; a drop fails the call
   with `EPERM`. Matches on later packets (counts, lengths, flags) and NAT see
-  nothing; `darwin_hostsock_kern.filter=0` turns the stand-ins off.
+  nothing: the stand-ins are untracked, so conntrack and NAT leave them alone
+  and a conntrack state match (`ct state`, `-m conntrack`) sees `UNTRACKED`.
+  A connection or datagram the guest has no route for passes only the cgroup
+  programs. `darwin_hostsock_kern.filter=0` turns the stand-ins off.
 - A socket that, before it has connected, listened or moved data, addresses
   the user network (10.0.2.0/24, in a run that has one), a link-local,
   multicast or broadcast address, binds a privileged UDP port, binds a device
