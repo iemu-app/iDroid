@@ -26,3 +26,7 @@ persist.sys.kernarium.keyboard_default    u:object_r:kernarium_keyboard_default_
 # on afterwards keeps it on.
 persist.sys.kernarium.screen_default    u:object_r:kernarium_screen_default_prop:s0 exact bool
 
+
+# Changed by the host services as the host application leaves the foreground: the
+# reclaim script (tools/kernarium_reclaim_boot_apps.rc) then ends the listed cached apps at once.
+sys.kernarium.reclaim_apps    u:object_r:kernarium_reclaim_apps_prop:s0 exact int

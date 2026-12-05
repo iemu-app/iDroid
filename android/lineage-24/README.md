@@ -881,13 +881,21 @@ outcomes are known and not defects of the image:
 - The guest has a compressed swap of half its RAM (one zram entry in
   `fstab.uml`), enabled at `sys.boot_completed`. PinnerService does not lock the
   home app's files, and `kernarium_reclaim_boot_apps.sh` kills only the cached
-  processes of a reviewed list of apps that boot, or the first listing of the
-  launcher applications, starts (the SMS provider's process and the icon
-  renderer among them) after boot completes. Each package is decided from a
-  listing taken for it, by its complete process name, for user 0, and every row of
-  the process must be cached; a process that turns previous or service in the instant
-  between its own listing and the kill can still be ended once, as a low-memory
-  kill would end it. The next use starts them again.
+  processes of a reviewed list of system apps: those that boot, or the first
+  listing of the launcher applications, starts (the SMS provider's process and
+  the icon renderer among them), and Settings, the permission controller, the
+  photo picker, KeyChain, LineageOS's device configuration and the print,
+  storage, contacts and download providers, which stay cached after use. It
+  looks once boot has settled and ends every listed package that is cached, then
+  looks every two minutes and ends a package whose same processes have been
+  cached at every look for five minutes. It also runs once at once, ending every
+  listed package that is cached, whenever `sys.kernarium.reclaim_apps` changes,
+  which iDroid's host services set as the host application leaves the
+  foreground. A package is ended only when a listing taken for it, by its
+  complete process name, for user 0, finds every row of the process cached; a
+  process that turns previous or service in the instant between its own listing
+  and the kill can still be ended once, as a low-memory kill would end it. The
+  next use starts them again.
 - lmkd ends the cached app that holds the most host graphics memory while the
   kernel reports host GPU pressure in `/sys/class/drm/card0/gpu_memory_report`
   (route `p0027`; `ro.lmk.gpu_reclaim`, set by the product, turns it on). It does

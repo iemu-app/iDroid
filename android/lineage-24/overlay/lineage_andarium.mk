@@ -718,11 +718,13 @@ PRODUCT_PACKAGES += TelephonyProvider
 # its own.
 PRODUCT_PACKAGES += kernarium_wifi_network_script
 
-# Cached apps the system starts at boot (privacy sandbox, backup, key
-# provisioning, domain verification, Health Connect) keep memory until the low
-# memory killer wants it. Once boot has settled this script kills the cached
-# processes of a reviewed list of packages and nothing else; the apps start again
-# when something uses them.
+# Cached system apps (the ones the system starts at boot, and Settings, the
+# permission controller and the other apps and providers that stay cached after
+# use) keep memory until the low memory killer wants it. Once boot has settled,
+# then every while for the ones that stay cached, and at once when the host
+# application leaves the foreground, this script kills the cached processes of a
+# reviewed list of packages and nothing else; the apps start again when
+# something uses them.
 PRODUCT_PACKAGES += kernarium_reclaim_boot_apps_script
 
 # Some of those apps start only from a boot receiver that serves nothing this

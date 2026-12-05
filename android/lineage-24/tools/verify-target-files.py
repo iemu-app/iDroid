@@ -977,15 +977,20 @@ WIFI_NETWORK_TRANSITION = re.compile(
     rb"kernarium_wifi_network\)$",
     re.MULTILINE,
 )
-# Once boot has settled a script kills the cached processes of a reviewed list of apps the
-# system starts at boot, or that the first listing of the launcher applications starts
-# (overlay/tools/kernarium_reclaim_boot_apps.sh), in a core domain of its
-# own on system_ext (overlay/sepolicy/system_ext/private). Their receivers and bindings stay;
-# only `cmd activity kill` runs on them, which kills nothing the system would not have chosen,
-# and never `kill-all` or `force-stop`, which cancel alarms and jobs. Each entry is a package
-# and the names of its processes.
+# Once boot has settled, and then every while, a script kills the cached processes of a
+# reviewed list of system apps (overlay/tools/kernarium_reclaim_boot_apps.sh), in a core domain of
+# its own on system_ext (overlay/sepolicy/system_ext/private); after the first look a package must
+# have stayed cached for the script's age. The same script runs once more, with "now", whenever
+# the host services set sys.kernarium.reclaim_apps as the host application leaves the foreground.
+# Their receivers and bindings stay; only `cmd activity kill` runs on them, which kills nothing the
+# system would not have chosen, and never `kill-all` or `force-stop`, which cancel alarms and jobs.
+# Each entry is a package and the names of its processes.
 RECLAIM_SERVICE = ("kernarium_reclaim_boot_apps", "/system_ext/bin/kernarium_reclaim_boot_apps.sh")
 RECLAIM_TRIGGER = "property:sys.boot_completed=1"
+RECLAIM_NOW_SERVICE = "kernarium_reclaim_apps_now"
+RECLAIM_NOW_PROPERTY = "sys.kernarium.reclaim_apps"
+RECLAIM_NOW_PROPERTY_TYPE = "kernarium_reclaim_apps_prop"
+RECLAIM_NOW_TRIGGER = f"property:sys.boot_completed=1 && property:{RECLAIM_NOW_PROPERTY}=*"
 # The product has no odsign: init waits for its key in post-fs-data and for its
 # verification at zygote-start, so the script sets both, and a failed
 # verification, before post-fs-data.
@@ -1011,6 +1016,8 @@ NO_ODSIGN_COMMANDS = (
     "setprop odsign.verification.done 1",
 )
 RECLAIM_SETTLE = "settle=120"
+RECLAIM_INTERVAL = "interval=120"
+RECLAIM_AGE = "age=300"
 RECLAIM_APPS = (
     ("android.ext.services", (".adservices", "android.ext.services")),
     ("com.stevesoltys.seedvault", ("com.stevesoltys.seedvault",)),
@@ -1022,12 +1029,24 @@ RECLAIM_APPS = (
     # The SMS provider's process is named com.android.phone.
     ("com.android.providers.telephony", ("com.android.phone",)),
     ("com.kernarium.icons", ("com.kernarium.icons",)),
+    ("com.android.settings", ("com.android.settings",)),
+    ("com.android.permissioncontroller", ("com.android.permissioncontroller",)),
+    ("com.android.photopicker", ("com.android.photopicker",)),
+    ("com.android.keychain", ("com.android.keychain",)),
+    ("org.protonaosp.deviceconfig", ("org.protonaosp.deviceconfig",)),
+    ("com.android.printspooler", ("com.android.printspooler",)),
+    ("com.android.externalstorage", ("com.android.externalstorage",)),
+    # The contacts and download providers run in the shared processes of their uids.
+    ("com.android.providers.contacts", ("android.process.acore",)),
+    ("com.android.providers.downloads", ("android.process.media",)),
 )
 RECLAIM_KILL = 'cmd activity kill --user 0 "$pkg"'
 RECLAIM_SCRIPT_REQUIRED = (
     "dumpsys activity lru",
     RECLAIM_KILL,
     RECLAIM_SETTLE,
+    RECLAIM_INTERVAL,
+    RECLAIM_AGE,
 )
 RECLAIM_SCRIPT_FORBIDDEN = (
     "kill-all",
@@ -4759,6 +4778,9 @@ def check_kernel_policy(
     check_reclaim_boot_apps_policy(
         system_ext_policy,
         read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
+        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_property_contexts"]).decode(
+            "utf-8", errors="strict"
+        ),
     )
     check_time_zone_policy(
         system_ext_policy,
@@ -5135,13 +5157,26 @@ def check_reclaim_boot_apps(rc_payload: str, script: bytes) -> None:
             fail(f"system_ext init policy starts {name} under '{trigger}'")
     if f"start {name}" not in actions.get(RECLAIM_TRIGGER, []):
         fail(f"system_ext init policy does not start {name} when boot completes")
+    now = init_services(rc_payload).get(RECLAIM_NOW_SERVICE)
+    if now is None or not re.search(
+        rf"^service {RECLAIM_NOW_SERVICE} {re.escape(executable)} now$", rc_payload, re.MULTILINE
+    ):
+        fail(f"system_ext init policy does not declare the {RECLAIM_NOW_SERVICE} service as {executable} now")
+    for option in ("oneshot", "disabled"):
+        if option not in now[1]:
+            fail(f"system_ext init policy does not declare {RECLAIM_NOW_SERVICE} as {option}")
+    for trigger, commands in actions.items():
+        if f"start {RECLAIM_NOW_SERVICE}" in commands and trigger != RECLAIM_NOW_TRIGGER:
+            fail(f"system_ext init policy starts {RECLAIM_NOW_SERVICE} under '{trigger}'")
+    if f"start {RECLAIM_NOW_SERVICE}" not in actions.get(RECLAIM_NOW_TRIGGER, []):
+        fail(f"system_ext init policy does not start {RECLAIM_NOW_SERVICE} when {RECLAIM_NOW_PROPERTY} changes")
     text = script.decode("utf-8", errors="strict")
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for token in RECLAIM_SCRIPT_REQUIRED:
         if token not in code:
             fail(f"{executable} does not contain '{token}'")
     for token in RECLAIM_SCRIPT_FORBIDDEN:
-        if token in code.replace(RECLAIM_SETTLE, ""):
+        if token in code.replace(RECLAIM_SETTLE, "").replace(RECLAIM_INTERVAL, "").replace(RECLAIM_AGE, ""):
             fail(
                 f"{executable} contains '{token}': it may only kill the cached processes of "
                 "the reviewed list, which keeps alarms, jobs and bindings"
@@ -5173,8 +5208,11 @@ def check_reclaim_boot_apps(rc_payload: str, script: bytes) -> None:
         fail(f"{executable} assigns reclaim_list {assignments} times, not once: the list is the reviewed block")
 
 
-def check_reclaim_boot_apps_policy(system_ext_policy: bytes, system_ext_file_contexts: bytes) -> None:
-    """The reclaim script runs in its own core domain and may only use the activity manager."""
+def check_reclaim_boot_apps_policy(
+    system_ext_policy: bytes, system_ext_file_contexts: bytes, system_ext_property_contexts: str
+) -> None:
+    """The reclaim script runs in its own core domain and may only use the activity manager; the
+    property that runs it at once is system-owned."""
     domain = RECLAIM_SERVICE[0]
     if file_context_label(system_ext_file_contexts, RECLAIM_SERVICE[1]) != (
         f"u:object_r:{domain}_exec:s0"
@@ -5209,6 +5247,14 @@ def check_reclaim_boot_apps_policy(system_ext_policy: bytes, system_ext_file_con
                 f"system_ext policy does not allow {source} {target} {object_class.decode()} "
                 f"{permission.decode()}: {why}"
             )
+    if RECLAIM_NOW_PROPERTY_TYPE not in cil_attribute_members(system_ext_policy, "system_property_type"):
+        fail(f"system_ext policy does not define the system-owned {RECLAIM_NOW_PROPERTY_TYPE}")
+    if not any(
+        line.split()[:2] == [RECLAIM_NOW_PROPERTY, f"u:object_r:{RECLAIM_NOW_PROPERTY_TYPE}:s0"]
+        for line in system_ext_property_contexts.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ):
+        fail(f"system_ext property contexts do not label {RECLAIM_NOW_PROPERTY}")
 
 
 def check_time_zone(rc_payload: str, script: bytes) -> None:
