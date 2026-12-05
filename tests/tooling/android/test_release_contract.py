@@ -122,8 +122,12 @@ def main() -> None:
         PAYLOAD_SPECS,
         PRODUCT_FAMILY,
         SCHEMA_VERSION,
+        SCHEMA_VERSIONS,
         LEGACY_SCHEMA_VERSION,
         INPUT_TREES_SCHEMA,
+        ROOT_SCHEMA,
+        KERNELSU_SCHEMA,
+        ROOT_RECORD_KEY,
         ACCEPTANCE_KEYS,
         INPUT_TREES_ACCEPTANCE_KEYS,
         LEGACY_ACCEPTANCE_KEYS,
@@ -146,6 +150,10 @@ def main() -> None:
     )
     if schema.get("properties", {}).get("product_family", {}).get("const") != PRODUCT_FAMILY:
         fail("release schema does not pin the Android product family")
+    if schema["properties"]["schema_version"]["enum"] != list(SCHEMA_VERSIONS):
+        fail("release schema's versions are not the verifier's")
+    if (SCHEMA_VERSION, SCHEMA_VERSIONS[-1]) != (KERNELSU_SCHEMA, KERNELSU_SCHEMA):
+        fail(f"the newest release schema is not {KERNELSU_SCHEMA}, the one a KernelSU root record needs")
 
     aosp = parse_env(android_root / "metadata/lineage.env")
     kernel_root = root / "kernel/mainline-6.18"
@@ -155,11 +163,11 @@ def main() -> None:
     tracked_acceptance = parse_env(android_root / "metadata/accepted-release.env")
     # The accepted release may predate the recorded input trees (schema 6); the
     # embedded-artifact check then refuses it as unverifiable until a release of
-    # schema 7 or later is accepted.
+    # schema 7 or later is accepted. Schema 8 and 9 descriptors have the same keys.
     tracked_schema = tracked_acceptance.get("LINEAGE24_ACCEPTED_SCHEMA")
     if tracked_schema == str(INPUT_TREES_SCHEMA):
         tracked_keys = INPUT_TREES_ACCEPTANCE_KEYS
-    elif tracked_schema == str(SCHEMA_VERSION):
+    elif tracked_schema in (str(ROOT_SCHEMA), str(KERNELSU_SCHEMA)):
         tracked_keys = ACCEPTANCE_KEYS
     elif tracked_schema == str(LEGACY_SCHEMA_VERSION):
         tracked_keys = LEGACY_ACCEPTANCE_KEYS
@@ -393,7 +401,7 @@ def main() -> None:
             lambda: verify_release(
                 release_root, android_root, acceptance_path=acceptance, semantic=False
             ),
-            "a schema 6 release against a schema 8 descriptor",
+            f"a schema 6 release against a schema {SCHEMA_VERSION} descriptor",
         )
         expect_failure(
             lambda: verify_release(release_root, android_root, semantic=False),
@@ -404,12 +412,12 @@ def main() -> None:
             lambda: verify_release(
                 release_root, android_root, acceptance_path=legacy_acceptance, semantic=False
             ),
-            "a schema 8 release against a schema 6 descriptor",
+            f"a schema {SCHEMA_VERSION} release against a schema 6 descriptor",
         )
         for label, edit in (
             ("a schema 6 release that records input trees",
              lambda value: value.update(schema_version=LEGACY_SCHEMA_VERSION)),
-            ("a schema 8 release without input trees",
+            (f"a schema {SCHEMA_VERSION} release without input trees",
              lambda value: value["outer"].pop("input_trees")),
             ("no input trees",
              lambda value: value["outer"].update(input_trees={})),
@@ -451,6 +459,35 @@ def main() -> None:
         )
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         verify_release(release_root, android_root, semantic=False)
+
+        # A schema 9 release may declare KernelSU as its root: a record of the
+        # manager its kernel preloads, which adds no file. Its descriptor has the
+        # schema 8 keys, binds the record, and a schema 8 release cannot carry it.
+        kernelsu = copy.deepcopy(manifest)
+        kernelsu["root"] = {"kernelsu": {
+            "manager_package": "com.resukisu.resukisu",
+            "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk",
+        }}
+        manifest_path.write_text(json.dumps(kernelsu, indent=2, sort_keys=True) + "\n")
+        kernelsu_acceptance = temporary_root / "kernelsu-accepted-release.env"
+        kernelsu_acceptance.write_text(render_acceptance(kernelsu))
+        rendered = parse_env(kernelsu_acceptance)
+        if set(rendered) != ACCEPTANCE_KEYS or rendered[ROOT_RECORD_KEY] in ("none", parse_env(acceptance)[ROOT_RECORD_KEY]):
+            fail("a KernelSU release's descriptor does not bind its root record")
+        verify_release(release_root, android_root, acceptance_path=kernelsu_acceptance, semantic=False)
+        verify_release(release_root, android_root, semantic=False)
+        expect_failure(
+            lambda: verify_release(release_root, android_root, acceptance_path=acceptance, semantic=False),
+            "a KernelSU release against a rootless descriptor",
+        )
+        older = copy.deepcopy(kernelsu)
+        older["schema_version"] = ROOT_SCHEMA
+        manifest_path.write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
+        expect_failure(
+            lambda: verify_release(release_root, android_root, semantic=False),
+            "a schema 8 release with a KernelSU root record",
+        )
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
         # A release of the mainline kernel line records no kernel tag and
         # carries the mainline product family. The ACK-built releases' tag and

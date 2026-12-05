@@ -10,7 +10,9 @@ script on it. The staged and the packaged system disk are tied to the accepted
 release as installed below .build/android/releases, not to a digest their own
 layout names, and a repeated JSON key is refused. An unsigned proof image, which a developer build may embed, is
 refused in the staged and the packaged system, and the Xcode build phase that
-runs the check does so for an archive of the Release configuration only.
+runs the check does so for an archive of the Release configuration only. The
+system's root record and the packaged Android kernel carry one root: KernelSU's
+record exactly when the kernel has CONFIG_KSU=y, with the manager it preloads.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[3]
 SCRIPT = REPOSITORY / "scripts/check-embedded-artifacts.py"
 sys.path.insert(0, str(REPOSITORY / "android/lineage-24/tools"))
+import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 import release_inputs  # noqa: E402
 
@@ -71,6 +74,23 @@ INPUTS = (
 
 ROOT_APK = b"official apk"
 ROOT_PATCHED = b"patched init_boot"
+KSU_PACKAGE = "com.resukisu.resukisu"
+KSU_PATH = "/product/app/KernelSUManager/KernelSUManager.apk"
+KSU_RECORD = {"kernelsu": {"manager_package": KSU_PACKAGE, "manager_path": KSU_PATH}}
+KSU_FRAGMENT = "kernel/mainline-6.18/config/android-kernelsu.fragment"
+KERNEL_DIRECTORY = f"android-6.18-arm64-4k-{KERNEL_ID}"
+
+
+def ksu_config(package: str = KSU_PACKAGE, path: str = KSU_PATH, hook: bool = True) -> str:
+    """The embedded configuration of the KernelSU variant of the Android kernel."""
+    return CONFIG + (
+        "CONFIG_KSU=y\n" + ("CONFIG_KSU_MANUAL_HOOK=y\n" if hook else "# CONFIG_KSU_MANUAL_HOOK is not set\n")
+        + f'CONFIG_KSU_MANAGER_PRELOAD_PATH="{path}"\nCONFIG_KSU_MANAGER_PRELOAD_PACKAGE="{package}"\n')
+
+
+KSU_FRAGMENT_TEXT = (
+    "# the KernelSU variant\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n"
+    f'CONFIG_KSU_MANAGER_PRELOAD_PATH="{KSU_PATH}"\nCONFIG_KSU_MANAGER_PRELOAD_PACKAGE="{KSU_PACKAGE}"\n')
 
 
 def root_record(apk: bytes = ROOT_APK, patched: bytes = ROOT_PATCHED, version: str = "v31.1") -> dict:
@@ -226,6 +246,7 @@ class Fixture:
         write(
             self.repo, KERNEL_DESCRIPTOR,
             f"UML_KERNEL_ARTIFACT_RELEASE_ID='{KERNEL_ID}'\n"
+            f"UML_KERNEL_ARTIFACT_DIRECTORY_NAME='{KERNEL_DIRECTORY}'\n"
             f"UML_KERNEL_ARTIFACT_RELEASE='{KERNEL_RELEASE}'\n"
             f"UML_KERNEL_ARTIFACT_FINAL_TREE='{kernel_tree}'\n")
         git(self.repo, "add", "-A")
@@ -285,7 +306,7 @@ class Fixture:
         write(staged, "guest/partition-layout.json", json.dumps(self.layout(disk)))
         write(staged, "boot/kernel-command-line.txt", "init=/init\n")
         write(staged, "release-manifest.json", json.dumps(self.manifest(release_id, trees, root)))
-        if root is not None:
+        if root is not None and not kernelsu_root.is_kernelsu(root):
             files = root_files if root_files is not None else {
                 root["apk"]["path"]: ROOT_APK, root["boot_image"]["path"]: ROOT_PATCHED}
             for relative, payload in files.items():
@@ -904,6 +925,150 @@ class CheckTests(unittest.TestCase):
             [sys.executable, "-B", str(SCRIPT), "--repository", str(self.repo)],
             capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(result.returncode, 2)
+
+
+class KernelSUTests(unittest.TestCase):
+    """A KernelSU release: its root record names no file, and the system and the
+    packaged Android kernel carry one root, which no decision covers."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fixture = Fixture(self.root)
+        self.repo = self.fixture.repo
+        write(self.repo, KSU_FRAGMENT, KSU_FRAGMENT_TEXT)
+        commit(self.repo, "kernel: the KernelSU variant")
+        self.both = f"{RELEASE_ID} {KERNEL_ID}"
+
+    def passes(self, result) -> None:
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def fails(self, result, *needles: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for needle in needles:
+            self.assertIn(needle, result.stderr)
+
+    def release(self, installed=KSU_RECORD, staged="installed", config: str | None = None,
+                schema: int = 9) -> None:
+        """The accepted release with root `installed`, the staged and the packaged
+        system with root `staged` (the installed one by default), and a packaged
+        kernel with `config` (the KernelSU variant's by default)."""
+        staged = installed if staged == "installed" else staged
+        self.fixture.set_descriptors(schema=schema, root=magisk_image.root_record_digest(installed))
+        self.fixture.install(root=installed)
+        self.fixture.stage(root=staged)
+        self.fixture.app = self.fixture.package(config=ksu_config() if config is None else config)
+
+    def test_a_kernelsu_release_and_its_kernel_pass(self) -> None:
+        self.release()
+        result = self.fixture.run()
+        self.passes(result)
+        self.assertIn("have the same root: a KernelSU root record", result.stdout)
+        self.assertIn("holds every configuration symbol requested", result.stdout)
+        self.passes(self.fixture.run(app=False))
+
+    def test_a_kernelsu_record_without_the_kernelsu_kernel_fails_whatever_the_decision(self) -> None:
+        self.release(config=CONFIG)
+        for decision in (None, self.both):
+            with self.subTest(decision=decision):
+                self.fails(
+                    self.fixture.run(decision=decision), "the system's root and its Android kernel's disagree",
+                    "declares a KernelSU root record", "root record is KernelSU's, and the kernel has CONFIG_KSU=absent")
+        self.release(config=CONFIG + "# CONFIG_KSU is not set\n")
+        self.fails(self.fixture.run(decision=self.both), "the kernel has CONFIG_KSU=n")
+
+    def test_the_kernelsu_kernel_without_a_kernelsu_record_fails_whatever_the_decision(self) -> None:
+        for label, installed, needle in (
+            ("no root", None, "the release declares no root, and the kernel carries KernelSU (CONFIG_KSU=y)"),
+            ("Magisk", root_record(), "the release declares Magisk root files, and the kernel carries KernelSU"),
+        ):
+            with self.subTest(label):
+                self.release(installed=installed, schema=9 if installed is None else 8)
+                self.fails(self.fixture.run(decision=self.both), "disagree", "has CONFIG_KSU=y", needle)
+
+    def test_another_manager_than_the_kernel_preloads_fails_naming_both(self) -> None:
+        for config, needles in (
+            (ksu_config(package="me.weishu.kernelsu"),
+             ("manager_package is com.resukisu.resukisu", 'CONFIG_KSU_MANAGER_PRELOAD_PACKAGE is "me.weishu.kernelsu"')),
+            (ksu_config(path="/product/app/Other/Other.apk"),
+             (f"manager_path is {KSU_PATH}", 'CONFIG_KSU_MANAGER_PRELOAD_PATH is "/product/app/Other/Other.apk"')),
+        ):
+            with self.subTest(needles[0]):
+                self.release(config=config)
+                self.fails(self.fixture.run(decision=self.both), "disagree", *needles)
+
+    def test_the_kernelsu_kernel_needs_its_fragment_in_this_checkout(self) -> None:
+        git(self.repo, "rm", "-q", KSU_FRAGMENT)
+        commit(self.repo, "kernel: no KernelSU variant here")
+        self.release()
+        self.fails(
+            self.fixture.run(decision=self.both),
+            "the packaged android kernel carries KernelSU, which this checkout has no fragment for", KSU_FRAGMENT)
+        # A kernel without KernelSU needs none.
+        self.release(installed=None, config=CONFIG)
+        self.passes(self.fixture.run())
+
+    def test_the_kernelsu_fragment_is_checked_and_must_be_clean(self) -> None:
+        self.release(config=ksu_config(hook=False))
+        result = self.fixture.run()
+        self.fails(result, "configuration is behind its fragments", "CONFIG_KSU_MANUAL_HOOK",
+                   f"{KSU_FRAGMENT} requests y")
+        self.passes(self.fixture.run(decision=KERNEL_ID))
+        # Its symbols are checked last, after the product's.
+        write(self.repo, KSU_FRAGMENT, KSU_FRAGMENT_TEXT + "CONFIG_HZ=250\n")
+        commit(self.repo, "kernel: the KernelSU variant ticks faster")
+        self.release()
+        self.fails(self.fixture.run(), "CONFIG_HZ", f"{KSU_FRAGMENT} requests 250",
+                   "the KernelSU variant ticks faster")
+        write(self.repo, KSU_FRAGMENT, KSU_FRAGMENT_TEXT + "# dirty\n")
+        self.fails(self.fixture.run(decision=self.both), "uncommitted", KSU_FRAGMENT)
+
+    def test_the_staged_and_packaged_record_is_the_accepted_ones(self) -> None:
+        self.release(staged=None)
+        self.fails(self.fixture.run(app=False, decision=RELEASE_ID),
+                   "the staged system", "lacks the KernelSU root record of the accepted release")
+        self.release(installed=None, staged=KSU_RECORD, config=CONFIG)
+        self.fails(self.fixture.run(app=False, decision=RELEASE_ID),
+                   "carries a KernelSU root record the accepted release does not")
+        other = {"kernelsu": {**KSU_RECORD["kernelsu"], "manager_package": "me.weishu.kernelsu"}}
+        self.release(staged=other)
+        self.fails(self.fixture.run(app=False, decision=RELEASE_ID),
+                   "records a KernelSU root record that differs from the KernelSU root record of the accepted release")
+        self.release(installed=root_record(), staged=KSU_RECORD, schema=8, config=CONFIG)
+        self.fails(self.fixture.run(app=False, decision=RELEASE_ID),
+                   "records a KernelSU root record that differs from the Magisk root files of the accepted release")
+
+    def test_a_root_directory_beside_the_record_fails_staged_and_packaged(self) -> None:
+        for packaged in (False, True):
+            with self.subTest(packaged=packaged):
+                self.release()
+                system = (self.fixture.app / "andarium-system") if packaged else (self.repo / ".build/andarium-system")
+                (system / "root").mkdir()
+                result = self.fixture.run(decision=self.both) if packaged else self.fixture.run(
+                    app=False, decision=self.both)
+                self.fails(result, "the packaged system" if packaged else "the staged system",
+                           "holds a root/ beside the KernelSU root record of the accepted release")
+
+    def test_only_a_schema_9_descriptor_admits_a_kernelsu_record(self) -> None:
+        self.release(schema=8)
+        self.fails(self.fixture.run(decision=self.both), "descriptor is schema 8, which admits no KernelSU root record")
+        self.release(schema=9)
+        self.passes(self.fixture.run())
+
+    def test_without_the_app_the_installed_kernel_bundle_is_tied_when_it_is_there(self) -> None:
+        self.release()
+        result = self.fixture.run(app=False)
+        self.passes(result)
+        self.assertIn(f"is not at .build/kernel/artifacts/{KERNEL_DIRECTORY}", result.stdout)
+        bundle = self.repo / ".build/kernel/artifacts" / KERNEL_DIRECTORY
+        write(bundle, "kernel/config", ksu_config())
+        result = self.fixture.run(app=False)
+        self.passes(result)
+        self.assertIn("the installed accepted Android kernel bundle have the same root", result.stdout)
+        write(bundle, "kernel/config", CONFIG)
+        self.fails(self.fixture.run(app=False, decision=self.both), "disagree",
+                   "the installed accepted release declares a KernelSU root record")
+        # The packaged kernel, not the installed bundle, is what an archive is tied to.
+        self.passes(self.fixture.run())
 
 
 AOT_DESCRIPTOR = release_artifact.ACCEPTED_DESCRIPTOR

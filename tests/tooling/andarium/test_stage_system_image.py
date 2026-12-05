@@ -77,6 +77,9 @@ def make_release(root: pathlib.Path, **overrides) -> pathlib.Path:
         "schema_version": 6,
         "inventory": inventory,
     }
+    if "root_record" in overrides:
+        manifest["root"] = overrides["root_record"]
+        manifest["schema_version"] = 9
     (release / "release-manifest.json").write_text(json.dumps(manifest))
     return release
 
@@ -171,6 +174,7 @@ def make_checkout(
         "Andarium/scripts/stage-system-image.py", "kernel/common/artifacts/contract_checks.py",
         "android/lineage-24/tools/ubd-disk.py", "android/lineage-24/tools/verify-magisk-boot.py",
         "android/lineage-24/tools/magisk_image.py", "android/lineage-24/tools/android_image.py",
+        "android/lineage-24/tools/kernelsu_root.py",
     ):
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPOSITORY / relative, root / relative)
@@ -786,6 +790,68 @@ class RootFilesTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertRegex(result.stderr, f"the release's {name}/ must be a real directory")
                     self.assertFalse(self.output.exists())
+
+
+KSU_RECORD = {"kernelsu": {
+    "manager_package": "com.resukisu.resukisu", "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk"}}
+
+
+class KernelSURootTests(unittest.TestCase):
+    """A KernelSU release has a root record and no root files: it stages as its four
+    files, says so, and a root/ beside the record or a malformed record stages nothing."""
+
+    def setUp(self):
+        self._scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self._scratch.cleanup)
+        self.root = pathlib.Path(self._scratch.name)
+        self.output = self.root / "out/andarium-system"
+        self.checkout = make_checkout(self.root / "checkout")
+
+    def stage(self, release: pathlib.Path, *extra: str) -> subprocess.CompletedProcess:
+        return run_script(self.checkout.script, "--release", str(release), "--output", str(self.output), *extra)
+
+    def test_a_kernelsu_release_stages_its_four_files_and_says_its_root(self):
+        release = make_release(self.root / "releases", root_record=KSU_RECORD)
+        result = self.stage(release)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(tree(self.output), [
+            "boot/kernel-command-line.txt", "guest/partition-layout.json", "guest/system.img",
+            "release-manifest.json"])
+        self.assertEqual(json.loads((self.output / "release-manifest.json").read_text())["root"], KSU_RECORD)
+        self.assertEqual(result.stdout, f"staged {FAMILY} {RELEASE_ID} with KernelSU root: {self.output}\n")
+
+    def test_a_proof_with_a_kernelsu_record_says_its_root(self):
+        proof = make_proof(self.root / "proofs", set_path("root", value=KSU_RECORD))
+        result = self.stage(proof, "--unsigned-proof")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"staged UNSIGNED PROOF {FAMILY} {PROOF_ID} with KernelSU root", result.stdout)
+        self.assertFalse((self.output / "root").exists())
+
+    def test_a_root_directory_beside_the_record_or_a_malformed_record_stages_nothing(self):
+        def with_root_directory(name: str, files: bool) -> pathlib.Path:
+            release = make_release(self.root / name, root_record=KSU_RECORD)
+            (release / "root").mkdir()
+            if files:
+                (release / "root/init_boot-magisk.img").write_bytes(b"patched")
+            return release
+
+        cases = {
+            "an empty root/": (with_root_directory("empty", False), "root/ beside its KernelSU root record"),
+            "a root/ with a file": (with_root_directory("file", True), "root/ beside its KernelSU root record"),
+            "a package that is not one": (
+                make_release(self.root / "package", root_record={"kernelsu": {
+                    **KSU_RECORD["kernelsu"], "manager_package": "resukisu"}}),
+                "the manifest's root record: the root record's KernelSU manager_package is not"),
+            "a key beside the entry": (
+                make_release(self.root / "extra", root_record={**KSU_RECORD, "magisk": {}}),
+                "the manifest's root record: the KernelSU root record must be an object with exactly"),
+        }
+        for name, (release, message) in cases.items():
+            with self.subTest(name):
+                result = self.stage(release)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.output.exists())
 
 
 class StagedRootFilesTests(unittest.TestCase):

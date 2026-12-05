@@ -1347,8 +1347,8 @@ ext4 checker or resizer, and the build makes no metadata or userdata image.
 
 `support/release/release-manifest.schema.json` defines the compact rootfs
 release. It binds the system disk and its layout, boot ranges, command line,
-target-file support, source provenance and, when the release has them, the
-[Magisk root files](#root-files). The Android section records the
+target-file support, source provenance and, when the release has one, its
+[root](#root-files). The Android section records the
 security patch level and the build number (`ro.build.version.incremental`),
 which a release sets to its release number (`build-aosp.sh --build-number N`:
 `r26` is 26 and `r10000` is 10000, up to ten digits), and so does every proof
@@ -1401,7 +1401,8 @@ historical provenance only. Apple runtime selection uses an independent
 compatible Android kernel artifact and compares no rootfs, kernel commit or
 emulator release at launch, so a kernel-only update advances only
 [`accepted-android-4k.env`](../../kernel/mainline-6.18/artifacts/accepted-android-4k.env)
-and keeps the accepted release.
+and keeps the accepted release, whose root the new kernel must carry
+([Root files](#root-files)).
 
 ### Release signing
 
@@ -1425,20 +1426,21 @@ the maintainer's responsibility.
 
 ### Root files
 
-A release can carry the Magisk root files of its own `init_boot` under `root/`:
-`init_boot-magisk.img`, that image as Magisk's patcher makes it, and the
-unmodified official `Magisk-<version>.apk`. The [`metadata/magisk.env`](metadata/magisk.env)
-pin names the Magisk release by name, version and the SHA-256 of its APK; it is a
-release input, the APK is given to the producer as a local file, and no Magisk
-file is in the repository.
+A release has at most one root: the Magisk root files of its own `init_boot`, or
+KernelSU in its kernel. A release without root is valid, as is every release of
+schema 6 and 7, which cannot carry one. `tools/publish-release.py` takes exactly
+one of `--magisk-apk APK`, `--kernelsu` and `--without-root`, and the manifest
+records the root as its optional `root` object, which its
+[schema](support/release/release-manifest.schema.json) defines in two forms.
 
+The Magisk root files are under `root/`: `init_boot-magisk.img`, that image as
+Magisk's patcher makes it, and the unmodified official `Magisk-<version>.apk`.
+The [`metadata/magisk.env`](metadata/magisk.env) pin names the Magisk release by
+name, version and the SHA-256 of its APK; it is a release input, the APK is given
+to the producer as a local file, and no Magisk file is in the repository.
 `build/assemble-image.sh --magisk-apk APK` makes the files on the builder after
-the disk is assembled (`tools/magisk-boot.py`), and `tools/publish-release.py`
-takes `--magisk-apk APK` or `--without-root`, never neither. A schema 8 manifest
-records them as its optional `root` object, which its
-[schema](support/release/release-manifest.schema.json) defines, and lists both
-files in its inventory. A release without root files is valid, as is every
-release of schema 6 and 7, which cannot carry them.
+the disk is assembled (`tools/magisk-boot.py`). A manifest of schema 8 or later
+records them, and lists both files in its inventory.
 
 `tools/verify-magisk-boot.py` is the one verifier. The producer, the installer
 and `Andarium/scripts/stage-system-image.py` run it, and it refuses by name a
@@ -1446,16 +1448,37 @@ and `Andarium/scripts/stage-system-image.py` run it, and it refuses by name a
 a link, a file that is not the recorded one, and a patched image that is not its
 own disk's `init_boot` plus exactly what Magisk adds.
 
-A schema 8 accepted descriptor binds the root record
+KernelSU is built into the KernelSU variant of the Android kernel
+(`build-kernel.sh --product android --kernelsu`), and the image preloads its
+manager when the iDroid build configuration selects KernelSU with its manager
+(`CONFIG_ROOT_KERNELSU` and `CONFIG_KERNELSU_KERNEL_AND_MANAGER` in
+`/product/etc/idroid/build-config.txt`; an image without that file has no root).
+A schema 9 manifest records it as the manager's package and APK path, which the
+kernel recognises it by (`CONFIG_KSU_MANAGER_PRELOAD_PACKAGE` and `_PATH`), and
+no file: a release with that record has no `root/`
+([`tools/kernelsu_root.py`](tools/kernelsu_root.py)). `--kernelsu` takes the
+record from the kernel artifact's configuration and requires an image built
+with KernelSU and its manager that holds that APK; `--magisk-apk` and
+`--without-root` refuse a kernel with `CONFIG_KSU=y` and an image built with
+KernelSU. The release verifier holds a release's own `kernel/config` to its
+record: `CONFIG_KSU=y` and the recorded manager for a KernelSU record, no
+`CONFIG_KSU=y` otherwise.
+
+A descriptor of schema 8 and later binds the root record
 (`LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256`: a digest of it, or `none` for a release
-without root files), so a release with root files and one without never share a
-descriptor. `install-release.py --print-acceptance` also checks the candidate's
-Magisk release against the tracked pin; an accepted release installed later is
-history and is checked against its descriptor alone.
-`scripts/check-embedded-artifacts.py` ties the staged and the packaged root files
-to the installed accepted release's, and that release to the descriptor: a
-schema 6 or 7 descriptor admits no root files, and a schema 8 one must name the
-installed record's digest, or `none`.
+without root), so releases of different roots never share a descriptor.
+`install-release.py --print-acceptance` also checks a candidate's Magisk release
+against the tracked pin; an accepted release installed later is history and is
+checked against its descriptor alone. `scripts/check-embedded-artifacts.py` ties
+the staged and the packaged root to the installed accepted release's, and that
+release to the descriptor: a schema 6 or 7 descriptor admits no root, a schema 8
+one no KernelSU record, and one of schema 8 or later must name the installed
+record's digest, or `none`. It also ties the packaged system's root to the
+packaged Android kernel, which is updated on its own: a KernelSU record exactly
+when that kernel has `CONFIG_KSU=y`, naming the manager it preloads. Such a
+kernel's configuration is also checked against
+`kernel/mainline-6.18/config/android-kernelsu.fragment`, which the checkout must
+have.
 
 ### Superseded releases
 

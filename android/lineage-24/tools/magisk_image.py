@@ -48,8 +48,8 @@ Error = android_image.Error
 ANDROID_ROOT = Path(__file__).resolve().parents[1]
 PIN_PATH = ANDROID_ROOT / "metadata/magisk.env"
 
-# The release manifest schema that carries a root record (and the accepted descriptor
-# schema that binds one).
+# The first release manifest schema that carries a root record (and the first accepted
+# descriptor schema that binds one); schema 9 adds the KernelSU form (kernelsu_root.py).
 ROOT_SCHEMA = 8
 ROOT_DIRECTORY = "root"
 PATCHED_PATH = f"{ROOT_DIRECTORY}/init_boot-magisk.img"
@@ -814,6 +814,8 @@ def verify_release_root(
             str(manifest_path), error)
     if "root" not in manifest:
         raise error("the release manifest has no root record")
+    if isinstance(manifest["root"], dict) and "kernelsu" in manifest["root"]:
+        raise error("the release's root record is KernelSU's (kernelsu_root.py), which has no Magisk root files")
     record = validate_root_record(manifest["root"], error)
     disk = real_path_below(release_root, SYSTEM_DISK, error)
     layout = read_layout(real_path_below(release_root, PARTITION_LAYOUT, error), error)

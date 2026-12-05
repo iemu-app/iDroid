@@ -177,7 +177,8 @@ disk, partition layout, kernel command line and manifest into
 that carries Magisk root files (a `root/` directory and the manifest's `root`
 record) has them verified by this checkout's `verify-magisk-boot.py`, first at
 the source and again on the staged copy, and staged with the rest; a `root/`
-with no record is refused.
+with no record is refused. A KernelSU release's `root` record names no file, so
+it stages without `root/`, and a `root/` beside it is refused.
 A developer build can stage an unsigned proof image instead
 (`stage-system-image.py --release DIR --unsigned-proof`), whose manifest stays
 a proof's, completed from the tracked image line and the accepted Android
@@ -250,16 +251,20 @@ the iPad harness reads, as Debug does. A launch that sets no `ANDARIUM_` or
   descriptors, and fails naming the changed paths and commits. The staged and
   packaged system disk must be the one of the accepted release installed below
   `.build/android/releases`, not only the one their own layout names, and the
-  Magisk root files and `root` record they carry are the installed release's
-  (none when it has none). It also
+  `root` record they carry, with its Magisk root files, is the installed
+  release's (none when it has none). The packaged system's record is KernelSU's
+  exactly when the packaged Android kernel has `CONFIG_KSU=y`, and names the
+  manager that kernel preloads; such a kernel is also checked against the
+  checkout's KernelSU fragment. It also
   refuses a packaged kernel whose Linux banner names a build user or host other
   than the neutral `kernarium@kernarium`. With `--aot` it also checks the AOT
   artifact: an archive embeds `UmlArm64Aot.framework` (made by the packaging
   step when the runtime links it, and embedded only then) only when
   `android/lineage-24/metadata/accepted-aot.env` accepts it for archives, and
   the framework's blob is the accepted one. A release that records no input trees, a
-  dirty input, or a staged or packaged artifact that is not the accepted one
-  (an unsigned proof image included) stops the archive; only the user decides to
+  dirty input, a staged or packaged artifact that is not the accepted one
+  (an unsigned proof image included), or a system and kernel of different
+  roots stops the archive; only the user decides to
   ship pending changes, by naming the release ID in `PENDING_INPUTS_DECISION`.
 - [Follow developer on X](#follow-developer-on-x) is carried by Release when
   the handle is in the ignored `Config/Developer.local.xcconfig` and the logo

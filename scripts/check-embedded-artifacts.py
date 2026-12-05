@@ -18,11 +18,14 @@ Android release (--android-release):
     below .build/android/releases (install-release.py), whose own layout names
     the digest: a manifest that says accepted over another disk fails. The
     manifests and layouts are read refusing a repeated JSON key;
-  - the Magisk root files (a root/ directory and the manifest's root record)
-    are the accepted release's: a staged or packaged system with a record the
-    installed release lacks or differs from, without the record the installed
-    release has, or with a root/ file that is not the recorded one or that no
-    record declares, fails;
+  - the root (the manifest's root record) is the accepted release's: a staged
+    or packaged system with a record the installed release lacks or differs
+    from, or without the record the installed release has, fails. Magisk root
+    files are a root/ directory of the two files the record names, so a root/
+    file that is not the recorded one or that no record declares fails; a
+    KernelSU root record (schema 9) declares no file, so any root/ beside it
+    fails. The descriptor binds the installed record's digest, and only a
+    schema 9 one admits a KernelSU record;
   - the Git object ID of every input path of the release
     (android/lineage-24/support/release/input-paths.tsv) equals the one the
     descriptor records. A changed input fails, naming the path and the commits
@@ -40,9 +43,21 @@ Kernel bundle (--kernel android|arm64|x86_64):
     descriptor names (the release in its Linux banner), its banner names the
     neutral build user and host kernarium@kernarium, and its embedded
     configuration (CONFIG_IKCONFIG) holds every symbol the tracked fragments
-    request, as the build's own check does. The bundle manifest records no
+    request, as the build's own check does. An Android kernel with
+    CONFIG_KSU=y is the KernelSU variant, whose fragment
+    (kernel/mainline-6.18/config/android-kernelsu.fragment) is checked last;
+    a checkout without that fragment fails. The bundle manifest records no
     configuration identity, so a symbol removed from a fragment, which falls
     back to its default, is the one change this cannot see.
+
+Root and kernel (--android-release with --kernel android):
+  - with --app, the packaged system's root record is KernelSU's exactly when
+    the packaged Android kernel's embedded configuration has CONFIG_KSU=y, and
+    then names the manager that kernel preloads
+    (CONFIG_KSU_MANAGER_PRELOAD_PACKAGE and _PATH). Without --app, the
+    installed accepted release and the accepted Android kernel bundle are tied
+    the same way when the bundle is below .build/kernel/artifacts, where the
+    build finds it by default.
 
 AOT artifact (--aot):
   - without an accepted descriptor (android/lineage-24/metadata/accepted-aot.env)
@@ -78,8 +93,9 @@ a build setting or an environment value, names the release IDs (space or comma
 separated) of the artifacts whose pending changes that decision covers. A
 decision that names another release ID, or the ID of a release that is current,
 covers nothing, so it cannot carry over to a later release. A dirty input, a
-staged or packaged artifact that is not the accepted one and a kernel that is
-not the descriptor's are never covered.
+staged or packaged artifact that is not the accepted one, a kernel that is not
+the descriptor's and a root the system and the kernel disagree on are never
+covered.
 
 Andarium's Release configuration runs it as a build phase when the action is an
 archive; any other build is not checked.
@@ -103,6 +119,7 @@ HERE = Path(__file__).resolve().parents[1]
 for _tools in ("kernel/common/artifacts", "android/lineage-24/tools", "tools/aot"):
     sys.path.insert(0, str(HERE / _tools))
 import contract_checks  # noqa: E402
+import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 import release_artifact  # noqa: E402
 import release_inputs  # noqa: E402
@@ -115,6 +132,8 @@ UNSIGNED_PROOF = "unsigned-proof"
 STAGED_SYSTEM = ".build/andarium-system"
 # Where install-release.py installs a release, below the work tree.
 INSTALLED_RELEASES = ".build/android/releases"
+# Where the build finds an accepted kernel bundle by default (KernelArtifact.cmake).
+INSTALLED_KERNELS = ".build/kernel/artifacts"
 # The AOT artifact beside it, and where the framework holds its blob.
 INSTALLED_AOT = ".build/android/aot"
 AOT_NAME = "UmlArm64Aot"
@@ -144,6 +163,8 @@ KERNELS = {
         "fragments": (SHARED_CONFIG, f"{MAINLINE}/config/android.fragment"),
         "required": f"{MAINLINE}/config/android-required-builtins.txt",
         "forbidden": f"{MAINLINE}/config/android-forbidden-options.txt",
+        # Applied last to a kernel with CONFIG_KSU=y, KernelSU's root variant.
+        "root_fragment": kernelsu_root.FRAGMENT,
         "framework": "KRuntime_Android_6_18_4K",
     },
     "arm64": {
@@ -495,6 +516,14 @@ def root_binding_holds(report, descriptor, manifest, installed):
             "record, or none",
         )
         return False
+    if int(schema) < kernelsu_root.KERNELSU_SCHEMA and kernelsu_root.is_kernelsu(manifest.get("root")):
+        report.error(
+            f"the accepted descriptor is schema {schema}, which admits no KernelSU root record, but "
+            "the installed release carries one",
+            f"{ANDROID_DESCRIPTOR} and {installed}: a KernelSU release is accepted by a schema "
+            f"{kernelsu_root.KERNELSU_SCHEMA} descriptor",
+        )
+        return False
     if bound != magisk_image.root_record_digest(manifest.get("root")):
         report.error(
             "the installed root record is not the one the accepted descriptor binds",
@@ -506,16 +535,16 @@ def root_binding_holds(report, descriptor, manifest, installed):
 
 
 def check_root_files(report, system, manifest, expected, label):
-    """The Magisk root files of a staged or packaged system are the accepted
-    release's: the manifest's root record is the installed release's (`expected`,
-    None when it has none), every root file hashes to it, and root/ holds
-    nothing else."""
+    """The root of a staged or packaged system is the accepted release's: the
+    manifest's root record is the installed release's (`expected`, None when it
+    has none). Magisk root files hash to the record and root/ holds nothing else;
+    a KernelSU record declares no file, so there is no root/."""
     record = manifest.get("root")
     held = system / ROOT_DIRECTORY
     if expected is None:
         if record is not None:
             report.error(
-                f"{label} carries Magisk root files the accepted release does not",
+                f"{label} carries {kernelsu_root.describe(record)} the accepted release does not",
                 f"{system / MANIFEST} has a root record; stage the accepted release with "
                 "Andarium/scripts/stage-system-image.py",
             )
@@ -525,12 +554,25 @@ def check_root_files(report, system, manifest, expected, label):
                 f"{held} is not part of the accepted release",
             )
         return
+    accepted_root = (
+        "the KernelSU root record" if kernelsu_root.is_kernelsu(expected) else "the Magisk root files")
     if record != expected:
+        what = (
+            "lacks" if record is None
+            else "records a KernelSU root record that differs from" if kernelsu_root.is_kernelsu(record)
+            else "records root files that differ from")
         report.error(
-            f"{label} {'lacks' if record is None else 'records root files that differ from'} "
-            "the Magisk root files of the accepted release",
+            f"{label} {what} {accepted_root} of the accepted release",
             f"{system / MANIFEST}: stage the accepted release with Andarium/scripts/stage-system-image.py",
         )
+        return
+    if kernelsu_root.is_kernelsu(expected):
+        if held.exists() or held.is_symlink():
+            report.error(
+                f"{label} holds a root/ beside the KernelSU root record of the accepted release, "
+                "which declares no root files",
+                f"{held} is not part of the accepted release",
+            )
         return
     try:
         files = {item["path"]: item["sha256"] for item in (record["boot_image"], record["apk"])}
@@ -620,13 +662,16 @@ def is_accepted(manifest, release_id):
 
 
 def check_android(repo, report, staged_root, app):
+    """Check the Android release; returns what the root ties need: the installed
+    accepted release's (digest, root record), or None, and the packaged
+    manifest, or None."""
     try:
         descriptor = descriptor_of(repo, ANDROID_DESCRIPTOR)
         release_id = descriptor["LINEAGE24_ACCEPTED_RELEASE_ID"]
         paths = release_inputs.input_paths(repo / release_inputs.LIST_RELATIVE)
     except (ValueError, KeyError, release_inputs.InputError) as error:
         report.error("the Android release descriptor or its input list is unreadable", str(error))
-        return
+        return None, None
     label = f"the Android release {release_id}"
 
     installed = installed_release(repo, report, descriptor, release_id)
@@ -638,6 +683,7 @@ def check_android(repo, report, staged_root, app):
         check_staged_disk(report, staged, f"the staged system ({label})", expected)
     if installed is not None and is_accepted(staged_manifest, release_id):
         check_root_files(report, staged, staged_manifest, installed[1], f"the staged system ({label})")
+    packaged_manifest = None
     if app is not None:
         packaged = app / PACKAGED_SYSTEM
         packaged_manifest = check_staged_system(
@@ -651,7 +697,12 @@ def check_android(repo, report, staged_root, app):
         if installed is not None and is_accepted(packaged_manifest, release_id):
             check_root_files(
                 report, packaged, packaged_manifest, installed[1], f"the packaged system ({label})")
+    check_input_trees(repo, report, descriptor, release_id, paths, label)
+    return installed, packaged_manifest if is_accepted(packaged_manifest, release_id) else None
 
+
+def check_input_trees(repo, report, descriptor, release_id, paths, label):
+    """The input paths of the release are the ones on this commit."""
     recorded_text = descriptor.get(INPUT_TREES_KEY)
     if recorded_text is None:
         schema = descriptor.get("LINEAGE24_ACCEPTED_SCHEMA")
@@ -1030,6 +1081,8 @@ def last_commit(repo, path):
 
 
 def check_kernel(repo, report, name, app):
+    """Check one kernel bundle; returns the packaged kernel's embedded
+    configuration (text), or None when there is none to read."""
     kernel = KERNELS[name]
     try:
         descriptor = descriptor_of(repo, kernel["descriptor"])
@@ -1040,7 +1093,7 @@ def check_kernel(repo, report, name, app):
         tracked_tree = metadata["UML_KERNEL_FINAL_TREE"]
     except (ValueError, KeyError) as error:
         report.error(f"the {name} kernel descriptor or its tracked metadata is unreadable", str(error))
-        return
+        return None
     label = f"the {name} kernel bundle {release_id}"
 
     if tracked_tree != accepted_tree:
@@ -1070,15 +1123,15 @@ def check_kernel(repo, report, name, app):
         report.note(f"{label}: its final tree is the tracked one")
 
     if app is None or "framework" not in kernel:
-        return
+        return None
     framework = app / "Frameworks" / f"{kernel['framework']}.framework" / kernel["framework"]
     if not framework.is_file():
         report.error(f"the application embeds no {kernel['framework']} for {label}", str(framework))
-        return
+        return None
     image = macho_section(framework, ELF_SECTION)
     if image is None:
         report.error(f"{kernel['framework']} carries no {ELF_SECTION[1]} kernel image", str(framework))
-        return
+        return None
     releases = kernel_banner_releases(image)
     if releases != [accepted_release]:
         report.error(
@@ -1086,24 +1139,34 @@ def check_kernel(repo, report, name, app):
             f"packaged: {', '.join(releases) or 'no Linux banner'}; accepted: {accepted_release}; "
             "package the frameworks from the accepted bundle in the same run",
         )
-        return
+        return None
     # The pairs found are personal values, so the message never repeats them.
     if kernel_banner_builders(image) != [NEUTRAL_BUILDER]:
         report.error(
             f"the kernel in {kernel['framework']} does not name {NEUTRAL_BUILDER} as its build user and host",
             "build the bundle with build-kernel.sh and package the frameworks from it",
         )
-        return
+        return None
     config = embedded_config(image)
     if config is None:
         report.error(
             f"the kernel in {kernel['framework']} carries no configuration to check",
             "CONFIG_IKCONFIG embeds it",
         )
-        return
-    problems = config_mismatches(repo, kernel, config)
+        return None
+    fragments = list(kernel["fragments"])
+    if "root_fragment" in kernel and resolved_config(config).get(kernelsu_root.ENABLED) == "y":
+        if not (repo / kernel["root_fragment"]).is_file():
+            report.error(
+                f"the packaged {name} kernel carries KernelSU, which this checkout has no fragment for",
+                f"{kernel['root_fragment']} is missing, so the kernel's configuration cannot be checked "
+                "against this commit: archive from a checkout of the KernelSU variant",
+            )
+            return config
+        fragments.append(kernel["root_fragment"])
+    problems = config_mismatches(repo, {**kernel, "fragments": tuple(fragments)}, config)
     if problems:
-        paths = list(kernel["fragments"]) + [kernel[key] for key in ("required", "forbidden") if key in kernel]
+        paths = fragments + [kernel[key] for key in ("required", "forbidden") if key in kernel]
         accepted_at = last_commit(repo, kernel["descriptor"])
         details = problems[:12]
         if len(problems) > 12:
@@ -1121,6 +1184,55 @@ def check_kernel(repo, report, name, app):
         )
     else:
         report.note(f"{label}: the packaged kernel holds every configuration symbol requested")
+    return config
+
+
+# ------------------------------------------------------------ root and kernel --
+
+
+def check_kernel_root(report, record, config, system_label, kernel_label):
+    """A system and an Android kernel have one root: the root record is KernelSU's
+    exactly when the kernel's configuration has CONFIG_KSU=y, and then names the
+    manager the kernel preloads."""
+    problems = kernelsu_root.kernel_mismatches(record, resolved_config(config))
+    if problems:
+        report.error(
+            "the system's root and its Android kernel's disagree",
+            f"system: {system_label} declares {kernelsu_root.describe(record)}",
+            f"kernel: {kernel_label} has {kernelsu_root.ENABLED}="
+            f"{resolved_config(config).get(kernelsu_root.ENABLED, 'absent')}",
+            *problems,
+            "stage the release and package the Android kernel of the same root "
+            "(build-kernel.sh --product android --kernelsu for a KernelSU release)",
+        )
+    else:
+        report.note(f"{system_label} and {kernel_label} have the same root: {kernelsu_root.describe(record)}")
+
+
+def installed_kernel_config(repo, report):
+    """The configuration of the accepted Android kernel bundle where the build finds
+    it by default, or None when it is not there."""
+    try:
+        name = descriptor_of(repo, KERNELS["android"]["descriptor"])["UML_KERNEL_ARTIFACT_DIRECTORY_NAME"]
+    except (ValueError, KeyError):
+        return None  # check_kernel reports an unreadable descriptor
+    if not name or "/" in name or name in (".", ".."):
+        return None
+    bundle = repo / INSTALLED_KERNELS / name
+    config = bundle / "kernel/config"
+    try:
+        real = (
+            all(stat.S_ISDIR(os.lstat(path).st_mode) for path in (bundle, bundle / "kernel"))
+            and stat.S_ISREG(os.lstat(config).st_mode)
+        )
+    except OSError:
+        real = False
+    if not real:
+        report.note(
+            f"the accepted Android kernel bundle is not at {INSTALLED_KERNELS}/{name}, so the "
+            "release's root is tied to a kernel only with --app")
+        return None
+    return config.read_text(encoding="utf-8", errors="replace")
 
 
 # ------------------------------------------------------------------- main --
@@ -1177,7 +1289,7 @@ def main(argv=None):
         # identity file alone.
         covered += [kernel["descriptor"], *kernel["fragments"],
                     *(path for path in kernel["sources"] if path.endswith(".env"))]
-        covered += [kernel[key] for key in ("required", "forbidden") if key in kernel]
+        covered += [kernel[key] for key in ("required", "forbidden", "root_fragment") if key in kernel]
     try:
         dirty = dirty_paths(repo, sorted(set(covered)))
     except release_inputs.InputError as error:
@@ -1190,11 +1302,23 @@ def main(argv=None):
             *dirty[:20],
         )
 
+    installed = packaged = None
     if options.android_release:
         staged = options.staged if options.staged is not None else repo / STAGED_SYSTEM
-        check_android(repo, report, staged, options.app)
-    for name in options.kernel:
-        check_kernel(repo, report, name, options.app)
+        installed, packaged = check_android(repo, report, staged, options.app)
+    configs = {name: check_kernel(repo, report, name, options.app) for name in options.kernel}
+    if options.android_release and "android" in configs:
+        if options.app is not None:
+            if packaged is not None and configs["android"] is not None:
+                check_kernel_root(
+                    report, packaged.get("root"), configs["android"],
+                    f"{PACKAGED_SYSTEM}/{MANIFEST}", f"the packaged {KERNELS['android']['framework']}")
+        elif installed is not None:
+            config = installed_kernel_config(repo, report)
+            if config is not None:
+                check_kernel_root(
+                    report, installed[1], config, "the installed accepted release",
+                    "the installed accepted Android kernel bundle")
     if options.aot:
         check_aot(repo, report, options.app)
     return report.finish()

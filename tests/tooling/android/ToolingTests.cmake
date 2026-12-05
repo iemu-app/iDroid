@@ -118,9 +118,10 @@ uml_add_tooling_test(
     LABELS android;audit
     TIMEOUT 120)
 
-# The release manifest, installer and publisher carry the root files, and refuse
-# a release whose root/ is partial, whose patched image does not verify against
-# its own stock init_boot, or whose APK is not the pin.
+# The release manifest, installer and publisher carry the root (the Magisk root
+# files or a KernelSU record), and refuse a release whose root/ is partial, whose
+# patched image does not verify against its own stock init_boot, whose APK is not
+# the pin, or whose kernel/config does not carry the root it records.
 uml_add_tooling_test(
     NAME lineage24-release-root
     COMMAND ${Python3_EXECUTABLE} -B
