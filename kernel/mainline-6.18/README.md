@@ -237,6 +237,25 @@ virt_wifi's off-channel operation, address-list propagation, lockdep
 classes and wake-on-WLAN default, which keeps its station joined through a
 system suspend.
 
+### Root variant
+
+`build-kernel.sh --product android --kernelsu` applies
+[`config/android-kernelsu.fragment`](config/android-kernelsu.fragment) last
+and builds the product's root variant, with KernelSU built in: ReSukiSU's
+driver in `drivers/kernelsu`, at the upstream commit its Kbuild names, which
+ksud and the manager must share. The kernel calls the driver's manual hooks
+(`include/linux/kernelsu_hooks.h`) from exec, `faccessat`, the stat calls of
+both ABIs, `read`, `setresuid` and `reboot`, because arch/um has no kprobes and
+its system call tables are read-only; it offers neither the run-time patching
+`selinux_hide` nor the preinit runner. The driver trusts only the manager
+signing certificate the fragment names. The overlay names nothing but
+KernelSU's symbols and no other fragment names one, so the kernel without it
+carries no KernelSU and every other change of these commits is compiled out
+(`kernel-config-fragments`). Both kernels publish in the `android-6.18`
+family; the iDroid build refuses a kernel whose KernelSU settings differ from
+its Root choice, and the accepted Android kernel must be the variant the
+accepted release's Root choice names.
+
 The iOS runtime framework for this product is `KRuntime_Android_6_18_4K`;
 [Kernarium](../../Kernarium/README.md#runtimes-and-runs) owns its packaging.
 
@@ -251,6 +270,8 @@ kernel/mainline-6.18/build/build-kernel.sh \
   --slice x86_64 --build /case-sensitive/build-x86_64
 kernel/mainline-6.18/build/build-kernel.sh \
   --product android --build /case-sensitive/build-android
+kernel/mainline-6.18/build/build-kernel.sh \
+  --product android --kernelsu --build /case-sensitive/build-android-kernelsu
 ```
 
 Publish each completed build with `build/publish-artifact.py` (the Android build
