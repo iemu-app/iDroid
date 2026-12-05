@@ -6,7 +6,10 @@ import Foundation
 /// The root switch on the model. The guest's root state is `Guest.root`
 /// (AndariumCore); its three rules (when the Magisk app is put in, what
 /// becomes of it with root off, and what a failed start does) are the
-/// `Root...Rule` enums there.
+/// `Root...Rule` enums there. A release with KernelSU (`rootKind`) has the
+/// same switch, pause and cards; its boot step shows or hides the preloaded
+/// manager (`KernelSUManagerStep`), and its pause also offers a start in
+/// KernelSU's safe mode.
 extension AppModel {
     /// The switch as Home shows it: on is the person's choice, and a pause that
     /// the application put on root after a failed start does not turn it off.
@@ -60,6 +63,7 @@ extension AppModel {
             if driver == nil || !persistNow() { rootStateUnsaved = true }
         } else {
             guest?.root.startRooted = false
+            guest?.root.startSafeMode = false
         }
     }
 
@@ -95,14 +99,15 @@ extension AppModel {
     /// The run of a start with root ended: a restart loop before Android booted
     /// is a failed start, and so is a kernel's error exit the record shows; a
     /// stop by the person before it is a stopped one. Whether the boot used
-    /// the Magisk ramdisk is the record's word.
+    /// the Magisk ramdisk or ran with KernelSU is the record's word.
     func rootRunEnded(_ end: RunEnd) {
-        guard let record = currentRootRecord, record.ramdisk == .root else { return }
+        guard let record = currentRootRecord, record.bootedRooted else { return }
         let booted = bootTracker.isReady
         if RootFallbackRule.endedBeforeBoot(end, bootCompleted: booted) || RootFallbackRule.endedBeforeBoot(record) {
             // The pause is decided from this run's record, which stays until it is saved.
             runRecordHeld = true
             previousBootRamdisk = record.ramdisk
+            previousBootKernelSU = record.kernelSU
             applyRootFallback()
             keepRunRecordIfDecided()
         } else if end.stoppedByUser, !booted {
@@ -112,10 +117,10 @@ extension AppModel {
         }
     }
 
-    /// Android booted with the Magisk ramdisk: a stopped start that waited for
-    /// the person's decision is answered by it.
+    /// Android booted with root: a stopped start that waited for the person's
+    /// decision is answered by it.
     func rootBootFinished(_ kind: BootKind) {
-        guard guest?.root.attention == .stoppedStart, currentRootRecord?.ramdisk == .root else { return }
+        guard guest?.root.attention == .stoppedStart, currentRootRecord?.bootedRooted == true else { return }
         guest?.root.attention = nil
     }
 
@@ -131,6 +136,15 @@ extension AppModel {
         start(.normal)
     }
 
+    /// The paused card's "Start in safe mode", for a release with KernelSU:
+    /// this start alone boots KernelSU with its modules off, through the Start
+    /// button's path, and the pause stays until the person tries root again or
+    /// turns it off.
+    func startRootSafeMode() {
+        guard rootAvailable, rootKind == .kernelSU else { return }
+        start(.normal, rootSafeMode: true)
+    }
+
     /// The cards' close button, for the two that only inform.
     func dismissRootNotice() {
         guard let attention = rootAttention, attention != .failedStart else { return }
@@ -143,7 +157,10 @@ extension AppModel {
     func rootReportEntry() -> BugReportArchive.Entry? {
         guard rootAvailable || rootOn, let state = guest?.root else { return nil }
         let lastBoot = currentRootRecord?.ramdisk ?? previousBootRamdisk
-        return RootReport.entry(state: state, release: driver?.rootRelease, lastBoot: lastBoot)
+        let lastKernelSU = currentRootRecord?.kernelSU ?? previousBootKernelSU
+        return RootReport.entry(
+            state: state, release: driver?.rootRelease, lastBoot: lastBoot, kernelSU: driver?.kernelSURelease,
+            lastKernelSU: lastKernelSU)
     }
 }
 
@@ -169,6 +186,10 @@ extension AppModel {
     /// where `RootOffRule` says so.
     func runRootAppStep(kind: BootKind, installing: @escaping @MainActor () -> Void) async {
         guard let driver, let shell = driver.guestShell else { return }
+        if let release = driver.kernelSURelease {
+            await runKernelSUManagerStep(release: release, shell: shell, installing: installing)
+            return
+        }
         guard bootedRooted, let release = driver.rootRelease, let state = guest?.root else {
             await runRootOffStep(driver: driver, shell: shell)
             return
@@ -213,6 +234,53 @@ extension AppModel {
     private func installRootApp() async throws {
         guard let driver else { throw CancellationError() }
         try await driver.installRootApp()
+    }
+
+    /// The boot screen's KernelSU manager step, for a release with KernelSU:
+    /// a boot the runtime's record says ran with KernelSU on, or in its safe
+    /// mode, shows the preloaded manager and opens it the first time in the
+    /// period (every time in safe mode); one that ran with it off hides it,
+    /// unless the state says it is hidden already. `installing` is called once,
+    /// when the step changes or opens something, so that the screen adds its
+    /// step only then. A failure to show it is an alert, and the next start
+    /// tries again; a failure to hide it is tried again at the next start.
+    private func runKernelSUManagerStep(
+        release: KernelSURelease, shell: any GuestShell, installing: @escaping @MainActor () -> Void
+    ) async {
+        guard rootAvailable, let booted = currentRootRecord?.kernelSU, let state = guest?.root else { return }
+        let run = bootRun
+        let period = rootPeriod
+        guard booted.rooted else {
+            guard !state.managerHidden else { return }
+            let hidden = await KernelSUManagerStep.hide(shell: shell, release: release)
+            guard hidden, bootRun == run, rootPeriod == period, !Task.isCancelled, guest?.root.on == state.on
+            else { return }
+            guest?.root.managerHidden = true
+            persistNow()
+            return
+        }
+        let outcome = await KernelSUManagerStep.show(
+            shell: shell, release: release, state: state, safeMode: booted == .safe,
+            showing: { @MainActor [weak self] in
+                guard let self, self.bootRun == run, self.rootPeriod == period else { return }
+                self.rootAppInstalling = true
+                installing()
+            })
+        guard bootRun == run, rootPeriod == period, !Task.isCancelled else { return }
+        switch outcome {
+        case .notNeeded:
+            if guest?.root.managerHidden == true {
+                guest?.root.managerHidden = false
+                persistNow()
+            }
+        case let .shown(learned):
+            guest?.root.managerHidden = false
+            guest?.root.adoptApp(from: learned)
+            persistNow()
+        case .failed:
+            rootAppInstalling = false
+            alert = AppAlert(title: RootWords.managerFailedTitle, message: RootWords.managerFailedMessage)
+        }
     }
 
     /// A start without root, when `RootOffRule` removes the app the person

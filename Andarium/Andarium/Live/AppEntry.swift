@@ -232,8 +232,10 @@ struct AppEntry {
                 freeSpace: watched)
             // Root is offered only by a release that holds it; with none the
             // row is not shown and a start boots the release's own ramdisk.
-            runtime.rootRelease = carried?.root
+            runtime.rootRelease = carried?.root?.magisk
+            runtime.kernelSURelease = carried?.root?.kernelSU
             model.rootAvailable = carried?.root != nil
+            model.rootKind = carried?.root?.kind ?? .magisk
             model.driver = runtime
             // A start with root that the last session's record shows ended
             // before Android booted was found before there was a driver.
@@ -595,9 +597,10 @@ enum SystemFolder {
 
     struct Release {
         var identity: ReleaseIdentity
-        /// What the release holds for root (`RootRelease`), nil for none: the
-        /// manifest's `root` object with both files in `root/`.
-        var root: RootRelease?
+        /// What the release holds for root (`ReleaseRoot`), nil for none: the
+        /// manifest's Magisk `root` object with both files in `root/`, or its
+        /// KernelSU one.
+        var root: ReleaseRoot?
     }
 
     static func release(in folder: URL) throws -> Release {
@@ -617,6 +620,6 @@ enum SystemFolder {
         let actual = UInt64((try? folder.appendingPathComponent(systemDisk).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         guard actual == declared else { throw Problem.sizeDiffers(declared: declared, actual: actual) }
         let manifestData = try Data(contentsOf: folder.appendingPathComponent(manifest))
-        return Release(identity: identity, root: RootRelease.carried(in: folder, manifest: manifestData))
+        return Release(identity: identity, root: ReleaseRoot.carried(in: folder, manifest: manifestData))
     }
 }

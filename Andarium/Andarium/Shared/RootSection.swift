@@ -5,11 +5,12 @@ import SwiftUI
 
 // MARK: Root
 
-/// Root access (Magisk) for the guest: one row with a switch and a note under
-/// it, in a section of its own after Capabilities. It is shown only while the
-/// release this copy carries has root (`AppModel.rootAvailable`), so a copy
-/// without it has no trace of the feature. The switch applies at the next
-/// start; Home is only shown while Android is stopped.
+/// Root access (Magisk, or KernelSU) for the guest: one row with a switch and a
+/// note under it, in a section of its own after Capabilities. It is shown only
+/// while the release this copy carries has root (`AppModel.rootAvailable`), so
+/// a copy without it has no trace of the feature; the words follow the root it
+/// has (`AppModel.rootKind`). The switch applies at the next start; Home is
+/// only shown while Android is stopped.
 struct RootSection: View {
     @Environment(AppModel.self) private var model
 
@@ -18,7 +19,7 @@ struct RootSection: View {
             HomeSection(title: RootWords.sectionTitle) {
                 RootRow()
             } footer: {
-                SectionNote(RootWords.note)
+                SectionNote(RootWords.note(model.rootKind))
             }
             .id("root")
         }
@@ -62,7 +63,7 @@ struct RootWarningAlert: ViewModifier {
                 .accessibilityIdentifier("home-root-warning-turn-on")
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(RootWords.warningBody.keepingTogether)
+            Text(RootWords.warningBody(model.rootKind).keepingTogether)
         }
     }
 }
@@ -72,8 +73,9 @@ extension View {
 }
 
 /// What Home owes the person after a start with root that did not finish
-/// (`RootFallbackRule`): paused with the two ways out, turned off, or a start
-/// the person stopped. Only where the release carries root.
+/// (`RootFallbackRule`): paused with its ways out (with KernelSU also a start
+/// in its safe mode and one without root), turned off, or a start the person
+/// stopped. Only where the release carries root.
 struct RootNoticeCard: View {
     @Environment(AppModel.self) private var model
 
@@ -83,13 +85,14 @@ struct RootNoticeCard: View {
             case .failedStart:
                 NoticeCard(
                     symbol: "exclamationmark.triangle.fill", color: .orange,
-                    title: RootWords.pausedTitle, text: RootWords.pausedText,
+                    title: RootWords.pausedTitle, text: RootWords.pausedText(model.rootKind),
                     action: NoticeAction(
                         label: RootWords.tryAgain, identifier: "root-notice-try-again",
                         perform: { withAnimation { model.tryRootAgain() } }),
                     secondAction: NoticeAction(
                         label: RootWords.turnOff, identifier: "root-notice-turn-off",
-                        perform: { withAnimation { model.setRoot(false) } })
+                        perform: { withAnimation { model.setRoot(false) } }),
+                    moreActions: model.rootKind == .kernelSU ? kernelSUWaysOut : []
                 )
                 .accessibilityIdentifier("home-root-notice")
             case .turnedOffAfterFailure:
@@ -111,5 +114,18 @@ struct RootNoticeCard: View {
                 .accessibilityIdentifier("home-root-notice")
             }
         }
+    }
+
+    /// KernelSU's further ways out of a pause: one start in its safe mode, to
+    /// remove a module in the manager, and one start without root.
+    private var kernelSUWaysOut: [NoticeAction] {
+        [
+            NoticeAction(
+                label: RootWords.startInSafeMode, identifier: "root-notice-safe-mode",
+                perform: { model.startRootSafeMode() }),
+            NoticeAction(
+                label: RootWords.startWithoutRoot, identifier: "root-notice-start-without",
+                perform: { model.start(.normal, withoutRoot: true) }),
+        ]
     }
 }

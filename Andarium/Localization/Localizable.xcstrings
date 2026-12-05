@@ -2145,6 +2145,29 @@
         }
       }
     },
+    "Android did not finish starting with root, so it starts without root until you choose. Try root again, start once in safe mode, with KernelSU’s modules off, to remove a module in the KernelSU manager, or turn root off." : {
+      "comment" : "Text of Home's card after a start with root ended before Android finished starting, for a release with KernelSU. Safe mode starts with root and KernelSU's modules off.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "rootでのAndroidの起動が完了しなかったため、選択するまでrootなしで起動します。もう一度rootを試すか、KernelSUのモジュールをオフにしたセーフモードで一度起動してKernelSUマネージャーでモジュールを削除するか、rootをオフにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Root启动Android未能完成，因此在你做出选择之前将不使用Root启动。你可以再次尝试Root；或以安全模式启动一次（KernelSU的模块会关闭），以便在KernelSU管理器中移除模块；或关闭Root。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Root啟動Android未能完成，因此在你做出選擇之前將不使用Root啟動。你可以再次嘗試Root；或以安全模式啟動一次（KernelSU的模組會關閉），以便在KernelSU管理器中移除模組；或關閉Root。"
+          }
+        }
+      }
+    },
     "Android did not finish starting with root, so root was turned off. You can turn it on again under Root." : {
       "comment" : "Text of Home's card after a start with root failed and root was turned off with it.",
       "localizations" : {
@@ -3073,6 +3096,52 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你在Magisk中允許的應用程式可以以Root身分執行。下次啟動時生效。"
+          }
+        }
+      }
+    },
+    "Apps you allow in the KernelSU manager can read and change everything in the virtual machine, including other apps’ data. Some apps don’t run on a rooted device. The KernelSU manager appears at the next start and is hidden while root is off. You can turn root off whenever the virtual machine is stopped." : {
+      "comment" : "Body of the alert that asks before root access is turned on, for a release with KernelSU.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUマネージャーで許可したアプリは、ほかのアプリのデータを含め、仮想マシン内のすべてを読み取り、変更できます。root化された端末では動作しないアプリもあります。KernelSUマネージャーは次回の起動時に表示され、rootがオフの間は表示されません。rootは仮想マシンの停止中にいつでもオフにできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在KernelSU管理器中允许的应用可以读取和更改虚拟机中的所有内容，包括其他应用的数据。有些应用无法在已Root的设备上运行。KernelSU管理器会在下次启动时出现，并在Root关闭期间隐藏。虚拟机停止时，你可以随时关闭Root。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在KernelSU管理器中允許的應用程式可以讀取和更改虛擬機器中的所有內容，包括其他應用程式的資料。有些應用程式無法在已Root的裝置上執行。KernelSU管理器會在下次啟動時出現，並在Root關閉期間隱藏。虛擬機器停止時，你可以隨時關閉Root。"
+          }
+        }
+      }
+    },
+    "Apps you allow in the KernelSU manager can run as root. Takes effect at the next start." : {
+      "comment" : "Note under the Root section of a release with KernelSU. The KernelSU manager is the app where the person grants root.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUマネージャーで許可したアプリがrootで動作できます。次回の起動から有効です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在KernelSU管理器中允许的应用可以以Root身份运行。下次启动时生效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你在KernelSU管理器中允許的應用程式可以以Root身分執行。下次啟動時生效。"
           }
         }
       }
@@ -6844,6 +6913,52 @@
         }
       }
     },
+    "KernelSU manager" : {
+      "comment" : "Boot step: the application shows the KernelSU manager, the app that grants root, in the virtual machine. KernelSU is a name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUマネージャー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU管理器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU管理器"
+          }
+        }
+      }
+    },
+    "KernelSU manager not shown" : {
+      "comment" : "Title of the alert after the KernelSU manager could not be shown in the virtual machine.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUマネージャーは表示されていません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU管理器未显示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU管理器未顯示"
+          }
+        }
+      }
+    },
     "Lets a computer on the same network, or an app on this device, connect to the virtual machine with adb." : {
       "localizations" : {
         "ja" : {
@@ -10318,6 +10433,29 @@
         }
       }
     },
+    "Shows the KernelSU manager" : {
+      "comment" : "Detail of the boot step that shows the KernelSU manager in the virtual machine.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUマネージャーを表示しています"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在显示KernelSU管理器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在顯示KernelSU管理器"
+          }
+        }
+      }
+    },
     "Shows the files" : {
       "localizations" : {
         "ja" : {
@@ -10965,6 +11103,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "啟動並設定"
+          }
+        }
+      }
+    },
+    "Start in safe mode" : {
+      "comment" : "Button on Home's card: starts the virtual machine once with root and KernelSU's modules off.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セーフモードで起動"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以安全模式启动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以安全模式啟動"
           }
         }
       }
@@ -11681,6 +11842,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "點一下勾選符號"
+          }
+        }
+      }
+    },
+    "The KernelSU manager couldn’t be shown. Root is on, but no app can be given root until it is. %@ tries again at the next start." : {
+      "comment" : "Text of the alert after the KernelSU manager could not be shown in the virtual machine. %@ is the application's name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUマネージャーを表示できませんでした。rootはオンですが、表示されるまでアプリにrootを許可できません。次回の起動時に%@が再試行します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法显示KernelSU管理器。Root已开启，但在显示之前无法为任何应用授予Root。下次启动时%@会重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法顯示KernelSU管理器。Root已開啟，但顯示之前無法為任何應用程式授予Root。下次啟動時%@會重試。"
           }
         }
       }

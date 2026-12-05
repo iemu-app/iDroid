@@ -27,8 +27,9 @@ public struct RootRelease: Equatable, Sendable {
         self.apkPath = apkPath
     }
 
-    /// The `root` object of a release manifest (schema 8), or nil when the
-    /// release carries none or it is not one this reader accepts: a version
+    /// The Magisk `root` object of a release manifest (schema 8 or later), or
+    /// nil when the release carries none, carries KernelSU's
+    /// (`KernelSURelease`), or it is not one this reader accepts: a version
     /// that is no positive integer, a name that is no single short line, or a path that leaves the release's
     /// `root/` directory.
     public init?(manifest: Data) {
@@ -93,6 +94,90 @@ public struct RootRelease: Equatable, Sendable {
     public func apkURL(in folder: URL) -> URL { folder.appendingPathComponent(apkPath) }
 }
 
+/// What an Android release carries for KernelSU (manifest schema 9): the
+/// kernel's root, which the runtime switches with `android_kernelsu`, and the
+/// manager the system image preloads, which the application shows to the
+/// person while root is on and hides while it is off. The record is the
+/// release's; `scripts/check-embedded-artifacts.py` holds an archive's kernel
+/// to it, so a release with the record runs on a kernel built with KernelSU.
+public struct KernelSURelease: Equatable, Sendable {
+    /// The preloaded manager's package, `com.resukisu.resukisu`.
+    public var managerPackage: String
+
+    public init(managerPackage: String) {
+        self.managerPackage = managerPackage
+    }
+
+    /// The KernelSU `root` object of a release manifest, or nil when the
+    /// release carries none, carries Magisk's, or it is not one this reader
+    /// accepts: a package name that is not dot-separated identifiers (at
+    /// least two, each beginning with a letter), or longer than 128 bytes.
+    public init?(manifest: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any],
+            let root = object["root"] as? [String: Any], root.count == 1,
+            let kernelSU = root["kernelsu"] as? [String: Any],
+            let package = kernelSU["manager_package"] as? String, Self.isPackageName(package),
+            kernelSU["manager_path"] is String
+        else { return nil }
+        self.init(managerPackage: package)
+    }
+
+    /// An Android package name: it goes into adb commands, so nothing but
+    /// letters, digits, `_` and the dots between its parts.
+    static func isPackageName(_ name: String) -> Bool {
+        guard name.utf8.count <= 128 else { return false }
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return false }
+        return parts.allSatisfy { part in
+            guard let first = part.unicodeScalars.first, first.isASCII, CharacterSet.letters.contains(first)
+            else { return false }
+            return part.unicodeScalars.allSatisfy {
+                $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_")
+            }
+        }
+    }
+}
+
+/// Which root an Android release carries.
+public enum RootKind: String, Equatable, Sendable {
+    /// The Magisk-patched ramdisk and the official app (`RootRelease`).
+    case magisk
+    /// KernelSU in the kernel and the preloaded manager (`KernelSURelease`).
+    case kernelSU
+}
+
+/// The root an Android release carries, read from its manifest and folder.
+public enum ReleaseRoot: Equatable, Sendable {
+    case magisk(RootRelease)
+    case kernelSU(KernelSURelease)
+
+    public var kind: RootKind {
+        switch self {
+        case .magisk: .magisk
+        case .kernelSU: .kernelSU
+        }
+    }
+
+    public var magisk: RootRelease? {
+        if case let .magisk(release) = self { return release }
+        return nil
+    }
+
+    public var kernelSU: KernelSURelease? {
+        if case let .kernelSU(release) = self { return release }
+        return nil
+    }
+
+    /// The root of the release in `folder`: Magisk's when its files are there
+    /// (`RootRelease.carried`), KernelSU's when the manifest records it; nil
+    /// for none.
+    public static func carried(in folder: URL, manifest: Data) -> ReleaseRoot? {
+        if let magisk = RootRelease.carried(in: folder, manifest: manifest) { return .magisk(magisk) }
+        if let kernelSU = KernelSURelease(manifest: manifest) { return .kernelSU(kernelSU) }
+        return nil
+    }
+}
+
 /// The guest's root: the person's switch, and what the application keeps so
 /// that a start that cannot boot with Magisk does not trap the person
 /// (`RootFallbackRule`) and the Magisk app is put in once and not forced back
@@ -119,6 +204,10 @@ public struct RootState: Equatable, Codable, Sendable {
     /// place or a process that ended before the runtime began cannot make
     /// stale.
     public var startRooted = false
+    /// The start that is being handed to the runtime asks for KernelSU's safe
+    /// mode, with its modules off (`startRooted` is then set too). Never
+    /// saved, as `startRooted`.
+    public var startSafeMode = false
     /// What Home owes the person, if anything.
     public var attention: Attention?
     /// The version code the application itself put the Magisk app in at, in
@@ -160,6 +249,16 @@ public struct RootState: Equatable, Codable, Sendable {
 
     public var appInstall: AppInstall?
 
+    /// The application tried to open the KernelSU manager in this period of
+    /// root being on, once it had turned the manager on for it; nil before.
+    /// The value is whether the manager was then on the screen. Turning root
+    /// off ends the period.
+    public var managerOpened: Bool?
+    /// The application hid the KernelSU manager for a start without root, and
+    /// nothing has shown it since: a start without root then does not ask the
+    /// guest again. A start with root that turns it on clears it.
+    public var managerHidden = false
+
     public init() {}
 
     /// Starts are without root while a failed start waits for the person.
@@ -173,6 +272,7 @@ public struct RootState: Equatable, Codable, Sendable {
         if !on {
             appVersionCode = nil
             appInstall = nil
+            managerOpened = nil
         }
     }
 
@@ -184,6 +284,8 @@ public struct RootState: Equatable, Codable, Sendable {
         appVersionCode = nil
         appEverHandled = false
         appInstall = nil
+        managerOpened = nil
+        managerHidden = false
     }
 
     /// What a Magisk app step that began earlier learned of the app, added to
@@ -193,6 +295,7 @@ public struct RootState: Equatable, Codable, Sendable {
     /// meanwhile starts no period and records nothing at all.
     public mutating func adoptApp(from learned: RootState) {
         guard on else { return }
+        if let opened = learned.managerOpened { managerOpened = (managerOpened ?? false) || opened }
         appEverHandled = appEverHandled || learned.appEverHandled
         if let code = learned.appVersionCode { appVersionCode = max(appVersionCode ?? 0, code) }
         if let install = learned.appInstall { appInstall = install }
@@ -206,7 +309,7 @@ public struct RootState: Equatable, Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case on, attention, appVersionCode, appEverHandled, appInstall
+        case on, attention, appVersionCode, appEverHandled, appInstall, managerOpened, managerHidden
     }
 
     public init(from decoder: Decoder) throws {
@@ -216,6 +319,8 @@ public struct RootState: Equatable, Codable, Sendable {
         appVersionCode = try values.decodeIfPresent(Int.self, forKey: .appVersionCode)
         appEverHandled = try values.decodeIfPresent(Bool.self, forKey: .appEverHandled) ?? false
         appInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .appInstall)
+        managerOpened = try values.decodeIfPresent(Bool.self, forKey: .managerOpened)
+        managerHidden = try values.decodeIfPresent(Bool.self, forKey: .managerHidden) ?? false
     }
 }
 
@@ -227,6 +332,26 @@ extension Guest {
     public func bootsRooted(mode: StartMode, releaseCarriesRoot: Bool, withoutRootOnce: Bool = false) -> Bool {
         mode == .normal && root.on && releaseCarriesRoot && !root.paused && !withoutRootOnce
     }
+
+    /// What a start in `mode` asks of root. `safeModeOnce` is the person's
+    /// "Start in safe mode" for this start alone, which a release with
+    /// KernelSU offers while root is on, paused or not: KernelSU on with its
+    /// modules off. Otherwise as `bootsRooted`.
+    public func rootStart(
+        mode: StartMode, releaseRoot: RootKind?, withoutRootOnce: Bool = false, safeModeOnce: Bool = false
+    ) -> RootStart {
+        guard let releaseRoot, mode == .normal, root.on, !withoutRootOnce else { return .off }
+        if safeModeOnce, releaseRoot == .kernelSU { return .safe }
+        return root.paused ? .off : .on
+    }
+}
+
+/// What a start asks of root.
+public enum RootStart: Equatable, Sendable {
+    case off
+    case on
+    /// KernelSU on with its modules off.
+    case safe
 }
 
 /// The Magisk app and how the guest is asked about it.

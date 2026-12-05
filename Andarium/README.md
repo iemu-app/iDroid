@@ -868,6 +868,26 @@ address space holds, so this is a fallback.
   when an absent Magisk app is installed again (`RootInstallRule`), what becomes
   of the app when root is off (`RootOffRule`), and what a failed start with root
   does to the switch (`RootFallbackRule`).
+
+  A release with KernelSU (`KernelSURelease`: the manifest's KernelSU `root`
+  record, whose kernel the archive check holds to it) has the same switch,
+  warning, pause and cards, in the KernelSU manager's words (`RootKind`). Every
+  start of it states KernelSU's switch to the runtime (`android_kernelsu`,
+  runtime API 52: off, on, or safe), which reaches the kernel as a host-private
+  parameter (`--root=`); no Android property or command line carries it. The
+  record names the switch each boot stated (`SessionRecord.kernelSU`), and the
+  fallback, the boot step and the bug report read it as they read the ramdisk.
+  Before the boot screen ends, a boot with KernelSU on or in its safe mode
+  installs the preloaded manager for user 0 again from the image and, the first
+  time in a period of root being on and at every start in safe mode, opens it
+  (`KernelSUManagerStep`, through `MagiskAppOpening` with the manager's
+  package); the screen adds its step only when it does either, and a failure is
+  an alert. A boot with KernelSU off uninstalls the manager for user 0 with its
+  data kept, so that apps and the launcher do not see it, and does not ask the
+  guest again until a start with root has shown it. The pause also offers Start
+  in safe mode (KernelSU on with its modules off, for that start alone; the
+  pause stays) and Start without root. Magisk's and BusyBox's acknowledgements
+  are listed only for a release with Magisk.
 - **Input.** The shared [GuestHost input](../GuestHost/README.md) maps up to
   ten fingers onto the guest's display; the hardware keyboard and mouse are
   the next item. A touch the system takes over reaches
@@ -1665,9 +1685,9 @@ them). A tooling test fails when the Andarium project embeds a framework, or an
 iOS device prefix contract declares a component, that no entry covers
 ([`docs/testing.md`](../docs/testing.md#andarium)). Adding a library therefore
 means adding its entry to the script's table and running it. Magisk and BusyBox,
-which the Android release carries only with root, are listed only where the
-release the application carries has root (`requires_root`, answered from
-`AppModel.rootAvailable`): Magisk's page holds the GPL-3.0 text, which the
+which the Android release carries only with Magisk's root, are listed only where
+the release the application carries has it (`requires_root`, answered from
+`AppModel.rootAvailable` and `rootKind`): Magisk's page holds the GPL-3.0 text, which the
 generator takes from two upstream projects' own copies and refuses unless they
 agree, and each page says where the source of both is available (the Magisk
 project, at the tag of the version the release carries). The machine code

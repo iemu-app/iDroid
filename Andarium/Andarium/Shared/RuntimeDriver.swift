@@ -288,6 +288,9 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     /// The root the carried release holds (`RootRelease`), nil when it holds
     /// none: the boot screen's Magisk app step needs it.
     var rootRelease: RootRelease? { get }
+    /// The KernelSU root the carried release holds (`KernelSURelease`), nil
+    /// when it holds none: the boot screen's manager step needs it.
+    var kernelSURelease: KernelSURelease? { get }
     /// The release's own copy of the official Magisk app, which the step puts
     /// in the guest; nil with no root.
     var rootApkURL: URL? { get }
@@ -332,6 +335,7 @@ extension RuntimeDriver {
     func powerOffGuest() async throws { throw CancellationError() }
     /// A driver with no release to read has no root to offer.
     var rootRelease: RootRelease? { nil }
+    var kernelSURelease: KernelSURelease? { nil }
     var rootApkURL: URL? { nil }
     func installRootApp() async throws { throw CancellationError() }
     var guestShell: (any GuestShell)? { nil }

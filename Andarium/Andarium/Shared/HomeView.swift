@@ -495,6 +495,8 @@ struct NoticeCard: View {
     var action: NoticeAction?
     /// A second button beside the first (`RootNoticeCard`).
     var secondAction: NoticeAction?
+    /// Buttons after the second, for a card with more ways out than two.
+    var moreActions: [NoticeAction] = []
     /// What VoiceOver says for the close button.
     var closeLabel = String(localized: "Dismiss")
     var onClose: (() -> Void)?
@@ -513,10 +515,13 @@ struct NoticeCard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let action, let secondAction {
-                    // Two buttons share a line while both fit, and stack otherwise.
+                    // The buttons share a line while they all fit, and stack otherwise.
+                    let buttons = [action, secondAction] + moreActions
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { actionButton(action); actionButton(secondAction) }
-                        VStack(alignment: .leading, spacing: 8) { actionButton(action); actionButton(secondAction) }
+                        HStack(spacing: 8) { ForEach(buttons.indices, id: \.self) { actionButton(buttons[$0]) } }
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(buttons.indices, id: \.self) { actionButton(buttons[$0]) }
+                        }
                     }
                     .padding(.top, 8)
                 } else if let action {
