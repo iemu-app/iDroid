@@ -74,7 +74,8 @@ struct Header final {
 
 constexpr int dump = 1;
 constexpr std::uint8_t message_version = 5;
-constexpr std::uint8_t message_get = 4;
+// Checked against <net/route.h> where the SDK has it (macOS), unused otherwise.
+[[maybe_unused]] constexpr std::uint8_t message_get = 4;
 
 constexpr std::int32_t up = 0x1;
 constexpr std::int32_t gateway = 0x2;
@@ -92,9 +93,9 @@ constexpr std::int32_t dead = 0x20000000;
 constexpr std::int32_t skipped = reject | neighbour | blackhole | cloned |
 	local | broadcast | multicast | scoped | condemned | dead;
 
-constexpr std::int32_t address_destination = 0x1;
-constexpr std::int32_t address_gateway = 0x2;
-constexpr std::int32_t address_netmask = 0x4;
+[[maybe_unused]] constexpr std::int32_t address_destination = 0x1;
+[[maybe_unused]] constexpr std::int32_t address_gateway = 0x2;
+[[maybe_unused]] constexpr std::int32_t address_netmask = 0x4;
 constexpr unsigned int address_kinds = 8;
 
 #if __has_include(<net/route.h>)
