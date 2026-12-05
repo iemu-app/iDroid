@@ -3,11 +3,12 @@
 import Foundation
 
 /// The KernelSU manager the system image preloads, and how the guest is asked
-/// about it. While root is off the manager is uninstalled for user 0 with its
-/// data kept, so that apps and the launcher do not see it; while root is on it
-/// is installed for user 0 again from the system image. Neither step touches
-/// the image or the manager's data, and both work for an app the image
-/// preloads.
+/// about it. While root is off the manager is disabled for user 0 with its data
+/// kept, so that the launcher does not show it and it cannot run (a package
+/// listing still names it, disabled); while root is on it is enabled again.
+/// The shell may disable and enable a preloaded app for a user, but may not
+/// uninstall one for a user. Neither step touches the image or the manager's
+/// data.
 public enum KernelSUManager {
     /// What the guest says of the manager for user 0.
     public enum Presence: Equatable, Sendable {
@@ -17,13 +18,13 @@ public enum KernelSUManager {
         case unknown
     }
 
-    /// One `package:<name>` line per package installed for user 0 whose name
+    /// One `package:<name>` line per package enabled for user 0 whose name
     /// contains the filter.
-    static func probeCommand(package: String) -> String { "pm list packages --user 0 \(package)" }
-    /// Installs the image's copy for user 0, with the data it kept.
-    static func showCommand(package: String) -> String { "pm install-existing --user 0 \(package)" }
-    /// Uninstalls it for user 0 and keeps its data; the image's copy stays.
-    static func hideCommand(package: String) -> String { "pm uninstall -k --user 0 \(package)" }
+    static func probeCommand(package: String) -> String { "pm list packages --user 0 -e \(package)" }
+    /// Enables it for user 0, with the data it kept.
+    static func showCommand(package: String) -> String { "pm enable --user 0 \(package)" }
+    /// Disables it for user 0 and keeps its data; the image's copy stays.
+    static func hideCommand(package: String) -> String { "pm disable-user --user 0 \(package)" }
 
     /// The presence an answer states. Only the exact package counts, and a
     /// line that is not `package:<name>` is no answer.

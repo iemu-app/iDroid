@@ -31,12 +31,12 @@ final class KernelSURootStartTests {
             lock.withLock { asked.append(command) }
             let package = KernelSURootStartTests.package
             switch command {
-            case "pm list packages --user 0 \(package)":
+            case "pm list packages --user 0 -e \(package)":
                 return GuestShellOutput(text: lock.withLock { listed } ? "package:\(package)\n" : "", exitCode: 0)
-            case "pm install-existing --user 0 \(package)":
+            case "pm enable --user 0 \(package)":
                 lock.withLock { listed = true }
                 return GuestShellOutput(text: "Package \(package) installed for user: 0\n", exitCode: 0)
-            case "pm uninstall -k --user 0 \(package)":
+            case "pm disable-user --user 0 \(package)":
                 lock.withLock { listed = false }
                 return GuestShellOutput(text: "Success\n", exitCode: 0)
             default: break
@@ -104,7 +104,7 @@ final class KernelSURootStartTests {
         var steps = 0
         await model.runRootAppStep(kind: .normal) { steps += 1 }
         #expect(steps == 1 && model.rootAppInstalling)
-        #expect(shell.commands.contains("pm install-existing --user 0 \(Self.package)"))
+        #expect(shell.commands.contains("pm enable --user 0 \(Self.package)"))
         #expect(shell.commands.contains { $0.hasPrefix("am start") })
         #expect(model.guest?.root.managerOpened == true)
         #expect(driver.savedGuest?.root.managerOpened == true)
@@ -116,7 +116,7 @@ final class KernelSURootStartTests {
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) { steps += 1 }
         #expect(steps == 1)
-        #expect(again.commands == ["pm list packages --user 0 \(Self.package)"])
+        #expect(again.commands == ["pm list packages --user 0 -e \(Self.package)"])
     }
 
     @Test func aBootWithoutRootHidesTheManagerOnceAndThenAsksNothing() async {
@@ -125,7 +125,7 @@ final class KernelSURootStartTests {
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) {}
         #expect(shell.commands == [
-            "pm list packages --user 0 \(Self.package)", "pm uninstall -k --user 0 \(Self.package)",
+            "pm list packages --user 0 -e \(Self.package)", "pm disable-user --user 0 \(Self.package)",
         ])
         #expect(model.guest?.root.managerHidden == true && driver.savedGuest?.root.managerHidden == true)
         #expect(!model.rootAppInstalling && model.alert == nil)
@@ -140,7 +140,7 @@ final class KernelSURootStartTests {
         endRun(model)
         model.start(.normal)
         await model.runRootAppStep(kind: .normal) {}
-        #expect(next.commands.contains("pm install-existing --user 0 \(Self.package)"))
+        #expect(next.commands.contains("pm enable --user 0 \(Self.package)"))
         #expect(model.guest?.root.managerHidden == false)
     }
 

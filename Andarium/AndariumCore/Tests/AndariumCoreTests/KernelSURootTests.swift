@@ -281,7 +281,7 @@ struct KernelSUManagerStepTests {
         #expect(await KernelSUManagerStep.hide(shell: hidden, release: release))
         #expect(hidden.commands == [KernelSUManager.probeCommand(package: Self.package)])
         #expect(!(await KernelSUManagerStep.hide(shell: shell(listed: true, exit: 1), release: release)))
-        #expect(KernelSUManager.hideCommand(package: Self.package) == "pm uninstall -k --user 0 com.resukisu.resukisu")
-        #expect(KernelSUManager.showCommand(package: Self.package) == "pm install-existing --user 0 com.resukisu.resukisu")
+        #expect(KernelSUManager.hideCommand(package: Self.package) == "pm disable-user --user 0 com.resukisu.resukisu")
+        #expect(KernelSUManager.showCommand(package: Self.package) == "pm enable --user 0 com.resukisu.resukisu")
     }
 }
