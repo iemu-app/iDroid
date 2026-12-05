@@ -143,8 +143,8 @@ class TrackedListTests(unittest.TestCase):
             uncovered, [],
             "tracked files under android/lineage-24 that input-paths.tsv does not "
             "classify as input or excluded")
-        # A row may name a path outside android/lineage-24 (the series of
-        # TalkBack under dependencies/patches).
+        # A row may name a path outside android/lineage-24 (the eSpeak NG
+        # series under dependencies/patches).
         tracked = set(git(ROOT, "ls-files", "--", *[path for _, path, _ in rows]).splitlines())
         for kind, path, _ in rows:
             with self.subTest(path):
@@ -168,10 +168,8 @@ class TrackedListTests(unittest.TestCase):
             "android/lineage-24/metadata/magisk.env",
             "android/lineage-24/tools/publish-release.py",
             "android/lineage-24/build",
-            # TalkBack, which the image builds from source: its pin and the
-            # series that carries its Soong build.
+            # The guest Mesa Venus port, which the image builds from its pin.
             "android/lineage-24/third_party",
-            "dependencies/patches/talkback",
         ):
             self.assertIn(required, inputs)
         # The acceptance record is written after a release exists, so it cannot

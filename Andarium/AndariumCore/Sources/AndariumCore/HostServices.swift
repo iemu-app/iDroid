@@ -162,6 +162,9 @@ public enum HostServicesMessage: Equatable, Sendable {
     case spellCheck(request: Int, SpellRequest)
     /// For each text of the request, the words the device does not know.
     case spellReply(request: Int, typos: [[SpellTypo]])
+    /// Android's accessibility tree and what the host's assistive
+    /// technologies do with it (`AndroidAccessibilityMessage`).
+    case accessibility(AndroidAccessibilityMessage)
     /// A message of a kind this side does not know.
     case unknown(type: String)
 
@@ -729,6 +732,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             header = spell.header(request: request)
         case let .spellReply(request, typos):
             header = SpellTypo.header(request: request, typos: typos)
+        case let .accessibility(message):
+            (header, body) = message.encoded()
         case let .unknown(type):
             header = ["t": type]
         }
@@ -1039,6 +1044,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             if type.hasPrefix("launcher."), let message = try LauncherMessage.decode(type, fields, body) {
                 return .launcher(message)
             }
+            if type.hasPrefix("a11y."), let message = AndroidAccessibilityMessage.decode(type, fields, body) {
+                return .accessibility(message)
+            }
             return .unknown(type: type)
         }
     }
@@ -1254,7 +1262,7 @@ public final class HostServicesStream: @unchecked Sendable {
         WebViewMessage.apiCapability,
         WebViewMessage.proxyCapability,
         "nowplaying", "pip",
-        "speech", "link", "launcher", "screen", SpellRequest.capability,
+        "speech", "link", "launcher", "screen", SpellRequest.capability, AndroidAccessibilityMessage.capability,
     ]
     public static let maximumPending = 80 * 1024 * 1024
 

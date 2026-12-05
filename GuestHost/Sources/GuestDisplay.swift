@@ -165,6 +165,31 @@ struct GuestDisplayAccessibility: Equatable {
     /// appears: false while another screen covers the display or an
     /// announcement is still being spoken.
     var takesFocus = false
+    /// The guest's own elements, in place of the display's one: the
+    /// display's container then holds them (`GuestAccessibilityContent`), and
+    /// the words above go unused.
+    var content: (any GuestAccessibilityContent)?
+
+    static func == (lhs: GuestDisplayAccessibility, rhs: GuestDisplayAccessibility) -> Bool {
+        lhs.label == rhs.label && lhs.value == rhs.value && lhs.hint == rhs.hint
+            && lhs.directTouch == rhs.directTouch && lhs.takesFocus == rhs.takesFocus && lhs.content === rhs.content
+    }
+}
+
+/// What an application makes of the guest's screen for VoiceOver and the
+/// other assistive technologies, in place of the display's one element: the
+/// view that holds the display and the views of its regions holds them, in
+/// the order given, the regions' views among them.
+@MainActor
+protocol GuestAccessibilityContent: AnyObject {
+    /// The elements in reading order: accessibility elements whose container
+    /// is `container`, views of the regions shown, and the views over the
+    /// display.
+    func accessibilityElements(
+        container: UIView, display: GuestMetalView, regions: [(layer: GuestDisplayLayer, view: UIView)]
+    ) -> [Any]
+    /// The regions shown, or their views, changed.
+    func displayRegionsDidChange()
 }
 
 struct GuestDisplayView: UIViewControllerRepresentable {
@@ -234,6 +259,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.stylusInput = stylusInput
         view.applyAccessibility(accessibility)
         let controller = GuestDisplayViewController(metalView: view)
+        controller.accessibilityContent = accessibility?.content
         controller.displayLayerView = displayLayerView
         controller.regionTouchCopy = regionTouchCopy
         controller.videoViewDidChange = videoViewDidChange
@@ -253,6 +279,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         view.scale = scale
         view.hardwareInput = hardwareInput
         view.stylusInput = stylusInput
+        controller.accessibilityContent = accessibility?.content
         view.applyAccessibility(accessibility)
         if let keyboardVisible {
             view.setKeyboardVisible(keyboardVisible.wrappedValue)
@@ -293,6 +320,15 @@ final class GuestDisplayViewController: UIViewController {
     private var videos: [GuestVideoLayer] = []
     private var resizeHold = GuestResizeHold()
     private var sceneGeometryObservation: NSKeyValueObservation?
+    /// The guest's own elements, which the container holds while there are any.
+    var accessibilityContent: (any GuestAccessibilityContent)? {
+        didSet {
+            guard accessibilityContent !== oldValue else { return }
+            accessibilityContent?.displayRegionsDidChange()
+        }
+    }
+    /// The regions whose views were shown last, for `accessibilityContent`.
+    private var shownRegionViews: [UInt32: ObjectIdentifier] = [:]
 
     init(metalView: GuestMetalView) {
         self.metalView = metalView
@@ -305,7 +341,8 @@ final class GuestDisplayViewController: UIViewController {
     }
 
     override func loadView() {
-        let container = UIView()
+        let container = GuestDisplayContainerView()
+        container.controller = self
         container.backgroundColor = .clear
         layerHost.backgroundColor = .clear
         layerHost.frame = container.bounds
@@ -387,12 +424,25 @@ final class GuestDisplayViewController: UIViewController {
             view.removeFromSuperview()
             videoViews[id] = nil
         }
+        let shown = layerViews.mapValues(ObjectIdentifier.init)
+        if shown != shownRegionViews {
+            shownRegionViews = shown
+            accessibilityContent?.displayRegionsDidChange()
+        }
         let primary = videoViews.values.max {
             $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height
         }
         if primary !== primaryVideoView {
             primaryVideoView = primary
             videoViewDidChange?(primary)
+        }
+    }
+
+    /// The regions shown with their views, in their order.
+    fileprivate func shownRegions() -> [(layer: GuestDisplayLayer, view: UIView)] {
+        regions.sorted { $0.z < $1.z }.compactMap { layer in
+            guard let view = layerViews[layer.id], view.superview === layerHost else { return nil }
+            return (layer, view)
         }
     }
 
@@ -444,6 +494,25 @@ final class GuestDisplayViewController: UIViewController {
         case .begin: metalView.beginHostResize()
         case .finish: metalView.finishHostResize()
         }
+    }
+}
+
+/// The view that holds the display and its regions' views; with the guest's
+/// own elements (`GuestDisplayViewController.accessibilityContent`) it is
+/// their container, and VoiceOver finds them in the order the application
+/// gives.
+private final class GuestDisplayContainerView: UIView {
+    weak var controller: GuestDisplayViewController?
+
+    override var accessibilityElements: [Any]? {
+        get {
+            guard let controller, let content = controller.accessibilityContent else {
+                return super.accessibilityElements
+            }
+            return content.accessibilityElements(
+                container: self, display: controller.metalView, regions: controller.shownRegions())
+        }
+        set { super.accessibilityElements = newValue }
     }
 }
 
@@ -859,6 +928,18 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
 
     func applyAccessibility(_ accessibility: GuestDisplayAccessibility?) {
         appliedAccessibility = accessibility
+        if accessibility?.content != nil {
+            // The container holds the guest's own elements; the display is none.
+            directTouchElement = nil
+            focusWasAllowed = false
+            isAccessibilityElement = false
+            accessibilityElements = []
+            accessibilityLabel = nil
+            accessibilityValue = nil
+            accessibilityHint = nil
+            accessibilityTraits = .none
+            return
+        }
         guard let accessibility, accessibility.directTouch else {
             directTouchElement = nil
             focusWasAllowed = false

@@ -902,12 +902,33 @@ struct TalkBackSwitchTests {
         let (model, driver) = started(
             voiceOver: true, guestState: ScreenReaderState(installedService: nil, enabledServices: []),
             interval: .milliseconds(20))
+        // Not before its host services say it offers VoiceOver no tree of its own.
+        try await settle { driver.screenReaderReads > 2 }
+        #expect(model.session.reader.card == nil)
+        model.accessibilityBridgeChanged(offered: false, on: false)
         try await settle { model.session.reader.card == .unavailable }
         model.dismissScreenReaderCard()
         let reads = driver.screenReaderReads
         try await settle { driver.screenReaderReads > reads + 2 }
         #expect(model.session.reader.card == nil)
         #expect(driver.screenReaderChanges.isEmpty)
+    }
+
+    /// A guest that offers VoiceOver its own accessibility tree has no
+    /// screen reader to turn on: no card, no switch, no reads.
+    @Test func aGuestThatOffersItsTreeIsNeitherAskedNorRead() async throws {
+        let (model, driver) = started(
+            voiceOver: true, guestState: ScreenReaderState(installedService: nil, enabledServices: []),
+            interval: .milliseconds(20))
+        model.accessibilityBridgeChanged(offered: true, on: true)
+        #expect(!model.offersScreenReader && model.offersAccessibilityBridge)
+        let reads = driver.screenReaderReads
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.session.reader.card == nil)
+        #expect(driver.screenReaderReads <= reads + 1)
+        // Its host services went away: the session knows no offer again.
+        model.accessibilityBridgeChanged(offered: nil, on: false)
+        #expect(model.session.accessibilityBridge == nil && !model.session.accessibilityBridgeOn)
     }
 
     @Test func theCardDoesNotRiseOverSettings() async throws {

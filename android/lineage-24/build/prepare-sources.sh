@@ -8,8 +8,6 @@ ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
 AOSP_METADATA="$ROOT_DIR/android/lineage-24/metadata/lineage.env"
 MESA_VENUS_METADATA="$ROOT_DIR/android/lineage-24/third_party/mesa-venus/metadata.env"
 MESA_VENUS_VERIFIER="$ROOT_DIR/android/lineage-24/tools/verify-mesa-venus-source.py"
-ACCESSIBILITY_METADATA="$ROOT_DIR/android/lineage-24/third_party/accessibility/metadata.env"
-ACCESSIBILITY_VERIFIER="$ROOT_DIR/android/lineage-24/tools/verify-accessibility-source.py"
 
 AOSP_SOURCE=
 JOBS=
@@ -30,9 +28,7 @@ source. The Repo workspace must already exist and be clean. It is synchronized
 to the exact commits of the checked base manifest, and needs Git LFS for its
 WebView prebuilts. The Venus Vulkan HAL's
 Mesa source is materialized at its pinned external commit plus generated local
-patch series. TalkBack, which the image builds, is materialized the same way
-at its own pinned commit plus its series. No endpoint or transport option is
-accepted.
+patch series. No endpoint or transport option is accepted.
 EOF
 }
 
@@ -104,18 +100,6 @@ verify_mesa_venus()
 		--aosp-source "$AOSP_SOURCE"
 }
 
-verify_talkback()
-{
-	"$ACCESSIBILITY_VERIFIER" --android-root "$ROOT_DIR/android/lineage-24" \
-		--aosp-source "$AOSP_SOURCE"
-}
-
-# series_tree DIRECTORY: the tree a series, relative to the repository, records.
-series_tree()
-{
-	awk -F '\t' '$1 == "tree" { print $2 }' "$ROOT_DIR/$1/series.tsv"
-}
-
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--aosp-source)
@@ -153,19 +137,12 @@ esac
 	fail "missing Mesa Venus metadata: $MESA_VENUS_METADATA"
 [ -x "$MESA_VENUS_VERIFIER" ] ||
 	fail "missing Mesa Venus source verifier: $MESA_VENUS_VERIFIER"
-[ -f "$ACCESSIBILITY_METADATA" ] ||
-	fail "missing accessibility source metadata: $ACCESSIBILITY_METADATA"
-[ -x "$ACCESSIBILITY_VERIFIER" ] ||
-	fail "missing accessibility source verifier: $ACCESSIBILITY_VERIFIER"
 # shellcheck disable=SC1090
 . "$AOSP_METADATA"
 # shellcheck disable=SC1090
 . "$MESA_VENUS_METADATA"
-# shellcheck disable=SC1090
-. "$ACCESSIBILITY_METADATA"
 
 "$MESA_VENUS_VERIFIER" --android-root "$ROOT_DIR/android/lineage-24"
-"$ACCESSIBILITY_VERIFIER" --android-root "$ROOT_DIR/android/lineage-24"
 
 command -v repo >/dev/null 2>&1 || fail "repo is not available on PATH"
 command -v git >/dev/null 2>&1 || fail "git is not available on PATH"
@@ -201,13 +178,6 @@ materialize_pinned "Mesa Venus" "$AOSP_SOURCE/$MESA_VENUS_DESTINATION" \
 	"$MESA_VENUS_PATCH_BRANCH" \
 	"$MESA_VENUS_GUEST_SERIES" "$MESA_VENUS_GUEST_TREE" \
 	android/lineage-24/third_party/mesa-venus/series "$MESA_VENUS_FINAL_TREE"
-
-# TalkBack carries the Soong build of the image in its series.
-materialize_pinned "TalkBack" "$AOSP_SOURCE/$TALKBACK_DESTINATION" \
-	verify_talkback "$TALKBACK_UPSTREAM_REPOSITORY" \
-	"$TALKBACK_UPSTREAM_COMMIT" "$TALKBACK_UPSTREAM_TREE" \
-	"$TALKBACK_PATCH_BRANCH" \
-	"$TALKBACK_SERIES" "$(series_tree "$TALKBACK_SERIES")"
 
 "$SCRIPT_DIR/preflight.sh" \
 	--aosp-source "$AOSP_SOURCE" \

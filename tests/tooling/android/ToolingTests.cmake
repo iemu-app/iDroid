@@ -40,16 +40,6 @@ uml_add_tooling_test(
     LABELS android;audit
     TIMEOUT 300)
 
-# TalkBack is pinned in the metadata and in the dependency manifest alike, and
-# a checkout is accepted only at its pin and its series' tree.
-uml_add_tooling_test(
-    NAME lineage24-accessibility-source-contract
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_accessibility_source_contract.py
-        --source-root ${PROJECT_SOURCE_DIR}
-    LABELS android;audit
-    TIMEOUT 120)
-
 uml_add_tooling_test(
     NAME lineage24-mesa-venus-port-generator
     COMMAND ${Python3_EXECUTABLE} -B
@@ -89,24 +79,6 @@ uml_add_tooling_test(
         --source-root ${PROJECT_SOURCE_DIR}
     LABELS android;audit
     TIMEOUT 30)
-
-# The TalkBack the image builds is the package Andarium's screen-reader switch
-# names, installed where the target-files verifier requires it.
-uml_add_tooling_test(
-    NAME lineage24-accessibility-package
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_accessibility_package.py
-    LABELS android;audit
-    TIMEOUT 60)
-
-# The licence modules of the series that builds TalkBack name what it holds,
-# for the image's NOTICE, with the text of every copyleft kind.
-uml_add_tooling_test(
-    NAME lineage24-accessibility-licenses
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_accessibility_licenses.py
-    LABELS android;audit
-    TIMEOUT 60)
 
 # The list of paths that decide a release names every producer, and the object
 # IDs it yields do not depend on history.

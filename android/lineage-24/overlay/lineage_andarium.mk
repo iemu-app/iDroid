@@ -519,10 +519,6 @@ PRODUCT_PACKAGES_EXCLUDE += \
     metrics_helper \
     sleep
 
-# TalkBack, Android's screen reader, built from source from the pinned tree that
-# prepare-sources.sh materializes at external/talkback (third_party/accessibility).
-PRODUCT_PACKAGES += TalkBack
-
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example
 
@@ -1016,8 +1012,7 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
     MediaProvider \
     MicrogCompanion \
     SettingsProvider \
-    SystemUI \
-    TalkBack
+    SystemUI
 # The classes a boot defines from dex files (tools/class-profiles.py): those of
 # the boot image's jars join its profile, and a module's listing joins its own
 # profile (route p0047), so its app image holds them. A listed application

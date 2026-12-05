@@ -118,12 +118,23 @@ struct GuestLayer: View {
     /// screen reader is on, which then speaks instead of VoiceOver.
     private var accessibility: GuestDisplayAccessibility? { Self.accessibility(of: model) }
 
-    /// How the display reads for VoiceOver, from the model: the state of the
-    /// screen reader as its value, a hint that says what touching does and
-    /// how to come back, and direct touch exactly while the screen reader is
-    /// on.
+    /// How the display reads for VoiceOver, from the model: Android's own
+    /// elements while the bridge to its accessibility tree is on
+    /// (`GuestAccessibility`), one direct-touch element in its direct touch;
+    /// otherwise the state of the screen reader as its value, a hint that
+    /// says what touching does and how to come back, and direct touch
+    /// exactly while the screen reader is on.
     static func accessibility(of model: AppModel) -> GuestDisplayAccessibility? {
         guard case .running = model.phase else { return nil }
+        if let bridge = (model.driver as? LiveRuntime)?.hostServices.accessibility, bridge.state.isOn {
+            if bridge.state.showsElements {
+                return GuestDisplayAccessibility(label: ScreenReaderWords.displayLabel, content: bridge)
+            }
+            return GuestDisplayAccessibility(
+                label: ScreenReaderWords.displayLabel, value: AccessibilityBridgeWords.directTouchValue,
+                hint: AccessibilityBridgeWords.directTouchHint(model.session.keysEdge),
+                directTouch: true, takesFocus: model.displayMayTakeFocus)
+        }
         let reader = model.session.reader
         return GuestDisplayAccessibility(
             label: ScreenReaderWords.displayLabel,

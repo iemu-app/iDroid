@@ -649,6 +649,24 @@ a shell that answers as told, and `ScreenReaderShellTests` in `andarium-core`
 run the commands in a real shell with fake `am`, `pm` and `settings` tools that
 keep a store per user.
 
+Android's accessibility tree for VoiceOver is `andarium-core`'s
+`AndroidAccessibilityTests`: the `a11y` messages, the tree and its changes (a
+missed one asks for a full tree), which nodes are elements and what they say
+(labels, values, traits, actions), the reading order across windows, the
+regions the device fills, VoiceOver's scrolls and a slider's steps, when the
+bridge runs, and guest pixels in the display's points. The hosted
+`GuestAccessibilityTests` run the bridge without a guest: what the guest is
+told, the elements and region views the display's container holds, what
+each element sends, and the scroll at a list's edge.
+`AccessibilityBridgeGuestTests` (`ANDARIUM_A11Y_TESTS=1`, with
+`ANDARIUM_START=normal`, `ANDARIUM_ACCESSIBILITY_BRIDGE=1` and the probe of
+`tests/integration/android/a11y` in `ANDARIUM_A11Y_PROBE_APK` or the
+application's tmp) checks a real guest's elements against the probe's
+widgets, their frames and order, the device's web view in its WebView's place,
+and that activation, a custom action, an increment, a scroll, a dialog's
+button and escape reach Android, in the Simulator. `GuestDisplayAccessibilityTests`
+also read the display's container holding an application's elements.
+
 The folding iPhone's layout ([devices](../Andarium/README.md#devices)) is
 `andarium-core`'s `FoldLayoutTests`, one test per pose of the iPhone Duo.
 `FoldSessionHostingTests` puts the real scene root in a window of each pose's

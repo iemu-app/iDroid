@@ -45,7 +45,10 @@ Sources/GuestDisplay.swift             the Metal view that shows the guest's dis
                                        the display's regions under it, copies of
                                        what it shows, and the SwiftUI wrapper; the
                                        application gives it a scale
-                                       (GuestDisplayScale)
+                                       (GuestDisplayScale) and what VoiceOver makes
+                                       of it: one element, or the application's
+                                       elements in the display's container
+                                       (GuestAccessibilityContent)
 Sources/GuestInput.swift               touch and pointer mapping onto the guest's
                                        touchscreen range, display viewport geometry
 Sources/GuestHardwareInput.swift       what the display does with hardware keys and

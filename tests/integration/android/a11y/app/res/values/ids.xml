@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The probe's widgets by name, which Android's accessibility tree reports
+     (viewIdResourceName) and the hosted test finds them by. -->
+<resources>
+    <item type="id" name="title" />
+    <item type="id" name="press" />
+    <item type="id" name="status" />
+    <item type="id" name="check" />
+    <item type="id" name="toggle" />
+    <item type="id" name="seek" />
+    <item type="id" name="name" />
+    <item type="id" name="open_dialog" />
+    <item type="id" name="list" />
+    <item type="id" name="reset" />
+    <item type="id" name="web" />
+</resources>

@@ -93,6 +93,9 @@ final class HostServices {
     let nowPlaying = GuestNowPlaying()
     /// The guest's adb keys, which Settings lists and edits.
     let adbKeys = GuestAdbKeys()
+    /// VoiceOver and the device's other assistive technologies on Android's
+    /// own accessibility tree, for a guest that offers it (`a11y`).
+    let accessibility = GuestAccessibility(forced: AccessibilityBridgeLaunch.forced(in: ProcessInfo.processInfo.environment))
     private lazy var location = LocationBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var geocoder = GeocodeBridge(send: { [weak self] message in self?.stream?.send(message) })
     private lazy var speech = SpeechBridge(send: { [weak self] message in self?.stream?.send(message) })
@@ -162,6 +165,7 @@ final class HostServices {
             GuestWebViews.shared.removeAll()
             launcher.end()
             adbKeys.disconnect()
+            accessibility.disconnect()
             watcher?.stop()
             watcher = nil
             export?.stop()
@@ -200,6 +204,9 @@ final class HostServices {
             if capabilities.contains(AdbKeysRequest.capability) {
                 adbKeys.connect { [weak self] message in self?.stream?.send(message) }
             }
+            accessibility.connect(offered: capabilities.contains(AndroidAccessibilityMessage.capability)) {
+                [weak self] message in self?.stream?.send(message)
+            }
             synchronize()
             deliverShares()
         case .disconnected:
@@ -223,6 +230,7 @@ final class HostServices {
             GuestWebViews.shared.removeAll()
             launcher.disconnected()
             adbKeys.disconnect()
+            accessibility.disconnect()
             screenKeptOnChanged(nil)
         case let .message(.clipboard(text, sensitive)):
             guard capabilities.contains("clipboard") else { return }
@@ -314,6 +322,9 @@ final class HostServices {
             adbKeys.answer(request, reply)
         case let .message(.spellCheck(request, spell)):
             spelling.check(request, spell)
+        case let .message(.accessibility(message)):
+            guard capabilities.contains(AndroidAccessibilityMessage.capability) else { return }
+            accessibility.handle(message)
         case .message:
             break
         }

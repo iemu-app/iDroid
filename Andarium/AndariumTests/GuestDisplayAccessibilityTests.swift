@@ -120,4 +120,44 @@ struct GuestDisplayAccessibilityTests {
         // Handled: the default would tap the guest at the activation point.
         #expect(element.accessibilityActivate())
     }
+
+    /// Elements of the application's own (Android's tree, `GuestAccessibility`)
+    /// are the container's, the view that holds the display and its regions'
+    /// views: the display itself is no element and holds none.
+    private final class Content: GuestAccessibilityContent {
+        var regionsChanged = 0
+        var asked: [(UIView, GuestMetalView)] = []
+        let element = UIAccessibilityElement(accessibilityContainer: UIView())
+
+        func accessibilityElements(
+            container: UIView, display: GuestMetalView, regions: [(layer: GuestDisplayLayer, view: UIView)]
+        ) -> [Any] {
+            asked.append((container, display))
+            return [element]
+        }
+
+        func displayRegionsDidChange() { regionsChanged += 1 }
+    }
+
+    @Test func theApplicationsElementsAreTheContainersAndTheDisplayIsNone() throws {
+        let content = Content()
+        var accessibility = words
+        accessibility.content = content
+        let controller = GuestDisplayViewController(metalView: display())
+        controller.loadViewIfNeeded()
+        controller.accessibilityContent = content
+        controller.metalView.applyAccessibility(accessibility)
+        #expect(content.regionsChanged == 1)
+        #expect(!controller.metalView.isAccessibilityElement)
+        #expect(controller.metalView.accessibilityElements?.isEmpty == true)
+        #expect(controller.metalView.accessibilityLabel == nil)
+        let elements = try #require(controller.view.accessibilityElements)
+        #expect(elements.count == 1 && elements.first as? UIAccessibilityElement === content.element)
+        #expect(content.asked.last?.0 === controller.view && content.asked.last?.1 === controller.metalView)
+        // Without it the container is a plain view again.
+        controller.accessibilityContent = nil
+        controller.metalView.applyAccessibility(words)
+        #expect(controller.view.accessibilityElements == nil)
+        #expect(controller.metalView.isAccessibilityElement)
+    }
 }

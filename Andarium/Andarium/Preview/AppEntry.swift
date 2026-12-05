@@ -496,8 +496,12 @@ struct AppEntry {
         if systemCamera { useSystemCamera(in: model) }
         SnapshotPreview.apply(screen: screen, to: model)
         // A run in the preview reads the mock guest's screen reader as a run
-        // does; under VoiceOver the card follows.
-        if case .running = model.phase { model.screenReaderBootFinished() }
+        // does; under VoiceOver the card follows. Its guest's host services
+        // offer no accessibility tree of their own.
+        if case .running = model.phase {
+            model.accessibilityBridgeChanged(offered: false, on: false)
+            model.screenReaderBootFinished()
+        }
         return model
     }
 

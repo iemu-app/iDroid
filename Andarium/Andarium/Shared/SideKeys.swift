@@ -162,9 +162,17 @@ struct SideKeysOverlay: View {
     }
 
     /// What VoiceOver can do with the closed keys besides opening them: move
-    /// them as a drag would.
+    /// them as a drag would, and, while VoiceOver reads Android's own tree,
+    /// send touches straight to Android or stop doing so (the way back from
+    /// a direct-touch display is here, on the keys).
     @ViewBuilder
     private var closedKeysActions: some View {
+        if let model, model.session.accessibilityBridgeOn {
+            let direct = model.session.directTouch
+            Button(direct ? AccessibilityBridgeWords.stopDirectTouch : AccessibilityBridgeWords.directTouch) {
+                model.setDirectTouch(!direct)
+            }
+        }
         Button(leading ? "Move to the right edge" : "Move to the left edge") {
             withAnimation(.snappy) { leading.toggle() }
         }

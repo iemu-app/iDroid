@@ -3216,6 +3216,28 @@
         }
       }
     },
+    "Collapse" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折りたたむ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收合"
+          }
+        }
+      }
+    },
     "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too." : {
       "localizations" : {
         "ja" : {
@@ -5716,6 +5738,72 @@
         }
       }
     },
+    "Direct Touch" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダイレクトタッチ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接触控"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接觸控"
+          }
+        }
+      }
+    },
+    "Direct touch" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダイレクトタッチ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接触控"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接觸控"
+          }
+        }
+      }
+    },
+    "Direct touch is off. VoiceOver reads Android’s screen." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダイレクトタッチはオフです。VoiceOverがAndroidの画面を読み上げます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接触控已关闭。旁白会朗读Android的屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接觸控已關閉。旁白會朗讀Android的畫面。"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "comment" : "A button that closes a notice; VoiceOver reads it too.",
       "localizations" : {
@@ -5962,6 +6050,28 @@
         }
       }
     },
+    "Error: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エラー：%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "错误：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錯誤：%@"
+          }
+        }
+      }
+    },
     "Everything the virtual machine has stored is deleted, and its %lld snapshots with it. This can’t be undone." : {
       "localizations" : {
         "ja" : {
@@ -6024,6 +6134,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬機器儲存的所有內容都會被刪除。此動作無法還原。"
+          }
+        }
+      }
+    },
+    "Expand" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開"
           }
         }
       }
@@ -7516,6 +7648,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "位置受到限制"
+          }
+        }
+      }
+    },
+    "Long Press" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長押し"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "长按"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長按"
           }
         }
       }
@@ -9746,6 +9900,28 @@
         }
       }
     },
+    "Rows %lld to %lld of %lld" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全%3$lld行中%1$lld〜%2$lld行目"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第%1$lld至%2$lld行，共%3$lld行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第%1$lld至%2$lld列，共%3$lld列"
+          }
+        }
+      }
+    },
     "Save" : {
       "localizations" : {
         "ja" : {
@@ -11077,6 +11253,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止"
+          }
+        }
+      }
+    },
+    "Stop Direct Touch" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダイレクトタッチを停止"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止直接触控"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止直接觸控"
           }
         }
       }
@@ -13272,6 +13470,28 @@
         }
       }
     },
+    "This app gives no accessibility information. Double-tap to touch it directly." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアプリはアクセシビリティ情報を提供していません。ダブルタップすると直接タッチできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此应用不提供辅助功能信息。连按两下即可直接触摸。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此應用程式不提供輔助使用資訊。點兩下即可直接觸碰。"
+          }
+        }
+      }
+    },
     "This app has no code for this device’s processor. Choose a version of the app made for ARM processors." : {
       "localizations" : {
         "ja" : {
@@ -14077,6 +14297,72 @@
         }
       }
     },
+    "To come back, touch the side keys and choose Stop Direct Touch." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "戻るには、サイドキーに触れて「ダイレクトタッチを停止」を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要返回，请触摸侧边按键，然后选择“停止直接触控”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要返回，請觸碰側邊按鍵，然後選擇「停止直接觸控」。"
+          }
+        }
+      }
+    },
+    "To come back, touch the side keys on the left edge and choose Stop Direct Touch." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "戻るには、画面の左端にあるサイドキーに触れて「ダイレクトタッチを停止」を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要返回，请触摸屏幕左侧边缘的侧边按键，然后选择“停止直接触控”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要返回，請觸碰螢幕左側邊緣的側邊按鍵，然後選擇「停止直接觸控」。"
+          }
+        }
+      }
+    },
+    "To come back, touch the side keys on the right edge and choose Stop Direct Touch." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "戻るには、画面の右端にあるサイドキーに触れて「ダイレクトタッチを停止」を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要返回，请触摸屏幕右侧边缘的侧边按键，然后选择“停止直接触控”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要返回，請觸碰螢幕右側邊緣的側邊按鍵，然後選擇「停止直接觸控」。"
+          }
+        }
+      }
+    },
     "To install an app, open Settings here and choose Install APK." : {
       "comment" : "Second line of the side keys' tip, shown where Settings has Install APK.",
       "localizations" : {
@@ -14705,6 +14991,28 @@
         }
       }
     },
+    "Use Without VoiceOver" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VoiceOverなしでも使用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不开启旁白时也使用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未開啟旁白時也使用"
+          }
+        }
+      }
+    },
     "USB debugging is off in the virtual machine, so it trusts none of these keys." : {
       "localizations" : {
         "ja" : {
@@ -14836,6 +15144,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬機器資料"
+          }
+        }
+      }
+    },
+    "VoiceOver and Switch Control read and control Android’s screen whenever they are on. Turn this on to use Voice Control, Full Keyboard Access or Speak Screen with Android." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VoiceOverとスイッチコントロールは、オンのときはいつでもAndroidの画面を読み上げて操作します。音声コントロール、フルキーボードアクセス、画面の読み上げをAndroidで使うには、これをオンにしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旁白和切换控制开启时，随时都能读取并操作Android的屏幕。要在Android上使用语音控制、全键盘控制或朗读屏幕，请开启此项。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旁白和切換控制開啟時，隨時都能讀取並操作Android的畫面。若要在Android上使用語音控制、全面鍵盤操作或朗讀螢幕，請開啟此項目。"
           }
         }
       }
@@ -15204,6 +15534,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你已停止虛擬機器"
+          }
+        }
+      }
+    },
+    "Your touches go straight to Android, for games and apps that give no accessibility information. VoiceOver is silent on Android’s screen until you turn this off." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タッチはそのままAndroidに届きます。アクセシビリティ情報のないゲームやアプリ向けです。オフにするまで、VoiceOverはAndroidの画面では何も読み上げません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的触摸会直接交给Android，适用于不提供辅助功能信息的游戏和应用。关闭此项之前，旁白不会朗读Android的屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的觸碰會直接交給Android，適用於不提供輔助使用資訊的遊戲和應用程式。關閉此項目之前，旁白不會朗讀Android的畫面。"
           }
         }
       }

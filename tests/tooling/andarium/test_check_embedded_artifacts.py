@@ -62,7 +62,7 @@ INPUTS = (
     "input\tandroid/lineage-24/overlay\tthe product tree\n"
     "input\tandroid/lineage-24/tools/publish-release.py\twrites the manifest\n"
     "input\tandroid/lineage-24/third_party\tthe pins of the sources the image builds\n"
-    "input\tdependencies/patches/talkback\tthe series applied to TalkBack\n"
+    "input\tdependencies/patches/espeak-ng\tthe eSpeak NG series\n"
     "excluded\tandroid/lineage-24/README.md\tdocumentation\n"
     "excluded\tandroid/lineage-24/metadata/accepted-release.env\tthe acceptance record\n"
     "excluded\tandroid/lineage-24/support/release/input-paths.tsv\tthis list\n"
@@ -198,8 +198,8 @@ class Fixture:
         write(self.repo, "kernel/mainline-6.18/config/android.fragment", "# android\nCONFIG_BINDER=y\n# CONFIG_NFS_FS is not set\n")
         write(self.repo, "kernel/mainline-6.18/config/android-required-builtins.txt", "CONFIG_BINDER\n")
         write(self.repo, "kernel/mainline-6.18/config/android-forbidden-options.txt", "CONFIG_NFS_FS\n")
-        write(self.repo, "android/lineage-24/third_party/accessibility/metadata.env", f"TALKBACK_UPSTREAM_COMMIT='{'1' * 40}'\n")
-        write(self.repo, "dependencies/patches/talkback/series.tsv", f"# series\ntree\t{'4' * 40}\n")
+        write(self.repo, "android/lineage-24/third_party/mesa-venus/metadata.env", f"MESA_VENUS_UPSTREAM_COMMIT='{'1' * 40}'\n")
+        write(self.repo, "dependencies/patches/espeak-ng/series.tsv", f"# series\ntree\t{'4' * 40}\n")
         self.first = commit(self.repo, "base")
         self.trees = release_inputs.object_ids(self.repo, release_inputs.input_paths(self.repo / LIST))
         self.set_descriptors()
@@ -360,13 +360,14 @@ class CheckTests(unittest.TestCase):
         self.assertNotIn("publish-release.py changed", result.stderr)
 
     def test_a_source_the_image_builds_is_an_input_of_the_release(self) -> None:
-        # TalkBack is built by the image build, so its pin and series decide the
-        # release as any other input does.
+        # The guest Mesa is built by the image build, so its pin decides the
+        # release as any other input does, and so does a series under
+        # dependencies/patches that the list names.
         for path, text, name in (
-            ("android/lineage-24/third_party/accessibility/metadata.env",
-             f"TALKBACK_UPSTREAM_COMMIT='{'9' * 40}'\n", "android/lineage-24/third_party"),
-            ("dependencies/patches/talkback/series.tsv",
-             f"# series\ntree\t{'6' * 40}\n", "dependencies/patches/talkback"),
+            ("android/lineage-24/third_party/mesa-venus/metadata.env",
+             f"MESA_VENUS_UPSTREAM_COMMIT='{'9' * 40}'\n", "android/lineage-24/third_party"),
+            ("dependencies/patches/espeak-ng/series.tsv",
+             f"# series\ntree\t{'6' * 40}\n", "dependencies/patches/espeak-ng"),
         ):
             with self.subTest(path):
                 original = (self.repo / path).read_text()
