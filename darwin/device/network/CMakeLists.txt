@@ -34,6 +34,8 @@ endif()
 # resolves.
 add_library(uml_network_device OBJECT
     device.cpp
+    guest_sockets/forwarder.cpp
+    guest_sockets/guest_sockets.cpp
     host_network/host_network.cpp
     host_sockets/host_sockets.cpp
     host_sockets/translation.cpp)

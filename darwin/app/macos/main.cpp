@@ -14,6 +14,7 @@
 #include "video/virtio_video_encoder_device.hpp"
 #include "audio_codec/protocol.hpp"
 #include "audio_codec/service.hpp"
+#include "network/guest_sockets/forwarder.hpp"
 #include "vsock/forwarder.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
@@ -450,6 +451,10 @@ struct PreparedArguments {
 	/* --vsock-forward=: loopback ports that reach guest vsock ports. Any
 	 * forward adds the Virtio vsock device, last among the devices. */
 	std::vector<uml::vsock::ForwardSpecification> vsock_forwards;
+	/* --guest-socket-forward=: loopback ports whose connections become
+	 * guest TCP sockets of a Linux user (darwin/README.md, "Guest
+	 * sockets"), for tests of the guest's per-user rules. */
+	std::vector<uml::network::GuestSocketForward> guest_socket_forwards;
 	/* --stats=<ms>: print one line of the running guest's statistics every
 	 * interval, from the calls the iOS applications make; 0 prints none. */
 	std::uint32_t stats_interval_ms {};
@@ -489,7 +494,8 @@ struct PreparedArguments {
 				camera_layout_auto, camera_tier,
 				camera_calibration_directory, console_socket,
 				serial_socket, net_forwards, net_mac,
-				vsock_forwards, audio_codec) ==
+				vsock_forwards, guest_socket_forwards,
+				audio_codec) ==
 			std::tie(other.gpu, other.gpu_budget, other.audio,
 				 other.audio_output, other.audio_input_host,
 				 other.battery, other.gnss, other.location,
@@ -499,7 +505,8 @@ struct PreparedArguments {
 				 other.camera_tier, other.camera_calibration_directory,
 				 other.console_socket, other.serial_socket,
 				 other.net_forwards, other.net_mac,
-				 other.vsock_forwards, other.audio_codec);
+				 other.vsock_forwards, other.guest_socket_forwards,
+				 other.audio_codec);
 	}
 };
 
@@ -835,6 +842,13 @@ PreparedArguments prepare_host_arguments(
 			if (!forward)
 				throw std::invalid_argument(error);
 			prepared.vsock_forwards.push_back(std::move(*forward));
+		} else if (valued("--guest-socket-forward=")) {
+			std::string error;
+			auto forward =
+				uml::network::parse_guest_socket_forward(value, error);
+			if (!forward)
+				throw std::invalid_argument(error);
+			prepared.guest_socket_forwards.push_back(*forward);
 		} else if (
 			   parse_host_integer(
 				   argument, "--gpu-width=", prepared.gpu.width) ||
@@ -1545,6 +1559,7 @@ public:
 		if (network_)
 			network_->shutdown();
 		vsock_forwarder_.reset();
+		guest_socket_forwarder_.reset();
 		services_.stop();
 		if (gpu_service_)
 			gpu_service_->stop();
@@ -1710,6 +1725,24 @@ private:
 		/* After the vsock device, so that no other device's index moves. */
 		if (prepared_.gnss && !information_only_ && !start_gnss(kernel))
 			return false;
+		if (!prepared_.guest_socket_forwards.empty() && !information_only_ &&
+		    !guest_socket_forwarder_) {
+			try {
+				guest_socket_forwarder_ = std::make_unique<
+					uml::network::GuestSocketForwarder>(
+					prepared_.guest_socket_forwards);
+			} catch (const std::exception &error) {
+				std::fprintf(stderr,
+					"Unable to start the guest socket forward: %s\n",
+					error.what());
+				return false;
+			}
+			for (const auto &forward : prepared_.guest_socket_forwards)
+				std::fprintf(stderr,
+					"guest socket forward 127.0.0.1:%u -> user %u\n",
+					static_cast<unsigned>(forward.host_port),
+					static_cast<unsigned>(forward.uid));
+		}
 		if (prepared_.camera != CameraSource::none && !information_only_ &&
 		    !start_camera(kernel))
 			return false;
@@ -2120,6 +2153,10 @@ private:
 	 * to each boot's vsock endpoint in turn. After the boot's services, whose
 	 * endpoint they reach, so they end first. */
 	std::unique_ptr<uml::vsock::Forwarder> vsock_forwarder_;
+	/* The loopback listeners of --guest-socket-forward=, the launch's too:
+	 * each connection reaches the guest sockets of the run under way. */
+	std::unique_ptr<uml::network::GuestSocketForwarder>
+		guest_socket_forwarder_;
 #if UML_APP_EDGE_TEST
 	/* After the GPU service it works on, so it ends before it. */
 	std::unique_ptr<uml::app::BackgroundEdgeControl> edge_control_;

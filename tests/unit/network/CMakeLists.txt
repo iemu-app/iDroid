@@ -73,3 +73,16 @@ if(TARGET uml_network_dns_rules)
         COMMAND uml_address_reset_tests
         LABELS network;slirp)
 endif()
+
+# Guest sockets' host side: the table driven as the kernel drives it, with a
+# socket pair or a loopback forward's connection as the host's descriptor.
+if(TARGET uml_network_device)
+    add_executable(uml_guest_sockets_tests guest_sockets_tests.cpp)
+    target_include_directories(uml_guest_sockets_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/darwin/device/network)
+    target_link_libraries(uml_guest_sockets_tests PRIVATE
+        UML::NetworkDevice UML::RunRouting)
+    uml_add_unit_test(NAME network-guest-sockets
+        COMMAND uml_guest_sockets_tests
+        LABELS network)
+endif()

@@ -390,6 +390,32 @@ address (the router's for a peer on the host's loopback). Other IP protocols,
 multicast and broadcast do not leave the guest, and the host's own services
 are reachable only through the address of another of its interfaces.
 
+### Guest sockets
+
+A host component can open a TCP or UDP socket of the guest's own network
+stack: `network/guest_sockets` queues the request (a Linux uid, the type and
+a peer address) and the kernel (`CONFIG_UML_DARWIN_GUEST_SOCKETS`, the bridge
+entries `darwin_uml_gsock_*`) creates the socket in the initial network
+namespace under that uid's credentials, with no capabilities. The socket is a
+file opened as that user, so its `sk_uid` and owner are the uid: the cgroup
+programs that admit a socket, Android's uid eBPF programs, `-m owner` and
+`meta skuid` rules, uid routing rules (a VPN's uid ranges), netfilter and
+conntrack apply as to an application's socket, and in tproxy mode the packets
+leave through `hostnet0` or a tun device as usual. It is a kernel socket to
+SELinux, which checks nothing on it. The kernel connects without
+blocking, reports the result, and relays bytes (or datagrams) between the
+socket and a host descriptor: what the descriptor delivers is sent, what the
+socket receives is written to it, and an end of stream on either side shuts
+the other's sending side. Nothing in guest userspace takes part.
+
+`kernarium_runtime_api.connect_guest_socket` (runtime API 53) returns one end
+of a Unix socket pair (a stream for TCP, datagrams for UDP) connected through
+such a socket, or a negated Darwin errno. The macOS launchers take
+`--guest-socket-forward=HOSTPORT,UID,ADDRESS,PORT`, repeatable: each
+connection to 127.0.0.1:HOSTPORT becomes a guest TCP connection of UID to
+ADDRESS (an IPv4 or IPv6 literal) and PORT, for tests of per-user rules.
+`network-guest-sockets` checks the host side.
+
 ### Host directories
 
 `--host-directory=TAG=PATH` (or `--host-directory-read-only=TAG=PATH`) shares a

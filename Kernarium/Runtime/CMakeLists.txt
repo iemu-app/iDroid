@@ -128,6 +128,7 @@ target_include_directories(KernariumRuntime
         ${PROJECT_SOURCE_DIR}/darwin/device/input/virtio)
 target_link_libraries(KernariumRuntime PRIVATE
     UML::Emulator
+    UML::BridgeAbi
     UML::AndroidBoot
     UML::BootInitramfs
     UML::GuestPageConfiguration

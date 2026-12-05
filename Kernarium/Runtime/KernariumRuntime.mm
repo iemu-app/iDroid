@@ -43,6 +43,7 @@
 #include "video/virtio_video_encoder_device.hpp"
 #include "audio_codec/protocol.hpp"
 #include "audio_codec/service.hpp"
+#include "network/guest_sockets/guest_sockets.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
 #include "audio/protocol.hpp"
@@ -117,6 +118,8 @@
 #include <map>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -3822,6 +3825,69 @@ int runtimeConnectVsock(uint32_t port, uint32_t timeoutMilliseconds)
         port, std::chrono::milliseconds(timeoutMilliseconds));
 }
 
+/* The Darwin errno of a Linux one from the guest's socket. */
+int darwinErrno(int linuxErrno)
+{
+    switch (linuxErrno) {
+    case 1: return EPERM;
+    case 13: return EACCES;
+    case 19: return ENODEV;
+    case 22: return EINVAL;
+    case 12: return ENOMEM;
+    case 97: return EAFNOSUPPORT;
+    case 99: return EADDRNOTAVAIL;
+    case 100: return ENETDOWN;
+    case 101: return ENETUNREACH;
+    case 103: return ECONNABORTED;
+    case 104: return ECONNRESET;
+    case 110: return ETIMEDOUT;
+    case 111: return ECONNREFUSED;
+    case 113: return EHOSTUNREACH;
+    default: return EIO;
+    }
+}
+
+int runtimeConnectGuestSocket(uint32_t uid, uint32_t type, const char* address,
+                              uint32_t port, uint32_t timeoutMilliseconds)
+{
+    if (address == nullptr || port == 0 || port > 65535 ||
+        (type != KERNARIUM_RUNTIME_GUEST_SOCKET_TCP &&
+         type != KERNARIUM_RUNTIME_GUEST_SOCKET_UDP))
+        return -EINVAL;
+    darwin_uml_hsock_address peer {};
+    peer.port = htons(static_cast<std::uint16_t>(port));
+    if (inet_pton(AF_INET, address, peer.address) == 1)
+        peer.family = DARWIN_UML_HSOCK_INET;
+    else if (inet_pton(AF_INET6, address, peer.address) == 1)
+        peer.family = DARWIN_UML_HSOCK_INET6;
+    else
+        return -EINVAL;
+    const auto sockets = uml::network::GuestSockets::active();
+    if (sockets == nullptr)
+        return -ENODEV;
+    const bool stream = type == KERNARIUM_RUNTIME_GUEST_SOCKET_TCP;
+    int ends[2] {-1, -1};
+    if (socketpair(AF_UNIX, stream ? SOCK_STREAM : SOCK_DGRAM, 0, ends) != 0)
+        return -errno;
+    (void)fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+    const int on = 1;
+    (void)setsockopt(ends[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+    {
+        std::lock_guard lifecycle(emulatorLifecycleMutex);
+        if (activeEmulator != nullptr)
+            uml_emulator_wake(activeEmulator);
+    }
+    const int result = sockets->connect(
+        uml::platform::UniqueDescriptor {ends[0]}, uid,
+        stream ? DARWIN_UML_HSOCK_STREAM : DARWIN_UML_HSOCK_DGRAM, peer,
+        std::chrono::milliseconds(timeoutMilliseconds));
+    if (result != 0) {
+        close(ends[1]);
+        return -darwinErrno(-result);
+    }
+    return ends[1];
+}
+
 /* The composer's port for a held display's layer lists. */
 constexpr std::uint32_t heldVideoLayersPort = 5564;
 
@@ -4370,6 +4436,7 @@ const kernarium_runtime_api runtimeApi {
     .send_stylus = runtimeSendStylus,
     .set_microphone_state_callback = runtimeSetMicrophoneStateCallback,
     .set_camera_mode = runtimeSetCameraMode,
+    .connect_guest_socket = runtimeConnectGuestSocket,
 };
 
 } // namespace

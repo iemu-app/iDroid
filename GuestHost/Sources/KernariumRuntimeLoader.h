@@ -401,6 +401,16 @@ int kernarium_runtime_loader_send_console_input(
 int kernarium_runtime_loader_connect_vsock(
     uint32_t port,
     uint32_t timeout_ms);
+/* Opens a socket of the guest's own network as Linux user `uid`; see
+ * kernarium_runtime_connect_guest_socket_function. Returns the host's end,
+ * which the caller owns, or a negated errno: -ENODEV when no runtime is
+ * loaded or no guest runs. It blocks, so call it away from the main thread. */
+int kernarium_runtime_loader_connect_guest_socket(
+    uint32_t uid,
+    uint32_t type,
+    const char* address,
+    uint32_t port,
+    uint32_t timeout_ms);
 /* Whether the runtime reads a held display's video layers from the guest's
  * composer; see kernarium_runtime_set_held_video_layers_function. Returns 0,
  * or -ENODEV when no runtime is loaded or no guest runs. */

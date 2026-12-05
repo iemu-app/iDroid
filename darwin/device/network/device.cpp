@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "device.hpp"
 
+#include "guest_sockets/guest_sockets.hpp"
 #include "host_network/host_network.hpp"
 #include "host_sockets/host_sockets.hpp"
 
@@ -86,6 +87,13 @@ HostNetwork *resolve_host_network() noexcept
 	const auto route = ::uml::routing::current_route();
 	const auto *context = static_cast<const ProviderContext *>(route.network);
 	return context == nullptr ? nullptr : context->host_network();
+}
+
+GuestSockets *resolve_guest_sockets() noexcept
+{
+	const auto route = ::uml::routing::current_route();
+	const auto *context = static_cast<const ProviderContext *>(route.network);
+	return context == nullptr ? nullptr : context->guest_sockets();
 }
 
 HostSockets *resolve_host_sockets() noexcept
@@ -294,4 +302,77 @@ extern "C" int darwin_uml_hnet_read(struct darwin_uml_hnet_state *state,
 		return -linux_enodev;
 	return network->read(state, interfaces, interface_capacity, addresses,
 			     address_capacity, routes, route_capacity);
+}
+
+/* Guest sockets: the host's sockets in the guest's own network. */
+namespace {
+
+template <typename Call>
+[[nodiscard]] auto with_guest_sockets(Call &&call) noexcept
+	-> decltype(call(std::declval<uml::network::GuestSockets &>()))
+{
+	auto *sockets = uml::network::resolve_guest_sockets();
+	if (sockets == nullptr)
+		return -linux_enosys;
+	return call(*sockets);
+}
+
+} // namespace
+
+extern "C" int darwin_uml_gsock_irq_fd(void)
+{
+	return with_guest_sockets([](auto &sockets) { return sockets.irq_fd(); });
+}
+
+extern "C" int darwin_uml_gsock_events(struct darwin_uml_hsock_event *events,
+				       unsigned int capacity)
+{
+	return with_guest_sockets([&](auto &sockets) {
+		return sockets.events(events, capacity);
+	});
+}
+
+extern "C" int darwin_uml_gsock_request(int socket,
+					struct darwin_uml_gsock_request *request)
+{
+	return with_guest_sockets([&](auto &sockets) {
+		return sockets.request(socket, request);
+	});
+}
+
+extern "C" int darwin_uml_gsock_connected(int socket, int result)
+{
+	return with_guest_sockets([&](auto &sockets) {
+		return sockets.connected(socket, result);
+	});
+}
+
+extern "C" long darwin_uml_gsock_read(int socket, void *buffer,
+				      unsigned long capacity)
+{
+	return with_guest_sockets([&](auto &sockets) -> long {
+		return sockets.read(socket, buffer, capacity);
+	});
+}
+
+extern "C" long darwin_uml_gsock_write(int socket, const void *buffer,
+				       unsigned long length)
+{
+	return with_guest_sockets([&](auto &sockets) -> long {
+		return sockets.write(socket, buffer, length);
+	});
+}
+
+extern "C" int darwin_uml_gsock_shutdown(int socket)
+{
+	return with_guest_sockets([&](auto &sockets) {
+		return sockets.shutdown(socket);
+	});
+}
+
+extern "C" int darwin_uml_gsock_end(int socket, int error)
+{
+	return with_guest_sockets([&](auto &sockets) {
+		return sockets.end(socket, error);
+	});
 }
