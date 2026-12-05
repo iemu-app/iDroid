@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Android product's KernelSU overlay, applied last by
+# `build/build-kernel.sh --product android --kernelsu`: the root variant of
+# the Android kernel. The kernel without it carries no KernelSU, and the iDroid
+# build refuses a kernel whose KernelSU settings differ from its Root choice.
+#
+# ReSukiSU's driver is built in with its manual hooks, which the line's source
+# calls directly: User-Mode Linux has no kprobes, and its system call tables
+# are read-only. On 6.8 and later the hooks for setresuid() and init.rc go
+# through those calls rather than LSM hooks, and the volume-down safe mode
+# keeps its input handler.
+CONFIG_KSU=y
+CONFIG_KSU_MANUAL_HOOK=y
+# CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK is not set
+# CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK is not set
+CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
+# The manager is trusted by iDroid's own signing certificate only: the size
+# in bytes and the SHA-256 of the certificate that signs the iDroid KernelSU
+# manager.
+# CONFIG_KSU_MANAGER_BUILTIN_KEYS is not set
+CONFIG_KSU_MANAGER_CERT_SIZE=749
+CONFIG_KSU_MANAGER_CERT_SHA256="320ab07bd2862fa04721df9a3933d9fb59f01f9c4e8c3bf4d65ccb37ed96637e"
+# The manager the image preloads, recognised before any update of it is
+# installed in /data/app.
+CONFIG_KSU_MANAGER_PRELOAD_PATH="/product/app/KernelSUManager/KernelSUManager.apk"
+CONFIG_KSU_MANAGER_PRELOAD_PACKAGE="com.resukisu.resukisu"

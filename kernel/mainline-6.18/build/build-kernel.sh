@@ -24,7 +24,7 @@ usage()
 	cat <<'EOF'
 Usage: kernel/mainline-6.18/build/build-kernel.sh \
        --build PATH [--slice arm64|x86_64] [--jobs N]
-       [--product linux|android] [--lockdep]
+       [--product linux|android] [--kernelsu] [--lockdep]
 
 The compiler, linker, make program, cross prefix, and tool overrides are
 configured through UML_KERNEL_{MAKE,CC,HOST_CC,LD,CROSS_COMPILE,AR,NM,OBJCOPY,
@@ -41,7 +41,9 @@ product uses config/android.fragment instead; it is the arm64 slice only, and
 the build refuses a configuration that lacks a symbol of
 config/android-required-builtins.txt or has one of
 config/android-forbidden-options.txt. Its kernel is published in the
-android-6.18 artifact family.
+android-6.18 artifact family. --kernelsu also applies
+config/android-kernelsu.fragment last, for the Android product's root
+variant with KernelSU built in; without it the kernel carries no KernelSU.
 The output directory must be outside the Linux source tree. Darwin host-tool
 compatibility is injected from kernel/mainline-6.18/build/toolchain/darwin-host.
 macOS, iOS Simulator, and physical iOS all use the same constrained native
@@ -60,6 +62,7 @@ BUILD_DIR=''
 SLICE=arm64
 PRODUCT=linux
 LOCKDEP=0
+KERNELSU=0
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--slice)
@@ -84,6 +87,10 @@ while [ "$#" -gt 0 ]; do
 		;;
 	--lockdep)
 		LOCKDEP=1
+		shift
+		;;
+	--kernelsu)
+		KERNELSU=1
 		shift
 		;;
 	-h|--help)
@@ -121,6 +128,8 @@ UML_KERNEL_SLICE=$SLICE
 }
 case "$PRODUCT" in
 linux)
+	[ "$KERNELSU" -eq 0 ] ||
+		fail "--kernelsu is available only for the android product"
 	PRODUCT_FRAGMENT="$CONFIG_DIR/mainline.fragment"
 	;;
 android)
@@ -306,6 +315,9 @@ fi
 if [ "$LOCKDEP" -eq 1 ]; then
 	set -- "$@" "$CONFIG_DIR/lockdep.fragment"
 fi
+if [ "$KERNELSU" -eq 1 ]; then
+	set -- "$@" "$CONFIG_DIR/android-kernelsu.fragment"
+fi
 uml_kernel_config_compose "$SOURCE_DIR" "$BUILD_DIR/.config" "$@" ||
 	fail "cannot compose the kernel configuration"
 run_make olddefconfig
@@ -330,4 +342,6 @@ if [ "$(uname -s)" = Darwin ]; then
 	python3 "$COMMON_ROOT/tooling/verify-console-input.py" \
 		--source "$SOURCE_DIR" --build "$BUILD_DIR"
 fi
-printf '%s\n' "built $PRODUCT $UML_KERNEL_SLICE 4k Darwin UML kernel: $BUILD_DIR/vmlinux"
+variant=''
+[ "$KERNELSU" -eq 0 ] || variant=' KernelSU'
+printf '%s\n' "built $PRODUCT$variant $UML_KERNEL_SLICE 4k Darwin UML kernel: $BUILD_DIR/vmlinux"

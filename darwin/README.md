@@ -70,6 +70,20 @@ GPT image without comparing rootfs release identity, and never searches for the
 Linux desktop image. Kernarium's runtime frameworks and defaults are in
 [`../Kernarium/README.md`](../Kernarium/README.md).
 
+## Host-private boot parameters
+
+A kernel argument `hostpriv.NAME=VALUE` (`hostpriv.NAME` means the value 1)
+is a setting for the kernel's own drivers that the guest must not see: the
+kernel takes it off before it assembles its command line
+(`arch/um/kernel/host_params.c`), so `/proc/cmdline`, the boot log, bootconfig
+and init's arguments and environment never carry it, and a driver reads it
+with `um_host_param("NAME")` (`asm/host_params.h`); the last value given for a
+name wins. `--root=off|on|safe` is KernelSU's switch: `on` passes
+`hostpriv.ksu=1`, which starts KernelSU in a kernel built with it (the Android
+product's root variant), `safe` passes `hostpriv.ksu=safe`, which starts it in
+its safe mode with modules disabled, and `off`, the default, passes nothing,
+which leaves the driver inert.
+
 ## Runtime, memory, and kernel loading
 
 Handle and run ownership, the vCPU carriers and host signal ownership, the

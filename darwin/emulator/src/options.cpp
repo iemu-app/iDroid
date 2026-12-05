@@ -33,6 +33,11 @@ constexpr std::string_view host_directory_read_only_prefix{
 /* The kernel parameter that turns the guest's host sockets on. */
 constexpr std::string_view host_sockets_kernel_argument{
 	"darwin_hostsock_kern.enable=1"};
+/* --root=off|on|safe: KernelSU in a kernel built with it, off by default.
+ * The kernel gets it as a host-private parameter (hostpriv.), which it keeps
+ * off its command line, so the guest cannot see the switch. */
+constexpr std::string_view root_prefix{"--root="};
+constexpr std::string_view root_kernel_prefix{"hostpriv.ksu="};
 namespace {
 
 [[nodiscard]] bool has_argument(
@@ -362,6 +367,21 @@ EmulatorOptions prepare_emulator_options(
 				prepared.valid = false;
 				return prepared;
 			}
+			continue;
+		}
+		if (argument.starts_with(root_prefix)) {
+			const auto value = argument.substr(root_prefix.size());
+			if (value != "off" && value != "on" && value != "safe") {
+				prepared.valid = false;
+				return prepared;
+			}
+			std::erase_if(prepared.arguments, [](const auto &kernel) {
+				return kernel.starts_with(root_kernel_prefix);
+			});
+			if (value != "off")
+				prepared.arguments.emplace_back(
+					std::string{root_kernel_prefix} +
+					(value == "on" ? "1" : "safe"));
 			continue;
 		}
 		if (argument == "--guest-top-byte-ignore") {

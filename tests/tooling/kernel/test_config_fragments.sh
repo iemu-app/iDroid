@@ -229,10 +229,38 @@ list_problems=$(awk '
 ' "$ANDROID_CONFIG_DIR/android-required-builtins.txt" \
 	"$ANDROID_CONFIG_DIR/android-forbidden-options.txt" \
 	"$ROOT_DIR/kernel/common/config/darwin-uml.fragment" \
-	"$ANDROID_CONFIG_DIR/android.fragment" </dev/null)
+	"$ANDROID_CONFIG_DIR/android.fragment" \
+	"$ANDROID_CONFIG_DIR/android-kernelsu.fragment" </dev/null)
 [ -z "$list_problems" ] || {
 	printf '%s\n' "$list_problems" >&2
 	fail "the Android symbol lists contradict the fragments"
+}
+
+# The Android root variant's overlay enables KernelSU and names nothing but
+# KernelSU's own symbols, so the two Android kernels differ in KernelSU alone;
+# no other fragment names one, so every other kernel carries none.
+grep -qx 'CONFIG_KSU=y' "$ANDROID_CONFIG_DIR/android-kernelsu.fragment" ||
+	fail "the KernelSU overlay does not enable CONFIG_KSU"
+kernelsu_problems=$(awk '
+	/^CONFIG_[A-Za-z0-9_]+=/ { symbol = substr($0, 1, index($0, "=") - 1) }
+	/^# CONFIG_[A-Za-z0-9_]+ is not set$/ { symbol = $2 }
+	!/^CONFIG_[A-Za-z0-9_]+=/ && !/^# CONFIG_[A-Za-z0-9_]+ is not set$/ { next }
+	{ kernelsu = symbol == "CONFIG_KSU" || symbol ~ /^CONFIG_KSU_/ }
+	FILENAME == ARGV[1] && !kernelsu {
+		print FILENAME ": " symbol " is not a KernelSU symbol"
+	}
+	FILENAME != ARGV[1] && kernelsu {
+		print FILENAME ": " symbol " belongs in the KernelSU overlay"
+	}
+' "$ANDROID_CONFIG_DIR/android-kernelsu.fragment" \
+	"$ROOT_DIR/kernel/common/config/darwin-uml.fragment" \
+	"$ANDROID_CONFIG_DIR/android.fragment" \
+	"$ANDROID_CONFIG_DIR/mainline.fragment" \
+	"$ANDROID_CONFIG_DIR/lockdep.fragment" \
+	"$ROOT_DIR/kernel/mainline-6.18/slices/x86_64/config/userspace.fragment" </dev/null)
+[ -z "$kernelsu_problems" ] || {
+	printf '%s\n' "$kernelsu_problems" >&2
+	fail "KernelSU settings are outside the Android root variant's overlay"
 }
 
 printf '%s\n' "kernel config fragment composition tests passed"

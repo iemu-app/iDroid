@@ -17,6 +17,9 @@ grep -F -- '--slice' "$TEST_ROOT/help.out" >/dev/null &&
 	grep -F 'arm64' "$TEST_ROOT/help.out" >/dev/null &&
 	grep -F 'x86_64' "$TEST_ROOT/help.out" >/dev/null ||
 	fail "build-kernel.sh does not document the slice selector"
+grep -F -- '--kernelsu' "$TEST_ROOT/help.out" >/dev/null &&
+	grep -F 'config/android-kernelsu.fragment' "$TEST_ROOT/help.out" >/dev/null ||
+	fail "build-kernel.sh does not document the KernelSU variant"
 expect_diagnostic 'kernel slice must be arm64 or x86_64' \
 	"$LINE_ROOT/build/build-kernel.sh" --slice invalid --build "$TEST_ROOT/invalid"
 
@@ -53,6 +56,9 @@ expect_diagnostic '--lockdep is not available for the android product' \
 	--build "$TEST_ROOT/build-android-lockdep" --lockdep
 expect_diagnostic '--product must be linux or android' \
 	env UML_KERNEL_JOBS=1 "$BUILD" --product desktop --build "$TEST_ROOT/build-desktop"
+# KernelSU is a variant of the Android product only.
+expect_diagnostic '--kernelsu is available only for the android product' \
+	env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-linux-kernelsu" --kernelsu
 
 # Each slice reads its own submodule, and an uninitialized one (the empty
 # directory a clone without --recursive leaves) is named with the command
