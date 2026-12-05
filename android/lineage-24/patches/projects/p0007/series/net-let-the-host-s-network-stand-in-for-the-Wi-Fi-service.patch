@@ -1097,10 +1097,10 @@ index 0000000000000000000000000000000000000000..c9b548e3b94ee605d2b97cb356a8be1a
 +    }
 +}
 diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
-index 12f5590866fbe94936cc055d0a681fa4859b2d54..a78c8342aad8270e09d300560ccb8d2adfebebc2 100644
+index 2d3285ebaaa358ad77c43e6b5d7a4285f17bfa56..e2236933ea2b42fc370ad33fffb650b16f711eda 100644
 --- a/services/java/com/android/server/SystemServer.java
 +++ b/services/java/com/android/server/SystemServer.java
-@@ -208,6 +208,7 @@ import com.android.server.midi.MidiService;
+@@ -209,6 +209,7 @@ import com.android.server.midi.MidiService;
  import com.android.server.modes.ContextualModeManagerService;
  import com.android.server.multisensory.MultisensoryService;
  import com.android.server.musicrecognition.MusicRecognitionManagerService;
@@ -1108,7 +1108,7 @@ index 12f5590866fbe94936cc055d0a681fa4859b2d54..a78c8342aad8270e09d300560ccb8d2a
  import com.android.server.net.NetworkManagementService;
  import com.android.server.net.NetworkPolicyManagerService;
  import com.android.server.net.watchlist.NetworkWatchlistService;
-@@ -2261,7 +2262,13 @@ public final class SystemServer implements Dumpable {
+@@ -2270,7 +2271,13 @@ public final class SystemServer implements Dumpable {
              }
              t.traceEnd();
  

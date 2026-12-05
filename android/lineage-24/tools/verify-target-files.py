@@ -45,9 +45,11 @@ EXT4_MAGIC = b"\x53\xef"
 # command line's androidboot.hardware.egl must name the same suffix.
 MESA_EGL_SUFFIX = "kernarium"
 MESA_GALLIUM_DRIVER = "venus_gallium_dri.so"
-# The product's one userspace ABI loads the stack from lib64, and the ABI
-# directory decides the machine check_mesa_gles_stack requires.
+# The 64-bit applications load the stack from lib64, and with 32-bit
+# applications an armeabi-v7a one loads it from lib. The ABI directory decides
+# the machine check_mesa_gles_stack requires.
 MESA_ABI_DIRECTORIES = {"lib64": android_image.EM_AARCH64}
+MULTILIB_MESA_ABI_DIRECTORIES = {**MESA_ABI_DIRECTORIES, "lib": android_image.EM_ARM}
 # The hardware video codecs: the vendor Codec2 service of external/v4l2_codec2
 # and the components it serves, two encoders and three decoders. The codec list
 # names exactly those, beside the updates to the software decoders' limits. The
@@ -130,22 +132,31 @@ FINGERPRINT_INSTANCES = (
     ("android.hardware.security.sharedsecret", "ISharedSecret/fingerprint"),
 )
 FINGERPRINT_HAL_OWNS_ENROLLMENTS = "config_fingerprintHalOwnsEnrollments"
-MESA_EGL_ENTRIES = {
-    f"VENDOR/{abi}/egl/lib{name}_{MESA_EGL_SUFFIX}.so"
-    for abi in MESA_ABI_DIRECTORIES
-    for name in ("EGL", "GLESv1_CM", "GLESv2")
-}
-MESA_ELF_ENTRIES = {
-    *(f"VENDOR/{abi}/{MESA_GALLIUM_DRIVER}" for abi in MESA_ABI_DIRECTORIES),
-    *MESA_EGL_ENTRIES,
-}
-# The Vulkan HAL and the buffer allocator and mapper Mesa queries through
-# gralloc: same-process HALs of each ABI.
-MESA_HAL_ENTRIES = {
-    f"VENDOR/{abi}/hw/{module}.so"
-    for abi in MESA_ABI_DIRECTORIES
-    for module in ("vulkan.virtio", "gralloc.minigbm", "mapper.minigbm")
-}
+def mesa_egl_entries(abis: dict[str, int]) -> set[str]:
+    return {
+        f"VENDOR/{abi}/egl/lib{name}_{MESA_EGL_SUFFIX}.so"
+        for abi in abis
+        for name in ("EGL", "GLESv1_CM", "GLESv2")
+    }
+
+
+def mesa_elf_entries(abis: dict[str, int]) -> set[str]:
+    return {*(f"VENDOR/{abi}/{MESA_GALLIUM_DRIVER}" for abi in abis), *mesa_egl_entries(abis)}
+
+
+def mesa_hal_entries(abis: dict[str, int]) -> set[str]:
+    """The Vulkan HAL and the buffer allocator and mapper Mesa queries through
+    gralloc: same-process HALs of each ABI."""
+    return {
+        f"VENDOR/{abi}/hw/{module}.so"
+        for abi in abis
+        for module in ("vulkan.virtio", "gralloc.minigbm", "mapper.minigbm")
+    }
+
+
+MESA_EGL_ENTRIES = mesa_egl_entries(MESA_ABI_DIRECTORIES)
+MESA_ELF_ENTRIES = mesa_elf_entries(MESA_ABI_DIRECTORIES)
+MESA_HAL_ENTRIES = mesa_hal_entries(MESA_ABI_DIRECTORIES)
 # The graphics HAL selections. The product init script copies each
 # androidboot.hardware.<name> into ro.hardware.<name> at early-init, so the
 # boot command line is each property's one writer and must name these values;
@@ -182,10 +193,10 @@ VENUS_DRIVER_DOMAINS = ("untrusted_app", "surfaceflinger", "shell")
 # directory it loaded its driver from.
 RETIRED_EGL_ENTRIES = {
     f"VENDOR/{abi}/egl/{name}.so"
-    for abi in MESA_ABI_DIRECTORIES
+    for abi in MULTILIB_MESA_ABI_DIRECTORIES
     for name in ("libGLES_mesa", "libEGL_mesa", "libGLESv1_CM_mesa", "libGLESv2_mesa")
 }
-RETIRED_DRI_DIRECTORIES = tuple(f"VENDOR/{abi}/dri/" for abi in MESA_ABI_DIRECTORIES)
+RETIRED_DRI_DIRECTORIES = tuple(f"VENDOR/{abi}/dri/" for abi in MULTILIB_MESA_ABI_DIRECTORIES)
 REQUIRED_SDK_APEX_ENTRIES = {
     "SYSTEM/apex/com.android.bt.apex",
     "SYSTEM/apex/com.android.devicelock.apex",
@@ -204,9 +215,15 @@ RENDERSCRIPT_RUNTIME_ENTRIES = {
     "SYSTEM/lib64/libRSDriver.so",
 }
 
-# The product runs 64-bit code only. The build writes each ABI list per
-# partition (ro.<partition>.product.cpu.abilist*), the 32-bit one empty, and the
-# runtime derives the unprefixed ones from them.
+# The product runs 64-bit code only, unless the iDroid build configuration the
+# image records (the build's config/idroid.config) chooses 32-bit applications:
+# the product then adds the arm second architecture (UML_ANDROID_MULTILIB,
+# BoardConfig.mk). main() reads the record before any check and every ABI check
+# holds the image to the product the record names. The build writes each ABI list
+# per partition (ro.<partition>.product.cpu.abilist*), the 32-bit one empty on
+# the 64-bit-only product, and the runtime derives the unprefixed ones from them.
+IDROID_BUILD_CONFIG = "PRODUCT/etc/idroid/build-config.txt"
+THIRTY_TWO_BIT_OPTION = "CONFIG_ABI_32BIT_APPS"
 ABI_PROPERTY = re.compile(
     r"ro\.(?:(?:system|vendor|odm)\.product|product)\.cpu\.(abi|abi2|abilist|abilist32|abilist64)"
 )
@@ -216,6 +233,13 @@ EXPECTED_ABIS = {
     "abilist": "arm64-v8a",
     "abilist32": "",
     "abilist64": "arm64-v8a",
+}
+# With 32-bit applications: armeabi-v7a and its armeabi fallback after the
+# 64-bit ABI.
+MULTILIB_EXPECTED_ABIS = {
+    **EXPECTED_ABIS,
+    "abilist": "arm64-v8a,armeabi-v7a,armeabi",
+    "abilist32": "armeabi-v7a,armeabi",
 }
 # Partitions whose build properties list the ABIs.
 ABI_LIST_PROPERTY_FILES = {
@@ -241,8 +265,52 @@ SECOND_ARCH_PROPERTY_PREFIXES = ("ro.bionic.2nd_", "dalvik.vm.isa.arm.")
 THIRTY_TWO_BIT_RUNTIME_ENTRIES = {
     "SYSTEM/bin/app_process32",
     "SYSTEM/bin/bootstrap/linker",
+    "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc",
 }
 THIRTY_TWO_BIT_RUNTIME_DIRECTORIES = ("SYSTEM/framework/arm/",)
+# With 32-bit applications the vendor properties describe both zygotes, the
+# 64-bit compiler ART Service runs for both instruction sets, and the second
+# architecture's variant for bionic and dex2oat: a Cortex-A53, whose ART
+# features (division, single-copy atomic LDRD and STRD, the Armv8 additions)
+# the AArch32 engine implements (darwin/cpu/arm64/aarch32/a32_profile.hpp).
+MULTILIB_VENDOR_PROPERTIES = {
+    "ro.zygote": "zygote64_32",
+    "dalvik.vm.dex2oat64.enabled": "true",
+    "ro.bionic.2nd_arch": "arm",
+    "ro.bionic.2nd_cpu_variant": "cortex-a53",
+    "dalvik.vm.isa.arm.variant": "cortex-a53",
+    "dalvik.vm.isa.arm.features": "default",
+}
+# The 32-bit runtime the image must then carry: the second zygote's process,
+# the bootstrap linker that starts 32-bit processes, ART's boot image of the
+# arm ISA, the multilib zygote script ro.zygote imports, and the product's own
+# definition of the secondary zygote, which replaces that script's.
+MULTILIB_REQUIRED_ENTRIES = {
+    *THIRTY_TWO_BIT_RUNTIME_ENTRIES,
+    "SYSTEM/framework/arm/boot.oat",
+    "SYSTEM/framework/arm/boot-framework.oat",
+    "SYSTEM/etc/init/hw/init.zygote64_32.rc",
+    *mesa_elf_entries(MULTILIB_MESA_ABI_DIRECTORIES),
+    *mesa_hal_entries(MULTILIB_MESA_ABI_DIRECTORIES),
+}
+# The secondary zygote does not start at boot (tools/kernarium_zygote_secondary.rc):
+# the product's definition replaces the multilib script's, disabled, a oneshot
+# that init never starts again, and with no onrestart, which would restart the
+# primary zygote and the system server when the system server stops it. The
+# system server starts and stops it (route p0007), as the system_ext property
+# says, and init.rc does not start it with the primary zygote (route p0045).
+SECONDARY_ZYGOTE_RC = "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc"
+SECONDARY_ZYGOTE_SERVICE = (
+    "service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin --zygote "
+    "--socket-name=zygote_secondary --enable-lazy-preload"
+)
+SECONDARY_ZYGOTE_OPTIONS = (
+    "override", "class main", "user root", "group root readproc reserved_disk",
+    "socket zygote_secondary stream 660 root system", "socket usap_pool_secondary stream 660 root system",
+    "disabled", "oneshot",
+)
+SECONDARY_ZYGOTE_ON_DEMAND = ("ro.zygote.secondary_on_demand", "true")
+INIT_RC = "SYSTEM/etc/init/hw/init.rc"
 
 
 REQUIRED_ENTRIES = {
@@ -401,6 +469,23 @@ WEBVIEW_PROVIDER_APKS = (
     "SYSTEM_EXT/app/IDroidWebView/IDroidWebView.apk",
 )
 APP_ISAS = {"arm64"}
+# With 32-bit applications the arm ISA adds to it.
+MULTILIB_APP_ISAS = {"arm64", "arm"}
+
+
+class AbiContract:
+    """What the image's ABI configuration requires: the 64-bit-only product, or
+    the one with 32-bit applications. main() sets ABI from the image's record."""
+
+    def __init__(self, thirty_two_bit: bool) -> None:
+        self.thirty_two_bit = thirty_two_bit
+        self.expected_abis = MULTILIB_EXPECTED_ABIS if thirty_two_bit else EXPECTED_ABIS
+        self.vendor_properties = MULTILIB_VENDOR_PROPERTIES if thirty_two_bit else VENDOR_ABI_PROPERTIES
+        self.app_isas = MULTILIB_APP_ISAS if thirty_two_bit else APP_ISAS
+        self.mesa_abi_directories = MULTILIB_MESA_ABI_DIRECTORIES if thirty_two_bit else MESA_ABI_DIRECTORIES
+
+
+ABI = AbiContract(False)
 DLKM_COMPONENTS = {"system_dlkm", "vendor_dlkm", "odm_dlkm"}
 DLKM_COMPATIBILITY_ENTRIES = {
     "RECOVERY/RAMDISK/odm_dlkm",
@@ -4369,8 +4454,16 @@ def check_app_dexpreopt(seen: set[str]) -> None:
         for artifact in app_preopt_paths(apk):
             if artifact not in seen:
                 fail(f"required application dexpreopt artifact is missing: {artifact}")
-    if not any(apk in seen for apk in WEBVIEW_PROVIDER_APKS):
+    providers = [apk for apk in WEBVIEW_PROVIDER_APKS if apk in seen]
+    if not providers:
         fail(f"no WebView provider: none of {', '.join(WEBVIEW_PROVIDER_APKS)}")
+    if ABI.thirty_two_bit:
+        # A provider carries libraries for both ABIs and runs in both, so ART Service would
+        # compile its second ISA on the first boot.
+        for apk in providers:
+            for artifact in app_preopt_paths(apk, "arm"):
+                if artifact not in seen:
+                    fail(f"required 32-bit application dexpreopt artifact is missing: {artifact}")
     homes = [apk for apk in HOME_APKS if apk in seen]
     if not homes:
         fail(f"no home screen: none of {', '.join(HOME_APKS)}")
@@ -4387,12 +4480,18 @@ def check_app_dexpreopt(seen: set[str]) -> None:
             continue
         if path.parts[-3] != "oat":
             continue
-        if path.parts[-2] not in APP_ISAS:
-            fail(f"application dexpreopt artifact is not for the product's one ISA, arm64: {path}")
+        if path.parts[-2] not in ABI.app_isas:
+            fail(f"application dexpreopt artifact is not for an ISA of the product "
+                 f"({', '.join(sorted(ABI.app_isas))}): {path}")
         companion_suffix = ".vdex" if path.suffix == ".odex" else ".odex"
         companion = str(path.with_suffix(companion_suffix))
         if companion not in seen:
             fail(f"application dexpreopt artifact lacks its pair: {path}")
+        if path.parts[-2] == "arm":
+            # The second ISA only ever adds to the first.
+            primary = path.parent.parent / "arm64" / path.name
+            if str(primary) not in seen:
+                fail(f"32-bit application dexpreopt artifact has no arm64 one: {path}")
 
 
 # The compiler filter of each preoptimized application (overlay/lineage_andarium.mk), as its odex records it:
@@ -6078,6 +6177,8 @@ DALVIK_VENDOR_PROPERTIES = (
 # them: each file is at least as long as the image its header describes (ImageHeader::image_size_, after
 # the magic, the version and three other 32-bit fields).
 BOOT_IMAGE_FILE = re.compile(r"^SYSTEM/framework/arm64/boot[^/]*\.art$")
+# With 32-bit applications the arm boot image, which the secondary zygote maps, too.
+MULTILIB_BOOT_IMAGE_FILE = re.compile(r"^SYSTEM/framework/arm(?:64)?/boot[^/]*\.art$")
 BOOT_IMAGE_MAGIC = b"art\n"
 BOOT_IMAGE_SIZE_OFFSET = 20
 DALVIK_JIT_LATER_PROPERTIES = ("ODM/etc/build.prop", "PRODUCT/etc/build.prop")
@@ -6189,8 +6290,9 @@ def check_dalvik_jit(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 
 def check_boot_image_storage(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """Every file of the boot image holds its image uncompressed."""
+    boot_image_file = MULTILIB_BOOT_IMAGE_FILE if ABI.thirty_two_bit else BOOT_IMAGE_FILE
     for name, info in sorted(infos.items()):
-        if not BOOT_IMAGE_FILE.match(name):
+        if not boot_image_file.match(name):
             continue
         with archive.open(info) as stream:
             header = stream.read(BOOT_IMAGE_SIZE_OFFSET + 4)
@@ -6340,10 +6442,10 @@ def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None
             fail(f"A/B update property is enabled in {info.filename}")
         abi_property = ABI_PROPERTY.fullmatch(key)
         if abi_property is not None:
-            expected = EXPECTED_ABIS[abi_property.group(1)]
+            expected = ABI.expected_abis[abi_property.group(1)]
             if value != expected:
                 fail(f"unexpected ABI in {info.filename}: {key}={value!r}, not {expected!r}")
-        if key == "ro.zygote" and value != VENDOR_ABI_PROPERTIES["ro.zygote"]:
+        if key == "ro.zygote" and value != ABI.vendor_properties["ro.zygote"]:
             fail(f"unexpected zygote in {info.filename}: {value}")
         if key == OVERLAY_THEME_PROPERTY:
             fail(
@@ -6380,40 +6482,103 @@ def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None
             )
 
 
+def thirty_two_bit_apps(archive: zipfile.ZipFile) -> bool:
+    """Whether the iDroid build configuration the image records chooses 32-bit
+    applications. An image without the record, or whose record predates the
+    option, is the 64-bit-only product."""
+    try:
+        info = archive.getinfo(IDROID_BUILD_CONFIG)
+    except KeyError:
+        return False
+    lines = read_small(archive, info).decode("utf-8", errors="strict").splitlines()
+    on, off = f"{THIRTY_TWO_BIT_OPTION}=y", f"# {THIRTY_TWO_BIT_OPTION} is not set"
+    if on in lines and off in lines:
+        fail(f"{IDROID_BUILD_CONFIG} both sets and leaves out {THIRTY_TWO_BIT_OPTION}")
+    return on in lines
+
+
 def check_abi_properties(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 ) -> None:
-    """The partitions state the one 64-bit ABI and an empty 32-bit list, the
-    vendor describes the 64-bit zygote and no second architecture, and no part
-    of a 32-bit runtime is present."""
+    """The partitions state the product's ABIs. On the 64-bit-only product the
+    32-bit list is empty, the vendor describes the 64-bit zygote and no second
+    architecture, and no part of a 32-bit runtime is present. With 32-bit
+    applications the vendor describes both zygotes and the second architecture,
+    the 32-bit runtime is present and the secondary zygote does not start at
+    boot (check_secondary_zygote)."""
     for name, partition in ABI_LIST_PROPERTY_FILES.items():
         properties = parse_properties(
             read_small(archive, infos[name]).decode("utf-8", errors="strict")
         )
         for suffix in ("abilist", "abilist32", "abilist64"):
             key = f"ro.{partition}.product.cpu.{suffix}"
-            if properties.get(key) != EXPECTED_ABIS[suffix]:
-                fail(f"{name} lacks {key}={EXPECTED_ABIS[suffix]}: {properties.get(key)!r}")
+            if properties.get(key) != ABI.expected_abis[suffix]:
+                fail(f"{name} lacks {key}={ABI.expected_abis[suffix]}: {properties.get(key)!r}")
     vendor = parse_properties(
         read_small(archive, infos["VENDOR/build.prop"]).decode("utf-8", errors="strict")
     )
-    for key, expected in VENDOR_ABI_PROPERTIES.items():
+    for key, expected in ABI.vendor_properties.items():
         if vendor.get(key) != expected:
             fail(f"VENDOR/build.prop lacks {key}={expected}: {vendor.get(key)!r}")
-    for key in sorted(vendor):
-        if key.startswith(SECOND_ARCH_PROPERTY_PREFIXES) and vendor[key]:
-            fail(f"VENDOR/build.prop describes a second architecture: {key}={vendor[key]}")
+    if not ABI.thirty_two_bit:
+        for key in sorted(vendor):
+            if key.startswith(SECOND_ARCH_PROPERTY_PREFIXES) and vendor[key]:
+                fail(f"VENDOR/build.prop describes a second architecture: {key}={vendor[key]}")
     if vendor.get(INCREMENTAL_PROPERTY) != "1":
         fail(f"VENDOR/build.prop lacks {INCREMENTAL_PROPERTY}=1: {vendor.get(INCREMENTAL_PROPERTY)!r}")
     system = parse_properties(
         read_small(archive, infos["SYSTEM/build.prop"]).decode("utf-8", errors="strict")
     )
-    if system.get("ro.product.cpu.abi") != EXPECTED_ABIS["abi"]:
+    if system.get("ro.product.cpu.abi") != ABI.expected_abis["abi"]:
         fail(f"SYSTEM/build.prop lacks ro.product.cpu.abi=arm64-v8a: {system.get('ro.product.cpu.abi')!r}")
-    for entry in sorted(infos):
-        if entry in THIRTY_TWO_BIT_RUNTIME_ENTRIES or entry.startswith(
-                THIRTY_TWO_BIT_RUNTIME_DIRECTORIES):
-            fail(f"32-bit runtime entry in a 64-bit-only product: {entry}")
+    if ABI.thirty_two_bit:
+        missing = sorted(MULTILIB_REQUIRED_ENTRIES - set(infos))
+        if missing:
+            fail(f"32-bit runtime entries are missing with 32-bit applications: {', '.join(missing)}")
+    else:
+        for entry in sorted(infos):
+            if entry in THIRTY_TWO_BIT_RUNTIME_ENTRIES or entry.startswith(
+                    THIRTY_TWO_BIT_RUNTIME_DIRECTORIES):
+                fail(f"32-bit runtime entry in a 64-bit-only product: {entry}")
+    check_secondary_zygote(archive, infos)
+
+
+def check_secondary_zygote(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """No product starts the secondary zygote at boot. init.rc never starts it;
+    with 32-bit applications the product's definition of it is disabled, a
+    oneshot and restarts nothing, and the system server starts it on demand.
+    The 64-bit-only product has neither the definition nor the property."""
+    init_rc = read_small(archive, infos[INIT_RC]).decode("utf-8", errors="strict")
+    for line in init_rc.splitlines():
+        words = line.split("#", 1)[0].split()
+        if words[:1] in (["start"], ["restart"]) and "zygote_secondary" in words[1:]:
+            fail(f"{INIT_RC} starts the secondary zygote: {line.strip()}")
+    system_ext = parse_properties(
+        read_small(archive, infos["SYSTEM_EXT/etc/build.prop"]).decode("utf-8", errors="strict")
+    )
+    key, value = SECONDARY_ZYGOTE_ON_DEMAND
+    if not ABI.thirty_two_bit:
+        if key in system_ext:
+            fail(f"SYSTEM_EXT/etc/build.prop sets {key} on the 64-bit-only product")
+        return
+    if system_ext.get(key) != value:
+        fail(f"SYSTEM_EXT/etc/build.prop lacks {key}={value}: the system server would not start "
+             f"the secondary zygote on demand")
+    text = read_small(archive, infos[SECONDARY_ZYGOTE_RC]).decode("utf-8", errors="strict")
+    lines = [line.split("#", 1)[0].strip() for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    if lines[:1] != [SECONDARY_ZYGOTE_SERVICE]:
+        fail(f"{SECONDARY_ZYGOTE_RC} does not define the secondary zygote as the multilib script does: "
+             f"{lines[:1]}")
+    options = lines[1:]
+    for option in SECONDARY_ZYGOTE_OPTIONS:
+        if option not in options:
+            fail(f"{SECONDARY_ZYGOTE_RC} lacks '{option}': the secondary zygote would start at boot, "
+                 "start again by itself or not replace the multilib script's definition")
+    for option in options:
+        if option.split()[0] in ("service", "on", "import", "onrestart", "critical"):
+            fail(f"{SECONDARY_ZYGOTE_RC} holds '{option}': the definition starts nothing, restarts "
+                 "nothing and stops nothing else")
 
 
 def check_erofs_policy(
@@ -6900,6 +7065,35 @@ def elf_directories(path: PurePosixPath) -> set[tuple[str, str]]:
     return set(zip(path.parts, path.parts[1:]))
 
 
+# The one 32-bit executable that does not carry the 32 stem suffix of a binary
+# built for both ABIs: the bootstrap linker that starts the first processes.
+ELF32_BIN_EXCEPTIONS = {"SYSTEM/bin/bootstrap/linker"}
+
+
+def elf32_placement_ok(path: PurePosixPath) -> bool:
+    """Whether a 32-bit ELF may sit at this target-files path, with 32-bit
+    applications.
+
+    The ABI directories hold the libraries: lib in a partition, and lib/arm
+    beside an application's own. ART writes its images and compiled code under
+    arm directories. An executable built for both ABIs takes the stem suffix
+    32, and the bootstrap linker is the one 32-bit executable without it.
+    Anything else is a 32-bit daemon, which the product does not have
+    (IGNORE_PREFER32_ON_DEVICE).
+    """
+    parts = path.parts
+    directories = elf_directories(path)
+    if len(parts) > 1 and parts[1] == "lib":
+        return True
+    if ("lib", "arm") in directories or ("oat", "arm") in directories:
+        return True
+    if parts[1:3] == ("framework", "arm"):
+        return True
+    if len(parts) > 2 and parts[1] == "bin":
+        return path.name.endswith("32") or str(path) in ELF32_BIN_EXCEPTIONS
+    return False
+
+
 def elf64_placement_ok(path: PurePosixPath) -> bool:
     """Whether a 64-bit ELF may sit at this target-files path: not in a lib
     directory, which only a 32-bit ABI uses."""
@@ -6915,29 +7109,69 @@ def check_target_elf(info: zipfile.ZipInfo, payload: bytes) -> None:
         return
     path = PurePosixPath(info.filename)
     if elf is android_image.ELF32:
-        fail(f"32-bit ELF in a 64-bit-only product: {info.filename}")
-    android_image.check_aarch64_elf_header(info.filename, payload, error)
-    if not elf64_placement_ok(path):
-        fail(f"64-bit ELF in a lib directory, which only a 32-bit ABI uses: {info.filename}")
+        if not ABI.thirty_two_bit:
+            fail(f"32-bit ELF in a 64-bit-only product: {info.filename}")
+        android_image.check_arm_elf_header(info.filename, payload, error)
+        if not elf32_placement_ok(path):
+            fail(f"32-bit ELF outside the 32-bit library and runtime paths: {info.filename}")
+    else:
+        android_image.check_aarch64_elf_header(info.filename, payload, error)
+        if not elf64_placement_ok(path):
+            fail(f"64-bit ELF in a lib directory, which only a 32-bit ABI uses: {info.filename}")
     android_image.check_load_alignment(info.filename, payload, error)
+
+
+# A 32-bit library of the graphics stack must be built with -D_FILE_OFFSET_BITS=64,
+# or its mmap of a DRM offset above 4 GiB (the Venus renderer's, the buffer
+# allocator's) passes a 32-bit off_t and fails with EINVAL. Bionic's headers
+# then rename these calls to their 64 suffix. The rule covers this stack alone:
+# the platform's own 32-bit libraries import plain mmap and lseek for offsets
+# that never leave 32 bits.
+LARGE_FILE_FUNCTIONS = ("mmap", "lseek")
+
+
+def check_large_file_imports(
+    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo], entry: str
+) -> None:
+    """Refuse a 32-bit stack library that imports mmap or lseek without the 64
+    suffix."""
+    if PurePosixPath(entry).parts[1] != "lib":
+        return
+    info = infos[entry]
+    plain = sorted(
+        set(LARGE_FILE_FUNCTIONS)
+        & android_image.elf_imports(info.filename, archive.read(info), error)
+    )
+    if plain:
+        fail(
+            f"32-bit {entry} imports {', '.join(plain)} instead of "
+            f"{', '.join(name + '64' for name in plain)}: it was built without "
+            "-D_FILE_OFFSET_BITS=64"
+        )
 
 
 def check_mesa_gles_stack(
     archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
 ) -> None:
-    for entry in sorted(MESA_ELF_ENTRIES | MESA_HAL_ENTRIES):
+    abis = ABI.mesa_abi_directories
+    for entry in sorted(mesa_elf_entries(abis) | mesa_hal_entries(abis)):
+        if entry not in infos:
+            fail(f"Mesa component is missing: {entry}")
         info = infos[entry]
         payload = read_elf_prefix(archive, info)
         if payload is None:
             fail(f"Mesa component is not an ELF file: {entry}")
         elf_type, machine = struct.unpack_from("<HH", payload, 16)
-        expected_machine = MESA_ABI_DIRECTORIES[PurePosixPath(entry).parts[1]]
+        expected_machine = abis[PurePosixPath(entry).parts[1]]
         if elf_type != ET_DYN or machine != expected_machine:
             fail(
-                f"Mesa component is not AArch64 ET_DYN: {entry}"
+                "Mesa component is not "
+                f"{'AArch64' if expected_machine == android_image.EM_AARCH64 else 'Arm'}"
+                f" ET_DYN: {entry}"
             )
         check_target_elf(info, payload)
-        if entry in MESA_EGL_ENTRIES:
+        check_large_file_imports(archive, infos, entry)
+        if entry in mesa_egl_entries(abis):
             needed = android_image.elf_needed(info.filename, archive.read(info), error)
             if MESA_GALLIUM_DRIVER not in needed:
                 fail(f"Mesa GLES component does not link the gallium driver: {entry}")
@@ -7006,6 +7240,8 @@ def main() -> None:
         fail(f"cannot open target-files archive: {error}")
 
     with archive:
+        global ABI
+        ABI = AbiContract(thirty_two_bit_apps(archive))
         for info in archive.infolist():
             path = safe_name(info.filename.rstrip("/"))
             canonical = str(path)
@@ -7098,7 +7334,8 @@ def main() -> None:
 
     print(
         f"verified AOSP 17 target files: {len(seen)} entries, "
-        f"{elf_count} target executables, {apex_count} APEX payloads"
+        f"{elf_count} target executables, {apex_count} APEX payloads, "
+        f"{'with' if ABI.thirty_two_bit else 'without'} 32-bit applications"
     )
 
 

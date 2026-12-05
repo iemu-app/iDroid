@@ -82,6 +82,14 @@ TARGET_DEDICATED_RECOVERY := true
 # There is no recovery: the host answers the bootloader message itself.
 TARGET_NO_RECOVERY := true
 
+# The iDroid fork's switches for this product and the ones it inherits, which
+# its build configuration writes beside its overlay (vendor/idroid). Only
+# UML_ANDROID_MULTILIB is one: with it true the board adds the arm second
+# architecture and the Cuttlefish topic (route p0001) inherits the multilib
+# core, for 32-bit applications. A tree without the fork builds the 64-bit-only
+# product.
+-include vendor/idroid/config/variables.mk
+
 # LineageOS switches, read while its configuration is inherited below. The
 # machine has no charger or fastboot transport, and no hardware to apply
 # effects to, so the matching defaults of the LineageOS product chain stay out.
@@ -963,6 +971,18 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 # overrides it from the next boot.
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.zygote.preload_after_system_server=true
+
+# With 32-bit applications the secondary zygote, which starts their processes,
+# does not start at boot: tools/kernarium_zygote_secondary.rc leaves it disabled
+# and restarts nothing when it stops, and the system server starts it the first
+# time a process needs the 32-bit ABI and stops it once none of its processes is
+# left (route p0007, ro.zygote.secondary_on_demand). init.rc no longer starts it
+# with the primary zygote (route p0045).
+ifeq ($(UML_ANDROID_MULTILIB),true)
+PRODUCT_PACKAGES += init.kernarium_zygote_secondary.rc
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    ro.zygote.secondary_on_demand=true
+endif
 
 # The privacy sandbox and on-device personalization ship their APIs only: each
 # APEX keeps its framework and system server jars and leaves out its

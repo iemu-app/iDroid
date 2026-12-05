@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The secondary zygote of a product with 32-bit applications
+# (UML_ANDROID_MULTILIB). It replaces the definition init.zygote64_32.rc gives
+# it, which ro.zygote=zygote64_32 imports, with the same process and sockets
+# but a different life: it is disabled, so no class starts it, and init.rc does
+# not start it with the primary zygote (route p0045); the system server starts it
+# with ctl.start the first time a process needs the 32-bit ABI and stops it with
+# ctl.stop once no process it forked is left (route p0007). It is a oneshot, so
+# init never starts it again by itself, and it restarts nothing when it stops:
+# the processes it forked live in their own cgroups and in the system server's
+# process group, and survive it.
+service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin --zygote --socket-name=zygote_secondary --enable-lazy-preload
+    override
+    class main
+    priority -20
+    user root
+    group root readproc reserved_disk
+    socket zygote_secondary stream 660 root system
+    socket usap_pool_secondary stream 660 root system
+    task_profiles ProcessCapacityHigh MaxPerformance
+    # The stdio implementation for arm32 stores fds in a short.
+    rlimit nofile 32768 32768
+    disabled
+    oneshot

@@ -104,6 +104,22 @@ def with_imports(payload: bytes, elf64: bool, imports: tuple[str, ...]) -> bytes
 # What a library of the graphics stack imports on the 64-bit target, where
 # Bionic has one off_t.
 LARGE_FILE_IMPORTS_64 = ("open", "mmap", "lseek", "munmap")
+# What it imports on the 32-bit target, built with -D_FILE_OFFSET_BITS=64.
+LARGE_FILE_IMPORTS_32 = ("open", "mmap64", "lseek64", "munmap")
+# The product's definition of the secondary zygote with 32-bit applications
+# (overlay/tools/kernarium_zygote_secondary.rc).
+SECONDARY_ZYGOTE_RC_TEXT = (
+    "# The secondary zygote, started on demand.\n"
+    "service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin --zygote "
+    "--socket-name=zygote_secondary --enable-lazy-preload\n"
+    "    override\n    class main\n    priority -20\n    user root\n"
+    "    group root readproc reserved_disk\n"
+    "    socket zygote_secondary stream 660 root system\n"
+    "    socket usap_pool_secondary stream 660 root system\n"
+    "    task_profiles ProcessCapacityHigh MaxPerformance\n"
+    "    rlimit nofile 32768 32768\n"
+    "    disabled\n    oneshot\n"
+)
 
 
 def synthetic_aarch64_elf(
@@ -1590,11 +1606,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           missing_video_ueventd: bool = False,
                           mesa_gles_alignment: int = 16384,
                           elf_edit: tuple[str, int, int] | None = None,
-                          abilist32: str = "",
-                          vendor_abilist32: str = "",
-                          zygote: str = "zygote64",
+                          abilist32: str | None = None,
+                          vendor_abilist32: str | None = None,
+                          zygote: str | None = None,
                           dex2oat64: bool = True,
-                          second_arch: bool = False,
+                          second_arch: bool | None = None,
+                          thirty_two_bit: bool = False,
+                          secondary_zygote_rc: str = SECONDARY_ZYGOTE_RC_TEXT,
+                          secondary_on_demand: bool | None = None,
+                          init_rc_extra: str = "",
                           camera_variant: str | None = None,
                           entries: dict[str, bytes | None] | None = None,
                           corrupt_member: str | None = None,
@@ -1606,6 +1626,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             # fixture is the wrong-configuration one, so that each variant is judged
             # on the options it lacks and not on a difference.
             kernel_config.write_text(kernel_config_text(kernel_config_variant))
+            # With 32-bit applications (the image's iDroid build configuration chooses
+            # ABI_32BIT_APPS) the ABI lists, the zygotes and the second architecture are
+            # the multilib product's unless a case states otherwise.
+            thirty_two_abis = "armeabi-v7a,armeabi" if thirty_two_bit else ""
+            abilist32 = thirty_two_abis if abilist32 is None else abilist32
+            vendor_abilist32 = thirty_two_abis if vendor_abilist32 is None else vendor_abilist32
+            zygote = ("zygote64_32" if thirty_two_bit else "zygote64") if zygote is None else zygote
+            second_arch = thirty_two_bit if second_arch is None else second_arch
+            secondary_on_demand = thirty_two_bit if secondary_on_demand is None else secondary_on_demand
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("BOOT/kernel", kernel.read_bytes())
                 archive.writestr("INIT_BOOT/RAMDISK/init", b"init")
@@ -1860,6 +1889,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 switches = SYSTEM_EXT_SERVICE_SWITCHES
                 if slim_apex_variant == "odp-on":
                     switches = switches.replace(b"odp_enabled=false", b"odp_enabled=true")
+                if secondary_on_demand:
+                    switches += b"ro.zygote.secondary_on_demand=true\n"
                 if slim_apex_variant != "missing-switches":
                     archive.writestr("SYSTEM_EXT/etc/build.prop", switches)
                 # The other SDK APEXes; the API-only ones are written above.
@@ -1904,7 +1935,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + ("on init\n    mkdir /metadata/prefetch\n"
                        "on early-init\n    restorecon /metadata\n    restorecon /metadata/misc\n"
                        if restorecon_variant == "second-action" else "")
-                    + "on post-fs-data\n    restorecon /data\n",
+                    + "on post-fs-data\n    restorecon /data\n"
+                    + init_rc_extra,
                 )
                 # The hardware timeout multiplier the launcher passes, which the
                 # copy defaults to 5 for a launch that passes none.
@@ -3490,7 +3522,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + ("dalvik.vm.dex2oat64.enabled=true\n" if dex2oat64 else "")
                     # A 64-bit-only build writes the bionic variants empty.
                     + ("ro.bionic.2nd_arch=arm\n" if second_arch else "ro.bionic.2nd_arch=\n")
-                    + "ro.bionic.2nd_cpu_variant=\n"
+                    + ("ro.bionic.2nd_cpu_variant=cortex-a53\n" if second_arch else "ro.bionic.2nd_cpu_variant=\n")
+                    + ("dalvik.vm.isa.arm.variant=cortex-a53\ndalvik.vm.isa.arm.features=default\n"
+                       if thirty_two_bit else "")
                     # post_process_props.py comments out a denylisted vendor property; the
                     # product denylists the unreliable present fence of the inherited config.
                     + "#ro.vendor.hwc.drm.present_fence_not_reliable=true\n"
@@ -3601,7 +3635,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 }[soc_variant])
                 archive.writestr(
                     "ODM/etc/build.prop",
-                    abi_properties("odm", "")
+                    abi_properties("odm", thirty_two_abis)
                     + "".join(
                         f"{name}={value}\n"
                         for name, value in soc_properties.items()
@@ -3775,6 +3809,37 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "SYSTEM/apex/com.android.hardware.rebootescrow.apex",
                         synthetic_apex(),
                     )
+            if thirty_two_bit:
+                # The 32-bit runtime, the 32-bit graphics stack, the WebView provider's arm
+                # artifacts and the product's definition of the secondary zygote.
+                stack = {
+                    "VENDOR/lib/venus_gallium_dri.so": synthetic_arm_elf(imports=LARGE_FILE_IMPORTS_32),
+                    **{f"VENDOR/lib/egl/lib{name}_kernarium.so": synthetic_arm_elf(
+                        needed=("venus_gallium_dri.so",), imports=LARGE_FILE_IMPORTS_32)
+                       for name in ("EGL", "GLESv1_CM", "GLESv2")},
+                    **{f"VENDOR/lib/hw/{hal}.so": synthetic_arm_elf(imports=LARGE_FILE_IMPORTS_32)
+                       for hal in ("vulkan.virtio", "gralloc.minigbm", "mapper.minigbm")},
+                }
+                providers = (webview_provider_apks[0],) if webview_providers is None else webview_providers
+                artifacts = {}
+                for apk in providers:
+                    stem = Path(apk).parent / "oat" / "arm" / Path(apk).stem
+                    artifacts[f"{stem}.odex"] = b"odex"
+                    artifacts[f"{stem}.vdex"] = b"vdex"
+                adjust_archive(path, {
+                    "PRODUCT/etc/idroid/build-config.txt": b"CONFIG_ROOT_NONE=y\nCONFIG_ABI_32BIT_APPS=y\n",
+                    "SYSTEM/bin/app_process32": synthetic_arm_elf(),
+                    "SYSTEM/bin/bootstrap/linker": synthetic_arm_elf(),
+                    "SYSTEM/framework/arm/boot.art": art_image_file(64, 64),
+                    "SYSTEM/framework/arm/boot.oat": synthetic_arm_elf(),
+                    "SYSTEM/framework/arm/boot-framework.oat": synthetic_arm_elf(),
+                    "SYSTEM/lib/libc.so": synthetic_arm_elf(),
+                    "SYSTEM/etc/init/hw/init.zygote64_32.rc":
+                        b"import /system/etc/init/hw/init.zygote64.rc\nservice zygote_secondary\n",
+                    "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc": secondary_zygote_rc.encode(),
+                    **stack,
+                    **artifacts,
+                })
             if entries:
                 adjust_archive(path, entries)
             if corrupt_member:
@@ -3903,6 +3968,22 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"a {variant} build with {description} verified wrongly: "
                         f"{result.returncode} {result.stdout}"
                     )
+
+        # With 32-bit applications, as the image's build configuration records them, the
+        # multilib product verifies, with either WebView provider.
+        for providers in (None, (webview_provider_apks[1],)):
+            fixture = root / f"thirty-two-bit-{len(providers or ())}.zip"
+            write_fixture(fixture, thirty_two_bit=True, webview_providers=providers)
+            result = run_tool(verifier, "--target-files", fixture, *kernel_options)
+            if result.returncode != 0 or "with 32-bit applications" not in result.stdout:
+                fail(f"a build with 32-bit applications failed: {result.stdout}")
+        # A configuration that leaves the option out is the 64-bit-only product.
+        fixture = root / "thirty-two-bit-left-out.zip"
+        write_fixture(fixture, entries={"PRODUCT/etc/idroid/build-config.txt":
+                                        b"# CONFIG_ABI_32BIT_APPS is not set\n"})
+        result = run_tool(verifier, "--target-files", fixture, *kernel_options)
+        if result.returncode != 0 or "without 32-bit applications" not in result.stdout:
+            fail(f"a build whose configuration leaves 32-bit applications out failed: {result.stdout}")
 
         # The boot image's files hold their images uncompressed.
         fixture = root / "uncompressed-boot-image.zip"
@@ -5738,10 +5819,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("32-bit-odex-cause",
              {"entries": {"SYSTEM_EXT/priv-app/Settings/oat/arm/Settings.odex": b"odex",
                           "SYSTEM_EXT/priv-app/Settings/oat/arm/Settings.vdex": b"vdex"}},
-             "not for the product's one ISA, arm64"),
+             r"not for an ISA of the product \(arm64\)"),
             ("unknown-isa-cause",
              {"entries": {"SYSTEM_EXT/priv-app/Settings/oat/x86_64/Settings.odex": b"odex"}},
-             "not for the product's one ISA, arm64"),
+             r"not for an ISA of the product \(arm64\)"),
             ("32-bit-elf-in-lib64-cause",
              {"entries": {"VENDOR/lib64/libfixture.so": synthetic_arm_elf()}},
              "32-bit ELF in a 64-bit-only product"),
@@ -5754,6 +5835,73 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("32-bit-zygote-process-cause",
              {"entries": {"SYSTEM/bin/app_process32": synthetic_arm_elf()}},
              "SYSTEM/bin/app_process32"),
+            ("on-demand-zygote-in-64-bit-only-product-cause",
+             {"entries": {"SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc":
+                          SECONDARY_ZYGOTE_RC_TEXT.encode()}},
+             "32-bit runtime entry in a 64-bit-only product: "
+             "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc"),
+            ("on-demand-property-in-64-bit-only-product-cause", {"secondary_on_demand": True},
+             "SYSTEM_EXT/etc/build.prop sets ro.zygote.secondary_on_demand on the 64-bit-only product"),
+            ("init-starts-secondary-zygote-cause",
+             {"init_rc_extra": "on zygote-start\n    start zygote\n    start zygote_secondary\n"},
+             "SYSTEM/etc/init/hw/init.rc starts the secondary zygote: start zygote_secondary"),
+            ("thirty-two-bit-zygote64-cause", {"thirty_two_bit": True, "zygote": "zygote64"},
+             "unexpected zygote in VENDOR/build.prop: zygote64"),
+            ("thirty-two-bit-abi-list-cause", {"thirty_two_bit": True, "abilist32": ""},
+             "unexpected ABI in SYSTEM/build.prop"),
+            ("thirty-two-bit-isa-variant-cause",
+             {"thirty_two_bit": True, "second_arch": False},
+             "VENDOR/build.prop lacks ro.bionic.2nd_arch=arm"),
+            ("thirty-two-bit-missing-zygote-process-cause",
+             {"thirty_two_bit": True, "entries": {"SYSTEM/bin/app_process32": None}},
+             "32-bit runtime entries are missing with 32-bit applications: SYSTEM/bin/app_process32"),
+            ("thirty-two-bit-missing-boot-image-cause",
+             {"thirty_two_bit": True, "entries": {"SYSTEM/framework/arm/boot-framework.oat": None}},
+             "32-bit runtime entries are missing.*SYSTEM/framework/arm/boot-framework.oat"),
+            ("thirty-two-bit-missing-zygote-definition-cause",
+             {"thirty_two_bit": True,
+              "entries": {"SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc": None}},
+             "32-bit runtime entries are missing.*init.kernarium_zygote_secondary.rc"),
+            ("thirty-two-bit-missing-vulkan-cause",
+             {"thirty_two_bit": True, "entries": {"VENDOR/lib/hw/vulkan.virtio.so": None}},
+             "VENDOR/lib/hw/vulkan.virtio.so"),
+            ("thirty-two-bit-hard-float-cause",
+             {"thirty_two_bit": True,
+              "entries": {"SYSTEM/lib/libm.so": synthetic_arm_elf(flags=0x05000400)}},
+             "hard-float, but armeabi-v7a is softfp: SYSTEM/lib/libm.so"),
+            ("thirty-two-bit-daemon-cause",
+             {"thirty_two_bit": True, "entries": {"SYSTEM/bin/mediaserver": synthetic_arm_elf()}},
+             "32-bit ELF outside the 32-bit library and runtime paths: SYSTEM/bin/mediaserver"),
+            ("thirty-two-bit-small-off-t-cause",
+             {"thirty_two_bit": True,
+              "entries": {"VENDOR/lib/hw/mapper.minigbm.so": synthetic_arm_elf(imports=LARGE_FILE_IMPORTS_64)}},
+             "imports lseek, mmap instead of lseek64, mmap64"),
+            ("thirty-two-bit-webview-without-arm-artifact-cause",
+             {"thirty_two_bit": True, "entries": {"PRODUCT/app/webview/oat/arm/webview.odex": None}},
+             "required 32-bit application dexpreopt artifact is missing: PRODUCT/app/webview/oat/arm/webview.odex"),
+            ("thirty-two-bit-on-demand-property-missing-cause",
+             {"thirty_two_bit": True, "secondary_on_demand": False},
+             "lacks ro.zygote.secondary_on_demand=true"),
+            ("thirty-two-bit-zygote-not-disabled-cause",
+             {"thirty_two_bit": True,
+              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT.replace("    disabled\n", "")},
+             "lacks 'disabled'"),
+            ("thirty-two-bit-zygote-not-oneshot-cause",
+             {"thirty_two_bit": True,
+              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT.replace("    oneshot\n", "")},
+             "lacks 'oneshot'"),
+            ("thirty-two-bit-zygote-not-override-cause",
+             {"thirty_two_bit": True,
+              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT.replace("    override\n", "")},
+             "lacks 'override'"),
+            ("thirty-two-bit-zygote-restarts-the-framework-cause",
+             {"thirty_two_bit": True,
+              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT + "    onrestart restart zygote\n"},
+             "holds 'onrestart restart zygote'"),
+            ("thirty-two-bit-zygote-started-at-boot-cause",
+             {"thirty_two_bit": True,
+              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT + "on zygote-start\n    start zygote_secondary\n"},
+             "holds 'on zygote-start'"),
             ("missing-video-encoder-service-cause",
              {"entries": {f"VENDOR/bin/hw/{video_service}": None}},
              "required entries are missing"),
@@ -7216,12 +7364,14 @@ def verify_framework_overlays(android_root: Path) -> None:
         fail(f"the manifest reader accepts a {label} manifest")
 
 
-def secondary_zygote_preloader_problems(added: str) -> list[str]:
-    """What is wrong with the added text of the topic that preloads the secondary zygote on demand.
+def secondary_zygote_topic_problems(added: str) -> list[str]:
+    """What is wrong with the added text of the topic that starts the secondary zygote on demand.
 
-    system_server waits for the preload task, and the stock task catches everything, so a failure
-    of the package lookup must fall back to the preload instead of reaching the task's future:
-    that rethrows into startOtherServices and restarts system_server."""
+    The system server stops the zygote only while no process it forked is left, looked at again
+    under the lock every process start holds, and waits for init to have killed it; it starts the
+    zygote only for a 32-bit ABI and waits for init a bounded time; it gives a zygote it starts the
+    configuration both zygotes had before it ran; and nothing at boot starts it: not the preload,
+    the WebView RELRO files or the USAP pool status."""
 
     def body(signature: str) -> str:
         start = added.find(signature)
@@ -7236,40 +7386,68 @@ def secondary_zygote_preloader_problems(added: str) -> list[str]:
         return ""
 
     problems = []
-    run, check, preload = body("void run()"), body("private void check("), body("private void preload()")
-    for name, text in (("run", run), ("check", check), ("preload", preload)):
+    stop = body("public boolean stopSecondaryZygoteIfIdle()")
+    start = body("private ZygoteState startSecondaryZygote()")
+    configure = body("private void configureSecondaryZygoteStartedOnDemand(")
+    for name, text in (("stopSecondaryZygoteIfIdle", stop), ("startSecondaryZygote", start),
+                       ("configureSecondaryZygoteStartedOnDemand", configure)):
         if not text:
             problems.append(f"the topic has no {name}()")
-    if run and not re.search(r"catch \(Exception \w+\) \{[^}]*\bpreload\(\);", run):
-        problems.append("run() does not fall back to the preload when the package lookup throws")
-    if check:
-        if not re.search(r"catch \(Exception \w+\) \{[^}]*\bneeded = true;", check):
-            problems.append("check() does not fall back to the preload when the lookup throws")
-        if "getPackageStateInternal(" not in check or "getPackageStates(" in check:
-            problems.append("check() must read the one package's state, not copy every state")
-    if preload and not re.search(r"try \{\s*mPackageManager\.removePackageListObserver\(this\);\s*\} catch \(Exception", preload):
-        problems.append("preload() lets a failure to remove the package observer skip the preload")
+    if stop:
+        locked = stop[stop.rfind("synchronized (mLock)"):]
+        stopping = locked.find('"ctl.stop"')
+        if stopping < 0 or "hasLiveChildren(pid)" not in locked[:stopping]:
+            problems.append("the zygote is stopped without looking at its children under the lock")
+        if not re.search(r'while \(new File\("/proc/" \+ pid\)\.exists\(\) && SystemClock\.uptimeMillis\(\) < deadline\)',
+                         locked[stopping:]):
+            problems.append("the stop does not wait for init to have killed the zygote")
+    if start and not re.search(r'"ctl\.start"[\s\S]*deadline[\s\S]*throw new IOException', start):
+        problems.append("the start does not bound its wait for init")
+    if configure:
+        for call in ("maybeSetApiDenylistExemptions", "maybeSetHiddenApiAccessLogSampleRate",
+                     "maybeSetHiddenApiAccessStatslogSampleRate", "tellBootCompleted"):
+            if call not in configure:
+                problems.append(f"a zygote started on demand misses {call}")
+    if "Arrays.asList(Build.SUPPORTED_32_BIT_ABIS).contains(abi)" not in added:
+        problems.append("an ABI the secondary zygote does not serve would start it")
+    if "if (mZygoteSecondarySocketAddress != null && !secondaryOnDemand()) {" not in added:
+        problems.append("the USAP pool status would start the secondary zygote")
+    if not re.search(r"abis32\.length == 0 \|\| ZygoteProcess\.secondaryZygoteStartsOnDemand\(\)\) \{\s*return;", added):
+        problems.append("the system server would preload the secondary zygote at boot")
+    if not re.search(r"SUPPORTED_32_BIT_ABIS\.length > 0\s*&& !ZygoteProcess\.secondaryZygoteStartsOnDemand\(\)", added):
+        problems.append("the 32-bit WebView RELRO file would start the secondary zygote at boot")
     return problems
 
 
 def verify_secondary_zygote_topic(android_root: Path) -> None:
-    """The frameworks/base topic that preloads the secondary zygote on demand cannot fail system_server."""
-    patches = sorted((android_root / "patches/projects/p0007/series").glob("zygote-preload-the-secondary-zygote-*.patch"))
+    """The frameworks/base topic that starts the secondary zygote on demand starts nothing at boot
+    and stops the zygote only when no process it forked is left."""
+    patches = sorted((android_root / "patches/projects/p0007/series").glob("zygote-start-the-secondary-zygote-*.patch"))
     if len(patches) != 1:
-        fail(f"p0007 has {len(patches)} secondary zygote preload patches, not one")
+        fail(f"p0007 has {len(patches)} secondary zygote patches, not one")
     text = patches[0].read_text()
     added = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
-    problems = secondary_zygote_preloader_problems(added)
+    problems = secondary_zygote_topic_problems(added)
     if problems:
-        fail("the secondary zygote preload topic: " + "; ".join(problems))
+        fail("the secondary zygote topic: " + "; ".join(problems))
     for label, edited in (
-        ("run() without its catch", re.sub(r"\} catch \(Exception ex\) \{\n\s*Slog\.e\(TAG, \"Unable to tell whether a package", "} finally { Slog.e(TAG, \"Unable to tell whether a package", added, count=1)),
-        ("check() that copies every state", added.replace("getPackageStateInternal(packageName)", "getPackageStates().get(packageName)")),
-        ("check() without its fallback", added.replace("needed = true;", "needed = false;")),
-        ("preload() that skips on a failed removal", added.replace("try {\n                mPackageManager.removePackageListObserver(this);\n            } catch (Exception ex) {", "{\n                mPackageManager.removePackageListObserver(this);\n            } if (false) {")),
+        ("a stop that does not look again under the lock",
+         added.replace("if (secondaryZygotePid() != pid || hasLiveChildren(pid)) {",
+                       "if (secondaryZygotePid() != pid) {")),
+        ("a stop that does not wait for init", added.replace(
+            "while (new File(\"/proc/\" + pid).exists() && SystemClock.uptimeMillis() < deadline) {",
+            "while (false) {")),
+        ("an unbounded start", added.replace(
+            'throw new IOException("The secondary zygote did not start", ex);', "continue;")),
+        ("a zygote that misses the statslog rate",
+         added.replace("        maybeSetHiddenApiAccessStatslogSampleRate(state);\n", "")),
+        ("a start for any ABI", added.replace("Arrays.asList(Build.SUPPORTED_32_BIT_ABIS).contains(abi)", "true")),
+        ("a USAP status that starts it", added.replace(
+            "if (mZygoteSecondarySocketAddress != null && !secondaryOnDemand()) {",
+            "if (mZygoteSecondarySocketAddress != null) {")),
     ):
-        if edited == added or not secondary_zygote_preloader_problems(edited):
-            fail(f"the secondary zygote preload check accepts {label}")
+        if edited == added or not secondary_zygote_topic_problems(edited):
+            fail(f"the secondary zygote topic check accepts {label}")
 
 
 DECODE_DELAYS_HEADER = "components/include/v4l2_codec2/components/DecodeDelays.h"
@@ -8570,6 +8748,65 @@ def verify_camerax_denylist_assertion(android_root: Path) -> None:
         if (result.returncode == 0) != accepted:
             fail(f"build-aosp.sh's CameraX denylist assertion answers {result.returncode} for the denylist "
                  f"{denylist!r}, not {'0' if accepted else '1'}: {result.stdout}{result.stderr}")
+
+
+def verify_abi_assertions(android_root: Path) -> None:
+    """build-aosp.sh holds the build to the product the iDroid build configuration records: with
+    ABI_32BIT_APPS the arm second architecture, 32-bit applications, daemons kept 64-bit and the
+    on-demand secondary zygote, and without it no second architecture. The record and the ABI
+    statements are run on their own, with a stubbed get_build_var, for each configuration and a
+    product that does not match it."""
+    script = (android_root / "build/build-aosp.sh").read_text()
+    record = re.search(r'^IDROID_BUILD_CONFIG=.*?^fi$', script, re.MULTILINE | re.DOTALL)
+    block = re.search(r'^if \[\[ "\$THIRTY_TWO_BIT_APPS" == true \]\]; then\n\t# 32-bit applications.*?^fi$',
+                      script, re.MULTILINE | re.DOTALL)
+    if record is None or block is None:
+        fail("build-aosp.sh no longer decides the ABIs from the iDroid build configuration")
+    multilib = {
+        "UML_ANDROID_MULTILIB": "true", "TARGET_2ND_ARCH": "arm", "TARGET_2ND_ARCH_VARIANT": "armv8-a",
+        "TARGET_2ND_CPU_VARIANT": "cortex-a53", "TARGET_2ND_CPU_ABI": "armeabi-v7a",
+        "TARGET_2ND_CPU_ABI2": "armeabi", "TARGET_SUPPORTS_32_BIT_APPS": "true",
+        "IGNORE_PREFER32_ON_DEVICE": "true",
+        "PRODUCT_SYSTEM_EXT_PROPERTIES": "ro.zygote.preload_after_system_server=true "
+                                         "ro.zygote.secondary_on_demand=true",
+    }
+    sixty_four = {"TARGET_SUPPORTS_32_BIT_APPS": "false"}
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        config = workspace / "vendor/idroid/config/build-config.txt"
+        for label, record_text, variables, accepted in (
+            ("a 64-bit-only build without the fork", None, sixty_four, True),
+            ("a 64-bit-only build the configuration chooses", "# CONFIG_ABI_32BIT_APPS is not set\n",
+             sixty_four, True),
+            ("a build with 32-bit applications", "CONFIG_ABI_32BIT_APPS=y\n", multilib, True),
+            ("a second architecture the configuration does not choose", None,
+             {**multilib, "UML_ANDROID_MULTILIB": ""}, False),
+            ("the switch without the configuration", "# CONFIG_ABI_32BIT_APPS is not set\n",
+             {**sixty_four, "UML_ANDROID_MULTILIB": "true"}, False),
+            ("32-bit applications without the switch", "CONFIG_ABI_32BIT_APPS=y\n", sixty_four, False),
+            ("32-bit daemons", "CONFIG_ABI_32BIT_APPS=y\n", {**multilib, "IGNORE_PREFER32_ON_DEVICE": ""}, False),
+            ("a hard-float CPU variant", "CONFIG_ABI_32BIT_APPS=y\n",
+             {**multilib, "TARGET_2ND_CPU_VARIANT": "generic"}, False),
+            ("no armeabi fallback", "CONFIG_ABI_32BIT_APPS=y\n", {**multilib, "TARGET_2ND_CPU_ABI2": ""}, False),
+            ("a zygote forced 64-bit", "CONFIG_ABI_32BIT_APPS=y\n", {**multilib, "ZYGOTE_FORCE_64": "true"}, False),
+            ("a secondary zygote started at boot", "CONFIG_ABI_32BIT_APPS=y\n",
+             {**multilib, "PRODUCT_SYSTEM_EXT_PROPERTIES": "ro.zygote.preload_after_system_server=true"}, False),
+        ):
+            if record_text is None:
+                config.unlink(missing_ok=True)
+            else:
+                config.parent.mkdir(parents=True, exist_ok=True)
+                config.write_text(record_text)
+            stub = "get_build_var() { case $1 in " + "".join(
+                f"{name}) printf %s {shlex.quote(value)} ;; " for name, value in variables.items()
+            ) + "*) ;; esac; }\n"
+            result = subprocess.run(
+                ["bash", "-c", stub + 'fail() { echo "failed: $*"; exit 1; }\n'
+                 + f"AOSP_SOURCE={shlex.quote(str(workspace))}\n" + record.group(0) + "\n" + block.group(0)],
+                capture_output=True, text=True, check=False)
+            if (result.returncode == 0) != accepted:
+                fail(f"build-aosp.sh's ABI assertions answer {result.returncode} for {label}, not "
+                     f"{'0' if accepted else '1'}: {result.stdout}{result.stderr}")
 
 
 def snapshot_tree(root: Path) -> dict[str, tuple[str, object]]:
@@ -10451,6 +10688,7 @@ def main() -> None:
     verify_network_stack_topic(android_root)
     verify_wifi_tracker_topic(android_root)
     verify_camerax_denylist_assertion(android_root)
+    verify_abi_assertions(android_root)
     verify_stale_build_properties(android_root)
     verify_media_codecs_overlay(android_root)
     verify_package_assertions(android_root)

@@ -61,10 +61,10 @@ index 2f740ba6c31413f8100e33b6dba946389e349cd4..1561e93865933301cddf355141cadc0d
          synchronized (sProviderLock) {
              return sPackageInfo;
 diff --git a/core/java/android/webkit/WebViewLibraryLoader.java b/core/java/android/webkit/WebViewLibraryLoader.java
-index 1a8745c4e73910db2299e2b088e0903582205748..5d0bb2f30f17ff6cc8700f95660436ce5127f501 100644
+index 4245151ed9456befd2d5bf02edebed356ce1bab4..0b77503155ab4c2b1a51be8f2d30e880e15d164d 100644
 --- a/core/java/android/webkit/WebViewLibraryLoader.java
 +++ b/core/java/android/webkit/WebViewLibraryLoader.java
-@@ -157,6 +157,10 @@ public class WebViewLibraryLoader {
+@@ -158,6 +158,10 @@ public class WebViewLibraryLoader {
              // Can't do anything with no filename, don't spawn any processes.
              return 0;
          }

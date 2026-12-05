@@ -79,7 +79,11 @@ a `--library` path, a directory before the last one as well, is resolved inside
 the image as the guest would resolve it (an absolute link from the image's root,
 `..` stopping there); a link never reaches a host file outside the unpacked
 image. A named file that is not a regular file of the image is refused, and a
-match that is not is listed in `skipped`. The OAT files of
+match that is not is listed in `skipped`. The list names A64 code only: an
+image with 32-bit applications also holds Arm ELF32 libraries (`lib/`),
+executables (`app_process32`, the bootstrap `linker`) and an `arm` boot image,
+which it never names, so they stay out of the blob. An AArch32 task never
+enters rewritten code (`run_aarch32`): the engine runs all 32-bit code. The OAT files of
 one boot image are mapped next to each other and call each other by direct
 branches, so a branch from a later file into an earlier one reaches below the
 library's own first byte. A direct branch to a target outside the library's

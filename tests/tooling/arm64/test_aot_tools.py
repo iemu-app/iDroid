@@ -621,6 +621,27 @@ class OatFileTests(unittest.TestCase):
             library, "EXIT_BRANCH_ABS"), 0)
 
 
+class LibraryListTests(unittest.TestCase):
+    """What tools/aot/libraries.txt may name."""
+
+    def test_the_list_names_no_32_bit_code(self) -> None:
+        # An image with 32-bit applications also holds Arm ELF32 libraries
+        # (lib/), executables (app_process32, the bootstrap linker) and an
+        # arm boot image and OAT files. The rewriter translates A64 code only
+        # and the engine runs the rest, so the list names none of them.
+        listing = pathlib.Path(__file__).resolve().parents[3] / "tools/aot/libraries.txt"
+        entries = [line.split(None, 1) for line in listing.read_text().splitlines()
+                   if line.strip() and not line.startswith("#")]
+        self.assertTrue(entries)
+        for kind, path in entries:
+            parts = pathlib.PurePosixPath(path.strip()).parts
+            with self.subTest(path):
+                self.assertNotIn("lib", parts)
+                self.assertNotIn("arm", parts)
+                self.assertFalse(parts[-1].endswith("32"))
+                self.assertNotEqual(parts[-2:], ("bootstrap", "linker"))
+
+
 class LibraryPatternTests(unittest.TestCase):
     """A library path may end in a pattern: every file it matches, in name
     order, except the ones that hold no code."""

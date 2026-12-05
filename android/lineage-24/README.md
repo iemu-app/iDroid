@@ -65,14 +65,30 @@ product leaves out, chiefly the Cuttlefish virtual hardware that has no Darwin
 UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
 `UML vCPU`, which joined are the host's name for its virtual CPU.
 
-- **ABIs.** 64-bit only: `arm64-v8a`, with one zygote (`zygote64`). An
-  application whose native libraries are all 32-bit does not install. The
-  kernel runs 4 KiB pages, as every arm64 guest does. ABI support does not lower
-  the minimum installable target SDK; test an older APK with
-  `adb install --bypass-low-target-sdk-block`. Route `p0048` (bionic) allows the
-  old 32-bit `getdents` system call (ARM 141) in the application seccomp policy,
-  which a 32-bit program an application starts inherits: the one line of the
-  allowlist that Android 17 dropped; nothing else of the policy changes.
+- **ABIs.** By default 64-bit only: `arm64-v8a`, with one zygote (`zygote64`),
+  and an application whose native libraries are all 32-bit does not install.
+  When the product sets `UML_ANDROID_MULTILIB` (the iDroid build option
+  `ABI_32BIT_APPS`, through `vendor/idroid/config/variables.mk`), the board adds
+  the arm second architecture (ARMv8-A, Cortex-A53, softfp) and the Cuttlefish
+  topic of route `p0001` the multilib core: the ABIs are `arm64-v8a`,
+  `armeabi-v7a` and `armeabi`, in that order (`zygote64_32`). Daemons, HALs and
+  the ramdisks stay 64-bit (`IGNORE_PREFER32_ON_DEVICE`); applications, the
+  secondary zygote and the libraries they load, Mesa's GLES, EGL and Vulkan
+  drivers and the graphics mapper among them, also have 32-bit builds. The
+  secondary zygote does not start at boot: `tools/kernarium_zygote_secondary.rc`
+  defines it disabled, a oneshot that restarts nothing, init.rc does not start
+  it (route `p0045`), and the system server starts it the first time a process
+  needs a 32-bit ABI and stops it once no process it forked is left
+  (`ro.zygote.secondary_on_demand`, route `p0007`). `build/build-aosp.sh` and
+  the target-files verifier hold a build to the configuration its iDroid
+  `build-config.txt` records, and with neither the record nor the option a
+  build is the 64-bit-only product. The host AOT rewrites A64 code only, and the
+  engine runs 32-bit code. The kernel runs 4 KiB pages, as every arm64 guest
+  does. ABI support does not lower the minimum installable target SDK; test an
+  older APK with `adb install --bypass-low-target-sdk-block`. Route `p0048`
+  (bionic) allows the old 32-bit `getdents` system call (ARM 141) in the
+  application seccomp policy, which a 32-bit process inherits: the one line of
+  the allowlist that Android 17 dropped; nothing else of the policy changes.
 - **Applications.** Settings, a home screen, Files, Package Installer and the
   LineageOS WebView. There is no browser, app store or
   install restriction, no microG, and no Google apps, services or closed-source

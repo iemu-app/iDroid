@@ -23,9 +23,10 @@ installs them (first-boot-oat.mk) and a manifest. The verify subcommand checks
 a packaged target-files tree: every APK with dex code must carry artifacts, and
 the ones this tool produced must match the manifest byte for byte.
 
-The product runs 64-bit code only, so every package runs in arm64 and gets
-one artifact pair, for that ISA. A package whose native libraries are all
-32-bit could not be installed, and the build refuses it.
+Every package the tool compiles runs in arm64 and gets one artifact pair, for
+that ISA. A package whose native libraries are all 32-bit would run in arm: a
+64-bit-only product could not install it, and one with 32-bit applications
+would compile it on the first boot, so the build refuses it either way.
 
 Soong dexpreopts an application for its first target, so a product records an
 application invocation for arm64, which the tool takes as its template.
@@ -354,13 +355,13 @@ def preinstalled_isas(package: Package) -> set[str]:
 
 def resolve_isas(package: Package) -> None:
     """Set the ISAs the package runs in: arm64, unless its native libraries are
-    all 32-bit, which this product cannot run."""
+    all 32-bit, which the tool does not compile."""
     abis = embedded_abis(package.host_apk)
     preinstalled = preinstalled_isas(package)
     if (abis or preinstalled) and "arm64-v8a" not in abis and PRIMARY_ISA not in preinstalled:
         thirty_two = sorted(abis & set(THIRTY_TWO_BIT_ABIS)) or sorted(preinstalled)
         fail(f"{package.device_location} has only 32-bit native libraries ({', '.join(thirty_two)}), "
-             "which a 64-bit-only product cannot run")
+             "which the tool does not compile: it would run in arm, and first boot would compile it")
     package.isas = (PRIMARY_ISA,)
 
 
