@@ -428,10 +428,8 @@ struct GuestHardwareInputTests {
 
     @Test func aViewWithoutAnInputLeavesEveryTouchToTheTouchscreen() {
         let view = GuestMetalView(frame: CGRect(x: 0, y: 0, width: 200, height: 100), device: nil)
-        var reports = 0
-        view.touchDidBegin = { reports += 1 }
         view.touchesBegan([UITouch()], with: nil)
-        #expect(reports == 1)
+        view.touchesEnded([UITouch()], with: nil)
         #expect(view.hardwareInput == nil)
     }
 

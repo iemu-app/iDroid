@@ -67,6 +67,20 @@ final class AndariumProcess {
     }
 }
 
+/// The scene's window. Every touch that begins anywhere in it, whichever
+/// view takes it (the guest's display, a view of a region of it, a view over
+/// it, or Andarium's own), passes `touchBegan` once the window has delivered
+/// it, so what reacts to touches in general (`SessionTouches`) sees them all.
+final class AndariumWindow: UIWindow {
+    var touchBegan: (@MainActor (UITouch) -> Void)?
+
+    override func sendEvent(_ event: UIEvent) {
+        super.sendEvent(event)
+        guard event.type == .touches, let touchBegan, let touches = event.allTouches else { return }
+        for touch in touches where touch.phase == .began { touchBegan(touch) }
+    }
+}
+
 final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     /// The process's model, which this scene shows.
@@ -102,7 +116,10 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
         model.screenDidChange(
             nativeScale: Double(scene.screen.nativeScale),
             maximumFramesPerSecond: scene.screen.maximumFramesPerSecond)
-        let window = UIWindow(windowScene: scene)
+        let window = AndariumWindow(windowScene: scene)
+        window.touchBegan = { [weak model] touch in
+            if let model { SessionTouches.began(touch, model: model) }
+        }
         window.rootViewController = AndariumHostingController(
             rootView: RootView(entry: entry).environment(model), model: model)
         self.window = window

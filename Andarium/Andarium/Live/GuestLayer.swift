@@ -80,20 +80,16 @@ struct GuestLayer: View {
         var display = GuestDisplayView(
             scale: model.resolution,
             accessibility: accessibility,
-            // A touch beside the side keys reaches the guest, and
-            // puts the keys away, as it does Home's dock left out over
-            // an app; one on a screen that is off wakes it.
-            touchDidBegin: {
-                model.session.closeSideKeys()
-                NativeLauncher.current?.guestTouched()
-                (model.driver as? LiveRuntime)?.touchBegan()
-            },
             // The application's views under the regions the guest leaves to
             // it, and the video layers' view for picture in picture.
             displayLayerView: Self.regionView,
-            // A web view's touches that start in Android's back gesture
-            // bands reach the guest too.
-            regionTouchCopy: { GuestWebViews.shared.copiesTouch(region: Int($0), at: $1) },
+            // Android gets a copy of every touch on a view of its screen
+            // that iOS draws, which its owner of the region drops: a web
+            // page's (where the guest's WebViews take copies) and Home's.
+            // What reacts to touches on the iOS side is `SessionTouches`.
+            regionTouchCopy: { id, _ in
+                GuestWebViews.shared.copiesTouch(region: Int(id)) ?? (NativeLauncher.regionView(Int(id)) != nil)
+            },
             videoViewDidChange: { (model.driver as? LiveRuntime)?.videoViewDidChange($0) },
             // The hardware keyboard and mouse: the display takes the
             // keys and the system pointer, except while a sheet or an

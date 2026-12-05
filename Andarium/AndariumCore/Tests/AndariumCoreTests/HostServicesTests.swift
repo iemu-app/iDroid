@@ -213,7 +213,7 @@ struct HostServicesTests {
                                 href: "https://example.org/", src: "https://example.org/a.png", title: "例")),
             .webView(.longPressAnswer(request: 24, handled: true)),
             .webView(.edges(id: 7, bands: .init(left: 63, right: 1107))),
-            .webView(.edges(id: 7, bands: .none)),
+            .webView(.edges(id: 7, bands: .init(left: 0, right: 0))),
             .shareReceive(.init(id: 3, target: "com.example/.Share", text: "https://example.org", subject: "Look",
                                 files: [.init(name: "a.jpg", mime: "image/jpeg", size: 3)])),
             .shareReceive(.init(id: 4)),

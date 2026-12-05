@@ -205,10 +205,6 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     /// What VoiceOver makes of the display; nil leaves it out of VoiceOver,
     /// as while another screen covers it.
     var accessibility: GuestDisplayAccessibility?
-    /// Told each time touches begin on the display, after their contacts have
-    /// gone to the guest. An application that draws controls over the display
-    /// uses it to put them away when a touch lands on the guest instead.
-    var touchDidBegin: (@MainActor () -> Void)?
     /// The application's view for a region of the display the guest leaves to
     /// it, by the region's id; nil leaves the region empty. The view stays the
     /// application's: it is put under the guest's display while the region is
@@ -248,7 +244,6 @@ struct GuestDisplayView: UIViewControllerRepresentable {
             ? GuestMetalView(frame: .zero, device: device)
             : TextGuestMetalView(frame: .zero, device: device)
         view.viewDidLayout = viewDidLayout
-        view.touchDidBegin = touchDidBegin
         view.contactDidChange = contactDidChange
         view.scale = scale
         view.isPaused = true
@@ -274,7 +269,6 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         controller.displayLayerView = displayLayerView
         controller.regionTouchCopy = regionTouchCopy
         controller.videoViewDidChange = videoViewDidChange
-        view.touchDidBegin = touchDidBegin
         view.contactDidChange = contactDidChange
         view.scale = scale
         view.hardwareInput = hardwareInput
@@ -599,12 +593,18 @@ private extension Notification.Name {
     )
 }
 
+/// What a touch that begins on a view lands on, of the guest's screen: the
+/// display itself, the view of a region the guest leaves to the application
+/// (under the display), or a view the application put over the display.
+enum GuestDisplayTouchPlace: Equatable {
+    case display, region, overlay
+}
+
 class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
     var viewDidLayout: (@MainActor (
         GuestMetalView,
         GuestDisplayGeometry
     ) -> Void)?
-    var touchDidBegin: (@MainActor () -> Void)?
     var contactDidChange: (@MainActor (_ slot: Int, _ pressed: Bool) -> Void)?
     var scale = GuestDisplayScale.points
     @objc private(set) var umlGuestResizeInProgress = false
@@ -851,6 +851,20 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         )
     }
 
+    /// Where a touch that begins on `view` (the view UIKit gave it) lands on
+    /// a guest's screen; nil for a view of no display. An application that
+    /// watches every touch of its window reads it there, whichever view
+    /// takes the touch.
+    static func place(of view: UIView) -> GuestDisplayTouchPlace? {
+        var current: UIView? = view
+        while let candidate = current {
+            if candidate is GuestMetalView { return candidate === view ? .display : .overlay }
+            if candidate is GuestDisplayContainerView { return .region }
+            current = candidate.superview
+        }
+        return nil
+    }
+
     /// A touch inside a region where the guest's frame is transparent belongs
     /// to the application's view under it; anywhere else, to the guest.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -1011,7 +1025,6 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         }
         beginContacts(fingers)
         forward(pointerTouches, .began, event)
-        touchDidBegin?()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {

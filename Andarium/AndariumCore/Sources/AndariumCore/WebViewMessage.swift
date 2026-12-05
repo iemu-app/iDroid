@@ -97,8 +97,8 @@ public enum WebViewMessage: Equatable, Sendable {
     /// Whether the application took the long press of `longPress` itself.
     case longPressAnswer(request: Int, handled: Bool)
     /// Where Android's back gesture starts, as the WebView's window sees it
-    /// (a guest that names `webview.edges`): a touch on the view that starts
-    /// there goes to the guest's touchscreen too (`WebViewTouchCopies`).
+    /// (a guest that names `webview.edges`). The host copies every touch on
+    /// a web view to the guest and reads nothing of it.
     case edges(id: Int, bands: WebViewBackBands)
     /// Whether the WebView's client answers its pages' requests itself
     /// (`shouldInterceptRequest`) and follows their loads (`onLoadResource`),
@@ -180,8 +180,8 @@ public enum WebViewMessage: Equatable, Sendable {
     /// the application serves itself (`WebViewClient.shouldInterceptRequest`).
     public static let guestSchemes = ["guest-file", "guest-content", "guest-http", "guest-https"]
 
-    /// The capability of a guest whose WebViews report the back gesture's
-    /// bands (`edges`) and take the touches copied to them.
+    /// The capability of a guest whose WebViews take the touches copied to
+    /// them (and report the back gesture's bands, `edges`).
     public static let edgesCapability = "webview.edges"
 
     /// The capability of a guest and a host that take the newer messages
@@ -638,5 +638,21 @@ public struct WebCookie: Equatable, Sendable {
         self.init(name: name, value: fields["value"] as? String ?? "", domain: domain,
                   path: fields["path"] as? String ?? "/", secure: fields["secure"] as? Bool ?? false,
                   httpOnly: fields["httpOnly"] as? Bool ?? false, expires: fields["expires"] as? Int ?? 0)
+    }
+}
+
+/// Where Android's back gesture starts across the guest's display, as an
+/// Android WebView's window sees it (`webview.edges`), in the display's
+/// pixels: below `left`, and from `right` on. A side without a band is 0.
+public struct WebViewBackBands: Equatable, Sendable {
+    /// The largest edge a band may have, past any display's width.
+    public static let largestEdge = 1 << 16
+
+    public var left: Int
+    public var right: Int
+
+    public init(left: Int, right: Int) {
+        self.left = min(max(left, 0), Self.largestEdge)
+        self.right = min(max(right, 0), Self.largestEdge)
     }
 }

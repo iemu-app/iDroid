@@ -70,8 +70,8 @@ final class SessionState {
     var storageReady: Bool?
     var showStats = false
     var readout = Readout()
-    /// The side keys are open. The session owns it because a touch on the
-    /// guest's display, which is another view, closes them.
+    /// The side keys are open. The session owns it because a touch anywhere
+    /// else in the window, which another view takes, closes them.
     var sideKeysOpen = false
     /// The edge the side keys are on, which they report as they appear and
     /// move; nil where they are not on an edge (the key rail). The words that
@@ -96,8 +96,16 @@ final class SessionState {
     /// The address the preview shows, from the range reserved for examples.
     static let previewAddress = "198.51.100.23"
 
-    /// Puts the side keys away. A touch that begins on the guest's display
-    /// calls it, so the touch both reaches Android and closes the keys.
+    /// Where the open side keys are, in the window; null while they are closed.
+    @ObservationIgnored var sideKeysFrame = CGRect.null
+
+    /// Whether `point`, in the window, is on the open side keys.
+    func onSideKeys(_ point: CGPoint) -> Bool {
+        sideKeysOpen && sideKeysFrame.contains(point)
+    }
+
+    /// Puts the side keys away. A touch that begins anywhere but on the open
+    /// keys calls it (`SessionTouches`), and still reaches whatever takes it.
     func closeSideKeys() {
         guard sideKeysOpen else { return }
         withAnimation(SideKeysOverlay.motion) { sideKeysOpen = false }

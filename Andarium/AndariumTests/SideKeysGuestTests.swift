@@ -9,12 +9,13 @@ import UIKit
 /// Opt-in (`ANDARIUM_SIDE_KEYS_TESTS=1`, selecting only this suite): a real
 /// Android behind the production scene root with the side keys open. UIKit
 /// hit-tests each point of a touch in the real window, the test hands the
-/// touches that reach the guest's display to that real view, and the guest's
-/// touchscreen node shows what Android received.
+/// touches that reach the guest's display to that real view and then, as
+/// `AndariumWindow` does, to `SessionTouches`, and the guest's touchscreen
+/// node shows what Android received.
 ///
 /// A touch beside the open keys must reach the display; the first event of
 /// its contact must arrive at Android, with the keys already closed once the
-/// display has handled the beginning. A tap, a swipe and two fingers each do
+/// window has handled the beginning. A tap, a swipe and two fingers each do
 /// that. A point on a key must stay with the keys.
 @MainActor
 struct SideKeysGuestTests {
@@ -95,6 +96,9 @@ struct SideKeysGuestTests {
         guard ProcessInfo.processInfo.environment["ANDARIUM_SIDE_KEYS_TESTS"] == "1" else { return }
         try await withAndroidGuest { model, operations in
             _ = try await operations.shell("input keyevent KEYCODE_WAKEUP")
+            // An app Android draws itself: the native Home is a view iOS draws
+            // under the display, which takes touches where the frame is clear.
+            _ = try await operations.shell("am start -W -a android.settings.SETTINGS")
             let node = try await touchscreenNode(operations)
             #expect(await eventually(seconds: 60) { model.phase == .running(.normal) })
 
@@ -119,6 +123,12 @@ struct SideKeysGuestTests {
                 let touch = Finger()
                 touch.point = guest.convert(point, from: window)
                 return touch
+            }
+            /// A touch that begins on the display, as the window delivers it:
+            /// the display first, then the window's place for touches.
+            @MainActor func begin(_ touch: Finger) {
+                guest.touchesBegan([touch], with: nil)
+                SessionTouches.began(touch, model: model)
             }
             /// The fraction of the display's width a contact reported at `point`.
             let range = Double(KERNARIUM_RUNTIME_TOUCH_MAXIMUM) + 1
@@ -151,7 +161,7 @@ struct SideKeysGuestTests {
             for point in keyPoints { #expect(!reachesDisplay(point), "a key at \(point) lets the touch through") }
             let tapped = try await reading(operations, node: node) {
                 let touch = finger(at: tap)
-                guest.touchesBegan([touch], with: nil)
+                begin(touch)
                 #expect(!model.session.sideKeysOpen, "the keys closed with the beginning of the touch")
                 try await Task.sleep(for: .milliseconds(120))
                 guest.touchesEnded([touch], with: nil)
@@ -171,7 +181,7 @@ struct SideKeysGuestTests {
             #expect(reachesDisplay(swipeFrom))
             let swiped = try await reading(operations, node: node) {
                 let touch = finger(at: swipeFrom)
-                guest.touchesBegan([touch], with: nil)
+                begin(touch)
                 #expect(!model.session.sideKeysOpen)
                 for step in 1...12 {
                     let t = CGFloat(step) / 12
@@ -196,9 +206,9 @@ struct SideKeysGuestTests {
             try await openKeys()
             let pinched = try await reading(operations, node: node) {
                 let first = finger(at: swipeFrom), other = finger(at: second)
-                guest.touchesBegan([first], with: nil)
+                begin(first)
                 #expect(!model.session.sideKeysOpen)
-                guest.touchesBegan([other], with: nil)
+                begin(other)
                 try await Task.sleep(for: .milliseconds(120))
                 other.point = guest.convert(inWindow(width * 0.70, height * 0.30), from: window)
                 guest.touchesMoved([other], with: nil)

@@ -8,9 +8,9 @@ import UIKit
 @testable import Andarium
 
 /// The open side keys take touches only on the keys. A touch that begins
-/// anywhere else reaches the guest's display, which reports it to the session,
-/// and the session closes the keys. The tip beside the closed keys goes with
-/// them.
+/// anywhere else reaches what it would with them closed, and the window's
+/// one place for touches (`SessionTouches`) closes the keys, whichever view
+/// takes it. The tip beside the closed keys goes with them.
 @MainActor
 @Suite(.serialized)
 struct SideKeysTouchTests {
@@ -41,19 +41,19 @@ struct SideKeysTouchTests {
         #expect(!SessionState().sideKeysOpen)
     }
 
-    // MARK: The display's report
+    // MARK: Where a touch lands
 
-    @Test func aTouchThatBeginsOnTheDisplayIsReportedOnce() {
-        let view = GuestMetalView(frame: CGRect(x: 0, y: 0, width: 200, height: 100), device: nil)
-        var reports = 0
-        view.touchDidBegin = { reports += 1 }
-        view.touchesBegan([UITouch()], with: nil)
-        #expect(reports == 1)
-        // Moving and lifting are not beginnings.
-        view.touchesMoved([UITouch()], with: nil)
-        view.touchesEnded([UITouch()], with: nil)
-        view.touchesCancelled([UITouch()], with: nil)
-        #expect(reports == 1)
+    @Test func aViewOfNoDisplayIsAndariumsAndTheOpenKeysAreTheirs() {
+        let session = SessionState()
+        let view = UIView()
+        #expect(SessionTouches.place(of: view, at: CGPoint(x: 10, y: 10), session: session) == .andarium)
+        #expect(SessionTouches.place(of: nil, at: CGPoint(x: 10, y: 10), session: session) == .andarium)
+        session.sideKeysFrame = CGRect(x: 0, y: 0, width: 50, height: 50)
+        // Closed keys hold no place.
+        #expect(SessionTouches.place(of: view, at: CGPoint(x: 10, y: 10), session: session) == .andarium)
+        session.sideKeysOpen = true
+        #expect(SessionTouches.place(of: view, at: CGPoint(x: 10, y: 10), session: session) == .sideKeys)
+        #expect(SessionTouches.place(of: view, at: CGPoint(x: 60, y: 10), session: session) == .andarium)
     }
 
     // MARK: The keys over the real display
@@ -207,9 +207,26 @@ struct SideKeysTouchTests {
             #expect(!run.reachesGuest(point), "\(name) at \(point) reached the guest")
         }
 
-        // A touch beginning on the display closes the keys, as the display's
-        // report does.
-        run.guest.touchesBegan([UITouch()], with: nil)
+        // The window's place for touches: on a key the keys stay; on the
+        // display, on a view of a region under it, on the launcher's views
+        // over it, and on Andarium's own views, they close.
+        for point in [run.window(powerX, powerY), run.window(settingsX, homeY)] {
+            let view = run.lease.window.hitTest(point, with: nil)
+            #expect(SessionTouches.place(of: view, at: point, session: model.session) == .sideKeys, "\(point)")
+        }
+        let region = UIView(), launcher = UIView()
+        run.guest.superview?.insertSubview(region, belowSubview: run.guest)
+        run.guest.addSubview(launcher)
+        defer {
+            region.removeFromSuperview()
+            launcher.removeFromSuperview()
+        }
+        let elsewhere = CGPoint(x: 1, y: 1)
+        #expect(SessionTouches.place(of: run.guest, at: far, session: model.session) == .screen)
+        #expect(SessionTouches.place(of: region, at: elsewhere, session: model.session) == .screen)
+        #expect(SessionTouches.place(of: launcher, at: elsewhere, session: model.session) == .launcher)
+        #expect(SessionTouches.place(of: run.root, at: elsewhere, session: model.session) == .andarium)
+        SessionTouches.began(UITouch(), model: model)
         #expect(await eventually { !model.session.sideKeysOpen })
         try await Task.sleep(for: .milliseconds(600))
         run.root.layoutIfNeeded()

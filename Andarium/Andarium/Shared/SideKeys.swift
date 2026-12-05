@@ -34,9 +34,11 @@ enum KeysEdge: Equatable {
 /// VoiceOver moves them with the closed keys' actions.
 ///
 /// Only the keys take touches, and the tip beside the closed keys on its own
-/// card. While they are open, a touch anywhere else reaches the guest as it
-/// would with them closed, and the guest's display closes the keys when it
-/// receives that touch (`SessionState.closeSideKeys`).
+/// card. While they are open, a touch anywhere else reaches what it would with
+/// them closed (the guest's display, a view of Android's screen that iOS
+/// draws, the launcher's views over it) and closes the keys: the window hands
+/// every touch to `SessionTouches`, which leaves those on the open group
+/// (`SessionState.sideKeysFrame`) alone.
 struct SideKeysOverlay: View {
     /// How the keys open and close.
     static let motion = Animation.spring(duration: 0.36, bounce: 0.22)
@@ -131,6 +133,13 @@ struct SideKeysOverlay: View {
                     setOpen(false)
                     focus = .closed
                 }
+                // Where the group is, for the window's touches: one there is the keys'.
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    model?.session.sideKeysFrame = frame
+                }
+                .onDisappear { model?.session.sideKeysFrame = .null }
                 .position(x: edgeX + inward * (KeyMetrics.edgeGap + groupWidth / 2), y: openY)
             } else {
                 ClosedKeys(space: keysSpace, leading: leading)

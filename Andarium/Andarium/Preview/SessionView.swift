@@ -68,9 +68,6 @@ struct SessionView: View {
                         .frame(width: plan.guest.width, height: plan.guest.height)
                         .clipped()
                         .guestScreenAccessibility(model.session.reader, edge: model.session.keysEdge, offered: model.offersScreenReader)
-                        // As on the device, a touch on the guest closes the keys
-                        // and still reaches the guest.
-                        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.session.closeSideKeys() })
                         .offset(x: plan.guest.minX - origin.x, y: plan.guest.minY - origin.y)
                     FoldSessionOverlay(
                         plan: plan, mode: mode, lit: screen != .off, actions: keyActions,
@@ -87,9 +84,6 @@ struct SessionView: View {
                     .ignoresSafeArea(.keyboard)
                     .clipped()
                     .guestScreenAccessibility(model.session.reader, edge: model.session.keysEdge, offered: model.offersScreenReader)
-                    // As on the device, a touch on the guest closes the keys and
-                    // still reaches the guest.
-                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.session.closeSideKeys() })
             }
             .overlay(alignment: .top) {
                 if model.session.showStats {

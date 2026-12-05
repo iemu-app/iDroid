@@ -14,9 +14,10 @@ import WebKit
 /// application gives its pages (`addJavascriptInterface`'s objects, AndroidX
 /// WebKit's message listeners and document start scripts) goes into each
 /// document as user scripts, in that order (`WebViewInjection`). A web view
-/// keeps every touch it takes; one that starts in Android's back gesture
-/// bands goes to the guest's touchscreen as well (`WebViewTouchCopies`), so
-/// that SystemUI's back gesture works over a page. With a guest that names
+/// keeps every touch it takes, and the guest's touchscreen gets a copy of it
+/// where the guest's WebViews take copies (`takesTouchCopies`): the Android
+/// WebView drops it, and the rest of Android sees its screen touched
+/// (SystemUI's back gesture, a popup that closes at a touch beside it). With a guest that names
 /// `webview.api` (`WebViewAPIMessage`), the application answers a page's
 /// dialogs, file inputs and requests for the camera, the microphone and the
 /// position first, as Android's WebView asks its clients; the device's own
@@ -28,8 +29,9 @@ final class GuestWebViews: NSObject {
 
     /// Sends a report to the guest; nil while no guest takes them.
     var send: ((WebViewMessage) -> Void)?
-    /// Which touches on the web views go to the guest's touchscreen too.
-    var touchCopies = WebViewTouchCopies()
+    /// Whether the guest's WebViews take the touches copied to them
+    /// (`WebViewMessage.edgesCapability`).
+    var takesTouchCopies = false
     /// Whether the guest takes the newer messages (`webview.api`).
     var apiOffered = false
     /// The person's choice for a device of the guest; nil without one.
@@ -248,10 +250,10 @@ final class GuestWebViews: NSObject {
         entries[id]?.container
     }
 
-    /// Whether a finger that begins at `point`, in the guest's pixels, on the
-    /// view of region `id` goes to the guest's touchscreen as well.
-    func copiesTouch(region id: Int, at point: CGPoint) -> Bool {
-        entries[id] != nil && touchCopies.copies(id, x: Double(point.x))
+    /// Whether a finger that begins on the view of region `id` goes to the
+    /// guest's touchscreen as well; nil for a region that is no web view's.
+    func copiesTouch(region id: Int) -> Bool? {
+        entries[id] != nil ? takesTouchCopies : nil
     }
 
     func handle(_ message: WebViewMessage) {
@@ -454,9 +456,9 @@ final class GuestWebViews: NSObject {
             Self.discard(opened.view)
         case let .longPressAnswer(request, handled):
             pressAnswers.removeValue(forKey: request)?.resume(returning: handled)
-        case let .edges(id, bands):
-            guard entries[id] != nil else { return }
-            touchCopies.update(id, bands)
+        case .edges:
+            // Every touch is copied; where the back gesture starts no longer matters.
+            break
         case let .api(message):
             handleAPI(message)
         case let .intercept(id, requests, resources):
@@ -619,7 +621,6 @@ final class GuestWebViews: NSObject {
     /// The guest went away: so do its web views.
     func removeAll() {
         for id in Array(entries.keys) { destroy(id) }
-        touchCopies = WebViewTouchCopies()
         for (_, waiting) in decisions { waiting.resume(returning: .cancel) }
         decisions.removeAll()
         for (_, waiting) in invocations { waiting.resume(returning: nil) }
@@ -739,7 +740,6 @@ final class GuestWebViews: NSObject {
     }
 
     private func destroy(_ id: Int) {
-        touchCopies.remove(id)
         for (number, load) in proxyLoads where load.id == id {
             proxyLoads[number] = nil
             load.end(failed: true)

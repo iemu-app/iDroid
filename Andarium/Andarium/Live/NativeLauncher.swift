@@ -953,8 +953,9 @@ final class NativeLauncher {
         if dockShown { settleDock(shown: false) }
     }
 
-    /// A touch reached the guest: a dock left out over the app goes.
-    func guestTouched() {
+    /// A touch on Android's screen, not on the launcher's own views over it
+    /// (`SessionTouches`): a dock left out over the app goes.
+    func screenTouched() {
         if !overviewShown { putDockAway() }
     }
 

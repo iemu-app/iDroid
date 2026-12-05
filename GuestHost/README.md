@@ -159,13 +159,14 @@ cancelled in the guest instead of released (`GuestTouchPath.cancel()` and
 `GuestTouchContacts.cancelAll()`, which call the runtime's `cancel_touch`), so
 no tap or click follows; the guest-side contract is in
 [`Kernarium/README.md`](../Kernarium/README.md#devices-and-display). An
-application that draws controls over the display passes `touchDidBegin`, which
-the display calls after it has sent the contacts of each touch that begins on
-it; Kernarium passes none. A touch on the view of a region the guest leaves to
-the application stays that view's; an application that passes
-`regionTouchCopy` chooses, as a finger begins there, whether the guest's
-touchscreen gets the touch as well, as a contact of its own to its end, while
-the view keeps it (Andarium does it for its web views); Kernarium passes none. An application that passes `accessibility`
+application that reacts to every touch of its window, whichever view takes it,
+reads where a touch landed with `GuestMetalView.place(of:)`: the display, a
+region's view, or a view it put over the display. A touch on the view of a
+region the guest leaves to the application stays that view's; an application
+that passes `regionTouchCopy` chooses, as a finger begins there, whether the
+guest's touchscreen gets the touch as well, as a contact of its own to its end,
+while the view keeps it (Andarium copies every one); Kernarium passes none. An
+application that passes `accessibility`
 (`GuestDisplayAccessibility`, in its own words) makes the display one VoiceOver
 element with the application's `value`; activating it sends the guest no touch.
 With `directTouch` the display is instead a container of one child element that
