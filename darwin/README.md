@@ -314,7 +314,10 @@ crossing them is neutral, and every result is a Linux errno.
   passes routing and the netfilter hooks a local packet passes, and every send
   and receive passes the socket's cgroup skb programs; a drop fails the call
   with `EPERM`. Matches on later packets (counts, lengths, flags) and NAT see
-  nothing; `darwin_hostsock_kern.filter=0` turns the stand-ins off.
+  nothing: the stand-ins are untracked, so conntrack and NAT leave them alone
+  and a conntrack state match (`ct state`, `-m conntrack`) sees `UNTRACKED`.
+  A connection or datagram the guest has no route for passes only the cgroup
+  programs. `darwin_hostsock_kern.filter=0` turns the stand-ins off.
 - A socket that, before it has connected, listened or moved data, addresses
   the user network (10.0.2.0/24, in a run that has one), a link-local,
   multicast or broadcast address, binds a privileged UDP port, binds a device
@@ -389,6 +392,32 @@ host listener on the same port, whose connections enter from the peer's
 address (the router's for a peer on the host's loopback). Other IP protocols,
 multicast and broadcast do not leave the guest, and the host's own services
 are reachable only through the address of another of its interfaces.
+
+### Guest sockets
+
+A host component can open a TCP or UDP socket of the guest's own network
+stack: `network/guest_sockets` queues the request (a Linux uid, the type and
+a peer address) and the kernel (`CONFIG_UML_DARWIN_GUEST_SOCKETS`, the bridge
+entries `darwin_uml_gsock_*`) creates the socket in the initial network
+namespace under that uid's credentials, with no capabilities. The socket is a
+file opened as that user, so its `sk_uid` and owner are the uid: the cgroup
+programs that admit a socket, Android's uid eBPF programs, `-m owner` and
+`meta skuid` rules, uid routing rules (a VPN's uid ranges), netfilter and
+conntrack apply as to an application's socket, and in tproxy mode the packets
+leave through `hostnet0` or a tun device as usual. It is a kernel socket to
+SELinux, which checks nothing on it. The kernel connects without
+blocking, reports the result, and relays bytes (or datagrams) between the
+socket and a host descriptor: what the descriptor delivers is sent, what the
+socket receives is written to it, and an end of stream on either side shuts
+the other's sending side. Nothing in guest userspace takes part.
+
+`kernarium_runtime_api.connect_guest_socket` (runtime API 53) returns one end
+of a Unix socket pair (a stream for TCP, datagrams for UDP) connected through
+such a socket, or a negated Darwin errno. The macOS launchers take
+`--guest-socket-forward=HOSTPORT,UID,ADDRESS,PORT`, repeatable: each
+connection to 127.0.0.1:HOSTPORT becomes a guest TCP connection of UID to
+ADDRESS (an IPv4 or IPv6 literal) and PORT, for tests of per-user rules.
+`network-guest-sockets` checks the host side.
 
 ### Host directories
 

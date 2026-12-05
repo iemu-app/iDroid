@@ -173,6 +173,7 @@ final class HostServices {
             endEditing()
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
+            GuestWebViews.shared.dns = .standard
             launcher.end()
             adbKeys.disconnect()
             accessibility.disconnect()
@@ -238,6 +239,7 @@ final class HostServices {
             networkPath = nil
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
+            GuestWebViews.shared.dns = .standard
             launcher.disconnected()
             adbKeys.disconnect()
             accessibility.disconnect()
@@ -335,6 +337,8 @@ final class HostServices {
         case let .message(.accessibility(message)):
             guard capabilities.contains(AndroidAccessibilityMessage.capability) else { return }
             accessibility.handle(message)
+        case let .message(.networkDNS(dns)):
+            GuestWebViews.shared.dns = dns
         case .message:
             break
         }

@@ -89,6 +89,9 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// The device's network: metered on a cellular, expensive or constrained
     /// path.
     case networkState(metered: Bool)
+    /// The guest's name servers, for its users' lookups (`GuestDNS`): sent
+    /// when the guest connects and whenever they change.
+    case networkDNS(GuestDNS)
     /// An Android notification, for the device's; the same key again updates it.
     case notificationPost(GuestNotification)
     /// Android removed the notification.
@@ -635,6 +638,9 @@ public enum HostServicesMessage: Equatable, Sendable {
             }
         case let .networkState(metered):
             header = ["t": "network.state", "metered": metered]
+        case let .networkDNS(dns):
+            header = dns.fields
+            header["t"] = "net.dns"
         case let .notificationPost(notification):
             header = ["t": "notification.post", "key": notification.key, "package": notification.package,
                       "app": notification.app, "title": notification.title, "text": notification.text,
@@ -900,6 +906,8 @@ public enum HostServicesMessage: Equatable, Sendable {
             return .geocodeReply(request: request, .addresses(results.map(GeocodedAddress.init(fields:))))
         case "network.state":
             return .networkState(metered: fields["metered"] as? Bool ?? false)
+        case "net.dns":
+            return .networkDNS(try GuestDNS(fields: fields))
         case "notification.post":
             guard let key = fields["key"] as? String else { throw Failure.malformed }
             return .notificationPost(GuestNotification(
@@ -1273,6 +1281,7 @@ public final class HostServicesStream: @unchecked Sendable {
         "location", "geocode", "network", "notifications", "share.receive", "webview", WebViewMessage.edgesCapability,
         WebViewMessage.apiCapability,
         WebViewMessage.proxyCapability,
+        GuestDNS.capability,
         "nowplaying", "pip",
         "speech", "link", "launcher", "screen", SpellRequest.capability, AndroidAccessibilityMessage.capability,
         HostServicesMessage.backgroundCapability,

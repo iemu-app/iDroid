@@ -5,6 +5,7 @@
 
 namespace uml::network {
 
+class GuestSockets;
 class HostNetwork;
 class HostSockets;
 
@@ -44,6 +45,16 @@ public:
 	{
 		return host_network_;
 	}
+	/* The sockets the host opens in the guest's own network, or none.
+	 * Set and cleared with the host sockets. */
+	void set_guest_sockets(GuestSockets *sockets) noexcept
+	{
+		guest_sockets_ = sockets;
+	}
+	[[nodiscard]] GuestSockets *guest_sockets() const noexcept
+	{
+		return guest_sockets_;
+	}
 	/* The run's host directories (darwin/device/files), opaque here: the
 	 * run's host services ride its one device route. */
 	void set_host_directories(void *directories) noexcept
@@ -59,6 +70,7 @@ private:
 	Provider provider_;
 	HostSockets *host_sockets_{};
 	HostNetwork *host_network_{};
+	GuestSockets *guest_sockets_{};
 	void *host_directories_{};
 };
 
@@ -68,5 +80,7 @@ private:
 [[nodiscard]] HostSockets *resolve_host_sockets() noexcept;
 
 [[nodiscard]] HostNetwork *resolve_host_network() noexcept;
+
+[[nodiscard]] GuestSockets *resolve_guest_sockets() noexcept;
 
 } // namespace uml::network

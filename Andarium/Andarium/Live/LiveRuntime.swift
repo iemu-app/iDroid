@@ -742,6 +742,8 @@ final class LiveRuntime: RuntimeDriver {
                 alwaysOn: model.accessibilityAlwaysOn, directTouch: model.session.directTouch)
         }
         model?.accessibilityChoicesChanged?()
+        // How WebView pages reach the network follows the guest's mode.
+        GuestWebViews.shared.networkMode = run.guest.network
         GuestWebViews.shared.deviceChoice = { [weak self] device in
             guard let guest = self?.model?.guest else { return nil }
             switch device {

@@ -391,8 +391,20 @@ public struct WebProxyCredential: Sendable {
 
     public func user(uid: Int) -> String { "uid-\(uid)" }
 
-    /// The Linux user a Proxy-Authorization value names; nil unless it has the secret.
+    /// The name the proxy's own connections of Linux user `uid` give when
+    /// they go through the guest.
+    public func tunnelUser(uid: Int) -> String { "tunnel-\(uid)" }
+
+    /// The Linux user a data store's Proxy-Authorization value names; nil
+    /// unless it has the secret.
     public func uid(authorization: String?) -> Int? {
+        guard let user = user(authorization: authorization), !user.tunnel else { return nil }
+        return user.uid
+    }
+
+    /// The Linux user a Proxy-Authorization value names, and whether it is
+    /// the proxy's own tunnel; nil unless it has the secret.
+    public func user(authorization: String?) -> (uid: Int, tunnel: Bool)? {
         guard let authorization, authorization.lowercased().hasPrefix("basic "),
               let decoded = Data(base64Encoded: String(authorization.dropFirst(6)).trimmingCharacters(in: .whitespaces)),
               let text = String(data: decoded, encoding: .utf8), let colon = text.firstIndex(of: ":")
@@ -405,7 +417,11 @@ public struct WebProxyCredential: Sendable {
         for (index, byte) in expected.enumerated() {
             difference |= byte ^ (index < password.count ? password[password.startIndex + index] : 0)
         }
-        guard difference == 0, user.hasPrefix("uid-"), let uid = Int(user.dropFirst(4)), uid >= 0 else { return nil }
-        return uid
+        guard difference == 0 else { return nil }
+        for (prefix, tunnel) in [("uid-", false), ("tunnel-", true)] where user.hasPrefix(prefix) {
+            guard let uid = Int(user.dropFirst(prefix.count)), uid >= 0 else { return nil }
+            return (uid, tunnel)
+        }
+        return nil
     }
 }

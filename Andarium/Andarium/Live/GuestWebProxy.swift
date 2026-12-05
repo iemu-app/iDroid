@@ -8,11 +8,16 @@ import WebKit
 
 /// The proxy through which the pages of an Android application load when
 /// one of its WebViews' clients answers requests itself (`WebProxyServer`,
-/// host service capability `webview.proxy`). It starts with the guest's
-/// first such WebView and stops when the guest goes away; its key and
-/// credential live in memory only, from start to stop. A proxy whose
-/// listener iOS took away while Andarium was suspended starts again with
-/// them, and the data stores move to its port.
+/// host service capability `webview.proxy`), and, by the guest's network
+/// mode, when they must reach the network as the application would
+/// (`WebProxyNetworkPolicy`): in tproxy mode every store loads through it,
+/// and what the application does not answer goes out through guest sockets
+/// of its Linux user; in null mode, and for an application without
+/// INTERNET, no load reaches the network. It starts with the first store
+/// that needs it and stops when the guest goes away; its key and credential
+/// live in memory only, from start to stop. A proxy whose listener iOS took
+/// away while Andarium was suspended starts again with them, and the data
+/// stores move to its port.
 @MainActor
 final class GuestWebProxy {
     private var server: WebProxyServer?
@@ -22,6 +27,23 @@ final class GuestWebProxy {
     private var credential: WebProxyCredential?
     /// The data stores that load through the proxy, by Linux user.
     private var attached: [Int: WKWebsiteDataStore] = [:]
+    /// Every store routed this run, with what it was routed by.
+    private var routed: [Int: (store: WKWebsiteDataStore, intercepts: Bool, internet: Bool)] = [:]
+    /// The guest's network mode, for the run under way.
+    var mode = GuestNetworkMode.standard
+    /// The guest's network as the proxy reaches it in tproxy mode.
+    private let guestNetwork = WebProxyGuestNetwork { uid, udp, address, port, milliseconds in
+        kernarium_runtime_loader_connect_guest_socket(
+            UInt32(clamping: uid),
+            UInt32(udp ? KERNARIUM_RUNTIME_GUEST_SOCKET_UDP : KERNARIUM_RUNTIME_GUEST_SOCKET_TCP),
+            address, UInt32(port), UInt32(clamping: milliseconds))
+    }
+    /// The guest's name servers (`net.dns`), through which the proxy looks
+    /// up names in tproxy mode.
+    var dns: GuestDNS {
+        get { guestNetwork.dns }
+        set { guestNetwork.dns = newValue }
+    }
 
     init(views: GuestWebViews) {
         handler = Handler(views: views)
@@ -49,18 +71,54 @@ final class GuestWebProxy {
         server?.failure(for: url)
     }
 
-    /// Has `store`, of Linux user `uid`, load through the proxy; false when it cannot start.
-    func attach(_ store: WKWebsiteDataStore, uid: Int) async -> Bool {
-        guard let server = await running() else { return false }
-        store.proxyConfigurations = [server.configuration(uid: uid)]
-        attached[uid] = store
-        return true
+    /// Whether the application of Linux user `uid` reaches the network as
+    /// the device does, so that the device may fetch for it.
+    func reachesDevice(_ uid: Int) -> Bool {
+        WebProxyNetworkPolicy.upstream(mode: mode, internet: routed[uid]?.internet ?? true) == .device
+    }
+
+    /// Whether `route` would change how the store of Linux user `uid` loads.
+    func changes(uid: Int, intercepts: Bool, internet: Bool) -> Bool {
+        guard let routed = routed[uid] else { return true }
+        return routed.intercepts != intercepts || routed.internet != internet
+    }
+
+    /// Routes `store`, of Linux user `uid`, by the network mode, whether its
+    /// application answers its pages' requests and whether it holds
+    /// INTERNET. Its loads follow the route when this returns; a proxy that
+    /// cannot start leaves the store unreachable, except where it would load
+    /// directly without one.
+    func route(_ store: WKWebsiteDataStore, uid: Int, intercepts: Bool, internet: Bool) async {
+        routed[uid] = (store, intercepts, internet)
+        switch WebProxyNetworkPolicy.store(mode: mode, intercepts: intercepts, internet: internet) {
+        case .direct:
+            attached[uid] = nil
+            store.proxyConfigurations = []
+        case .unreachable:
+            attached[uid] = nil
+            store.proxyConfigurations = [WebProxyServer.unreachableConfiguration]
+        case .proxy:
+            let policy = WebProxyServer.Policy(
+                intercepts: intercepts, upstream: WebProxyNetworkPolicy.upstream(mode: mode, internet: internet))
+            guard let server = await running() else {
+                attached[uid] = nil
+                let direct = WebProxyNetworkPolicy.store(mode: mode, intercepts: false, internet: internet) == .direct
+                store.proxyConfigurations = direct ? [] : [WebProxyServer.unreachableConfiguration]
+                return
+            }
+            server.setPolicy(policy, uid: uid)
+            if attached[uid] !== store {
+                store.proxyConfigurations = [server.configuration(uid: uid)]
+                attached[uid] = store
+            }
+        }
     }
 
     /// The guest went away: the stores load directly again, and the key and
     /// credential are gone.
     func stop() {
-        for store in attached.values { store.proxyConfigurations = [] }
+        for (store, _, _) in routed.values { store.proxyConfigurations = [] }
+        routed.removeAll()
         attached.removeAll()
         starting = nil
         server?.stop()
@@ -75,7 +133,14 @@ final class GuestWebProxy {
         guard server === failed else { return }
         server = nil
         guard let server = await running() else { return }
-        for (uid, store) in attached { store.proxyConfigurations = [server.configuration(uid: uid)] }
+        for (uid, store) in attached {
+            if let routed = routed[uid] {
+                server.setPolicy(.init(intercepts: routed.intercepts,
+                                       upstream: WebProxyNetworkPolicy.upstream(mode: mode, internet: routed.internet)),
+                                 uid: uid)
+            }
+            store.proxyConfigurations = [server.configuration(uid: uid)]
+        }
     }
 
     private func running() async -> WebProxyServer? {
@@ -87,6 +152,7 @@ final class GuestWebProxy {
         }
         guard let key, let credential else { return nil }
         let made = WebProxyServer(key: key, credential: credential, handler: handler)
+        made.guestNetwork = guestNetwork
         made.failed = { [weak self, weak made] in
             Task { @MainActor in
                 guard let made else { return }

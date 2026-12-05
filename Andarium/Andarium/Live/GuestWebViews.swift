@@ -188,7 +188,22 @@ final class GuestWebViews: NSObject {
     /// (`webview.proxy`): their pages then load through the proxy.
     var proxyOffered = false
     private lazy var proxy = GuestWebProxy(views: self)
-    /// The guest's messages while the proxy starts, in order.
+    /// The guest's network mode for the run, which decides how each
+    /// application's pages reach the network (`WebProxyNetworkPolicy`).
+    var networkMode: GuestNetworkMode {
+        get { proxy.mode }
+        set { proxy.mode = newValue }
+    }
+    /// The guest's name servers (`net.dns`), for the proxy's lookups.
+    var dns: GuestDNS {
+        get { proxy.dns }
+        set { proxy.dns = newValue }
+    }
+    /// The Linux users whose WebViews' clients answer requests, this run.
+    private var intercepting: Set<Int> = []
+    /// Whether each application holds INTERNET, as its WebViews said.
+    private var internet: [Int: Bool] = [:]
+    /// The guest's messages while a data store's route changes, in order.
     private var held: [WebViewMessage]?
     private var navigations = 0
 
@@ -245,8 +260,14 @@ final class GuestWebViews: NSObject {
             return
         }
         if proxyAnswered(message) { return }
+        // Every message that names an application says whether it holds
+        // INTERNET, which can change (an update); its data store follows
+        // the latest once the message is handled.
+        let application = message.application
+        if let application { internet[application.uid] = application.internet }
+        defer { if let application { route(application.uid) } }
         switch message {
-        case let .create(id, uid):
+        case let .create(id, uid, _):
             create(id: id, uid: uid)
         case let .destroy(id):
             destroy(id)
@@ -345,19 +366,19 @@ final class GuestWebViews: NSObject {
                                           in: .page) { _ in }
         case let .invoked(request, result):
             invocations.removeValue(forKey: request)?.resume(returning: result)
-        case let .watchCookies(uid):
+        case let .watchCookies(uid, _):
             guard cookieWatchers[uid] == nil else { return sendCookies(uid) }
             let watcher = CookieWatcher(uid: uid, owner: self)
             cookieWatchers[uid] = watcher
             store(uid).httpCookieStore.add(watcher)
             sendCookies(uid)
-        case let .setCookie(uid, url, value):
+        case let .setCookie(uid, url, value, _):
             guard let target = URL(string: url) else { return }
             let cookieStore = store(uid).httpCookieStore
             for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: target) {
                 cookieStore.setCookie(cookie)
             }
-        case let .removeCookies(uid, sessionOnly):
+        case let .removeCookies(uid, sessionOnly, _):
             let cookieStore = store(uid).httpCookieStore
             cookieStore.getAllCookies { cookies in
                 for cookie in cookies where !sessionOnly || cookie.isSessionOnly { cookieStore.delete(cookie) }
@@ -442,16 +463,9 @@ final class GuestWebViews: NSObject {
             guard let entry = entries[id] else { return }
             entry.requests = requests && proxyOffered
             entry.resources = resources && proxyOffered
-            guard entry.requests, !proxy.serves(entry.uid) else { return }
-            // The store loads through the proxy before the guest's next message.
-            held = []
-            let store = store(entry.uid)
-            Task {
-                _ = await proxy.attach(store, uid: entry.uid)
-                let waiting = held ?? []
-                held = nil
-                for message in waiting { handle(message) }
-            }
+            guard entry.requests else { return }
+            intercepting.insert(entry.uid)
+            route(entry.uid)
         case .state, .page, .result, .error, .decide, .invoke, .download, .cookies, .request, .cancel, .message,
              .portMessage, .console, .httpError, .scroll, .auth, .ssl, .certificate, .found, .printed, .window, .close,
              .longPress, .resource:
@@ -559,6 +573,22 @@ final class GuestWebViews: NSObject {
         return number
     }
 
+    /// Routes the data store of `uid` anew when what decides its route
+    /// changed; the guest's next messages wait until its loads follow it.
+    private func route(_ uid: Int) {
+        let intercepts = intercepting.contains(uid)
+        let internet = internet[uid] ?? true
+        guard proxy.changes(uid: uid, intercepts: intercepts, internet: internet) else { return }
+        held = held ?? []
+        let store = store(uid)
+        Task {
+            await proxy.route(store, uid: uid, intercepts: intercepts, internet: internet)
+            let waiting = held ?? []
+            held = nil
+            for message in waiting { handle(message) }
+        }
+    }
+
     private func store(_ uid: Int) -> WKWebsiteDataStore {
         if let store = stores[uid] { return store }
         let made = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(uid: uid))
@@ -608,6 +638,8 @@ final class GuestWebViews: NSObject {
         timersPaused.removeAll()
         for window in Array(windowTasks.keys) { failWindowTasks(window) }
         held = nil
+        intercepting.removeAll()
+        internet.removeAll()
         for (_, load) in proxyLoads { load.end(failed: true) }
         proxyLoads.removeAll()
         proxy.stop()
@@ -1422,7 +1454,7 @@ extension GuestWebViews {
             view.closeAllMediaPresentations {}
         case let .goneAnswer(id, request, reload):
             goneAnswers.answer(request, from: id, reload)
-        case let .storage(uid, request, operation, origin):
+        case let .storage(uid, request, operation, origin, _):
             storage(uid: uid, request: request, operation: operation, origin: origin)
         case .storageReply, .visited, .visible, .icon, .touchIcon, .zoomed, .dialog, .files, .permission,
              .geolocation, .fullscreen, .gone:
@@ -1564,6 +1596,7 @@ extension GuestWebViews {
         let id = entry.id
         let view = entry.view
         let proxied = proxy.serves(entry.uid)
+        let device = proxy.reachesDevice(entry.uid)
         view.callAsyncJavaScript(WebViewPageAPI.icons, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.entries[id]?.view === view, let send = self.send else { return }
             let declared = WebViewPageAPI.declared(try? result.get())
@@ -1576,7 +1609,8 @@ extension GuestWebViews {
                 return
             }
             Task { @MainActor [weak self] in
-                guard let data = await Self.iconData(icon, in: view, proxied: proxied), let png = Self.png(data),
+                guard let data = await Self.iconData(icon, in: view, proxied: proxied, device: device),
+                      let png = Self.png(data),
                       let self, let entry = self.entries[id], entry.view === view else { return }
                 entry.icon = (icon, png)
                 self.send?(.api(.icon(id: id, url: icon.absoluteString, png: png)))
@@ -1586,14 +1620,15 @@ extension GuestWebViews {
 
     /// An icon's bytes: read by the page when its scheme is the guest's or the page loads through the proxy
     /// (an icon of another origin that the page may not read then comes from the web).
-    private static func iconData(_ url: URL, in view: WKWebView, proxied: Bool) async -> Data? {
+    private static func iconData(_ url: URL, in view: WKWebView, proxied: Bool, device: Bool) async -> Data? {
         let web = url.scheme == "http" || url.scheme == "https"
-        if !web || proxied {
+        if !web || proxied || !device {
             let fetched = try? await view.callAsyncJavaScript(WebViewPageAPI.fetchBase64,
                                                               arguments: ["url": url.absoluteString],
                                                               in: nil, contentWorld: .defaultClient)
             if let data = (fetched as? String).flatMap({ Data(base64Encoded: $0) }) { return data }
-            guard web else { return nil }
+            // The device fetches only for an application that reaches the network as the device.
+            guard web, device else { return nil }
         }
         let request = URLRequest(url: url, timeoutInterval: 10)
         guard let (data, response) = try? await URLSession.shared.data(for: request),

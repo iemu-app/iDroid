@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "uml/emulator.h"
 #include "device.hpp"
+#include "guest_sockets/guest_sockets.hpp"
 #include "host_network/host_network.hpp"
 #include "host_sockets/host_sockets.hpp"
 #include "host_directories.hpp"
@@ -821,6 +822,22 @@ public:
 				return -UML_EMULATOR_RUNTIME_ERROR;
 			}
 		}
+		/* The sockets the host opens in the guest's own network, which
+		 * the runtime and the launchers reach between the run's start
+		 * and its end. */
+		std::shared_ptr<uml::network::GuestSockets> guest_sockets;
+		if (!prepared.informational) {
+			try {
+				guest_sockets =
+					std::make_shared<uml::network::GuestSockets>();
+				const uml::platform::ScopedGuestTimerBlock
+					timer_block{"guest sockets"};
+				if (guest_sockets->start() != 0)
+					return -UML_EMULATOR_RUNTIME_ERROR;
+			} catch (...) {
+				return -UML_EMULATOR_RUNTIME_ERROR;
+			}
+		}
 		/* The run's host directories, shared before the guest starts. */
 		std::unique_ptr<uml::files::HostDirectories> host_directories;
 		if (!prepared.host_directories.empty() && !prepared.informational) {
@@ -845,15 +862,24 @@ public:
 		}
 		struct HostServicesPublication final {
 			uml::network::ProviderContext &context;
+			uml::network::GuestSockets *guest;
 			~HostServicesPublication()
 			{
+				uml::network::GuestSockets::publish(nullptr);
+				/* A caller still waiting on a connect hears
+				 * that the run ended. */
+				if (guest != nullptr)
+					guest->stop();
 				context.set_host_sockets(nullptr);
 				context.set_host_network(nullptr);
+				context.set_guest_sockets(nullptr);
 				context.set_host_directories(nullptr);
 			}
-		} host_services_publication{network_context_};
+		} host_services_publication{network_context_, guest_sockets.get()};
 		network_context_.set_host_sockets(host_sockets.get());
 		network_context_.set_host_network(host_network.get());
+		network_context_.set_guest_sockets(guest_sockets.get());
+		uml::network::GuestSockets::publish(guest_sockets);
 		network_context_.set_host_directories(host_directories.get());
 		/* One opaque route publishes CPU and network endpoints under one lock.
 		 * Its intrusive storage and commit are allocation-free. */

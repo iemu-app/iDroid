@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 52U
+#define KERNARIUM_RUNTIME_API_VERSION 53U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -929,6 +929,31 @@ typedef int (*kernarium_runtime_connect_vsock_function)(
     uint32_t port,
     uint32_t timeout_ms);
 
+/* Opens a socket of the guest's own network stack as the guest's Linux user
+ * `uid` (runtime API 53), connected to `address` (an IPv4 or IPv6 literal)
+ * and `port`: the guest's routing, its VPNs' user ranges, its firewall and
+ * its per-user programs treat it as one of that user's sockets
+ * (darwin/README.md, "Guest sockets"). It returns the host's
+ * end, which the caller owns and closes: a SOCK_STREAM descriptor for
+ * KERNARIUM_RUNTIME_GUEST_SOCKET_TCP, whose end of stream ends the guest
+ * socket's sending side, or a SOCK_DGRAM one for _UDP, one datagram each way
+ * per read or write. On failure it returns a negated errno: -ENODEV when no
+ * guest runs, -ETIMEDOUT when the connect took longer than timeout_ms,
+ * -EINVAL for an address, port or type it cannot use, or the guest's own
+ * refusal (-EPERM or -EACCES from its firewall or a user without the
+ * network, -ECONNREFUSED, -ENETUNREACH, -EHOSTUNREACH). It blocks: call it
+ * away from the main thread. */
+enum {
+    KERNARIUM_RUNTIME_GUEST_SOCKET_TCP = 1,
+    KERNARIUM_RUNTIME_GUEST_SOCKET_UDP = 2,
+};
+typedef int (*kernarium_runtime_connect_guest_socket_function)(
+    uint32_t uid,
+    uint32_t type,
+    const char* address,
+    uint32_t port,
+    uint32_t timeout_ms);
+
 /* The host's location, offered to an Android guest as a GNSS receiver
  * (darwin/device/gnss/README.md). A flag says which optional field is valid;
  * a field without its flag is left out of the guest's stream, never written
@@ -1570,6 +1595,7 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_set_microphone_state_callback_function
         set_microphone_state_callback;
     kernarium_runtime_set_camera_mode_function set_camera_mode;
+    kernarium_runtime_connect_guest_socket_function connect_guest_socket;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

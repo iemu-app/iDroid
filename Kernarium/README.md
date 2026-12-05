@@ -248,6 +248,11 @@ Kernarium attaches:
 - a Virtio vsock device ([the device](../darwin/device/vsock/README.md)),
   through which the application opens streams to guest ports (`connect_vsock`,
   runtime API 19; the guest cannot connect to the application);
+- guest sockets ([guest sockets](../darwin/README.md#guest-sockets)): TCP and
+  UDP sockets of the guest's own network stack that the application opens as
+  one of the guest's Linux users (`connect_guest_socket`, runtime API 53), so
+  that the guest's routing, VPNs and firewall decide where they go, as Andarium's
+  WebView proxy does in tproxy mode;
 - an Android-only Virtio GNSS receiver ([the device](../darwin/device/gnss/README.md)),
   which gives the guest the position the application reports
   (`report_location`) and tells it when the guest powers the receiver
