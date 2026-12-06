@@ -91,8 +91,8 @@ enum class BootloaderRequest {
 void clearBootloaderMessage(const InstanceFolders &folders);
 
 /* Empties the data folder and every entry of the metadata folder but the misc
- * file, with the guest metadata darwinfs keeps on both folders themselves, then
- * zeroes the bootloader message: the next boot starts as a new instance's
+ * file, with the guest metadata darwinfs keeps on both folders themselves and
+ * the seeds' record (android_seeds.hpp), then zeroes the bootloader message: the next boot starts as a new instance's
  * first, on the same installation. The message is cleared last, so an erase
  * that a crash cuts short is made again at the next start. The folders stay.
  * Throws std::filesystem::filesystem_error or std::system_error. */

@@ -51,17 +51,19 @@ seeds/
 ```
 
 - Paths are guest paths relative to /data, `/`-separated, without `.` or `..`
-  components; a regular file's bytes are at `files/<path>`.
-- `name` is unique; a package seed's name is its package name.
+  components, each name at most 255 bytes and a unit's own name at most 240;
+  a regular file's bytes are at `files/<path>`.
+- `name` is unique, of letters, digits, `.`, `_` and `-`; a package seed's name
+  is its package name.
 - `path` is the seed's *unit*: the one directory or file the host places,
   replaces and tracks. Every entry lies at or below it, and the first entry is
   the unit itself.
 - `parents` are the directories above the unit, outermost first. The host makes
   a missing one with these attributes and never changes an existing one.
-- `mode` is the octal permission bits (with the file type taken from `type`),
-  `uid` and `gid` the guest's owner and group, and `label` the SELinux context
-  the image's `file_contexts` gives that path, so the first boot's restorecon
-  changes nothing.
+- `type` is `directory` or `file`. `mode` is the permission bits as four octal
+  digits (with the file type taken from `type`), `uid` and `gid` the guest's
+  owner and group, and `label` the SELinux context the image's `file_contexts`
+  gives that path, so the first boot's restorecon changes nothing.
 - `version` is the SHA-256 of the seed's canonical JSON form without the
   `version` key (sorted keys, no spaces), so any change of a file or an
   attribute is a new version.
@@ -104,7 +106,10 @@ The host keeps two things the guest never sees (darwinfs shows the guest only
 its own extended attributes):
 
 - the *record*, the extended attribute `com.kernarium.android.seeds` on the
-  data folder: for each seed name the version the host placed or declined;
+  data folder: for each seed name the version the host placed or declined, as
+  `{"format":1,"seeds":{"<name>":"<version>",...}}` (names sorted, no spaces).
+  A record that does not parse counts as none and is written anew, and the
+  names of seeds a release no longer carries stay in it;
 - the *mark*, the extended attribute `com.kernarium.android.seed` on each unit
   it placed: `<name> <version>`.
 
@@ -120,12 +125,19 @@ name and the unit's mark read without following links:
 | an older version | marked `<name> <recorded>` | replace, record this version |
 | an older version | absent, or not marked so | record this version (deleted or updated by the user) |
 
-- *Place* builds the unit beside its final name under a name the host owns,
+An older version is any other recorded version. A unit below something on the
+host that is not a directory (a file the guest made in a parent's place) is not
+placed, and this version is recorded.
+
+- *Place* builds the unit beside its final name under a name the host owns
+  (one no guest name maps to in the data folder's name form),
   sets every entry's guest metadata (`com.kernarium.guest.stat`) and label
-  (`com.kernarium.guest.x.security.selinux`), marks it, then renames it into
+  (`com.kernarium.guest.x.security.selinux`, with the terminating NUL the
+  guest's kernel and restorecon write), marks it, then renames it into
   place. *Replace* renames the old unit aside, renames the new one in and
   removes the old one. Leftovers of a cut-short placement are removed before
-  the next one.
+  the next one, and a unit renamed aside whose successor never arrived is put
+  back first.
 - Regular files are cloned from the release with `copyfile(3)`'s
   `COPYFILE_CLONE`, which copies the data when the volumes or the file system
   cannot clone; only the bytes are taken, never the source's extended
@@ -170,6 +182,8 @@ The application bundle carries the release's `seeds/` with the release, and
 
 The Root switch only sets the kernel's host-private parameter: KernelSU starts
 only with `hostpriv.ksu=1` or `safe`, and only then appends the lines that run
-`/data/adb/ksud` to init.rc. The KernelSU manager is an ordinary package seed
+`/data/adb/ksud` to init.rc. The release manifest's `root` record is
+`{"kernelsu": {}}`: it says only that the release's kernel has KernelSU, which
+is what gives the launcher its switch. The KernelSU manager is an ordinary package seed
 and `adb/ksud` a file seed, so root works at the first start with root on, and
 the launcher neither enables, disables nor opens the manager.

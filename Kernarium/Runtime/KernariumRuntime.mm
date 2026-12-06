@@ -1673,6 +1673,23 @@ void sayBootloaderAction(uml::android::BootloaderAction action)
 #endif
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* What the runtime did with the release's seeds before a boot. */
+void saySeeds(const uml::android::SeedPlacement& placement)
+{
+    if (placement.recordReplaced)
+        std::fputs(
+            "Kernarium: the seeds record could not be read and is written "
+            "anew\n",
+            stdout);
+    for (const auto& seed : placement.seeds)
+        if (seed.outcome != uml::android::SeedOutcome::current)
+            std::fprintf(stdout, "Kernarium: seed %s %s\n", seed.name.c_str(),
+                std::string {uml::android::seedOutcomeText(seed.outcome)}
+                    .c_str());
+}
+#endif
+
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
 /* The platform camera that serves the cameras: the host's, or the synthetic
  * ones its environment names (a value that names none gives the guest no
  * cameras, never the host's). */
@@ -2376,8 +2393,9 @@ private:
      * message first. With nothing chosen, what the boot waits for when the
      * message holds RescueParty's request, which the application answers, or
      * Android's factory reset, which the application carries out, before the
-     * guest boots again. A run that asked for root boots the release's root
-     * ramdisk every time. */
+     * guest boots again. A boot then places the release's seeds in the data
+     * folder, which the guest has not mounted yet. A run that asked for root
+     * boots the release's root ramdisk every time. */
     [[nodiscard]] std::optional<kernarium::restart::BootStart>
     chooseAndroidBoot()
     {
@@ -2388,6 +2406,7 @@ private:
         if (action == uml::android::BootloaderAction::factoryReset)
             return kernarium::restart::BootStart::factoryReset;
         sayBootloaderAction(action);
+        saySeeds(request_.androidStorage->placeSeeds());
         androidBoot_ = request_.androidStorage->selectBoot(request_.androidRoot);
         return std::nullopt;
     }

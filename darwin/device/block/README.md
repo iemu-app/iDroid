@@ -60,7 +60,7 @@ is no bootloader and no recovery, so:
 - `boot-recovery` with a recovery argument line `--wipe_data` (Android's
   factory reset) empties the data folder and every entry of the metadata
   folder but `misc`, with the guest's attributes darwinfs keeps on the folders
-  themselves, then zeroes the 2 KiB message; the folders and the installation's
+  themselves and the seeds' record, then zeroes the 2 KiB message; the folders and the installation's
   identity stay. A launcher that erases the instance itself asks for
   `FactoryReset::leave`: the request is then left in place and reported, and
   the launcher does not boot until the instance is erased (the Kernarium
@@ -73,6 +73,37 @@ is no bootloader and no recovery, so:
 
 Anything else in the message is left alone. A message the host cannot clear is
 an error, not a silent boot.
+
+## Seeds
+
+`android_seeds.hpp` places a release's seeds, the applications and files it
+puts in a new guest's data folder, as [Android seeds](../../../docs/android-seeds.md)
+specifies. After `takeBootloaderRequest` lets a boot go on, both launchers call
+`Storage::placeSeeds` before every boot and restart, so a factory reset's erase
+is followed by a placement and the guest never has the folder mounted
+meanwhile.
+
+- `parseSeedManifest` reads `seeds/seeds.json` strictly and refuses a manifest
+  it cannot hold to the contract; a release without `seeds/` places nothing and
+  leaves the record alone.
+- The record (`com.kernarium.android.seeds` on the data folder, a JSON object of
+  each seed name's version) and the mark (`com.kernarium.android.seed`,
+  `<name> <version>` on each unit placed) are host attributes darwinfs never
+  shows the guest. A record that does not parse counts as none and is written
+  anew.
+- Placement writes what darwinfs would have written for the guest: host names
+  in the data folder's escaping form (`uml::files::host_form` with
+  `share_name_form`, as the share is added), host modes 0600 and 0700, the
+  guest's metadata in `com.kernarium.guest.stat`, and the label in
+  `com.kernarium.guest.x.security.selinux` with its terminating NUL, as the
+  guest's kernel and restorecon write it.
+- A unit is built under a staging name no guest name maps to and renamed in;
+  a start first removes what one cut short left, and puts back a unit it had
+  renamed aside.
+- A regular file is cloned (`COPYFILE_CLONE`, which copies where the volume
+  cannot clone; a plain copy of the bytes when copyfile fails), keeps none of
+  the source's extended attributes, user flags or mode, and is checked against
+  its size and SHA-256 when it is placed, never at a start that places nothing.
 
 ## Installation identity
 

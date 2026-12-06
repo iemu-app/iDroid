@@ -219,6 +219,12 @@ BootloaderAction Storage::takeBootloaderRequest(FactoryReset reset) const
 	return ::uml::android::takeBootloaderRequest(folders_, reset);
 }
 
+SeedPlacement Storage::placeSeeds() const
+{
+	validateFolders(folders_);
+	return ::uml::android::placeSeeds(release_, folders_.data);
+}
+
 BootSelection Storage::selectBoot(RootMode root) const
 {
 	if (root != RootMode::off && root != RootMode::on)

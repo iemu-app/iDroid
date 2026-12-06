@@ -54,3 +54,12 @@ add_dependencies(uml_android_release_identity_tests uml_android_release_fixture)
 uml_add_unit_test(NAME android-release-identity
     COMMAND uml_android_release_identity_tests ${_uml_android_fixture_dir}
     LABELS android;device)
+
+# The seeds a release places in a guest's data folder: the manifest, the
+# placement table, the host's record and marks, the guest's metadata and labels,
+# recovery, erase, both name forms and the copy of a release file.
+add_executable(uml_android_seeds_tests android_seeds_tests.cpp)
+target_link_libraries(uml_android_seeds_tests PRIVATE UML::AndroidBoot)
+uml_add_unit_test(NAME android-seeds-placement
+    COMMAND uml_android_seeds_tests
+    LABELS android;device)

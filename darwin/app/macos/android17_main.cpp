@@ -481,6 +481,24 @@ void take_bootloader_request(const uml::android::Storage &storage,
 	}
 }
 
+/* Places the release's seeds in the data folder before the guest mounts it,
+ * after the bootloader message has been acted on, and says what changed. */
+void place_seeds(const uml::android::Storage &storage)
+{
+	const auto placement = storage.placeSeeds();
+	if (placement.recordReplaced)
+		std::fputs("Android: the seeds record could not be read and is "
+			   "written anew\n",
+			   stderr);
+	for (const auto &seed : placement.seeds)
+		if (seed.outcome != uml::android::SeedOutcome::current)
+			std::fprintf(stderr, "Android: seed %s %s\n",
+				     seed.name.c_str(),
+				     std::string{uml::android::seedOutcomeText(
+						 seed.outcome)}
+					     .c_str());
+}
+
 } // namespace
 
 int main(int argc, char *argv[], char *envp[])
@@ -541,6 +559,7 @@ int main(int argc, char *argv[], char *envp[])
 			const uml::android::Storage storage{release, folders,
 							     options.media_folder};
 			take_bootloader_request(storage, options.rescue_erase);
+			place_seeds(storage);
 			const auto boot = storage.selectBoot(options.root);
 			const auto host_arguments = options.forwarded;
 			options.forwarded =
@@ -555,6 +574,7 @@ int main(int argc, char *argv[], char *envp[])
 				 root = options.root,
 				 rescue_erase = options.rescue_erase] {
 					take_bootloader_request(storage, rescue_erase);
+					place_seeds(storage);
 					return boot_command_line(
 						host_arguments, storage,
 						storage.selectBoot(root), dots_per_inch,
