@@ -88,8 +88,8 @@ meanwhile.
   leaves the record alone.
 - The record (`com.kernarium.android.seeds` on the data folder, a JSON object of
   each seed name's version) and the mark (`com.kernarium.android.seed`,
-  `<name> <version>` on each unit placed) are host attributes darwinfs never
-  shows the guest. A record that does not parse counts as none and is written
+  `<name> <version>` on each unit placed, and a file unit's modification time
+  and size as placed) are host attributes darwinfs never shows the guest. A record that does not parse counts as none and is written
   anew.
 - Placement writes what darwinfs would have written for the guest: host names
   in the data folder's escaping form (`uml::files::host_form` with

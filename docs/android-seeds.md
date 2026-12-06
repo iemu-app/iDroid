@@ -93,7 +93,10 @@ app/~~idroid-<package>/<package>-idroid/  0755 system system
 ### File seeds
 
 A file seed is one file, such as KernelSU's `adb/ksud`, placed only when the
-path is free and replaced only while it is still the file the host placed.
+path is free and replaced only while it is still the file the host placed:
+unchanged since its placement, with the modification time and size its mark
+records. A file the guest rewrote in place keeps its extended attributes, so
+the mark alone cannot tell.
 
 ## Placing seeds (the host)
 
@@ -111,7 +114,11 @@ its own extended attributes):
   A record that does not parse counts as none and is written anew, and the
   names of seeds a release no longer carries stay in it;
 - the *mark*, the extended attribute `com.kernarium.android.seed` on each unit
-  it placed: `<name> <version>`.
+  it placed: `<name> <version>` for a directory, and `<name> <version>
+  <mtime_ns> <size>` for a file, its host modification time in nanoseconds and
+  its size as placed. The guest's own writes inside a directory unit (ART's
+  files beside an APK) leave it the host's: PackageManager moves a real update
+  to another folder.
 
 For each seed in manifest order, with `recorded` the record's version for its
 name and the unit's mark read without following links:
@@ -122,7 +129,7 @@ name and the unit's mark read without following links:
 | none | absent | place, record this version |
 | none | marked with this name | replace (a start cut short after placing), record |
 | none | present, otherwise | record this version, leave the unit (the guest made it) |
-| an older version | marked `<name> <recorded>` | replace, record this version |
+| an older version | marked `<name> <recorded>`, and a file still of the marked time and size | replace, record this version |
 | an older version | absent, or not marked so | record this version (deleted or updated by the user) |
 
 An older version is any other recorded version. A unit below something on the

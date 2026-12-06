@@ -29,7 +29,9 @@ inline constexpr std::string_view seedFilesDirectory{"files"};
 
 /* The host's own attributes, which darwinfs never shows the guest: the record
  * on the data folder, a JSON object of the version the host placed or declined
- * for each seed name, and the mark `<name> <version>` on each unit it placed. */
+ * for each seed name, and the mark on each unit it placed: `<name> <version>`,
+ * and for a file unit `<name> <version> <mtime_ns> <size>` of the file as
+ * placed. */
 inline constexpr std::string_view seedRecordAttribute{"com.kernarium.android.seeds"};
 inline constexpr std::string_view seedMarkAttribute{"com.kernarium.android.seed"};
 
@@ -109,8 +111,9 @@ enum class SeedOutcome : std::uint8_t {
 	/* The unit is the guest's (no version was recorded and the unit is not
 	 * the host's): it stays, and this version is recorded. */
 	keptGuests,
-	/* The user deleted or updated the version the host placed: nothing is
-	 * placed, and this version is recorded. */
+	/* The user deleted or updated the version the host placed (a file unit
+	 * changed since its placement included): nothing is placed, and this
+	 * version is recorded. */
 	keptChanged,
 	/* A directory above the unit is not a directory on the host: nothing is
 	 * placed, and this version is recorded. */

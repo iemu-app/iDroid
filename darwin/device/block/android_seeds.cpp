@@ -729,7 +729,31 @@ enum class UnitState { absent, marked, other, blocked };
 struct Unit {
 	UnitState state = UnitState::absent;
 	std::string mark;
+	struct stat details {};
 };
+
+/* The longest mark the host writes: a name, a version, and a file's
+ * modification time in nanoseconds and size. */
+constexpr std::size_t maximumMarkBytes = maximumNameBytes + 64 + 2 * 20 + 3;
+
+/* The mark of a unit as it is now: `<name> <version>`, and for a regular
+ * file also its modification time in nanoseconds and its size, so that a file
+ * the guest rewrote in place, which keeps its attributes, is no longer the
+ * file the host placed. */
+std::string markText(std::string_view name, std::string_view version,
+		     const struct stat &details)
+{
+	auto text = std::string{name} + " " + std::string{version};
+	if (S_ISREG(details.st_mode)) {
+		const auto nanoseconds =
+			static_cast<std::int64_t>(details.st_mtimespec.tv_sec) *
+				1'000'000'000 +
+			details.st_mtimespec.tv_nsec;
+		text += " " + std::to_string(nanoseconds) + " " +
+			std::to_string(details.st_size);
+	}
+	return text;
+}
 
 void renameExclusive(const std::filesystem::path &from,
 		     const std::filesystem::path &to)
@@ -803,7 +827,9 @@ public:
 			else
 				outcome = SeedOutcome::keptGuests;
 		} else if (unit.state == UnitState::marked &&
-			   unit.mark == seed.name + " " + found->second) {
+			   unit.mark == markText(seed.name, found->second, unit.details)) {
+			/* The unit the host placed, and for a file one unchanged
+			 * since. */
 			outcome = SeedOutcome::replaced;
 		} else {
 			outcome = SeedOutcome::keptChanged;
@@ -882,9 +908,9 @@ private:
 		struct stat details {};
 		if (lstat(path.c_str(), &details) != 0) {
 			if (errno == ENOENT)
-				return {UnitState::absent, {}};
+				return {UnitState::absent, {}, {}};
 			if (errno == ENOTDIR)
-				return {UnitState::blocked, {}};
+				return {UnitState::blocked, {}, {}};
 			failWith(errno, "cannot inspect " + path.string());
 		}
 		const std::string attribute{seedMarkAttribute};
@@ -892,19 +918,19 @@ private:
 					   0, XATTR_NOFOLLOW);
 		if (size < 0) {
 			if (errno == ENOATTR)
-				return {UnitState::other, {}};
+				return {UnitState::other, {}, details};
 			failWith(errno, "cannot read the seed mark of " + path.string());
 		}
 		/* A mark longer than any the host writes is not the host's. */
-		if (static_cast<std::size_t>(size) > maximumNameBytes + 1 + 64)
-			return {UnitState::other, {}};
+		if (static_cast<std::size_t>(size) > maximumMarkBytes)
+			return {UnitState::other, {}, details};
 		std::string mark(static_cast<std::size_t>(size), '\0');
 		const auto read = getxattr(path.c_str(), attribute.c_str(), mark.data(),
 					   mark.size(), 0, XATTR_NOFOLLOW);
 		if (read < 0)
 			failWith(errno, "cannot read the seed mark of " + path.string());
 		mark.resize(static_cast<std::size_t>(read));
-		return {UnitState::marked, std::move(mark)};
+		return {UnitState::marked, std::move(mark), details};
 	}
 
 	/* Makes each missing directory above the unit with its attributes;
@@ -958,7 +984,11 @@ private:
 				else
 					placeFile(entry, path);
 			}
-			const auto mark = seed.name + " " + seed.version;
+			struct stat built {};
+			if (lstat(building.c_str(), &built) != 0)
+				failWith(errno, "cannot inspect " + building.string());
+			/* Neither the mark nor the renames change the times. */
+			const auto mark = markText(seed.name, seed.version, built);
 			const std::string attribute{seedMarkAttribute};
 			if (setxattr(building.c_str(), attribute.c_str(), mark.data(),
 				     mark.size(), 0, XATTR_NOFOLLOW) != 0)

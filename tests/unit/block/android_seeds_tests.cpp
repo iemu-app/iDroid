@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -311,6 +312,23 @@ void requireGuestEntry(const fs::path &host, const TestEntry &entry)
 			"and no other Kernarium attribute");
 }
 
+/* The mark the host writes on a unit as it is on the host now: a file's also
+ * names its modification time in nanoseconds and its size. */
+std::string unitMark(const fs::path &host, const std::string &name,
+		     const std::string &version)
+{
+	struct stat details {};
+	requireSyscall(lstat(host.c_str(), &details) == 0, "the unit exists");
+	auto mark = name + " " + version;
+	if (S_ISREG(details.st_mode))
+		mark += " " +
+			std::to_string(static_cast<std::int64_t>(details.st_mtimespec.tv_sec) *
+					       1'000'000'000 +
+				       details.st_mtimespec.tv_nsec) +
+			" " + std::to_string(details.st_size);
+	return mark;
+}
+
 void requirePlacedSeed(const fs::path &data, const TestSeed &seed,
 		       files::NameForm form)
 {
@@ -319,7 +337,7 @@ void requirePlacedSeed(const fs::path &data, const TestSeed &seed,
 		requireGuestEntry(host, entry);
 		const auto mark = attribute(host, android::seedMarkAttribute);
 		if (entry.path == seed.path)
-			require(mark == seed.name + " " + seed.version,
+			require(mark == unitMark(host, seed.name, seed.version),
 				"the unit carries the host's mark");
 		else
 			require(!mark, "only the unit is marked");
@@ -559,6 +577,49 @@ void testTable(const fs::path &root)
 	require(stagingLeftovers(data / "app").empty() &&
 			stagingLeftovers(data / "adb").empty(),
 		"and removes the old one");
+
+	/* an older version, marked, but a file the guest rewrote in place since,
+	 * which keeps its attributes: of the same size with a new time, or of
+	 * the marked time with another size. It is the user's. */
+	{
+		const auto host = data / ksud2.path;
+		writeText(host, "daemon X");
+		require(attribute(host, android::seedMarkAttribute).has_value(),
+			"a rewrite in place keeps the mark");
+		auto rewritten = fileSeed(std::string(64, 'd'), "daemon 4");
+		writeRelease(instance.release, {browser2, rewritten});
+		require(outcomes(place(instance)) ==
+				std::vector{SeedOutcome::current, SeedOutcome::keptChanged},
+			"a file unit rewritten in place is not replaced");
+		require(readText(host) == "daemon X", "and keeps the guest's bytes");
+		const auto mark = *attribute(host, android::seedMarkAttribute);
+		const auto fields = mark.substr(mark.find(' ', mark.find(' ') + 1) + 1);
+		const auto nanoseconds = std::stoll(fields.substr(0, fields.find(' ')));
+		const std::array<timespec, 2> marked{{
+			{static_cast<time_t>(nanoseconds / 1'000'000'000),
+			 static_cast<long>(nanoseconds % 1'000'000'000)},
+			{static_cast<time_t>(nanoseconds / 1'000'000'000),
+			 static_cast<long>(nanoseconds % 1'000'000'000)}}};
+		const std::string record = "{\"format\":1,\"seeds\":{\"ksud\":\"" + versionB +
+			"\",\"org.example.browser\":\"" + versionB + "\"}}";
+		writeText(host, "daemon 2 and more");
+		require(utimensat(AT_FDCWD, host.c_str(), marked.data(), 0) == 0);
+		require(setxattr(data.c_str(), std::string{android::seedRecordAttribute}.c_str(),
+				 record.data(), record.size(), 0, XATTR_NOFOLLOW) == 0);
+		require(outcomes(place(instance)) ==
+				std::vector{SeedOutcome::current, SeedOutcome::keptChanged},
+			"nor one of the marked time and another size");
+		require(readText(host) == "daemon 2 and more");
+		/* Unchanged, the file the host placed is replaced. */
+		writeText(host, "daemon 2");
+		require(utimensat(AT_FDCWD, host.c_str(), marked.data(), 0) == 0);
+		require(setxattr(data.c_str(), std::string{android::seedRecordAttribute}.c_str(),
+				 record.data(), record.size(), 0, XATTR_NOFOLLOW) == 0);
+		require(outcomes(place(instance)) ==
+				std::vector{SeedOutcome::current, SeedOutcome::replaced},
+			"while one of the marked time and size is the host's");
+		requirePlacedSeed(data, rewritten, files::NameForm::utf8);
+	}
 
 	/* an older version, absent (deleted) or not marked so (updated). */
 	fs::remove_all(data / browser2.path);
