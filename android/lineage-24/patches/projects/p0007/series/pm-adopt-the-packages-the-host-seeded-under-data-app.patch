@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 18:23:12 +0800
+Subject: [PATCH] pm: adopt the packages the host seeded under /data/app
+
+The iDroid host places applications in a guest's /data before Android
+boots it, each at /data/app/~~idroid-<package>/<package>-idroid: in a new
+guest, and in one whose new release adds a seed. The boot scan of
+/data/app requires every package to be known and deletes the others, so
+it now adopts such a package when its manifest names the package of its
+folder and no package of that name is known. The package is scanned as a
+new installation of an ordinary application for every user, as an
+install without --user makes one: its own app ID, its data folders, its
+install-time permissions, no installer, and an uninstall that deletes
+its folder. Any other unknown folder, and a seed of a package already
+known, is still deleted.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../server/pm/InstallPackageHelper.java       | 33 +++++++++++++++++--
+ 1 file changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index 76a8ff320f1d501fba8c6a980f1d743aa9b13797..663375cb0bad0805217a1de376b006d8abe99231 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -63,6 +63,7 @@ import static com.android.server.pm.PackageManagerService.DEBUG_VERIFY;
+ import static com.android.server.pm.PackageManagerService.MIN_INSTALLABLE_TARGET_SDK;
+ import static com.android.server.pm.PackageManagerService.PLATFORM_PACKAGE_NAME;
+ import static com.android.server.pm.PackageManagerService.POST_INSTALL;
++import static com.android.server.pm.PackageManagerService.RANDOM_DIR_PREFIX;
+ import static com.android.server.pm.PackageManagerService.SCAN_AS_APEX;
+ import static com.android.server.pm.PackageManagerService.SCAN_AS_APK_IN_APEX;
+ import static com.android.server.pm.PackageManagerService.SCAN_AS_FACTORY;
+@@ -4102,8 +4103,18 @@ final class InstallPackageHelper {
+         if (throwable == null) {
+             try {
+                 Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "addForInitLI");
+-                addForInitLI(result.parsedPackage, scanParams.parseFlags, scanParams.scanFlags,
+-                        new UserHandle(UserHandle.USER_SYSTEM), scanParams.apexInfo);
++                // A package the host seeded is adopted as a new installation for every user, as
++                // an install without --user makes one, instead of being deleted as unknown.
++                final boolean adopt = isUnknownHostSeedLocked(result.parsedPackage,
++                        scanParams.scanFlags);
++                if (adopt) {
++                    logCriticalInfo(Log.INFO, "Adopting the package the host seeded at "
++                            + result.parsedPackage.getPath());
++                }
++                addForInitLI(result.parsedPackage, scanParams.parseFlags,
++                        adopt ? scanParams.scanFlags & ~SCAN_REQUIRE_KNOWN : scanParams.scanFlags,
++                        adopt ? UserHandle.ALL : new UserHandle(UserHandle.USER_SYSTEM),
++                        scanParams.apexInfo);
+             } catch (PackageManagerException e) {
+                 errorCode = e.error;
+                 errorMsg = "Failed to scan " + result.scanFile + ": " + e.getMessage();
+@@ -4134,6 +4145,24 @@ final class InstallPackageHelper {
+         }
+     }
+ 
++    /**
++     * Whether the boot scan of /data/app found a package the host seeded for PackageManager to
++     * adopt: its code path is exactly {@code /data/app/~~idroid-<package>/<package>-idroid} for
++     * the package its manifest names, and no package of that name is known, whether on a system
++     * partition or in an APEX, or kept while disabled or uninstalled for some or every user.
++     */
++    @GuardedBy("mPm.mLock")
++    private boolean isUnknownHostSeedLocked(ParsedPackage pkg, int scanFlags) {
++        if ((scanFlags & SCAN_REQUIRE_KNOWN) == 0) {
++            return false;
++        }
++        final String packageName = pkg.getPackageName();
++        final File seedPath = new File(mPm.getAppInstallDir(),
++                RANDOM_DIR_PREFIX + "idroid-" + packageName + "/" + packageName + "-idroid");
++        return seedPath.getPath().equals(pkg.getPath())
++                && mPm.mSettings.getPackageLPr(packageName) == null;
++    }
++
+     /**
+      * Make sure all system apps that we expected to appear on
+      * the userdata partition actually showed up. If they never

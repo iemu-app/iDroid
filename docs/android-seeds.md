@@ -141,13 +141,17 @@ name and the unit's mark read without following links:
 ## Adopting package seeds (Android)
 
 PackageManager deletes any package under /data/app that `packages.xml` does
-not know (`SCAN_REQUIRE_KNOWN`). Route p0007 lets it adopt a package whose
-folder is `/data/app/~~idroid-<package>/<package>-idroid` instead: when no
-package of that name is installed, it is scanned as a new installation of an
-ordinary application (its own app ID, its data folders, its install-time
-permissions, no installer). A package of that name already installed
-elsewhere keeps its place and the seed folder is deleted, so the host records
-it as declined at the next start.
+not know (`SCAN_REQUIRE_KNOWN`). Route p0007 lets it adopt, at any start, a
+package whose folder is `/data/app/~~idroid-<package>/<package>-idroid` and
+whose manifest names that package, when PackageManager knows no package of
+that name: none on a system partition or in an APEX, and no setting it keeps
+for one disabled or uninstalled for some or every user. The package is scanned
+as a new installation of an ordinary application for every user, as
+`pm install` without `--user` makes one (its own app ID, its data folders, its
+install-time permissions, no installer). Any other folder PackageManager does
+not know is deleted as before, and so is the seed folder of a package already
+known; the host has recorded the seed's version, so it does not place it
+again.
 
 A known package whose files the host replaced at the same path is rescanned as
 an update by PackageManager's own code (its signature must match).
