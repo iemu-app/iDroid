@@ -12,8 +12,9 @@ network. Do not edit the resource by hand.
     acknowledgements.py             rewrite the resource from the sources
     acknowledgements.py --verify    fail if the resource differs from them
         both take the AOT artifact (--aot-artifact), whose notices fill
-        "Translated system libraries"; without the option they read the
-        accepted artifact installed below .build/android/aot
+        "Translated system libraries", and the Android release (--release),
+        whose seeds each get a project; without the options they read the
+        accepted artifact and release installed below .build/android
     acknowledgements.py --coverage  fail if the application carries a
                                     framework or prefix library the resource
                                     does not acknowledge (needs no sources)
@@ -26,6 +27,13 @@ each distinct notice once and lists them as the texts of one project that is
 shown only on the page of Android Open Source Project and only when the
 application embeds the framework (`parent`, `requires_framework`). The
 paragraph above the row is the application's own text.
+
+Seeds: the Android release carries the applications and files the host places
+in the guest's /data (docs/android-seeds.md), and acknowledges each in
+seeds/notices.json, which its manifest binds: its name, copyright holders,
+license and license text and, for a copyleft license, where its source is. The
+generator lists each seed as a project of the system group with that text and,
+for a copyleft one, a "Source code" text.
 
 Magisk and BusyBox: the Android release may carry Magisk's files (root) and,
 with them, BusyBox. Their projects are shown only where the release carries
@@ -60,6 +68,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/aot"))
 import release_artifact  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "android/lineage-24/tools"))
+import seeds  # noqa: E402
+
 RESOURCE = ROOT / "Andarium/Andarium/Shared/Acknowledgements.json"
 PROJECT_FILE = ROOT / "Andarium/Andarium.xcodeproj/project.xcproj"
 PLATFORMS = ROOT / "dependencies/platforms"
@@ -73,6 +84,14 @@ AOT_FRAMEWORK = "UmlArm64Aot"
 TRANSLATED_ID = "aot-libraries"
 ACCEPTED_RELEASE = "android/lineage-24/metadata/accepted-release.env"
 INSTALLED_AOT = ".build/android/aot"
+INSTALLED_RELEASES = ".build/android/releases"
+# The license names a seed's SPDX identifier is shown as.
+LICENSE_NAMES = {
+    "Apache-2.0": "Apache License 2.0",
+    "GPL-2.0-only": "GNU GPL v2",
+    "GPL-3.0-only": "GNU GPL v3",
+    "GPL-3.0-or-later": "GNU GPL v3 or later",
+}
 TITLE_LENGTH = 80
 
 GROUPS = [
@@ -284,6 +303,60 @@ def translated_notices(artifact: Path) -> list[dict[str, str]]:
     return [{"title": notice["title"], "text": notice["text"]} for notice in notices]
 
 
+# --- seeds ------------------------------------------------------------------
+
+
+def accepted_directory_name(root: Path) -> str | None:
+    release = root / ACCEPTED_RELEASE
+    if release.is_file():
+        for line in release.read_text(encoding="utf-8").splitlines():
+            match = re.fullmatch(r"LINEAGE24_ACCEPTED_DIRECTORY_NAME='([^']+)'", line)
+            if match:
+                return match.group(1)
+    return None
+
+
+def release_directory(root: Path, named: Path | None) -> Path:
+    """The Android release whose seeds the resource acknowledges: the one named,
+    else the accepted one installed below .build/android/releases."""
+    if named is not None:
+        return named
+    name = accepted_directory_name(root)
+    if name is None:
+        raise Problem("no Android release is accepted; pass --release")
+    installed = root / INSTALLED_RELEASES / name
+    if not installed.is_dir():
+        raise Problem(f"the accepted Android release is not installed at {installed}; pass --release")
+    return installed
+
+
+def seed_projects(release: Path) -> list[dict]:
+    """One project for each seed the release acknowledges, in its order."""
+    try:
+        manifest = json.loads((release / "release-manifest.json").read_text(encoding="utf-8"))
+        record = manifest.get("seeds")
+        if record is None:
+            return []
+        seed_list = seeds.validate_document(seeds.read_document(release / seeds.MANIFEST, Problem), Problem)
+        if seeds.sha256_file(release / seeds.NOTICES) != record["notices_sha256"]:
+            raise Problem(f"{release / seeds.NOTICES} is not the notices the release manifest records")
+        notices = seeds.validate_notices(seeds.read_notices(release / seeds.NOTICES, Problem), seed_list, Problem)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Problem(f"{release} is not an Android release with readable seeds: {error}") from error
+    found = []
+    for notice in notices:
+        name = LICENSE_NAMES.get(notice["license"], notice["license"])
+        texts = [{"title": name, "text": clean(notice["text"].replace("\r\n", "\n").expandtabs(8))}]
+        if notice.get("source"):
+            texts.append({"title": "Source code", "text": f"The source code of {notice['title']} is {notice['source']}."})
+        found.append({
+            "id": f"seed-{notice['name']}", "group": "system", "name": notice["title"],
+            "copyright": notice["copyright"], "license": name, "spdx": notice["license"],
+            "frameworks": [], "components": [], "licenses": [], "texts": texts,
+        })
+    return found
+
+
 # --- the table --------------------------------------------------------------
 
 
@@ -314,7 +387,7 @@ def shared_licenses(texts: Texts) -> dict[str, dict[str, str]]:
     }
 
 
-def projects(texts: Texts, notices: list[dict[str, str]]) -> list[dict]:
+def projects(texts: Texts, notices: list[dict[str, str]], seeded: list[dict] = ()) -> list[dict]:
     def own(title: str | None, source: str, relative: str, **options) -> dict[str, str]:
         text = clean(texts.read(source, relative, **options))
         return {"title": title, "text": text} if title else {"text": text}
@@ -465,12 +538,13 @@ def projects(texts: Texts, notices: list[dict[str, str]]) -> list[dict]:
             components=["zstd-decompression"],
             texts=[own(None, "zstd", "LICENSE")],
         ),
+        *seeded,
     ]
 
 
-def build(texts: Texts, notices: list[dict[str, str]]) -> dict:
+def build(texts: Texts, notices: list[dict[str, str]], seeded: list[dict] = ()) -> dict:
     shared = shared_licenses(texts)
-    table = projects(texts, notices)
+    table = projects(texts, notices, seeded)
     used = {name for project in table for name in project["licenses"]}
     if used != set(shared):
         raise Problem(f"shared licenses {sorted(set(shared) ^ used)} are unused or missing")
@@ -593,6 +667,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="the AOT artifact whose notices fill Translated system libraries (default: the accepted one installed)",
     )
+    parser.add_argument(
+        "--release",
+        type=Path,
+        help="the Android release whose seeds the resource acknowledges (default: the accepted one installed)",
+    )
     parser.add_argument("--resource", type=Path, default=RESOURCE, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
@@ -603,7 +682,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"acknowledgements.py: {problem}", file=sys.stderr)
             return 1 if problems else 0
         texts = Texts(args.source_root, args.kernel_source or kernel_source_from(ROOT))
-        document = build(texts, translated_notices(aot_artifact_directory(ROOT, args.aot_artifact)))
+        document = build(texts, translated_notices(aot_artifact_directory(ROOT, args.aot_artifact)),
+                         seed_projects(release_directory(ROOT, args.release)))
         problems = check_document(document, embedded_frameworks(), device_components())
         if problems:
             for problem in problems:

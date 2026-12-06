@@ -28,6 +28,10 @@ from pathlib import Path
 
 DIRECTORY = "seeds"
 MANIFEST = "seeds/seeds.json"
+# What the release acknowledges each seed by: its name for people, copyright
+# holders, SPDX license, license text and, for a copyleft license, where its
+# source is.
+NOTICES = "seeds/notices.json"
 FILES = "seeds/files"
 FORMAT = 1
 MAX_MANIFEST = 4 << 20
@@ -369,6 +373,77 @@ def validate_document(document: dict, error) -> list[dict]:
     return seeds
 
 
+NOTICE_KEYS = {"name", "title", "copyright", "license", "text"}
+NOTICE_OPTIONAL_KEYS = {"source"}
+SPDX_RE = re.compile(r"[A-Za-z0-9.+-]+")
+COPYLEFT_RE = re.compile(r"(A|L)?GPL-")
+MAX_NOTICES = 4 << 20
+
+
+def notice_text_id(text: str) -> str:
+    """A license text's identifier in notices.json: its SHA-256 as UTF-8."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_notices(path: Path, error) -> dict:
+    if os.path.islink(path) or not path.is_file():
+        raise error(f"{NOTICES} is missing, a link or not a regular file")
+    if path.stat().st_size > MAX_NOTICES:
+        raise error(f"{NOTICES} is larger than {MAX_NOTICES} bytes")
+    return parse_document(path.read_bytes(), error)
+
+
+def validate_notices(document: dict, seed_list: list[dict], error) -> list[dict]:
+    """notices.json acknowledges every seed, in the seeds' order, each with its
+    license and the text it names; a copyleft license names where its source is.
+    Returns the seeds' notices with their texts."""
+    if set(document) != {"format", "seeds", "texts"} or document["format"] != FORMAT:
+        raise error(f"{NOTICES} is not an object of format {FORMAT} with seeds and texts")
+    texts = document["texts"]
+    if not isinstance(texts, dict) or any(
+            not isinstance(text, str) or not text.strip() or notice_text_id(text) != key
+            for key, text in texts.items()):
+        raise error(f"{NOTICES} texts are not nonempty texts by their SHA-256")
+    notices = document["seeds"]
+    if not isinstance(notices, list) or [notice.get("name") if isinstance(notice, dict) else None
+                                         for notice in notices] != [seed["name"] for seed in seed_list]:
+        raise error(f"{NOTICES} does not acknowledge exactly the seeds, in their order")
+    used = set()
+    found = []
+    for notice in notices:
+        label = f"{NOTICES} notice of {notice['name']}"
+        if not NOTICE_KEYS <= set(notice) <= NOTICE_KEYS | NOTICE_OPTIONAL_KEYS:
+            raise error(f"{label} has the keys {sorted(notice)}")
+        for key in ("title", "copyright", "license"):
+            if not isinstance(notice[key], str) or not notice[key].strip():
+                raise error(f"{label} has no {key}")
+        if SPDX_RE.fullmatch(notice["license"]) is None:
+            raise error(f"{label} names no SPDX license identifier")
+        if notice["text"] not in texts:
+            raise error(f"{label} names a text the file does not hold")
+        copyleft = COPYLEFT_RE.match(notice["license"]) is not None
+        source = notice.get("source")
+        if copyleft != (isinstance(source, str) and bool(source.strip())):
+            raise error(f"{label}: " + ("a copyleft license names where its source is" if copyleft
+                                        else "only a copyleft license names a source"))
+        used.add(notice["text"])
+        found.append({**notice, "text": texts[notice["text"]]})
+    if used != set(texts):
+        raise error(f"{NOTICES} holds a text no seed names")
+    return found
+
+
+def render_notices(notices: list[dict]) -> bytes:
+    """notices.json for notices whose `text` is the license text itself."""
+    texts = {}
+    listed = []
+    for notice in notices:
+        key = notice_text_id(notice["text"])
+        texts[key] = notice["text"]
+        listed.append({**notice, "text": key})
+    return render({"format": FORMAT, "seeds": listed, "texts": texts})
+
+
 def file_entries(seeds: list[dict]) -> list[dict]:
     """Every regular file the seeds hold, in manifest order."""
     return [entry for seed in seeds for entry in seed["entries"] if entry["type"] == "file"]
@@ -380,13 +455,15 @@ def release_paths(seeds: list[dict]) -> list[str]:
 
 
 def check_files(seeds_root: Path, seeds: list[dict], error, *, hashes: bool = True) -> None:
-    """seeds/ holds seeds.json and, under files/, exactly the seeds' regular files,
-    each its recorded size and SHA-256 (with `hashes`), in real directories."""
+    """seeds/ holds seeds.json, notices.json and, under files/, exactly the seeds'
+    regular files, each its recorded size and SHA-256 (with `hashes`), in real
+    directories."""
     expected = {entry["path"]: entry for entry in file_entries(seeds)}
     directories = {"."} | {above for path in expected for above in _ancestors(path)}
     top = sorted(os.listdir(seeds_root))
-    if top != (["files", "seeds.json"] if expected else ["seeds.json"]):
-        raise error(f"{DIRECTORY}/ holds {top}, not seeds.json{' and files/' if expected else ''}")
+    wanted = (["files"] if expected else []) + ["notices.json", "seeds.json"]
+    if top != wanted:
+        raise error(f"{DIRECTORY}/ holds {top}, not {', '.join(wanted)}")
     files_root = seeds_root / "files"
     found_files: set[str] = set()
     found_directories: set[str] = {"."}

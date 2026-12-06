@@ -100,8 +100,9 @@ whose components may each hold a `*`; it names every file of the seeds it
 matches that has executable code, rewritten whole. The rewriter reads them where
 the release keeps them (`seeds/files`, mounted at `/data`), skips a match whose
 bytes a listed library or an earlier match already has, and records in
-`licences.json` the seed a file belongs to: the image's notice does not list
-seeds. The list names the seeds' native libraries; a seed's odex, compiled
+`licences.json` the license and notice text the release acknowledges a file's
+seed by (`seeds/notices.json`; the image's notice does not list seeds), with
+where a copyleft seed's source is. The list names the seeds' native libraries; a seed's odex, compiled
 `speed`, is too large to rewrite whole (a unit past a branch's reach), and a
 partial entry, whose method list is named by file name, cannot tell one seed's
 `base.odex` from another's. The artifact binds the release's seeds (`seeds_manifest_sha256` in

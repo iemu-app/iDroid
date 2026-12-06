@@ -1508,10 +1508,12 @@ have.
 ### Seeds
 
 A release of schema 10 can carry [seeds](../../docs/android-seeds.md), the
-applications and files the host places in a new guest's `/data`: `seeds/seeds.json`,
-which the manifest's `seeds` record binds by its SHA-256 and the inventory lists,
-and below `seeds/files` every file it declares, each by size and SHA-256
-([`tools/seeds.py`](tools/seeds.py)). A release without seeds has no `seeds/`. The
+applications and files the host places in a new guest's `/data`: `seeds/seeds.json`
+and `seeds/notices.json`, which the manifest's `seeds` record binds by their
+SHA-256 and the inventory lists, and below `seeds/files` every file the first
+declares, each by size and SHA-256 ([`tools/seeds.py`](tools/seeds.py)). The
+notices acknowledge every seed by its license and license text, and a copyleft
+one by where its source is, as the image's notice did a preload. A release without seeds has no `seeds/`. The
 publish step builds them with `tools/build-seeds.py` after it signs the target
 files, from the seed sources the product's fork writes into the workspace
 (`vendor/idroid/seeds/sources.json`); `build-aosp.sh` builds the Soong modules
@@ -1522,7 +1524,7 @@ image's own `file_contexts` (read from the system disk, which needs Python 3.14)
 and check it, `tools/extract-release-files.py` reads the seeds' files at their
 `/data` paths, and the AOT artifact covers their code
 ([`tools/aot`](../../tools/aot/README.md)). A descriptor of schema 10 binds the
-seeds' manifest (`LINEAGE24_ACCEPTED_SEEDS_SHA256`: its digest, or `none`), and
+seeds record (`LINEAGE24_ACCEPTED_SEEDS_SHA256`: its digest, or `none`), and
 `scripts/check-embedded-artifacts.py` ties the staged and the packaged `seeds/` to
 the installed accepted release's, file for file.
 

@@ -29,7 +29,10 @@ For each package seed the tool
     image, the filter `speed`, and the dex location at the seed's final path in
     /data/app.
 Every entry takes the owner and mode of the layout (seeds.py) and the label the
-image's file_contexts give it. The image is a target-files tree (--image-tree,
+image's file_contexts give it. Every seed's source names what the release
+acknowledges it by (its name for people, copyright holders, SPDX license, the
+file of its license text and, for a copyleft license, where its source is),
+which goes into seeds/notices.json. The image is a target-files tree (--image-tree,
 the publish step's signed one) or a release's own system disk (--release, its
 partitions unpacked with an fsck.erofs that decodes Zstandard). The output is
 a function of its inputs: the files are copies, extractions, dex2oat's
@@ -63,8 +66,8 @@ import seeds  # noqa: E402
 
 TOOLS = Path(__file__).resolve().parent
 SOURCES_FORMAT = 1
-SOURCE_PACKAGE_KEYS = {"name", "kind", "apk", "signer"}
-SOURCE_FILE_KEYS = {"name", "kind", "path", "file", "mode", "uid", "gid", "parents"}
+SOURCE_PACKAGE_KEYS = {"name", "kind", "apk", "signer", "notice"}
+SOURCE_FILE_KEYS = {"name", "kind", "path", "file", "mode", "uid", "gid", "parents", "notice"}
 SOURCE_PARENT_KEYS = {"path", "mode", "uid", "gid"}
 SIGNERS = ("presigned", "release")
 RELEASE_KEY = "releasekey"
@@ -146,6 +149,21 @@ def read_sources(path: Path) -> list[dict]:
                 if set(parent) != SOURCE_PARENT_KEYS or seeds.MODE_RE.fullmatch(str(parent["mode"])) is None:
                     raise SeedError(f"{path}: {name} parent {parent.get('path')} is not path, mode, uid and gid")
     return sources
+
+
+def seed_notice(source: dict, sources: Path) -> dict:
+    """What the release acknowledges a seed by, its license text read from the file
+    its source names."""
+    notice = source["notice"]
+    keys = {"title", "copyright", "license", "text"}
+    if not isinstance(notice, dict) or not keys <= set(notice) <= keys | {"source"}:
+        raise SeedError(f"the seed {source['name']} names no notice of title, copyright, license and text")
+    path = source_file(notice["text"], sources, None, "")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeError as failure:
+        raise SeedError(f"the license text of {source['name']} is not UTF-8: {failure}") from failure
+    return {"name": source["name"], **{key: value for key, value in notice.items() if key != "text"}, "text": text}
 
 
 def source_file(value: object, sources: Path, aosp: Path | None, out_dir: str) -> Path:
@@ -448,7 +466,10 @@ def build(args: argparse.Namespace) -> int:
             document_seeds.append(seed)
         document = {"format": seeds.FORMAT, "seeds": document_seeds}
         (staging / "seeds.json").write_bytes(seeds.render(document))
+        (staging / "notices.json").write_bytes(seeds.render_notices(
+            [seed_notice(source, sources_path) for source in sources]))
         checked = seeds.validate_document(seeds.read_document(staging / "seeds.json", SeedError), SeedError)
+        seeds.validate_notices(seeds.read_notices(staging / "notices.json", SeedError), checked, SeedError)
         seeds.check_files(staging, checked, SeedError)
         seeds.check_labels(checked, contexts, SeedError)
         seeds.check_compiled(staging, checked, SeedError)
@@ -469,6 +490,7 @@ def verify(args: argparse.Namespace) -> int:
     work = None
     try:
         checked = seeds.validate_document(seeds.read_document(root / "seeds.json", SeedError), SeedError)
+        seeds.validate_notices(seeds.read_notices(root / "notices.json", SeedError), checked, SeedError)
         seeds.check_files(root, checked, SeedError)
         seeds.check_compiled(root, checked, SeedError)
         if args.image_tree or args.release:

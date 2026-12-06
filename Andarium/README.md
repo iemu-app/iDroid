@@ -1714,7 +1714,11 @@ notices: the generator reads the AOT artifact's `licences.json`
 `.build/android/aot`) and lists each distinct notice once as "Translated system
 libraries", a page opened from the page of Android Open Source Project, with the
 paragraph the application's code carries above its row, in an application that
-embeds the framework only.
+embeds the framework only. Each seed of the release (the applications and files
+the host places in `/data`) is a project of its own with the license text the
+release acknowledges it by (`seeds/notices.json` of `--release`, else of the
+accepted release installed below `.build/android/releases`), and a copyleft one
+says where its source is.
 
 ## Languages
 

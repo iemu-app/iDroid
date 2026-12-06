@@ -2824,6 +2824,29 @@ def expand_seeds(seeds_dir: pathlib.Path, patterns: list[str],
     return named, skipped, {path: owners[path][0] for path in named}
 
 
+def seed_notices(seeds_dir: pathlib.Path, owners: dict[str, str]
+                 ) -> list[dict]:
+    """The licence entry of each seed file the blob holds: the license and the
+    notice text the release acknowledges its seed by (seeds/notices.json), and
+    where a copyleft seed's source is."""
+    document = json.loads((seeds_dir / "notices.json").read_text())
+    by_name = {notice["name"]: notice for notice in document["seeds"]}
+    entries = []
+    for path, name in owners.items():
+        notice = by_name.get(name)
+        if notice is None or notice["text"] not in document["texts"]:
+            raise licences.NoticeError(
+                f"{path}: the release acknowledges no notice for its seed {name}")
+        texts = [{"id": notice["text"], "text": document["texts"][notice["text"]]}]
+        if notice.get("source"):
+            source = f"Source code of {notice['title']}: {notice['source']}."
+            texts.append({"id": hashlib.sha256(source.encode()).hexdigest(),
+                          "text": source})
+        entries.append({"path": path, "labels": [notice["license"]],
+                        "notices": texts, "seed": name})
+    return entries
+
+
 def build_unit(job: tuple) -> dict:
     """One library to its self-contained unit (runs in a worker process)."""
     index, name, file_path, count_retired = job[:4]
@@ -3153,9 +3176,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         notices = licences.record(arguments.root, mounts, [
             path for path in arguments.library if path not in seed_owners])
-        notices += [{"path": path, "labels": [], "notices": [],
-                     "seed": seed_owners[path]}
-                    for path in arguments.library if path in seed_owners]
+        notices += seed_notices(arguments.seeds, {
+            path: seed_owners[path] for path in arguments.library
+            if path in seed_owners})
     except licences.NoticeError as error:
         print(f"rewrite.py: {error}", file=sys.stderr)
         return 1

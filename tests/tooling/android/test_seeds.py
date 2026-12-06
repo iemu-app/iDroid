@@ -152,7 +152,7 @@ class ManifestTests(unittest.TestCase):
             ("bytes", lambda: apk.write_bytes(bytes([data[0] ^ 1]) + data[1:]), "not the file"),
             ("link", lambda: (apk.unlink(), apk.symlink_to("/etc/hosts")), "not a regular file"),
             ("empty directory", lambda: (self.seeds / "files/app/empty").mkdir(), "hold no seed file"),
-            ("another top-level file", lambda: (self.seeds / "notes").write_text("x"), "not seeds.json"),
+            ("another top-level file", lambda: (self.seeds / "notes").write_text("x"), "not files, notices.json"),
         ):
             with self.subTest(label):
                 change()
@@ -175,6 +175,34 @@ class ManifestTests(unittest.TestCase):
         ):
             with self.subTest(message), self.assertRaisesRegex(Refused, message):
                 seeds.check_odex(data, name, count, Refused)
+
+    def test_the_notices_acknowledge_every_seed_with_its_text(self) -> None:
+        listed = revalidate(self.document)
+        notices = json.loads((self.seeds / "notices.json").read_text())
+        found = seeds.validate_notices(copy.deepcopy(notices), listed, Refused)
+        self.assertEqual([(notice["name"], notice["license"]) for notice in found], [
+            ("org.example.browser", "Apache-2.0"), ("com.resukisu.resukisu", "GPL-3.0-or-later"),
+            ("ksud", "GPL-3.0-or-later")])
+        self.assertEqual(found[1]["text"], seeds_fixture.GPL)
+        self.assertEqual(len(notices["texts"]), 2)
+        gpl = seeds.notice_text_id(seeds_fixture.GPL)
+        for change, message in (
+            (lambda d: d["seeds"].pop(), "exactly the seeds"),
+            (lambda d: d["seeds"].reverse(), "exactly the seeds"),
+            (lambda d: d["seeds"][1].pop("source"), "names where its source is"),
+            (lambda d: d["seeds"][0].update(source="x"), "only a copyleft license"),
+            (lambda d: d["seeds"][0].update(license="Apache 2.0"), "no SPDX"),
+            (lambda d: d["seeds"][0].update(title=""), "has no title"),
+            (lambda d: d["seeds"][0].update(text="0" * 64), "names a text the file does not hold"),
+            (lambda d: d["texts"].update({gpl: "another text"}), "texts are not"),
+            (lambda d: d["texts"].update({seeds.notice_text_id("unused"): "unused"}), "holds a text no seed names"),
+            (lambda d: d.update(format=2), "format 1"),
+        ):
+            with self.subTest(message):
+                broken = copy.deepcopy(notices)
+                change(broken)
+                with self.assertRaisesRegex(Refused, message):
+                    seeds.validate_notices(broken, listed, Refused)
 
     def test_the_v2_certificate_is_the_first_signers(self) -> None:
         self.assertEqual(seeds.v2_certificate(seeds_fixture.apk(certificate=b"der"), Refused), b"der")
@@ -346,17 +374,24 @@ class BuilderTests(unittest.TestCase):
         built.parent.mkdir(parents=True)
         built.write_bytes(seeds_fixture.apk(1, manifest=manifest_text("org.example.checker")))
         (self.sources / "ksud").write_bytes(seeds_fixture.KSUD)
+        (self.sources / "apache.txt").write_text(seeds_fixture.APACHE)
+        (self.sources / "gpl.txt").write_text(seeds_fixture.GPL)
         self.write_sources()
         self.keys = self.directory / "keys"
         self.keys.mkdir(mode=0o700)
 
     def write_sources(self, **changes) -> None:
+        apache = {"title": "Browser", "copyright": "C", "license": "Apache-2.0", "text": "apache.txt"}
         listed = [
-            {"name": "org.example.browser", "kind": "package", "apk": "Browser.apk", "signer": "presigned"},
+            {"name": "org.example.browser", "kind": "package", "apk": "Browser.apk", "signer": "presigned",
+             "notice": apache},
             {"name": "org.example.checker", "kind": "package",
-             "apk": {"module": "idroid-seed-Checker", "file": "Checker.apk"}, "signer": "release"},
+             "apk": {"module": "idroid-seed-Checker", "file": "Checker.apk"}, "signer": "release",
+             "notice": {**apache, "title": "Checker"}},
             {"name": "ksud", "kind": "file", "path": "adb/ksud", "file": "ksud", "mode": "0755", "uid": 0,
-             "gid": 0, "parents": [{"path": "adb", "mode": "0700", "uid": 0, "gid": 0}]},
+             "gid": 0, "parents": [{"path": "adb", "mode": "0700", "uid": 0, "gid": 0}],
+             "notice": {"title": "ksud", "copyright": "C", "license": "GPL-3.0-or-later", "text": "gpl.txt",
+                        "source": "the pinned commit"}},
         ]
         for name, change in changes.items():
             change(next(seed for seed in listed if seed["name"] == name))
@@ -382,6 +417,11 @@ class BuilderTests(unittest.TestCase):
         listed = revalidate(document_of(output))
         seeds.check_files(output, listed, Refused)
         self.assertEqual([seed["name"] for seed in listed], ["org.example.browser", "org.example.checker", "ksud"])
+        notices = seeds.validate_notices(json.loads((output / "notices.json").read_text()), listed, Refused)
+        self.assertEqual([(n["title"], n["license"], n["text"], n.get("source")) for n in notices], [
+            ("Browser", "Apache-2.0", seeds_fixture.APACHE, None),
+            ("Checker", "Apache-2.0", seeds_fixture.APACHE, None),
+            ("ksud", "GPL-3.0-or-later", seeds_fixture.GPL, "the pinned commit")])
         browser = {entry["path"]: entry for entry in listed[0]["entries"]}
         package = seeds.package_directory("org.example.browser")
         # The arm64 libraries the package manager extracts, and nothing else.
@@ -460,6 +500,11 @@ class BuilderTests(unittest.TestCase):
         (self.image / "SYSTEM/etc/selinux/plat_file_contexts").write_text("/system(/.*)? u:object_r:system_file:s0\n")
         self.refused("give /data/app no usable label")
         (self.image / "SYSTEM/etc/selinux/plat_file_contexts").write_text(seeds_fixture.FILE_CONTEXTS)
+        # A seed the release could not acknowledge, or a copyleft one without its source.
+        self.write_sources(**{"ksud": lambda seed: seed.pop("notice")})
+        self.refused("not a package or file seed source")
+        self.write_sources(**{"ksud": lambda seed: seed["notice"].pop("source")})
+        self.refused("names where its source is")
         # A signer the sources do not know, and the release key without the keys.
         self.write_sources(**{"org.example.checker": lambda seed: seed.update(signer="mine")})
         self.refused("signer 'mine'")

@@ -756,7 +756,8 @@ def main() -> None:
             if root is not None:
                 manifest["root"] = root
             if seeds_dir is not None:
-                manifest[SEEDS_KEY] = {"manifest_sha256": sha256_path(staging / seeds.MANIFEST)}
+                manifest[SEEDS_KEY] = {"manifest_sha256": sha256_path(staging / seeds.MANIFEST),
+                                       "notices_sha256": sha256_path(staging / seeds.NOTICES)}
             for relative, (role, file_format) in sorted(payload_specs(manifest).items()):
                 payload = staging / relative
                 regular_file(payload, f"published payload {relative}")

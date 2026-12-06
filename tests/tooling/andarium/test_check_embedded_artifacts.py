@@ -1109,7 +1109,8 @@ class SeedTests(unittest.TestCase):
         self.fixture = Fixture(self.root)
         self.repo = self.fixture.repo
         self.seeds = seeds_fixture.seeds_directory(self.root / "seeds")
-        self.digest = release_artifact.sha256_file(self.seeds / "seeds.json")
+        self.record = seeds_fixture.record(self.seeds)
+        self.digest = magisk_image.root_record_digest(self.record)
 
     def passes(self, result) -> None:
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1123,7 +1124,7 @@ class SeedTests(unittest.TestCase):
         shutil.rmtree(directory / "seeds", ignore_errors=True)
         shutil.copytree(self.seeds, directory / "seeds")
         manifest = json.loads((directory / "release-manifest.json").read_text())
-        manifest["seeds"] = {"manifest_sha256": self.digest}
+        manifest["seeds"] = self.record
         write(directory, "release-manifest.json", json.dumps(manifest))
 
     def release(self, schema: int = 10, bound: str | None = "digest") -> None:
@@ -1147,7 +1148,10 @@ class SeedTests(unittest.TestCase):
                 ("no seeds", lambda system: shutil.rmtree(system / "seeds"), "are not the accepted release's"),
                 ("another record", lambda system: write(system, "release-manifest.json", json.dumps({
                     **json.loads((system / "release-manifest.json").read_text()),
-                    "seeds": {"manifest_sha256": "0" * 64}})), "records other seeds than the accepted release"),
+                    "seeds": {**self.record, "manifest_sha256": "0" * 64}})),
+                 "records other seeds than the accepted release"),
+                ("other notices", lambda system: (system / "seeds/notices.json").write_text(
+                    (system / "seeds/notices.json").read_text() + " "), "are not the accepted release's"),
             ):
                 with self.subTest(label, packaged=packaged):
                     self.release()
