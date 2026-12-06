@@ -349,7 +349,7 @@ class BootAndroidTests(unittest.TestCase):
             (release / "release-manifest.json").write_text(json.dumps({
                 "schema_version": 9,
                 "root": {"kernelsu": {
-                    "manager_package": "com.resukisu.resukisu",
+                    "manager_package": "me.weishu.kernelsu",
                     "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk",
                 }},
             }))

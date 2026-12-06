@@ -77,7 +77,7 @@ INPUTS = (
 
 ROOT_APK = b"official apk"
 ROOT_PATCHED = b"patched init_boot"
-KSU_PACKAGE = "com.resukisu.resukisu"
+KSU_PACKAGE = "me.weishu.kernelsu"
 KSU_PATH = "/product/app/KernelSUManager/KernelSUManager.apk"
 KSU_RECORD = {"kernelsu": {"manager_package": KSU_PACKAGE, "manager_path": KSU_PATH}}
 KSU_FRAGMENT = "kernel/mainline-6.18/config/android-kernelsu.fragment"
@@ -995,8 +995,8 @@ class KernelSUTests(unittest.TestCase):
 
     def test_another_manager_than_the_kernel_preloads_fails_naming_both(self) -> None:
         for config, needles in (
-            (ksu_config(package="me.weishu.kernelsu"),
-             ("manager_package is com.resukisu.resukisu", 'CONFIG_KSU_MANAGER_PRELOAD_PACKAGE is "me.weishu.kernelsu"')),
+            (ksu_config(package="org.example.other"),
+             (f"manager_package is {KSU_PACKAGE}", 'CONFIG_KSU_MANAGER_PRELOAD_PACKAGE is "org.example.other"')),
             (ksu_config(path="/product/app/Other/Other.apk"),
              (f"manager_path is {KSU_PATH}", 'CONFIG_KSU_MANAGER_PRELOAD_PATH is "/product/app/Other/Other.apk"')),
         ):
@@ -1037,7 +1037,7 @@ class KernelSUTests(unittest.TestCase):
         self.release(installed=None, staged=KSU_RECORD, config=CONFIG)
         self.fails(self.fixture.run(app=False, decision=RELEASE_ID),
                    "carries a KernelSU root record the accepted release does not")
-        other = {"kernelsu": {**KSU_RECORD["kernelsu"], "manager_package": "me.weishu.kernelsu"}}
+        other = {"kernelsu": {**KSU_RECORD["kernelsu"], "manager_package": "org.example.other"}}
         self.release(staged=other)
         self.fails(self.fixture.run(app=False, decision=RELEASE_ID),
                    "records a KernelSU root record that differs from the KernelSU root record of the accepted release")

@@ -61,7 +61,8 @@ class ManifestTests(unittest.TestCase):
         seeds.check_files(self.seeds, listed, Refused)
         seeds.check_compiled(self.seeds, listed, Refused)
         seeds.check_labels(listed, seeds.FileContexts([seeds_fixture.FILE_CONTEXTS], Refused), Refused)
-        self.assertEqual([seed["name"] for seed in listed], ["org.example.browser", "com.resukisu.resukisu", "ksud"])
+        self.assertEqual([seed["name"] for seed in listed], ["org.example.browser", seeds_fixture.MANAGER, "ksud"])
+        self.assertEqual([seeds.condition(seed) for seed in listed], [None, "root", "root"])
         browser = listed[0]
         self.assertEqual(browser["path"], "app/~~idroid-org.example.browser")
         self.assertEqual(browser["entries"][1]["path"],
@@ -130,6 +131,32 @@ class ManifestTests(unittest.TestCase):
             self.refuses(lambda d: d["seeds"][browser].update(version="0" * 64), "version is not the digest",
                          keep_version=True)
 
+    def test_a_condition_is_root_alone_and_part_of_the_version(self) -> None:
+        ksud = self.document["seeds"][2]
+        self.assertEqual(ksud["condition"], "root")
+        self.assertIn(b'"condition":"root"', seeds.canonical(ksud))
+        # Without the condition the seed is another version: placed at every start.
+        unconditional = {key: value for key, value in ksud.items() if key != "condition"}
+        self.assertNotEqual(seeds.seed_version(unconditional), ksud["version"])
+        self.assertIsNone(seeds.condition(unconditional))
+        fine = copy.deepcopy(self.document)
+        fine["seeds"][0]["condition"] = "root"
+        revalidate(reversion(fine))
+        for value in ("always", "Root", "", ["root"], None, True):
+            with self.subTest(value):
+                self.refuses(lambda d: d["seeds"][2].update(condition=value), "has the condition")
+        self.refuses(lambda d: d["seeds"][2].update(conditions="root"), "optionally 'condition'")
+
+    def test_a_name_may_start_with_a_dot(self) -> None:
+        def hidden(document: dict) -> None:
+            document["seeds"][2]["path"] = document["seeds"][2]["entries"][0]["path"] = "adb/.ksud"
+        changed = copy.deepcopy(self.document)
+        hidden(changed)
+        revalidate(reversion(changed))
+        for path in ("adb/.", "adb/..", "./ksud", "adb//ksud"):
+            with self.subTest(path):
+                self.refuses(lambda d: d["seeds"][2].update(path=path), "not a relative")
+
     def test_the_host_limits_names_and_lengths(self) -> None:
         long_package = "org." + "a" * 240
         self.refuses(lambda d: d["seeds"][0].update(name=long_package), "valid name")
@@ -181,7 +208,7 @@ class ManifestTests(unittest.TestCase):
         notices = json.loads((self.seeds / "notices.json").read_text())
         found = seeds.validate_notices(copy.deepcopy(notices), listed, Refused)
         self.assertEqual([(notice["name"], notice["license"]) for notice in found], [
-            ("org.example.browser", "Apache-2.0"), ("com.resukisu.resukisu", "GPL-3.0-or-later"),
+            ("org.example.browser", "Apache-2.0"), (seeds_fixture.MANAGER, "GPL-3.0-or-later"),
             ("ksud", "GPL-3.0-or-later")])
         self.assertEqual(found[1]["text"], seeds_fixture.GPL)
         self.assertEqual(len(notices["texts"]), 2)
@@ -389,7 +416,7 @@ class BuilderTests(unittest.TestCase):
              "apk": {"module": "idroid-seed-Checker", "file": "Checker.apk"}, "signer": "release",
              "notice": {**apache, "title": "Checker"}},
             {"name": "ksud", "kind": "file", "path": "adb/ksud", "file": "ksud", "mode": "0755", "uid": 0,
-             "gid": 0, "parents": [{"path": "adb", "mode": "0700", "uid": 0, "gid": 0}],
+             "gid": 0, "parents": [{"path": "adb", "mode": "0700", "uid": 0, "gid": 0}], "condition": "root",
              "notice": {"title": "ksud", "copyright": "C", "license": "GPL-3.0-or-later", "text": "gpl.txt",
                         "source": "the pinned commit"}},
         ]
@@ -434,6 +461,8 @@ class BuilderTests(unittest.TestCase):
         ksud = listed[2]
         self.assertEqual((ksud["entries"][0]["mode"], ksud["entries"][0]["uid"], ksud["entries"][0]["label"]),
                          ("0755", 0, "u:object_r:adb_data_file:s0"))
+        # The condition the sources name, and none where they name none.
+        self.assertEqual([seeds.condition(seed) for seed in listed], [None, None, "root"])
         self.assertEqual((ksud["parents"][0]["mode"], ksud["parents"][0]["label"]),
                          ("0700", "u:object_r:adb_data_file:s0"))
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -505,6 +534,9 @@ class BuilderTests(unittest.TestCase):
         self.refused("not a package or file seed source")
         self.write_sources(**{"ksud": lambda seed: seed["notice"].pop("source")})
         self.refused("names where its source is")
+        # A condition the host does not know.
+        self.write_sources(**{"ksud": lambda seed: seed.update(condition="sometimes")})
+        self.refused("condition 'sometimes', not one of root")
         # A signer the sources do not know, and the release key without the keys.
         self.write_sources(**{"org.example.checker": lambda seed: seed.update(signer="mine")})
         self.refused("signer 'mine'")

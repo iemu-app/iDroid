@@ -1473,10 +1473,14 @@ KernelSU is built into the KernelSU variant of the Android kernel
 (`build-kernel.sh --product android --kernelsu`), when the iDroid build
 configuration selects it (`CONFIG_ROOT_KERNELSU` in
 `/product/etc/idroid/build-config.txt`; an image without that file has no root).
-The image carries no part of KernelSU's userspace: the manager and ksud are
-[seeds](#seeds) of the release, the manager the one package seed signed with the
-certificate the kernel trusts (`CONFIG_KSU_MANAGER_CERT_SIZE` and `_SHA256`) and
-ksud the file seed `adb/ksud`. A schema 10 manifest records KernelSU as the empty
+The image carries no part of KernelSU's userspace, the official KernelSU
+release's manager and its ksud, unmodified: they are [seeds](#seeds) of the
+release, placed only at a start with Root on (the `root` condition), the manager
+the one package seed signed with the certificate the kernel trusts
+(`CONFIG_KSU_MANAGER_CERT_SIZE` and `_SHA256`) and ksud the file seed `adb/ksud`.
+A kernel that trusts the official manager's certificate reports the interface
+version of the official userspace (`CONFIG_KSU_UAPI_VERSION`, 5 for KernelSU
+3.x). A schema 10 manifest records KernelSU as the empty
 record `{"kernelsu": {}}`, which names no file: a release with it has no `root/`
 ([`tools/kernelsu_root.py`](tools/kernelsu_root.py)); a schema 9 manifest's
 record named the manager the image preloaded. `--kernelsu` requires the KernelSU
@@ -1484,9 +1488,10 @@ kernel, which preloads no manager, an image built with KernelSU and without the
 manager, and seeds that hold the manager and ksud; `--magisk-apk` and
 `--without-root` refuse a kernel with `CONFIG_KSU=y` and an image built with
 KernelSU. The release verifier holds a release's own `kernel/config` and seeds to
-its record: `CONFIG_KSU=y`, no preloaded manager, and the two seeds for the empty
-KernelSU record; `CONFIG_KSU=y` and the recorded manager for a schema 9 one; no
-`CONFIG_KSU=y` otherwise.
+its record: `CONFIG_KSU=y`, no preloaded manager, the two seeds with the `root`
+condition and the interface version above for the empty KernelSU record;
+`CONFIG_KSU=y` and the recorded manager for a schema 9 one; no `CONFIG_KSU=y`
+otherwise.
 
 A descriptor of schema 8 and later binds the root record
 (`LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256`: a digest of it, or `none` for a release

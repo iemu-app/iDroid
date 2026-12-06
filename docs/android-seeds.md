@@ -11,7 +11,9 @@ application afterwards like any other, and a deleted seed stays deleted until
 the guest's data is erased (Android's factory reset, or the launcher's own
 erase), after which the next start places it again. A later release with a new
 version of a seed replaces the files only while the guest still holds the
-version the host placed and the user has neither deleted nor updated it.
+version the host placed and the user has neither deleted nor updated it. A seed
+with a condition is placed only at a start that meets it, such as KernelSU's
+userspace at a start with Root on.
 
 ## The release's seeds
 
@@ -56,6 +58,9 @@ seeds/
   a regular file's bytes are at `files/<path>`.
 - `name` is unique, of letters, digits, `.`, `_` and `-`; a package seed's name
   is its package name.
+- `condition` is optional and, when present, `root`: the host places the seed
+  only at a start with Root on ([Placing seeds](#placing-seeds-the-host)).
+  Any other value is refused.
 - `path` is the seed's *unit*: the one directory or file the host places,
   replaces and tracks. Every entry lies at or below it, and the first entry is
   the unit itself.
@@ -66,8 +71,8 @@ seeds/
   owner and group, and `label` the SELinux context the image's `file_contexts`
   gives that path, so the first boot's restorecon changes nothing.
 - `version` is the SHA-256 of the seed's canonical JSON form without the
-  `version` key (sorted keys, no spaces), so any change of a file or an
-  attribute is a new version.
+  `version` key (sorted keys, no spaces), so any change of a file, an
+  attribute or the condition is a new version.
 
 ### Package seeds
 
@@ -109,6 +114,12 @@ bootloader message (so after a factory reset's erase), and before the guest
 mounts the folders, the host places the seeds of the release it boots. Nothing
 else may use the data folder meanwhile.
 
+A seed with the condition `root` takes part only in a start with Root on (Root
+on, or KernelSU's safe mode). At any other start the host skips it as if the
+release did not carry it: it neither places, replaces nor records it, and
+leaves its unit and its record entry as they are, so the first start with Root
+on places it.
+
 The host keeps two things the guest never sees (darwinfs shows the guest only
 its own extended attributes):
 
@@ -124,8 +135,9 @@ its own extended attributes):
   files beside an APK) leave it the host's: PackageManager moves a real update
   to another folder.
 
-For each seed in manifest order, with `recorded` the record's version for its
-name and the unit's mark read without following links:
+For each seed in manifest order that takes part in this start, with `recorded`
+the record's version for its name and the unit's mark read without following
+links:
 
 | recorded | unit on the host | action |
 |---|---|---|
@@ -158,8 +170,9 @@ placed, and this version is recorded.
 - Host names are the darwinfs host form of the guest names for the data
   folder's name form.
 - Erasing the data folder (factory reset, `eraseFolders`) removes the record
-  with the guest's data, so the next start places every seed again. Snapshots
-  of the data folder carry the record and the marks.
+  with the guest's data, so the next start places every seed again, and a seed
+  with the condition `root` the next start with Root on. Snapshots of the data
+  folder carry the record and the marks.
 - A release without `seeds/` places nothing and leaves the record alone.
 
 ## Adopting package seeds (Android)
@@ -185,11 +198,12 @@ an update by PackageManager's own code (its signature must match).
 The release's publish step builds `seeds/` from the signed target files
 ([`build-seeds.py`](../android/lineage-24/tools/build-seeds.py)): the seed list of the
 iDroid product (lineage `config/seeds.toml`), which the fork writes into the
-Android workspace as the seed sources, each APK at the signature it ships with
-or, for an application the build makes, signed with the release key, its arm64
-native libraries extracted as the package manager extracts them, its odex
-compiled by the host dex2oat as above, and each entry's label taken from the
-image's `file_contexts`. A package whose native code is only 32-bit is refused.
+Android workspace as the seed sources, each with its condition, each APK at the
+signature it ships with or, for an application the build makes, signed with the
+release key, its arm64 native libraries extracted as the package manager
+extracts them, its odex compiled by the host dex2oat as above, each file seed's
+file as the sources hold it, and each entry's label taken from the image's
+`file_contexts`. A package whose native code is only 32-bit is refused.
 The output is a function of its inputs. The release manifest (schema 10)
 records the seeds' manifest digest, the verifier checks every file against
 `seeds.json`, and the AOT artifact covers the seed files its library list names
@@ -209,10 +223,27 @@ The application bundle carries the release's `seeds/` with the release, and
 
 ## Root (KernelSU)
 
-The Root switch only sets the kernel's host-private parameter: KernelSU starts
-only with `hostpriv.ksu=1` or `safe`, and only then appends the lines that run
-`/data/adb/ksud` to init.rc. The release manifest's `root` record is
+Root is on only when the kernel's host-private parameter says so: KernelSU
+starts only with `hostpriv.ksu=1` or `safe`, and only then appends the lines
+that run `/data/adb/ksud` to init.rc. The release manifest's `root` record is
 `{"kernelsu": {}}`: it says only that the release's kernel has KernelSU, which
-is what gives the launcher its switch. The KernelSU manager is an ordinary package seed
-and `adb/ksud` a file seed, so root works at the first start with root on, and
-the launcher neither enables, disables nor opens the manager.
+is what gives the launcher its switch.
+
+KernelSU's userspace is seeds with the condition `root`, so a guest that never
+turns Root on never gets it, and the first start with Root on has root:
+
+- the manager, the package seed `me.weishu.kernelsu`: the official KernelSU
+  manager, unmodified, so the kernel trusts the official manager certificate
+  and reports the interface version the official userspace needs;
+- ksud, the file seed `adb/ksud`: the manager's own `lib/arm64-v8a/libksud.so`,
+  the file its `ksud install` writes;
+- KernelSU's allowlist, the file seed `adb/ksu/.allowlist`, which grants root
+  to adb's shell;
+- a preset, a script in `adb/boot-completed.d/` that ksud runs once at
+  boot-completed: it turns the manager's update check off when the manager has
+  no settings yet, and deletes itself.
+
+After the first start with Root on the user owns them: deleting the manager
+removes it for good until the guest's data is erased, and the official manager
+from KernelSU's website works in its place. The launcher neither enables,
+disables nor opens the manager.

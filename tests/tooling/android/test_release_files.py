@@ -186,9 +186,9 @@ class ExtractorTests(unittest.TestCase):
                          (release / "seeds/files" / library[len("/data/"):]).read_bytes())
         # Every ELF file of the seeds is code the guest can map.
         self.assertIn("/data/adb/ksud", files)
-        self.assertIn("/data/app/~~idroid-com.resukisu.resukisu/com.resukisu.resukisu-idroid/oat/arm64/base.odex",
-                      files)
-        self.assertNotIn("/data/app/~~idroid-com.resukisu.resukisu/com.resukisu.resukisu-idroid/base.apk", files)
+        manager = f"/data/{seeds_fixture.seeds.package_directory(seeds_fixture.MANAGER)}"
+        self.assertIn(f"{manager}/oat/arm64/base.odex", files)
+        self.assertNotIn(f"{manager}/base.apk", files)
 
     def test_missing_files_and_bad_paths_fail(self) -> None:
         scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))

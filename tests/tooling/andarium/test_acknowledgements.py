@@ -157,7 +157,7 @@ class SeedTests(unittest.TestCase):
     def test_every_seed_is_a_project_with_its_notice(self) -> None:
         projects = ack.seed_projects(self.release())
         self.assertEqual([p["id"] for p in projects],
-                         ["seed-org.example.browser", "seed-com.resukisu.resukisu", "seed-ksud"])
+                         ["seed-org.example.browser", f"seed-{seeds_fixture.MANAGER}", "seed-ksud"])
         browser, manager = projects[0], projects[1]
         self.assertEqual((browser["license"], browser["spdx"], browser["group"]),
                          ("Apache License 2.0", "Apache-2.0", "system"))
