@@ -13,11 +13,12 @@ UmlArm64Aot.framework and generates nothing.
     licences.json   the notice each library states in the image
     artifact.json   what ties the three to the release and to the tools
 
-artifact.json names the release (its ID, the SHA-256 of its manifest and of
-the system partition the libraries were read from), the digest and layout
-version of the blob, the digest of the other two files, the libraries the
-rewrite was asked for, and the SHA-256 of every file the rewrite is a function
-of (the rewriter, its tables and tools/aot/libraries.txt). A blob built from
+artifact.json names the release (its ID, the SHA-256 of its manifest, of the
+system partition the libraries were read from and of its seeds' manifest, or
+"none"), the digest and layout version of the blob, the digest of the other
+two files, the libraries the rewrite was asked for (the seeds' among them,
+which the guest finds in /data), and the SHA-256 of every file the rewrite is
+a function of (the rewriter, its tables and tools/aot/libraries.txt). A blob built from
 other inputs than the tree being built fails the check, so an artifact never
 carries a change it was not built with.
 
@@ -45,7 +46,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-ARTIFACT_SCHEMA = 1
+# Schema 2 records the release's seeds and the seed patterns of the library
+# list; an artifact of schema 1 predates them and still verifies.
+ARTIFACT_SCHEMA = 2
+ARTIFACT_SCHEMAS = (1, 2)
 ARTIFACT_FILES = ("artifact.json", "blob.bin", "licences.json", "manifest.json")
 BLOB_MAGIC = b"UMLAOT1I"
 # The release fields of the blob header, which rewrite.py writes and the
@@ -87,6 +91,10 @@ ARCHIVES_KEY = "LINEAGE24_ACCEPTED_AOT_ARCHIVES"
 ARCHIVE_STATES = ("no", "yes")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 RELEASE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+# Where the guest finds a release's seeds, and where the release keeps them.
+SEEDS_MOUNT = "/data"
+SEEDS_DIRECTORY = "seeds"
+SEEDS_KEY = "seeds_manifest_sha256"
 
 
 class ArtifactError(Exception):
@@ -131,14 +139,17 @@ def load_json(path: Path) -> dict:
 
 def library_lists(repo: Path) -> dict[str, list[str]]:
     """The entries of tools/aot/libraries.txt by kind: the libraries, the
-    boot-code patterns and the partial libraries (rewritten for the methods
-    their list under tools/aot/coverage names)."""
-    lists: dict[str, list[str]] = {"library": [], "boot": [], "partial": []}
+    boot-code patterns, the partial libraries (rewritten for the methods
+    their list under tools/aot/coverage names) and the seed patterns (the
+    seeds' files, under /data)."""
+    lists: dict[str, list[str]] = {"library": [], "boot": [], "partial": [],
+                                   "seed": []}
     for line in (repo / "tools/aot/libraries.txt").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         kind, _, path = line.partition(" ")
-        if kind not in lists or not path.startswith("/") or " " in path:
+        if kind not in lists or not path.startswith("/") or " " in path or \
+                (kind == "seed") != path.startswith(SEEDS_MOUNT + "/"):
             fail(f"tools/aot/libraries.txt: unrecognised line: {line}")
         lists[kind].append(path)
     for path in lists["partial"]:
@@ -210,11 +221,16 @@ def release_identity(release: Path) -> dict:
     if len(partitions) != 1 or not SHA256_RE.match(
             str(partitions[0].get("sha256"))):
         fail(f"{layout_path}: no system partition digest")
+    seeds = release / SEEDS_DIRECTORY / "seeds.json"
+    if ("seeds" in manifest) != seeds.is_file():
+        fail(f"{release}: its manifest and its {SEEDS_DIRECTORY}/ disagree on "
+             "whether it has seeds")
     return {
         "release_id": release_id,
         "directory_name": manifest.get("directory_name"),
         "release_manifest_sha256": sha256_file(manifest_path),
         "system_partition_sha256": partitions[0]["sha256"],
+        SEEDS_KEY: sha256_file(seeds) if seeds.is_file() else "none",
     }
 
 
@@ -277,13 +293,19 @@ def verify(artifact: Path, *, repo: Path | None = None,
     description = load_json(artifact / "artifact.json")
     if set(description) != ARTIFACT_KEYS:
         fail("artifact.json keys differ from the artifact contract")
-    if description["schema"] != ARTIFACT_SCHEMA:
-        fail(f"artifact.json schema is not {ARTIFACT_SCHEMA}")
+    schema = description["schema"]
+    if schema not in ARTIFACT_SCHEMAS or isinstance(schema, bool):
+        fail(f"artifact.json schema is not one of {ARTIFACT_SCHEMAS}")
+    release_keys = set(RELEASE_KEYS) | ({SEEDS_KEY} if schema >= 2 else set())
+    library_kinds = {"library", "boot", "partial"} | (
+        {"seed"} if schema >= 2 else set())
     bound = description["release"]
-    if not isinstance(bound, dict) or set(bound) != set(RELEASE_KEYS) or \
+    if not isinstance(bound, dict) or set(bound) != release_keys or \
             not RELEASE_ID_RE.match(str(bound["release_id"])) or \
             not SHA256_RE.match(str(bound["release_manifest_sha256"])) or \
-            not SHA256_RE.match(str(bound["system_partition_sha256"])):
+            not SHA256_RE.match(str(bound["system_partition_sha256"])) or \
+            (schema >= 2 and bound[SEEDS_KEY] != "none" and
+             not SHA256_RE.match(str(bound[SEEDS_KEY]))):
         fail("artifact.json release is malformed")
     blob = description["blob"]
     if not isinstance(blob, dict) or set(blob) != BLOB_KEYS or \
@@ -298,9 +320,7 @@ def verify(artifact: Path, *, repo: Path | None = None,
             not all(SHA256_RE.match(str(value)) for value in files.values()):
         fail("artifact.json files are malformed")
     libraries = description["libraries"]
-    if not isinstance(libraries, dict) or set(libraries) != {"library",
-                                                              "boot",
-                                                              "partial"} or \
+    if not isinstance(libraries, dict) or set(libraries) != library_kinds or \
             not all(isinstance(value, list) and all(
                 isinstance(item, str) for item in value)
                     for value in libraries.values()):
@@ -328,6 +348,9 @@ def verify(artifact: Path, *, repo: Path | None = None,
         fail("licences.json names another release")
 
     if generator:
+        if schema != ARTIFACT_SCHEMA:
+            fail(f"the artifact is of schema {schema}, and this tree builds "
+                 f"schema {ARTIFACT_SCHEMA}")
         recorded = description["generator"]
         if not isinstance(recorded, dict):
             fail("artifact.json generator is malformed")
@@ -345,9 +368,11 @@ def verify(artifact: Path, *, repo: Path | None = None,
 
     if release is not None:
         identity = release_identity(release)
-        for key in RELEASE_KEYS:
+        for key in sorted(release_keys):
             if bound[key] != identity[key]:
                 fail(f"the artifact was not built from this release ({key})")
+        if schema < 2 and identity[SEEDS_KEY] != "none":
+            fail("the artifact predates seeds, and the release has seeds")
     if accepted is not None:
         expected = read_accepted(accepted)
         values = accepted_values(description,
@@ -411,7 +436,7 @@ def trees_for(libraries: list[str]) -> list[tuple[str, str]]:
     first-use order: ("apex", name) for a path under /apex/<name>, and
     ("partition", name) for one under /vendor, /product, /system_ext or
     /odm (darwin/cpu/arm64/aot/CMakeLists.txt does the same for a build that
-    generates)."""
+    generates). The seeds, under /data, are the release's own files."""
     trees: list[tuple[str, str]] = []
     for library in libraries:
         apex = re.match(r"^/apex/([^/]+)/", library)
@@ -429,12 +454,14 @@ def _run(arguments: list[str]) -> None:
 
 def write_description(staging: Path, identity: dict, libraries: list[str],
                       boot: list[str], repo: Path,
-                      partial: list[str] | None = None) -> dict:
+                      partial: list[str] | None = None,
+                      seed: list[str] | None = None) -> dict:
     """Write artifact.json for the blob, manifest and notices in `staging`."""
     magic, version, _ = read_blob_header(staging / "blob.bin")
     description = {
         "schema": ARTIFACT_SCHEMA,
-        "release": {key: identity[key] for key in RELEASE_KEYS},
+        "release": {**{key: identity[key] for key in RELEASE_KEYS},
+                    SEEDS_KEY: identity.get(SEEDS_KEY, "none")},
         "blob": {"bytes": (staging / "blob.bin").stat().st_size,
                  "sha256": sha256_file(staging / "blob.bin"),
                  "magic": magic.decode("ascii", "replace"),
@@ -442,7 +469,8 @@ def write_description(staging: Path, identity: dict, libraries: list[str],
         "files": {name: sha256_file(staging / name)
                   for name in ("licences.json", "manifest.json")},
         "libraries": {"library": libraries, "boot": boot,
-                      "partial": list(partial or [])},
+                      "partial": list(partial or []),
+                      "seed": list(seed or [])},
         "generator": generator_digests(repo),
     }
     (staging / "artifact.json").write_text(
@@ -460,6 +488,7 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
     identity = release_identity(release)
     lists = library_lists(repo)
     libraries, boot, partial = lists["library"], lists["boot"], lists["partial"]
+    seed = lists["seed"]
     tools = repo / "tools/aot"
     python = sys.executable
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -480,6 +509,13 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
                 _run([*extract, "--partition", name, "--out",
                       str(directory)])
                 mounts += ["--mount", f"/{name}={directory}/root"]
+        # The seeds are read where the release keeps them, once their files
+        # check against the release's manifest.
+        if seed and identity[SEEDS_KEY] != "none":
+            _run([*extract, "--seeds", "--out", str(work / "seeds")])
+            mounts += ["--seeds", str(release / SEEDS_DIRECTORY)]
+            for pattern in seed:
+                mounts += ["--seed", pattern]
         rewritten = work / "rewritten"
         command = [python, "-B", str(tools / "rewrite.py"),
                    "--root", str(image / "root"), *mounts,
@@ -501,7 +537,7 @@ def build(release: Path, fsck_erofs: Path, out: Path, *,
         for name in ("blob.bin", "licences.json", "manifest.json"):
             shutil.copyfile(rewritten / name, staging / name)
         description = write_description(staging, identity, libraries, boot,
-                                        repo, partial)
+                                        repo, partial, seed)
         verify(staging, repo=repo, release=release)
         os.replace(staging, out)
     finally:

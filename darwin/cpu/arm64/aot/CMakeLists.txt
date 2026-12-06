@@ -201,6 +201,23 @@ if(UML_AOT_SOURCE STREQUAL "image")
         endif()
     endforeach()
 
+    # The release's seeds, which the guest finds in /data, are read where the
+    # release keeps them once they check against its manifest.
+    if(UML_AOT_SEED AND EXISTS "${UML_AOT_IMAGE}/seeds/seeds.json")
+        set(_dir ${_uml_aot_image_dir}/seeds)
+        add_custom_command(
+            OUTPUT ${_dir}/identity.json
+            COMMAND ${_uml_aot_extract} --seeds --out ${_dir}
+            DEPENDS ${_uml_aot_extract_inputs} "${UML_AOT_IMAGE}/seeds/seeds.json"
+            COMMENT "Checking the release's seeds for AOT"
+            VERBATIM)
+        list(APPEND _uml_aot_trees ${_dir}/identity.json)
+        list(APPEND _uml_aot_mount_args --seeds "${UML_AOT_IMAGE}/seeds")
+        foreach(_pattern IN LISTS UML_AOT_SEED)
+            list(APPEND _uml_aot_mount_args --seed "${_pattern}")
+        endforeach()
+    endif()
+
     # A diagnostics build also rewrites a small library of its own, whose control
     # flow the differential test needs and no release library is certain to have.
     set(_uml_aot_generated_args)
