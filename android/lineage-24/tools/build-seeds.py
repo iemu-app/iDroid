@@ -8,9 +8,10 @@ directory that becomes the release's `seeds/`. The sources are a JSON document
 the product's fork writes into the Android workspace
 (vendor/idroid/seeds/sources.json, made from the fork's config/seeds.toml):
 each package seed names its APK and its signer, each file seed its file, its
-guest path and its attributes. An APK is a file beside the document or the
-output of a Soong module of the document's directory, which build-aosp.sh
-builds without installing it.
+guest path and its attributes, and a seed may name its condition, which the
+manifest carries. An APK is a file beside the document or the output of a Soong
+module of the document's directory, which build-aosp.sh builds without
+installing it.
 
 For each package seed the tool
   * signs the APK with the release key (signer "release", the key the target
@@ -69,6 +70,7 @@ SOURCES_FORMAT = 1
 SOURCE_PACKAGE_KEYS = {"name", "kind", "apk", "signer", "notice"}
 SOURCE_FILE_KEYS = {"name", "kind", "path", "file", "mode", "uid", "gid", "parents", "notice"}
 SOURCE_PARENT_KEYS = {"path", "mode", "uid", "gid"}
+SOURCE_OPTIONAL_KEYS = {seeds.CONDITION_KEY}
 SIGNERS = ("presigned", "release")
 RELEASE_KEY = "releasekey"
 COMPILATION_REASON = "install"
@@ -124,12 +126,16 @@ def read_sources(path: Path) -> list[dict]:
             raise SeedError(f"{path}: seed {index} is not an object")
         kind = source.get("kind")
         keys = SOURCE_PACKAGE_KEYS if kind == "package" else SOURCE_FILE_KEYS if kind == "file" else None
-        if keys is None or set(source) != keys:
+        if keys is None or not keys <= set(source) <= keys | SOURCE_OPTIONAL_KEYS:
             raise SeedError(f"{path}: seed {index} is not a package or file seed source")
         name = source["name"]
         if not isinstance(name, str) or seeds.NAME_RE.fullmatch(name) is None or name in names:
             raise SeedError(f"{path}: seed {index} has no name of its own")
         names.add(name)
+        condition = source.get(seeds.CONDITION_KEY)
+        if seeds.CONDITION_KEY in source and (not isinstance(condition, str) or condition not in seeds.CONDITIONS):
+            raise SeedError(f"{path}: {name} has the condition {condition!r}, not one of "
+                            f"{', '.join(seeds.CONDITIONS)}")
         if kind == "package":
             if source["signer"] not in SIGNERS:
                 raise SeedError(f"{path}: {name} has the signer {source['signer']!r}, not one of {SIGNERS}")
@@ -460,6 +466,8 @@ def build(args: argparse.Namespace) -> int:
                 seed = {"name": source["name"], "kind": "file", "path": source["path"], "parents": parents,
                         "entries": [entry_of(files, source["path"], "file", source["mode"], source["uid"],
                                              source["gid"])]}
+            if seeds.CONDITION_KEY in source:
+                seed[seeds.CONDITION_KEY] = source[seeds.CONDITION_KEY]
             for entry in seed["parents"] + seed["entries"]:
                 entry["label"] = seeds.label(contexts, entry["path"], seeds.entry_kind(entry), SeedError)
             seed["version"] = seeds.seed_version(seed)

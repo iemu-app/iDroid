@@ -11,7 +11,9 @@ empty object `{"kernelsu": {}}`, which says only that the kernel carries KernelS
 a kernel that preloads no manager: the manager is a package seed of the release
 (seeds.py, docs/android-seeds.md), signed with the certificate the kernel trusts
 (CONFIG_KSU_MANAGER_CERT_SIZE and _SHA256), beside the file seed of KernelSU's
-daemon, adb/ksud, and the image carries neither. This module owns that record,
+daemon, adb/ksud, both placed only at a start with Root on, and the image carries
+neither. A kernel that trusts the official KernelSU manager reports the interface
+version of the official userspace (CONFIG_KSU_UAPI_VERSION). This module owns that record,
 which of the two forms a `root` record is, the tie between a record, the release's
 seeds and a kernel configuration, and the image's record of its root choice. The release
 verifier (release_common.py), the publisher, staging
@@ -55,6 +57,13 @@ PRELOAD_SYMBOLS = (("manager_package", PRELOAD_PACKAGE), ("manager_path", PRELOA
 # The manager certificate the kernel trusts: the DER's size and SHA-256.
 CERT_SIZE = "CONFIG_KSU_MANAGER_CERT_SIZE"
 CERT_SHA256 = "CONFIG_KSU_MANAGER_CERT_SHA256"
+# The interface version the driver reports to the manager and ksud.
+UAPI_VERSION = "CONFIG_KSU_UAPI_VERSION"
+# The certificate every official KernelSU manager release is signed with, and the
+# interface version the official userspace a release carries (KernelSU 3.x: the
+# manager and its ksud) needs the driver to report.
+OFFICIAL_CERTIFICATE = (827, "c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6")
+OFFICIAL_UAPI_VERSION = "5"
 FRAGMENT = "kernel/mainline-6.18/config/android-kernelsu.fragment"
 
 # The image's record of its iDroid build configuration (the lineage build's
@@ -236,21 +245,32 @@ def seed_record(seed_list: list[dict], files, config: dict[str, str], error) -> 
 def check_seeds(seed_list: list[dict], files, config: dict[str, str], error) -> str:
     """A KernelSU release's seeds hold its manager, the one package seed signed
     with the certificate the kernel trusts, and its daemon, the file seed adb/ksud,
-    so root works at the first start; returns the manager's package."""
+    each placed at a start with Root on (the `root` condition), so root works at
+    the first such start; a kernel that trusts the official manager reports the
+    official userspace's interface version. Returns the manager's package."""
     trusted = trusted_certificate(config)
     if trusted is None:
         raise error(f"the kernel names no manager certificate ({CERT_SIZE} and {CERT_SHA256})")
+    if trusted == OFFICIAL_CERTIFICATE and config.get(UAPI_VERSION) != OFFICIAL_UAPI_VERSION:
+        raise error(f"the kernel trusts the official KernelSU manager and has {UAPI_VERSION}="
+                    f"{config.get(UAPI_VERSION, 'absent')}: the official userspace needs interface version "
+                    f"{OFFICIAL_UAPI_VERSION}")
     managers = []
     for seed in seed_list:
         if seed["kind"] != "package":
             continue
         apk = files / seeds.package_directory(seed["name"]) / seeds.APK
         if manager_certificate(apk.read_bytes(), error) == trusted:
-            managers.append(seed["name"])
+            managers.append(seed)
     if len(managers) != 1:
         raise error(f"the seeds hold {len(managers)} packages signed with the manager certificate the kernel "
-                    f"trusts ({trusted[0]} bytes, SHA-256 {trusted[1]}), not one: {managers or 'none'}")
+                    f"trusts ({trusted[0]} bytes, SHA-256 {trusted[1]}), not one: "
+                    f"{[seed['name'] for seed in managers] or 'none'}")
     ksud = [seed for seed in seed_list if seed["path"] == KSUD_SEED]
     if len(ksud) != 1 or ksud[0]["kind"] != "file":
         raise error(f"the seeds hold no file seed {KSUD_SEED}, KernelSU's daemon, beside its manager")
-    return managers[0]
+    for seed in (managers[0], ksud[0]):
+        if seeds.condition(seed) != seeds.ROOT_CONDITION:
+            raise error(f"the seed {seed['name']} is placed at every start, and KernelSU's seeds only at a start "
+                        f"with Root on (the condition {seeds.ROOT_CONDITION!r})")
+    return managers[0]["name"]

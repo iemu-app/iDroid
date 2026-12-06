@@ -794,7 +794,7 @@ class RootFilesTests(unittest.TestCase):
 
 
 KSU_RECORD = {"kernelsu": {
-    "manager_package": "com.resukisu.resukisu", "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk"}}
+    "manager_package": "me.weishu.kernelsu", "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk"}}
 
 
 class KernelSURootTests(unittest.TestCase):
@@ -841,7 +841,7 @@ class KernelSURootTests(unittest.TestCase):
             "a root/ with a file": (with_root_directory("file", True), "root/ beside its KernelSU root record"),
             "a package that is not one": (
                 make_release(self.root / "package", root_record={"kernelsu": {
-                    **KSU_RECORD["kernelsu"], "manager_package": "resukisu"}}),
+                    **KSU_RECORD["kernelsu"], "manager_package": "kernelsu"}}),
                 "the manifest's root record: the root record's KernelSU manager_package is not"),
             "a key beside the entry": (
                 make_release(self.root / "extra", root_record={**KSU_RECORD, "magisk": {}}),

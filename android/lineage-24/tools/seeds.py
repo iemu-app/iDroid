@@ -3,14 +3,14 @@
 
 docs/android-seeds.md is the contract. This module owns what every reader of a
 release checks of its `seeds/` directory: the format of `seeds/seeds.json`, a
-seed's version digest, the layout and the attributes of package and file seeds,
-the files under `seeds/files`, the label the image's file_contexts gives each
-entry (libselinux's lookup, last match first and exact paths before patterns),
-and the dex location a package seed's odex was compiled for. The seed builder
-(build-seeds.py), the release verifier (release_common.py), staging
-(Andarium/scripts/stage-system-image.py), scripts/check-embedded-artifacts.py and
-tools/aot share it, each passing its own error type; the last two run it on the
-system Python of Xcode's build phases.
+seed's condition and version digest, the layout and the attributes of package
+and file seeds, the files under `seeds/files`, the label the image's
+file_contexts gives each entry (libselinux's lookup, last match first and exact
+paths before patterns), and the dex location a package seed's odex was compiled
+for. The seed builder (build-seeds.py), the release verifier (release_common.py),
+staging (Andarium/scripts/stage-system-image.py), scripts/check-embedded-artifacts.py
+and tools/aot share it, each passing its own error type; the last two run it on
+the system Python of Xcode's build phases.
 """
 
 from __future__ import annotations
@@ -44,11 +44,17 @@ SYSTEM_ID = 1000
 
 DOCUMENT_KEYS = {"format", "seeds"}
 SEED_KEYS = {"name", "kind", "path", "version", "parents", "entries"}
+# A seed's optional condition: without one the host places it at every start;
+# with `root`, only at a start with Root on (or in its safe mode).
+CONDITION_KEY = "condition"
+ROOT_CONDITION = "root"
+CONDITIONS = (ROOT_CONDITION,)
 DIRECTORY_KEYS = {"path", "type", "mode", "uid", "gid", "label"}
 FILE_KEYS = DIRECTORY_KEYS | {"size", "sha256"}
 KINDS = ("package", "file")
 TYPES = ("directory", "file")
-COMPONENT_RE = re.compile(r"[A-Za-z0-9_+@=~-][A-Za-z0-9._+@=~-]*")
+# A path component; `.` and `..` are refused apart.
+COMPONENT_RE = re.compile(r"[A-Za-z0-9._+@=~-]+")
 MODE_RE = re.compile(r"0[0-7]{3}")
 LABEL_RE = re.compile(r"u:object_r:[a-z][a-z0-9_]*:s0")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -106,6 +112,12 @@ def dex_location(package: str) -> str:
 
 def guest_path(relative: str) -> str:
     return f"{DATA}/{relative}"
+
+
+def condition(seed: dict) -> str | None:
+    """When the host places a seed: None for every start, ROOT_CONDITION for a
+    start with Root on."""
+    return seed.get(CONDITION_KEY)
 
 
 # --------------------------------------------------------------------------
@@ -311,8 +323,9 @@ def validate_document(document: dict, error) -> list[dict]:
     parents: dict[str, dict] = {}
     for index, seed in enumerate(seeds):
         label = f"seed {index}"
-        if not isinstance(seed, dict) or set(seed) != SEED_KEYS:
-            raise error(f"{label} is not an object with exactly {sorted(SEED_KEYS)}")
+        if not isinstance(seed, dict) or not SEED_KEYS <= set(seed) <= SEED_KEYS | {CONDITION_KEY}:
+            raise error(f"{label} is not an object with exactly {sorted(SEED_KEYS)} and optionally "
+                        f"{CONDITION_KEY!r}")
         name = seed["name"]
         if not isinstance(name, str) or NAME_RE.fullmatch(name) is None:
             raise error(f"{label} has no valid name")
@@ -322,6 +335,9 @@ def validate_document(document: dict, error) -> list[dict]:
         names.add(name)
         if seed["kind"] not in KINDS:
             raise error(f"{label} has the kind {seed['kind']!r}")
+        if CONDITION_KEY in seed and (not isinstance(seed[CONDITION_KEY], str)
+                                      or seed[CONDITION_KEY] not in CONDITIONS):
+            raise error(f"{label} has the condition {seed[CONDITION_KEY]!r}, not one of {', '.join(CONDITIONS)}")
         unit = _safe_path(seed["path"], f"{label} path", error)
         if len(unit.rsplit("/", 1)[-1].encode()) > MAX_UNIT_NAME:
             raise error(f"{label} unit's own name is longer than {MAX_UNIT_NAME} bytes")

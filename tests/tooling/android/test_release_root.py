@@ -56,7 +56,7 @@ PAYLOADS = {
 }
 
 
-KSU_PACKAGE = "com.resukisu.resukisu"
+KSU_PACKAGE = seeds_fixture.MANAGER
 KSU_PATH = "/product/app/KernelSUManager/KernelSUManager.apk"
 KSU_RECORD = {"kernelsu": {"manager_package": KSU_PACKAGE, "manager_path": KSU_PATH}}
 # Schema 10's: the kernel carries KernelSU, the seeds its manager and ksud.
@@ -65,9 +65,10 @@ KSU_CERTIFICATE = seeds_fixture.CERTIFICATE
 
 
 def kernel_config(kernelsu: bool = True, package: str = KSU_PACKAGE, path: str = KSU_PATH, *,
-                  preload: bool = True, certificate: bytes = KSU_CERTIFICATE) -> bytes:
+                  preload: bool = True, certificate: bytes = KSU_CERTIFICATE, uapi: int | None = None) -> bytes:
     """A kernel/config, with KernelSU and, with `preload`, the manager it preloads (a
-    schema 9 kernel), or without KernelSU. It trusts `certificate`."""
+    schema 9 kernel), or without KernelSU. It trusts `certificate`, and reports the
+    interface version `uapi` when given one."""
     lines = ["CONFIG_UML=y", "CONFIG_MODULES=n"]
     if kernelsu:
         lines += [
@@ -75,6 +76,8 @@ def kernel_config(kernelsu: bool = True, package: str = KSU_PACKAGE, path: str =
             f"CONFIG_KSU_MANAGER_CERT_SIZE={len(certificate)}",
             f'CONFIG_KSU_MANAGER_CERT_SHA256="{hashlib.sha256(certificate).hexdigest()}"',
         ]
+        if uapi is not None:
+            lines.append(f"CONFIG_KSU_UAPI_VERSION={uapi}")
         if preload:
             lines += [f'CONFIG_KSU_MANAGER_PRELOAD_PATH="{path}"', f'CONFIG_KSU_MANAGER_PRELOAD_PACKAGE="{package}"']
     else:
@@ -958,6 +961,13 @@ class KernelSUTests(unittest.TestCase):
         empty = self.make(kernelsu=True, seeds=False)
         with self.assertRaisesRegex(SystemExit, "hold 0 packages signed with the manager certificate"):
             empty.verify(semantic=True)
+        # A manager or ksud placed at every start would reach a guest that never turns Root on.
+        always = self.make(kernelsu=True, seeds=False)
+        seeds_fixture.seeds_directory(always.release / "seeds", condition=None)
+        always.manifest["seeds"] = seeds_fixture.record(always.release / "seeds")
+        always.write()
+        with self.assertRaisesRegex(SystemExit, f"the seed {KSU_PACKAGE} is placed at every start"):
+            always.verify(semantic=True)
 
     def test_the_record_has_exactly_its_keys(self) -> None:
         fixture = self.make(kernelsu=True, schema=9)
@@ -978,11 +988,11 @@ class KernelSUTests(unittest.TestCase):
     def test_a_manager_package_or_path_that_is_not_one_is_refused(self) -> None:
         fixture = self.make(kernelsu=True, schema=9)
         for key, value in (
-            ("manager_package", "resukisu"),
-            ("manager_package", "com..resukisu"),
-            ("manager_package", "1com.resukisu"),
-            ("manager_package", "com.re-sukisu"),
-            ("manager_package", "com.resukisu."),
+            ("manager_package", "kernelsu"),
+            ("manager_package", "me..kernelsu"),
+            ("manager_package", "1me.kernelsu"),
+            ("manager_package", "me.kernel-su"),
+            ("manager_package", "me.kernelsu."),
             ("manager_package", "a." + "b" * 127),
             ("manager_package", 7),
             ("manager_path", "/system/app/KernelSUManager/KernelSUManager.apk"),
@@ -1043,9 +1053,9 @@ class KernelSUTests(unittest.TestCase):
              b"CONFIG_UML=y\n", "and the kernel has CONFIG_KSU=absent"),
             ("an empty KernelSU record over a kernel without it", dict(kernelsu=True), kernel_config(False),
              "root record is KernelSU's, and the kernel has CONFIG_KSU=n"),
-            ("another manager package", dict(kernelsu=True, schema=9), kernel_config(package="me.weishu.kernelsu"),
-             'manager_package is com.resukisu.resukisu, and the kernel\'s CONFIG_KSU_MANAGER_PRELOAD_PACKAGE '
-             'is "me.weishu.kernelsu"'),
+            ("another manager package", dict(kernelsu=True, schema=9), kernel_config(package="org.example.other"),
+             f'manager_package is {KSU_PACKAGE}, and the kernel\'s CONFIG_KSU_MANAGER_PRELOAD_PACKAGE '
+             'is "org.example.other"'),
             ("another manager path", dict(kernelsu=True, schema=9),
              kernel_config(path="/product/app/Other/Other.apk"), "CONFIG_KSU_MANAGER_PRELOAD_PATH is"),
             ("a Magisk release over a KernelSU kernel", dict(), kernel_config(),
@@ -1086,7 +1096,7 @@ class KernelSUTests(unittest.TestCase):
         # Another manager is another record.
         other = self.make(kernelsu=True, schema=9)
         manifest = copy.deepcopy(other.manifest)
-        manifest["root"]["kernelsu"]["manager_package"] = "me.weishu.kernelsu"
+        manifest["root"]["kernelsu"]["manager_package"] = "org.example.other"
         other.write(manifest)
         with self.assertRaisesRegex(SystemExit, key):
             release_common.verify_release(
@@ -1193,6 +1203,28 @@ class PublisherRootChoiceTests(unittest.TestCase):
             Path(tempfile.mkdtemp(dir=self.directory)) / "seeds", manager_certificate=None)
         with self.assertRaisesRegex(SystemExit, "hold 0 packages signed"):
             self.publisher.kernel_root_record(True, self.config(kernel_config(preload=False)), unsigned)
+        always = seeds_fixture.seeds_directory(Path(tempfile.mkdtemp(dir=self.directory)) / "seeds", condition=None)
+        with self.assertRaisesRegex(SystemExit, f"the seed {KSU_PACKAGE} is placed at every start"):
+            self.publisher.kernel_root_record(True, self.config(kernel_config(preload=False)), always)
+
+    def test_a_kernel_that_trusts_the_official_manager_reports_its_interface_version(self) -> None:
+        seeds_dir = seeds_fixture.seeds_directory(Path(tempfile.mkdtemp(dir=self.directory)) / "seeds")
+        official = (len(KSU_CERTIFICATE), hashlib.sha256(KSU_CERTIFICATE).hexdigest())
+        record = self.publisher.kernel_root_record
+        # Another manager's kernel reports what its own userspace needs.
+        self.assertEqual(record(True, self.config(kernel_config(preload=False)), seeds_dir)[1], KSU_PACKAGE)
+        with mock.patch.object(kernelsu_root, "OFFICIAL_CERTIFICATE", official):
+            self.assertEqual(record(True, self.config(kernel_config(preload=False, uapi=5)), seeds_dir)[1],
+                             KSU_PACKAGE)
+            for uapi, shown in ((None, "absent"), (6, "6"), (4, "4")):
+                with self.subTest(uapi), self.assertRaisesRegex(
+                        SystemExit, f"trusts the official KernelSU manager and has CONFIG_KSU_UAPI_VERSION={shown}"):
+                    record(True, self.config(kernel_config(preload=False, uapi=uapi)), seeds_dir)
+
+    def test_a_fragment_that_trusts_the_official_manager_reports_its_interface_version(self) -> None:
+        values = release_common.parse_config(ROOT / kernelsu_root.FRAGMENT)
+        if kernelsu_root.trusted_certificate(values) == kernelsu_root.OFFICIAL_CERTIFICATE:
+            self.assertEqual(values.get(kernelsu_root.UAPI_VERSION), kernelsu_root.OFFICIAL_UAPI_VERSION)
 
     def test_the_image_is_built_with_the_root_the_publisher_was_given(self) -> None:
         member = kernelsu_root.BUILD_CONFIG_MEMBER
