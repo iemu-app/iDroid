@@ -6,6 +6,7 @@
 #include "android_identity.hpp"
 #include "android_layout.hpp"
 #include "android_release_identity.hpp"
+#include "android_seeds.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -116,6 +117,11 @@ public:
 	 * erased. */
 	BootloaderAction takeBootloaderRequest(
 		FactoryReset reset = FactoryReset::erase) const;
+
+	/* Places the release's seeds in the data folder (placeSeeds in
+	 * android_seeds.hpp). A launcher calls it before each boot and restart,
+	 * after takeBootloaderRequest has let the guest boot. */
+	SeedPlacement placeSeeds() const;
 
 	/* The ramdisk the guest boots: the system disk's `init_boot`, or with
 	 * RootMode::on the release's root image in its place, on every boot and

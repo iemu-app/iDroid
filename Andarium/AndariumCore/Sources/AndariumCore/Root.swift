@@ -94,47 +94,24 @@ public struct RootRelease: Equatable, Sendable {
     public func apkURL(in folder: URL) -> URL { folder.appendingPathComponent(apkPath) }
 }
 
-/// What an Android release carries for KernelSU (manifest schema 9): the
-/// kernel's root, which the runtime switches with `android_kernelsu`, and the
-/// manager the system image preloads, which the application shows to the
-/// person while root is on and hides while it is off. The record is the
-/// release's; `scripts/check-embedded-artifacts.py` holds an archive's kernel
-/// to it, so a release with the record runs on a kernel built with KernelSU.
+/// That an Android release carries KernelSU: its manifest's `root` record is
+/// `{"kernelsu": {}}`, which says only that the release's kernel has KernelSU,
+/// which the runtime switches with `android_kernelsu`. The manager and `ksud`
+/// are seeds the release places in the guest's data (docs/android-seeds.md).
+/// `scripts/check-embedded-artifacts.py` holds an archive's kernel to the
+/// record, so a release with it runs on a kernel built with KernelSU.
 public struct KernelSURelease: Equatable, Sendable {
-    /// The preloaded manager's package, `com.resukisu.resukisu`.
-    public var managerPackage: String
+    public init() {}
 
-    public init(managerPackage: String) {
-        self.managerPackage = managerPackage
-    }
-
-    /// The KernelSU `root` object of a release manifest, or nil when the
-    /// release carries none, carries Magisk's, or it is not one this reader
-    /// accepts: a package name that is not dot-separated identifiers (at
-    /// least two, each beginning with a letter), or longer than 128 bytes.
+    /// The KernelSU `root` record of a release manifest, or nil when the
+    /// release carries none, carries Magisk's, or its record is not the empty
+    /// object.
     public init?(manifest: Data) {
         guard let object = try? JSONSerialization.jsonObject(with: manifest) as? [String: Any],
             let root = object["root"] as? [String: Any], root.count == 1,
-            let kernelSU = root["kernelsu"] as? [String: Any],
-            let package = kernelSU["manager_package"] as? String, Self.isPackageName(package),
-            kernelSU["manager_path"] is String
+            let kernelSU = root["kernelsu"] as? [String: Any], kernelSU.isEmpty
         else { return nil }
-        self.init(managerPackage: package)
-    }
-
-    /// An Android package name: it goes into adb commands, so nothing but
-    /// letters, digits, `_` and the dots between its parts.
-    static func isPackageName(_ name: String) -> Bool {
-        guard name.utf8.count <= 128 else { return false }
-        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count >= 2 else { return false }
-        return parts.allSatisfy { part in
-            guard let first = part.unicodeScalars.first, first.isASCII, CharacterSet.letters.contains(first)
-            else { return false }
-            return part.unicodeScalars.allSatisfy {
-                $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_")
-            }
-        }
+        self.init()
     }
 }
 
@@ -249,16 +226,6 @@ public struct RootState: Equatable, Codable, Sendable {
 
     public var appInstall: AppInstall?
 
-    /// The application tried to open the KernelSU manager in this period of
-    /// root being on, once it had turned the manager on for it; nil before.
-    /// The value is whether the manager was then on the screen. Turning root
-    /// off ends the period.
-    public var managerOpened: Bool?
-    /// The application hid the KernelSU manager for a start without root, and
-    /// nothing has shown it since: a start without root then does not ask the
-    /// guest again. A start with root that turns it on clears it.
-    public var managerHidden = false
-
     public init() {}
 
     /// Starts are without root while a failed start waits for the person.
@@ -272,7 +239,6 @@ public struct RootState: Equatable, Codable, Sendable {
         if !on {
             appVersionCode = nil
             appInstall = nil
-            managerOpened = nil
         }
     }
 
@@ -284,8 +250,6 @@ public struct RootState: Equatable, Codable, Sendable {
         appVersionCode = nil
         appEverHandled = false
         appInstall = nil
-        managerOpened = nil
-        managerHidden = false
     }
 
     /// What a Magisk app step that began earlier learned of the app, added to
@@ -295,7 +259,6 @@ public struct RootState: Equatable, Codable, Sendable {
     /// meanwhile starts no period and records nothing at all.
     public mutating func adoptApp(from learned: RootState) {
         guard on else { return }
-        if let opened = learned.managerOpened { managerOpened = (managerOpened ?? false) || opened }
         appEverHandled = appEverHandled || learned.appEverHandled
         if let code = learned.appVersionCode { appVersionCode = max(appVersionCode ?? 0, code) }
         if let install = learned.appInstall { appInstall = install }
@@ -309,7 +272,7 @@ public struct RootState: Equatable, Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case on, attention, appVersionCode, appEverHandled, appInstall, managerOpened, managerHidden
+        case on, attention, appVersionCode, appEverHandled, appInstall
     }
 
     public init(from decoder: Decoder) throws {
@@ -319,8 +282,6 @@ public struct RootState: Equatable, Codable, Sendable {
         appVersionCode = try values.decodeIfPresent(Int.self, forKey: .appVersionCode)
         appEverHandled = try values.decodeIfPresent(Bool.self, forKey: .appEverHandled) ?? false
         appInstall = try? values.decodeIfPresent(AppInstall.self, forKey: .appInstall)
-        managerOpened = try values.decodeIfPresent(Bool.self, forKey: .managerOpened)
-        managerHidden = try values.decodeIfPresent(Bool.self, forKey: .managerHidden) ?? false
     }
 }
 

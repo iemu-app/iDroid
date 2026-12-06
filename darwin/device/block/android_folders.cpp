@@ -2,6 +2,7 @@
 
 #include "android_folders.hpp"
 #include "android_gpt.hpp"
+#include "android_seeds.hpp"
 
 #include <algorithm>
 #include <array>
@@ -272,6 +273,8 @@ BootloaderRequest classify(const Message &message)
 	return BootloaderRequest::recovery;
 }
 
+/* Removes the guest's attributes of a folder, and the seeds' record, which
+ * goes with the guest's data. */
 void removeGuestAttributes(const std::filesystem::path &directory)
 {
 	const auto size = listxattr(directory.c_str(), nullptr, 0, XATTR_NOFOLLOW);
@@ -287,7 +290,8 @@ void removeGuestAttributes(const std::filesystem::path &directory)
 		const auto end = names.find('\0', start);
 		const std::string name = names.substr(start, end - start);
 		start = end == std::string::npos ? names.size() : end + 1;
-		if (std::string_view{name}.starts_with(guestAttributePrefix) &&
+		if ((std::string_view{name}.starts_with(guestAttributePrefix) ||
+		     name == seedRecordAttribute) &&
 		    removexattr(directory.c_str(), name.c_str(), XATTR_NOFOLLOW) != 0)
 			throw std::filesystem::filesystem_error(
 				"cannot remove " + name, directory,

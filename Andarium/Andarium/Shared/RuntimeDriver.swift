@@ -289,7 +289,8 @@ protocol RuntimeDriver: AnyObject, AndroidAppsSource {
     /// none: the boot screen's Magisk app step needs it.
     var rootRelease: RootRelease? { get }
     /// The KernelSU root the carried release holds (`KernelSURelease`), nil
-    /// when it holds none: the boot screen's manager step needs it.
+    /// when it holds none: the start's KernelSU switch and the bug report
+    /// need it.
     var kernelSURelease: KernelSURelease? { get }
     /// The release's own copy of the official Magisk app, which the step puts
     /// in the guest; nil with no root.

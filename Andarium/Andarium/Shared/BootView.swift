@@ -133,12 +133,10 @@ struct BootView: View {
         if model.preparingJit {
             steps[0] = Step(title: steps[0].title, detail: JitStatus.preparing, seconds: 0)
         }
-        // A start with root that puts the Magisk app in the guest, or shows or
-        // opens the KernelSU manager, has one more step, after Startup; no
-        // other start does (`RootAppStep`, `KernelSUManagerStep`).
+        // A start with root that puts the Magisk app in the guest has one more
+        // step, after Startup; no other start does (`RootAppStep`).
         if model.rootAppInstalling {
-            steps.append(
-                Step(title: RootWords.stepTitle(model.rootKind), detail: RootWords.stepDetail(model.rootKind), seconds: 1.0))
+            steps.append(Step(title: RootWords.stepTitle, detail: RootWords.stepDetail, seconds: 1.0))
         }
         return steps
     }
