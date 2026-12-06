@@ -159,10 +159,10 @@ partial /system_ext/priv-app/IDroidLauncher/oat/arm64/IDroidLauncher.odex
 
 boot /system/framework/arm64/boot*.oat
 
-# The seeds (docs/android-seeds.md): the compiled code and the native libraries
-# of the applications the host places in /data, rewritten whole. A unit binds
-# by its pages wherever the host places the file, and a seed file that is the
-# same bytes as a library above, or as an earlier seed file, is left to that
-# one: the manager's libksud.so binds the ksud seed too.
-seed /data/app/*/*/oat/arm64/base.odex
+# The seeds (docs/android-seeds.md): the native libraries of the applications
+# the host places in /data, rewritten whole. A unit binds by its pages wherever
+# the host places the file, and a seed file that is the same bytes as a library
+# above, or as an earlier seed file, is left to that one: the manager's
+# libksud.so binds the ksud seed too. A seed's odex is not rewritten whole:
+# compiled speed, the browser's would be a unit beyond a branch's reach.
 seed /data/app/*/*/lib/arm64/*.so
