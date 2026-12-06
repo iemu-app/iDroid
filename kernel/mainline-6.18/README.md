@@ -245,9 +245,11 @@ ksud and the manager must share. The kernel calls the driver's manual hooks
 both ABIs, `read`, `setresuid` and `reboot`, because arch/um has no kprobes and
 its system call tables are read-only; it offers neither the run-time patching
 `selinux_hide` nor the preinit runner. The driver trusts only the manager
-signing certificate the fragment names, and recognises the manager the image
-preloads at the path and package the fragment names as well as an update of it
-in `/data/app`. The driver starts only when the host passes the host-private
+signing certificate the fragment names, and recognises a manager only as a
+package installed in `/data/app`, where an iDroid release places it as a
+[seed](../../docs/android-seeds.md#package-seeds); a `base.apk` whose directory
+listing reports no type, as darwinfs reports every file, is a candidate too.
+The driver starts only when the host passes the host-private
 parameter `hostpriv.ksu=1`, or `hostpriv.ksu=safe` for KernelSU's safe mode
 ([host-private boot parameters](../../darwin/README.md#host-private-boot-parameters));
 otherwise it logs nothing, and each hook is one untaken branch. The overlay
