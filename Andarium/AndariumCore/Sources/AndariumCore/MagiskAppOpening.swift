@@ -61,8 +61,7 @@ public enum MagiskAppOpening {
     }
 
     /// Whether the app was on the guest's screen when the last try ended.
-    /// `package` is the app's, Magisk's unless another root's manager is
-    /// opened the same way (`KernelSUManagerStep`). `sleep` is the wait
+    /// `package` is the app's, Magisk's by default. `sleep` is the wait
     /// between asks, which a test replaces.
     public static func run(
         shell: any GuestShell, package: String = MagiskApp.package, policy: Policy = .standard,

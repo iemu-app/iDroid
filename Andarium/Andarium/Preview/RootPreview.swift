@@ -8,7 +8,8 @@ import SwiftUI
 /// that did not finish, and the boot screen's step. The mock release carries root only in these
 /// screens, so every other screen is what it was without the feature. Each
 /// screen with `-ksu` after its first two words (`home-root-ksu-paused`) is
-/// the same screen of a release with KernelSU.
+/// the same screen of a release with KernelSU, which has neither the app's
+/// alert nor the boot screen's step.
 @MainActor
 enum RootPreview {
     /// Home's screens, which scroll to the Root section.
@@ -16,7 +17,7 @@ enum RootPreview {
         "home-root": "root", "home-root-on": "root", "home-root-warning": "root", "home-root-paused": "root",
         "home-root-app-alert": "root",
         "home-root-ksu": "root", "home-root-ksu-on": "root", "home-root-ksu-warning": "root",
-        "home-root-ksu-paused": "root", "home-root-ksu-app-alert": "root",
+        "home-root-ksu-paused": "root",
     ]
 
     /// Info's screens of a copy whose release carries root: Acknowledgements
@@ -54,16 +55,14 @@ enum RootPreview {
         case "home-root-notice-stopped":
             model.guest?.root.setOn(true)
             model.guest?.root.attention = .stoppedStart
-        case "home-root-app-alert":
+        case "home-root-app-alert" where !kernelSU:
             // The alert a start with root leaves when the Magisk app could not be put in.
             model.guest?.root.setOn(true)
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(1800))
-                model.alert = kernelSU
-                    ? AppAlert(title: RootWords.managerFailedTitle, message: RootWords.managerFailedMessage)
-                    : AppAlert(title: RootWords.appFailedTitle, message: RootWords.appFailedMessage)
+                model.alert = AppAlert(title: RootWords.appFailedTitle, message: RootWords.appFailedMessage)
             }
-        case "boot-root":
+        case "boot-root" where !kernelSU:
             // The boot screen of a start with root, at its fifth step: the app is being put in.
             model.guest?.root.setOn(true)
             model.guest?.root.startRooted = true

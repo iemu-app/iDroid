@@ -61,14 +61,7 @@ enum RootWords {
         localized: "Apps you allow in the KernelSU manager can run as root. Takes effect at the next start.")
     static let kernelSUWarningBody = String(
         localized:
-            "Apps you allow in the KernelSU manager can read and change everything in the virtual machine, including other apps’ data. Some apps don’t run on a rooted device. The KernelSU manager appears at the next start and is hidden while root is off. You can turn root off whenever the virtual machine is stopped."
-    )
-    static let managerStepTitle = String(localized: "KernelSU manager")
-    static let managerStepDetail = String(localized: "Shows the KernelSU manager")
-    static let managerFailedTitle = String(localized: "KernelSU manager not shown")
-    static let managerFailedMessage = String(
-        localized:
-            "The KernelSU manager couldn’t be shown. Root is on, but no app can be given root until it is. \(AppName.display) tries again at the next start."
+            "Apps you allow in the KernelSU manager can read and change everything in the virtual machine, including other apps’ data. Some apps don’t run on a rooted device. You can turn root off whenever the virtual machine is stopped."
     )
     static let kernelSUPausedText = String(
         localized:
@@ -80,7 +73,5 @@ enum RootWords {
 
     static func note(_ kind: RootKind) -> String { kind == .kernelSU ? kernelSUNote : note }
     static func warningBody(_ kind: RootKind) -> String { kind == .kernelSU ? kernelSUWarningBody : warningBody }
-    static func stepTitle(_ kind: RootKind) -> String { kind == .kernelSU ? managerStepTitle : stepTitle }
-    static func stepDetail(_ kind: RootKind) -> String { kind == .kernelSU ? managerStepDetail : stepDetail }
     static func pausedText(_ kind: RootKind) -> String { kind == .kernelSU ? kernelSUPausedText : pausedText }
 }

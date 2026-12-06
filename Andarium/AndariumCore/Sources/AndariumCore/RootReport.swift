@@ -29,7 +29,7 @@ public enum RootReport {
         state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil,
         kernelSU: KernelSURelease? = nil, lastKernelSU: SessionRecord.BootKernelSU? = nil
     ) -> String {
-        if let kernelSU { return kernelSUText(state: state, release: kernelSU, lastBoot: lastKernelSU) }
+        if kernelSU != nil { return kernelSUText(state: state, lastBoot: lastKernelSU) }
         let booted = lastBoot.map { $0 == .root ? "yes" : "no" } ?? "unknown"
         var lines = [
             "root switch: \(state.on ? "on" : "off")",
@@ -54,16 +54,13 @@ public enum RootReport {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    static func kernelSUText(state: RootState, release: KernelSURelease, lastBoot: SessionRecord.BootKernelSU?) -> String {
+    static func kernelSUText(state: RootState, lastBoot: SessionRecord.BootKernelSU?) -> String {
         var lines = [
             "root switch: \(state.on ? "on" : "off")",
             "last start's KernelSU switch: \(lastBoot?.rawValue ?? "unknown")",
         ]
         lines.append(contentsOf: attentionLines(state.attention))
-        lines.append("the release carries root: KernelSU (manager \(release.managerPackage))")
-        lines.append(
-            "KernelSU manager opened in this period of root: \(state.managerOpened.map { $0 ? "yes" : "tried, not on the screen" } ?? "no")")
-        lines.append("KernelSU manager hidden for starts without root: \(state.managerHidden ? "yes" : "no")")
+        lines.append("the release carries root: KernelSU")
         return lines.joined(separator: "\n") + "\n"
     }
 
