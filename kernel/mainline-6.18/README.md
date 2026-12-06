@@ -239,13 +239,15 @@ builds the host mirrors and the proxy.
 `build-kernel.sh --product android --kernelsu` applies
 [`config/android-kernelsu.fragment`](config/android-kernelsu.fragment) last
 and builds the product's root variant, with KernelSU built in: ReSukiSU's
-driver in `drivers/kernelsu`, at the upstream commit its Kbuild names, which
-ksud and the manager must share. The kernel calls the driver's manual hooks
+driver in `drivers/kernelsu`, at the upstream commit its Kbuild names, serving
+the official KernelSU manager and ksud unmodified. It reports their userspace
+interface version (`KSU_UAPI_VERSION`, 5), which they require to equal their
+own. The kernel calls the driver's manual hooks
 (`include/linux/kernelsu_hooks.h`) from exec, `faccessat`, the stat calls of
 both ABIs, `read`, `setresuid` and `reboot`, because arch/um has no kprobes and
 its system call tables are read-only; it offers neither the run-time patching
-`selinux_hide` nor the preinit runner. The driver trusts only the manager
-signing certificate the fragment names, and recognises a manager only as a
+`selinux_hide` nor the preinit runner. The driver trusts only the official manager's
+signing certificate, which the fragment names, and recognises a manager only as a
 package installed in `/data/app`, where an iDroid release places it as a
 [seed](../../docs/android-seeds.md#package-seeds); a `base.apk` whose directory
 listing reports no type, as darwinfs reports every file, is a candidate too.

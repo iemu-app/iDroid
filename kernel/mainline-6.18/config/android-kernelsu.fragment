@@ -14,9 +14,10 @@ CONFIG_KSU_MANUAL_HOOK=y
 # CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK is not set
 # CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK is not set
 CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
-# The manager is trusted by iDroid's own signing certificate only: the size
-# in bytes and the SHA-256 of the certificate that signs the iDroid KernelSU
-# manager.
+# The userspace is the official KernelSU manager and its ksud, unmodified:
+# the driver reports their interface version, and trusts only the official
+# manager's signing certificate (its size in bytes and SHA-256).
+CONFIG_KSU_UAPI_VERSION=5
 # CONFIG_KSU_MANAGER_BUILTIN_KEYS is not set
-CONFIG_KSU_MANAGER_CERT_SIZE=749
-CONFIG_KSU_MANAGER_CERT_SHA256="320ab07bd2862fa04721df9a3933d9fb59f01f9c4e8c3bf4d65ccb37ed96637e"
+CONFIG_KSU_MANAGER_CERT_SIZE=827
+CONFIG_KSU_MANAGER_CERT_SHA256="c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6"
