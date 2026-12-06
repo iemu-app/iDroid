@@ -27,11 +27,12 @@ Android release (--android-release):
     fails. The descriptor binds the installed record's digest, and only a
     schema 9 or later one admits a KernelSU record;
   - the seeds (seeds/, docs/android-seeds.md) are the accepted release's: a
-    staged or packaged system whose manifest's seeds record, seeds/seeds.json
-    or any file below seeds/files differs from the installed release's, or that
-    holds a seed file the release lacks, fails, and so does one with seeds when
-    the release has none. A descriptor of schema 10 or later binds the installed
-    seeds' manifest digest (or none); an earlier one admits no seeds;
+    staged or packaged system whose manifest's seeds record, seeds/seeds.json,
+    seeds/notices.json or any file below seeds/files differs from the installed
+    release's, or that holds a seed file the release lacks, fails, and so does
+    one with seeds when the release has none. A descriptor of schema 10 or later
+    binds the installed seeds record's digest (or none); an earlier one admits
+    no seeds;
   - the Git object ID of every input path of the release
     (android/lineage-24/support/release/input-paths.tsv) equals the one the
     descriptor records. A changed input fails, naming the path and the commits
@@ -502,12 +503,11 @@ def installed_release(repo, report, descriptor, release_id):
 
 def seeds_binding_holds(report, descriptor, manifest, installed):
     """The accepted descriptor and the installed release agree on the seeds: a
-    descriptor of schema 10 or later names the digest of the seeds' manifest, or
+    descriptor of schema 10 or later names the digest of the seeds record, or
     none; an earlier one admits no seeds."""
     schema = descriptor.get("LINEAGE24_ACCEPTED_SCHEMA", "")
     bound = descriptor.get(SEEDS_RECORD_KEY)
     record = manifest.get("seeds")
-    digest = record.get("manifest_sha256") if isinstance(record, dict) else None
     if int(schema) < kernelsu_root.SEEDS_SCHEMA:
         if bound is None and record is None:
             return True
@@ -518,7 +518,7 @@ def seeds_binding_holds(report, descriptor, manifest, installed):
             f"{kernelsu_root.SEEDS_SCHEMA} descriptor",
         )
         return False
-    if bound != (digest if digest is not None else "none"):
+    if bound != magisk_image.root_record_digest(record):
         report.error(
             "the installed seeds are not the ones the accepted descriptor binds",
             f"{installed} and {ANDROID_DESCRIPTOR} ({SEEDS_RECORD_KEY}) disagree: install "
@@ -551,9 +551,11 @@ def check_seed_files(report, system, manifest, installed, label):
                          f"{held} is not part of the accepted release")
         return
     try:
-        if (held / "seeds.json").read_bytes() != (installed / seeds.MANIFEST).read_bytes():
-            raise ValueError(f"{held / 'seeds.json'} is not the accepted release's")
+        for name, relative in (("seeds.json", seeds.MANIFEST), ("notices.json", seeds.NOTICES)):
+            if (held / name).read_bytes() != (installed / relative).read_bytes():
+                raise ValueError(f"{held / name} is not the accepted release's")
         listed = seeds.validate_document(seeds.read_document(held / "seeds.json", ValueError), ValueError)
+        seeds.validate_notices(seeds.read_notices(held / "notices.json", ValueError), listed, ValueError)
         seeds.check_files(held, listed, ValueError)
     except (OSError, ValueError) as error:
         report.error(f"the seeds of {label} are not the accepted release's", str(error),

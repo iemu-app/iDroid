@@ -6,8 +6,8 @@ whose dynamic symbol `oatdata` names an OAT header with an instruction set, a
 dex count, a key-value store and the dex locations. apk() writes a zip with dex
 files and native libraries and, when given a certificate, an APK signing block
 with a v2 signature naming it. seeds_directory() writes a release's seeds/
-(seeds.json and files/) for a package seed and the ksud file seed, labelled from
-FILE_CONTEXTS, as the builder lays them out.
+(seeds.json, notices.json and files/) for a package seed and the ksud file seed,
+labelled from FILE_CONTEXTS, as the builder lays them out.
 """
 
 from __future__ import annotations
@@ -36,6 +36,18 @@ FILE_CONTEXTS = """\
 CHECKSUMS = "i;14/b2d7dfc7:i;38/94a10e5a"
 CERTIFICATE = b"\x30\x82fixture certificate DER"
 KSUD = b"\x7fELF" + b"\x02\x01\x01" + b"\0" * 9 + b"ksud"
+APACHE = "Apache License\nVersion 2.0, January 2004\n\nThe fixture's license text.\n"
+GPL = "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\nThe fixture's license text.\n"
+SOURCE = "the fixture's source at its pinned commit"
+
+
+def notice(name: str) -> dict:
+    """What the fixture acknowledges a seed by: the manager and ksud GPL, the rest Apache."""
+    if name in ("com.resukisu.resukisu", "ksud"):
+        return {"name": name, "title": f"{name} title", "copyright": "The fixture contributors",
+                "license": "GPL-3.0-or-later", "text": GPL, "source": SOURCE}
+    return {"name": name, "title": f"{name} title", "copyright": "The fixture contributors",
+            "license": "Apache-2.0", "text": APACHE}
 
 
 def odex(location: str, dex_count: int = 1, compiler_filter: str = "speed", isa: int = seeds.OAT_ISA_ARM64,
@@ -171,7 +183,14 @@ def seeds_directory(directory: Path, *, manager_certificate: bytes | None = CERT
     if with_ksud:
         listed.append(ksud_seed(files, contexts))
     (directory / "seeds.json").write_bytes(seeds.render({"format": seeds.FORMAT, "seeds": listed}))
+    (directory / "notices.json").write_bytes(seeds.render_notices([notice(seed["name"]) for seed in listed]))
     return directory
+
+
+def record(directory: Path) -> dict:
+    """The release manifest's seeds record of a seeds/ directory."""
+    return {"manifest_sha256": seeds.sha256_file(directory / "seeds.json"),
+            "notices_sha256": seeds.sha256_file(directory / "notices.json")}
 
 
 def rewrite(directory: Path, change) -> None:

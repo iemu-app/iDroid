@@ -187,7 +187,7 @@ class ReleaseFixture:
             manifest["root"] = copy.deepcopy(
                 KSU_SEEDS_RECORD if self.schema >= release_common.SEEDS_SCHEMA else KSU_RECORD)
         if self.seeds:
-            manifest["seeds"] = {"manifest_sha256": release_common.sha256_path(self.release / "seeds/seeds.json")}
+            manifest["seeds"] = seeds_fixture.record(self.release / "seeds")
         if self.root and self.schema >= release_common.ROOT_SCHEMA:
             manifest["root"] = release_common.root_record(
                 self.release / "root", self.release / "guest/system.img",
@@ -934,7 +934,7 @@ class KernelSUTests(unittest.TestCase):
         self.assertEqual(manifest["schema_version"], 10)
         self.assertEqual(manifest["root"], KSU_SEEDS_RECORD)
         self.assertEqual(set(release_common.payload_specs(manifest)) - set(release_common.PAYLOAD_SPECS),
-                         {"seeds/seeds.json"})
+                         {"seeds/seeds.json", "seeds/notices.json"})
         self.assertFalse((fixture.release / "root").exists())
         # The kernel trusts another certificate than the manager seed's.
         (fixture.release / "kernel/config").write_bytes(kernel_config(preload=False, certificate=b"other"))
@@ -950,7 +950,7 @@ class KernelSUTests(unittest.TestCase):
         # Without the ksud seed, root would not work at the first start.
         bare = self.make(kernelsu=True, seeds=False)
         seeds_fixture.seeds_directory(bare.release / "seeds", with_ksud=False)
-        bare.manifest["seeds"] = {"manifest_sha256": release_common.sha256_path(bare.release / "seeds/seeds.json")}
+        bare.manifest["seeds"] = seeds_fixture.record(bare.release / "seeds")
         bare.write()
         with self.assertRaisesRegex(SystemExit, "no file seed adb/ksud"):
             bare.verify(semantic=True)

@@ -176,8 +176,8 @@ class ExtractorTests(unittest.TestCase):
         release = scratch / "release"
         write_release(release)
         seeds_fixture.seeds_directory(release / "seeds")
-        (release / "release-manifest.json").write_text(json.dumps({"release_id": "test-r1", "seeds": {
-            "manifest_sha256": hashlib.sha256((release / "seeds/seeds.json").read_bytes()).hexdigest()}}))
+        (release / "release-manifest.json").write_text(json.dumps({
+            "release_id": "test-r1", "seeds": seeds_fixture.record(release / "seeds")}))
         library = "/data/app/~~idroid-org.example.browser/org.example.browser-idroid/lib/arm64/libweb.so"
         result = self.run_tool(str(release), str(scratch / "out"), library, "/data/adb/ksud", "--all-code")
         self.assertEqual(result.returncode, 0, result.stderr)

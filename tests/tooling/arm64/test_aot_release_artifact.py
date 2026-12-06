@@ -355,9 +355,15 @@ def add_seeds(release: pathlib.Path, files: dict[str, bytes]) -> str:
                         "size": len(data)})
     write_json(release / "seeds/seeds.json", {"format": 1, "seeds": [
         {"name": "org.example.seed", "entries": entries}]})
+    text = "GNU GENERAL PUBLIC LICENSE\nVersion 3\n"
+    key = R.hashlib.sha256(text.encode()).hexdigest()
+    write_json(release / "seeds/notices.json", {"format": 1, "texts": {key: text}, "seeds": [
+        {"name": "org.example.seed", "title": "Seed", "copyright": "C", "license": "GPL-3.0-or-later",
+         "text": key, "source": "the seed's source"}]})
     digest = R.sha256_file(release / "seeds/seeds.json")
     manifest = json.loads((release / "release-manifest.json").read_text())
-    manifest["seeds"] = {"manifest_sha256": digest}
+    manifest["seeds"] = {"manifest_sha256": digest,
+                         "notices_sha256": R.sha256_file(release / "seeds/notices.json")}
     write_json(release / "release-manifest.json", manifest)
     return digest
 
@@ -432,6 +438,15 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(owners, {"/data/app/~~b/b-x/lib/arm64/libb.so": "org.example.seed"})
         with self.assertRaises(SystemExit):
             rewrite.expand_seeds(self.release / "seeds", ["/system/lib64/libz.so"], set())
+        # The licence of a seed file is the notice the release acknowledges its seed by.
+        entries = rewrite.seed_notices(self.release / "seeds", owners)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["labels"], ["GPL-3.0-or-later"])
+        self.assertEqual(entries[0]["seed"], "org.example.seed")
+        self.assertEqual(entries[0]["notices"][0]["text"], "GNU GENERAL PUBLIC LICENSE\nVersion 3\n")
+        self.assertIn("the seed's source", entries[0]["notices"][1]["text"])
+        with self.assertRaises(rewrite.licences.NoticeError):
+            rewrite.seed_notices(self.release / "seeds", {"/data/x.so": "org.example.other"})
 
 
 if __name__ == "__main__":

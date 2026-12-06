@@ -133,6 +133,7 @@ def main() -> None:
         SEEDS_SCHEMA,
         ROOT_RECORD_KEY,
         SEEDS_RECORD_ACCEPTANCE_KEY,
+        seeds_record_digest,
         ACCEPTANCE_KEYS,
         ROOT_ACCEPTANCE_KEYS,
         INPUT_TREES_ACCEPTANCE_KEYS,
@@ -500,14 +501,16 @@ def main() -> None:
             fail("a release without seeds has a descriptor that binds some")
         seeds_fixture.seeds_directory(release_root / "seeds")
         seeded = copy.deepcopy(manifest)
-        seeded["seeds"] = {"manifest_sha256": sha256_path(release_root / "seeds/seeds.json")}
+        seeded["seeds"] = seeds_fixture.record(release_root / "seeds")
         seeded["inventory"] = sorted(seeded["inventory"] + [{
-            "path": "seeds/seeds.json", "role": "seed-manifest", "format": "json",
-            "size": (release_root / "seeds/seeds.json").stat().st_size}], key=lambda entry: entry["path"])
+            "path": f"seeds/{name}", "role": role, "format": "json",
+            "size": (release_root / "seeds" / name).stat().st_size}
+            for name, role in (("seeds.json", "seed-manifest"), ("notices.json", "seed-notices"))],
+            key=lambda entry: entry["path"])
         manifest_path.write_text(json.dumps(seeded, indent=2, sort_keys=True) + "\n")
         seeded_acceptance = temporary_root / "seeded-accepted-release.env"
         seeded_acceptance.write_text(render_acceptance(seeded))
-        if parse_env(seeded_acceptance)[SEEDS_RECORD_ACCEPTANCE_KEY] != seeded["seeds"]["manifest_sha256"]:
+        if parse_env(seeded_acceptance)[SEEDS_RECORD_ACCEPTANCE_KEY] != seeds_record_digest(seeded["seeds"]):
             fail("a release's descriptor does not bind its seeds")
         verify_release(release_root, android_root, acceptance_path=seeded_acceptance, semantic=False)
         verify_release(release_root, android_root, semantic=False)
@@ -529,6 +532,11 @@ def main() -> None:
                  (release_root / "seeds/seeds.json").read_text() + " "),
              lambda: (release_root / "seeds/seeds.json").write_text(
                  (release_root / "seeds/seeds.json").read_text()[:-1])),
+            ("a notices.json that is not the one the manifest binds",
+             lambda: (release_root / "seeds/notices.json").write_text(
+                 (release_root / "seeds/notices.json").read_text() + " "),
+             lambda: (release_root / "seeds/notices.json").write_text(
+                 (release_root / "seeds/notices.json").read_text()[:-1])),
         ):
             change()
             expect_failure(lambda: verify_release(release_root, android_root, semantic=False), label)

@@ -11,10 +11,10 @@ which are checked against the manifest's root record, the release's own
 `init_boot` and the APK. A release whose root is KernelSU has a root record
 that names no file and no `root/`: the record is checked for its form, and
 scripts/check-embedded-artifacts.py ties it to the packaged kernel. A release
-with seeds (docs/android-seeds.md) carries `seeds/`: `seeds/seeds.json`, which
-its manifest binds by digest, and the files below `seeds/files` it declares,
-each checked for its size and SHA-256, which the host places in the guest's
-/data. The runtime
+with seeds (docs/android-seeds.md) carries `seeds/`: `seeds/seeds.json` and
+`seeds/notices.json`, which its manifest binds by digest, and the files below
+`seeds/files` the first declares, each checked for its size and SHA-256, which
+the host places in the guest's /data. The runtime
 boots from that directory and keeps the guest's /data and /metadata in folders
 of their own. The staged files are copies of
 an accepted release, which is checked against its own manifest and layout; this
@@ -247,19 +247,24 @@ def check_seeds(release: Path, manifest: dict) -> list[str]:
         if os.path.lexists(release / seeds.DIRECTORY):
             raise StageError(f"the release has a {seeds.DIRECTORY}/ its manifest records no seeds for")
         return []
-    if not isinstance(record, dict) or set(record) != {"manifest_sha256"}:
-        raise StageError("the manifest's seeds record is not exactly its manifest_sha256")
-    seed_list = verify_seeds(release / seeds.DIRECTORY, record["manifest_sha256"])
-    return [seeds.MANIFEST, *seeds.release_paths(seed_list)]
+    if not isinstance(record, dict) or set(record) != {"manifest_sha256", "notices_sha256"}:
+        raise StageError("the manifest's seeds record is not exactly its manifest_sha256 and notices_sha256")
+    seed_list = verify_seeds(release / seeds.DIRECTORY, record)
+    return [seeds.MANIFEST, seeds.NOTICES, *seeds.release_paths(seed_list)]
 
 
-def verify_seeds(directory: Path, digest: str) -> list[dict]:
-    """A seeds directory is the one `digest` names and holds exactly its files."""
+def verify_seeds(directory: Path, record: dict) -> list[dict]:
+    """A seeds directory is the one the seeds record names and holds exactly its files."""
     manifest = directory / "seeds.json"
     document = seeds.read_document(manifest, StageError)
-    if seeds.sha256_file(manifest) != digest:
+    if seeds.sha256_file(manifest) != record["manifest_sha256"]:
         raise StageError(f"{seeds.MANIFEST} is not the seeds' manifest the release manifest records")
     seed_list = seeds.validate_document(document, StageError)
+    notices = directory / "notices.json"
+    acknowledged = seeds.read_notices(notices, StageError)
+    if seeds.sha256_file(notices) != record["notices_sha256"]:
+        raise StageError(f"{seeds.NOTICES} is not the seeds' notices the release manifest records")
+    seeds.validate_notices(acknowledged, seed_list, StageError)
     seeds.check_files(directory, seed_list, StageError)
     return seed_list
 
@@ -485,10 +490,10 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def stage(release: Path, output: Path, manifest: bytes | None = None, extra: list[str] = (),
-          seed_files: list[str] = (), seeds_digest: str | None = None) -> None:
+          seed_files: list[str] = (), seeds_record: dict | None = None) -> None:
     """Stages the release's files, the `extra` ones (its root files, only at their
-    two canonical paths) and its seeds (`seed_files`, below seeds/, whose manifest
-    has `seeds_digest`); `manifest` stands for the manifest's bytes. The staged
+    two canonical paths) and its seeds (`seed_files`, below seeds/, which
+    `seeds_record` names); `manifest` stands for the manifest's bytes. The staged
     copy is checked before it replaces the output."""
     for relative in extra:
         if not is_root_destination(relative):
@@ -513,7 +518,7 @@ def stage(release: Path, output: Path, manifest: bytes | None = None, extra: lis
                 raise StageError(f"the staged root files do not verify: {error}") from error
         if seed_files:
             try:
-                verify_seeds(scratch / seeds.DIRECTORY, seeds_digest)
+                verify_seeds(scratch / seeds.DIRECTORY, seeds_record)
             except StageError as error:
                 raise StageError(f"the staged seeds do not verify: {error}") from error
         previous = None
@@ -587,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
         if notes and root_files:
             notes.append("root files: checked against the proof's own init_boot and the APK, as a release's are")
         stage(release, arguments.output, staged_manifest, root_files, seed_files,
-              manifest[SEEDS_RECORD]["manifest_sha256"] if seed_files else None)
+              manifest[SEEDS_RECORD] if seed_files else None)
     except StageError as error:
         fail(str(error))
     with_root = (

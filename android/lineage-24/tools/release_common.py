@@ -47,7 +47,8 @@ parse_env = _CHECKS.parse_env
 # (kernelsu_root.py); a release without root is valid. Schema 10 may carry seeds,
 # the applications and files the host places in /data (seeds.py,
 # docs/android-seeds.md): the `seeds` record binds seeds/seeds.json, which declares
-# the files under seeds/files, and its KernelSU record names the manager seed.
+# the files under seeds/files, and seeds/notices.json, which acknowledges each
+# seed; its KernelSU record is empty, its manager a seed.
 # Releases of schema 6 were published before the input trees and stay valid as
 # history, and so do those of schema 7 to 9; a release is built as the newest schema.
 LEGACY_SCHEMA_VERSION = 6
@@ -59,8 +60,9 @@ SCHEMA_VERSION = SEEDS_SCHEMA
 SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, INPUT_TREES_SCHEMA, ROOT_SCHEMA, KERNELSU_SCHEMA, SEEDS_SCHEMA)
 ROOT_KEY = "root"
 SEEDS_KEY = "seeds"
-SEEDS_RECORD_KEYS = {"manifest_sha256"}
+SEEDS_RECORD_KEYS = {"manifest_sha256", "notices_sha256"}
 SEEDS_MANIFEST_SPEC = ("seed-manifest", "json")
+SEEDS_NOTICES_SPEC = ("seed-notices", "json")
 PRODUCT_FAMILY = "lineage-24-mainline-6.18-4k"
 DIRECTORY_PREFIX = "lineage24-mainline6.18-4k-"
 # The kernel artifact family of the Android product. Kernarium and CMake key
@@ -230,8 +232,8 @@ INVENTORY_KEYS = {"path", "role", "format", "size"}
 # written as a bare number. A schema 7 descriptor adds the input trees.
 INPUT_TREES_KEY = "LINEAGE24_ACCEPTED_INPUT_TREES"
 ROOT_RECORD_KEY = "LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256"
-# A descriptor of schema 10 and later binds the seeds' manifest (its SHA-256), or
-# their absence.
+# A descriptor of schema 10 and later binds the seeds record (the SHA-256 of its
+# canonical JSON, which names the seeds' manifest and notices), or their absence.
 SEEDS_RECORD_ACCEPTANCE_KEY = "LINEAGE24_ACCEPTED_SEEDS_SHA256"
 ACCEPTANCE_FIELDS = (
     ("LINEAGE24_ACCEPTED_SCHEMA", True),
@@ -267,7 +269,14 @@ def payload_specs(manifest: dict) -> dict[str, tuple[str, str]]:
         specs.update(kernelsu_root.root_payload_specs(manifest[ROOT_KEY]))
     if SEEDS_KEY in manifest:
         specs[seeds.MANIFEST] = SEEDS_MANIFEST_SPEC
+        specs[seeds.NOTICES] = SEEDS_NOTICES_SPEC
     return specs
+
+
+def seeds_record_digest(record: dict | None) -> str:
+    """What an accepted-release descriptor keeps of a release's seeds record: the
+    SHA-256 of its canonical JSON, or `none` for a release without seeds."""
+    return magisk_image.root_record_digest(record)
 
 
 def read_seeds(release_root: Path, manifest: dict) -> list[dict]:
@@ -280,7 +289,13 @@ def read_seeds(release_root: Path, manifest: dict) -> list[dict]:
     document = seeds.read_document(path, error)
     if sha256_path(path) != manifest[SEEDS_KEY]["manifest_sha256"]:
         fail(f"{seeds.MANIFEST} is not the seeds' manifest the release manifest records")
-    return seeds.validate_document(document, error)
+    seed_list = seeds.validate_document(document, error)
+    notices = release_root / seeds.NOTICES
+    document = seeds.read_notices(notices, error)
+    if sha256_path(notices) != manifest[SEEDS_KEY]["notices_sha256"]:
+        fail(f"{seeds.NOTICES} is not the seeds' notices the release manifest records")
+    seeds.validate_notices(document, seed_list, error)
+    return seed_list
 
 
 def seed_files(release_root: Path, manifest: dict) -> list[str]:
@@ -296,6 +311,7 @@ def declared_files(release_root: Path, manifest: dict) -> list[str]:
 def validate_seeds_record(value: object) -> dict:
     record = require_exact_keys(value, SEEDS_RECORD_KEYS, "seeds record")
     require_hex(record["manifest_sha256"], 64, "seeds manifest SHA-256")
+    require_hex(record["notices_sha256"], 64, "seeds notices SHA-256")
     return record
 
 
@@ -656,8 +672,7 @@ def acceptance_values(manifest: dict) -> dict[str, str]:
     if manifest["schema_version"] >= ROOT_SCHEMA:
         values[ROOT_RECORD_KEY] = magisk_image.root_record_digest(manifest.get(ROOT_KEY))
     if manifest["schema_version"] >= SEEDS_SCHEMA:
-        values[SEEDS_RECORD_ACCEPTANCE_KEY] = (
-            manifest[SEEDS_KEY]["manifest_sha256"] if SEEDS_KEY in manifest else "none")
+        values[SEEDS_RECORD_ACCEPTANCE_KEY] = seeds_record_digest(manifest.get(SEEDS_KEY))
     return values
 
 

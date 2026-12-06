@@ -27,6 +27,9 @@ SCRIPT = REPOSITORY / "Andarium" / "scripts" / "acknowledgements.py"
 sys.path.insert(0, str(SCRIPT.parent))
 import acknowledgements as ack  # noqa: E402
 
+sys.path.insert(0, str(REPOSITORY / "tests/tooling/android"))
+import seeds_fixture  # noqa: E402
+
 NOT_ACKNOWLEDGED = ("Andarium", "System", "User-Mode Linux")
 
 # The paragraph the owner approved for the page of Android Open Source Project
@@ -135,6 +138,53 @@ class AcknowledgementsTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class SeedTests(unittest.TestCase):
+    """Each seed the Android release carries is a project with the notice the
+    release acknowledges it by, and a copyleft one says where its source is."""
+
+    def release(self, seeds: bool = True) -> pathlib.Path:
+        release = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "release"
+        release.mkdir()
+        manifest = {"release_id": "x"}
+        if seeds:
+            seeds_fixture.seeds_directory(release / "seeds")
+            manifest["seeds"] = seeds_fixture.record(release / "seeds")
+        (release / "release-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return release
+
+    def test_every_seed_is_a_project_with_its_notice(self) -> None:
+        projects = ack.seed_projects(self.release())
+        self.assertEqual([p["id"] for p in projects],
+                         ["seed-org.example.browser", "seed-com.resukisu.resukisu", "seed-ksud"])
+        browser, manager = projects[0], projects[1]
+        self.assertEqual((browser["license"], browser["spdx"], browser["group"]),
+                         ("Apache License 2.0", "Apache-2.0", "system"))
+        self.assertEqual(browser["texts"][0]["text"].split(), seeds_fixture.APACHE.split())
+        self.assertEqual(len(browser["texts"]), 1)
+        self.assertEqual(manager["license"], "GNU GPL v3 or later")
+        self.assertEqual(manager["texts"][1]["title"], "Source code")
+        self.assertIn(seeds_fixture.SOURCE, manager["texts"][1]["text"])
+        # The projects pass the resource's own checks.
+        document = json.loads(ack.RESOURCE.read_text(encoding="utf-8"))
+        document["projects"] += projects
+        self.assertEqual(ack.check_document(document, ack.embedded_frameworks(), ack.device_components()), [])
+
+    def test_a_release_without_seeds_adds_none_and_other_notices_are_refused(self) -> None:
+        self.assertEqual(ack.seed_projects(self.release(seeds=False)), [])
+        release = self.release()
+        notices = release / "seeds/notices.json"
+        notices.write_text(notices.read_text() + " ")
+        with self.assertRaises(ack.Problem):
+            ack.seed_projects(release)
+
+    def test_without_an_accepted_release_one_must_be_named(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with self.assertRaises(ack.Problem) as raised:
+            ack.release_directory(root, None)
+        self.assertIn("--release", str(raised.exception))
+        self.assertEqual(ack.release_directory(root, root / "named"), root / "named")
 
 
 class TranslatedLibrariesTests(unittest.TestCase):

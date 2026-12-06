@@ -873,7 +873,7 @@ class SeedsTests(unittest.TestCase):
         release = make_release(self.root / name)
         seeds_fixture.seeds_directory(release / "seeds")
         manifest = json.loads((release / "release-manifest.json").read_text())
-        manifest["seeds"] = {"manifest_sha256": hashlib.sha256((release / "seeds/seeds.json").read_bytes()).hexdigest()}
+        manifest["seeds"] = seeds_fixture.record(release / "seeds")
         (release / "release-manifest.json").write_text(json.dumps(manifest))
         return release
 
@@ -884,6 +884,7 @@ class SeedsTests(unittest.TestCase):
         seeds = sorted(path for path in tree(self.output) if path.startswith("seeds/"))
         self.assertEqual(seeds, sorted(path for path in tree(release) if path.startswith("seeds/")))
         self.assertIn("seeds/seeds.json", seeds)
+        self.assertIn("seeds/notices.json", seeds)
         self.assertIn("seeds/files/adb/ksud", seeds)
         for path in seeds:
             self.assertEqual((self.output / path).read_bytes(), (release / path).read_bytes())
@@ -898,6 +899,9 @@ class SeedsTests(unittest.TestCase):
         def other_manifest(release):
             (release / "seeds/seeds.json").write_text((release / "seeds/seeds.json").read_text() + " ")
 
+        def other_notices(release):
+            (release / "seeds/notices.json").write_text((release / "seeds/notices.json").read_text() + " ")
+
         def no_record(release):
             manifest = json.loads((release / "release-manifest.json").read_text())
             del manifest["seeds"]
@@ -907,6 +911,7 @@ class SeedsTests(unittest.TestCase):
             (changed_file, "is not the size seeds/seeds.json records"),
             (extra_file, "extra=['app/stray']"),
             (other_manifest, "not the seeds' manifest the release manifest records"),
+            (other_notices, "not the seeds' notices the release manifest records"),
             (no_record, "has a seeds/ its manifest records no seeds for"),
         )):
             with self.subTest(needle):
