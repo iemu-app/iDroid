@@ -190,9 +190,10 @@ native libraries extracted as the package manager extracts them, its odex
 compiled by the host dex2oat as above, and each entry's label taken from the
 image's `file_contexts`. A package whose native code is only 32-bit is refused.
 The output is a function of its inputs. The release manifest (schema 10)
-records the seeds' manifest digest, the verifier checks every file against `seeds.json`, and the
-AOT artifact covers the seeds' compiled code and libraries as it does the
-system image's, since AOT binds by page content wherever the guest file lives.
+records the seeds' manifest digest, the verifier checks every file against
+`seeds.json`, and the AOT artifact covers the seed files its library list names
+(their native libraries) as it does the system image's, since AOT binds by page
+content wherever the guest file lives.
 
 The application bundle carries the release's `seeds/` with the release, and
 `check-embedded-artifacts` checks it against the release manifest.
