@@ -533,8 +533,8 @@ def main() -> None:
 
     try:
         archive = zipfile.ZipFile(target_files)
-    except (OSError, zipfile.BadZipFile) as error:
-        fail(f"cannot open target-files archive: {error}")
+    except (OSError, zipfile.BadZipFile) as problem:
+        fail(f"cannot open target-files archive: {problem}")
     with archive:
         check_build_root(archive, kernelsu)
         system_properties = read_properties(archive, "SYSTEM/build.prop")
