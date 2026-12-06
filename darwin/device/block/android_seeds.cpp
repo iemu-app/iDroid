@@ -397,17 +397,20 @@ private:
 constexpr std::string_view manifestWhat{"Android seeds manifest"};
 constexpr std::string_view recordWhat{"Android seeds record"};
 
-/* `object` is an object whose keys are exactly `required` and any of
+/* `object` is an object whose keys are all of `required` and any of
  * `optional`. */
 void requireKeys(std::string_view what, const Json &object,
 		 std::initializer_list<std::string_view> required,
-		 const std::string &label)
+		 const std::string &label,
+		 std::initializer_list<std::string_view> optional = {})
 {
 	if (object.kind != Json::Kind::object)
 		bad(what, label + " must be an object");
 	for (const auto &member : object.object)
 		if (std::find(required.begin(), required.end(), member.first) ==
-		    required.end())
+			    required.end() &&
+		    std::find(optional.begin(), optional.end(), member.first) ==
+			    optional.end())
 			bad(what, label + " has the unknown key " + member.first);
 	for (const auto key : required)
 		if (object.find(key) == nullptr)
@@ -568,7 +571,8 @@ Seed parseSeed(const Json &value, std::size_t index)
 {
 	std::string label = "seed " + std::to_string(index);
 	requireKeys(manifestWhat, value,
-		    {"name", "kind", "path", "version", "parents", "entries"}, label);
+		    {"name", "kind", "path", "version", "parents", "entries"}, label,
+		    {"condition"});
 	Seed seed;
 	seed.name = stringOf(manifestWhat, value, "name", label);
 	if (!validName(seed.name))
@@ -588,6 +592,12 @@ Seed parseSeed(const Json &value, std::size_t index)
 	seed.version = stringOf(manifestWhat, value, "version", label);
 	if (!lowerHex(seed.version, 64))
 		bad(manifestWhat, label + "'s version must be 64 lowercase hex digits");
+	if (value.find("condition") != nullptr) {
+		const auto &condition = stringOf(manifestWhat, value, "condition", label);
+		if (condition != "root")
+			bad(manifestWhat, label + " has the condition " + condition);
+		seed.requiresRoot = true;
+	}
 
 	/* The parents are exactly the unit's ancestors, outermost first. */
 	std::vector<std::string_view> ancestors;
@@ -1375,8 +1385,13 @@ SeedPlacement placeSeeds(const std::filesystem::path &release,
 	}
 	Placer placer{release, dataFolder, form, options.clone, result};
 	placer.recoverLeftovers(*manifest);
-	for (const auto &seed : manifest->seeds)
+	for (const auto &seed : manifest->seeds) {
+		/* A seed that needs root is not part of a start without it:
+		 * not placed, replaced or recorded, its unit left as it is. */
+		if (seed.requiresRoot && !options.root)
+			continue;
 		result.seeds.push_back({seed.name, placer.place(seed, record)});
+	}
 	return result;
 }
 

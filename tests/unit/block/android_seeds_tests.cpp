@@ -100,6 +100,8 @@ struct TestSeed {
 	std::string kind{"package"};
 	std::string path;
 	std::string version;
+	/* The `condition` key's JSON value, written when not empty. */
+	std::string condition;
 	std::vector<TestEntry> parents;
 	std::vector<TestEntry> entries;
 };
@@ -126,7 +128,10 @@ std::string manifestJson(const std::vector<TestSeed> &seeds)
 			text += ',';
 		text += "{\"name\":\"" + seed.name + "\",\"kind\":\"" + seed.kind +
 			"\",\"path\":\"" + seed.path + "\",\"version\":\"" +
-			seed.version + "\",\"parents\":[";
+			seed.version + "\"" +
+			(seed.condition.empty() ? ""
+						: ",\"condition\":" + seed.condition) +
+			",\"parents\":[";
 		for (std::size_t at = 0; at < seed.parents.size(); ++at)
 			text += (at == 0 ? "" : ",") + entryJson(seed.parents[at]);
 		text += "],\"entries\":[";
@@ -268,10 +273,10 @@ std::vector<SeedOutcome> outcomes(const android::SeedPlacement &placement)
 
 android::SeedPlacement place(const Instance &instance,
 			     files::NameForm form = files::NameForm::utf8,
-			     bool clone = true)
+			     bool clone = true, bool root = false)
 {
 	return android::placeSeeds(instance.release, instance.folders.data,
-				   {.nameForm = form, .clone = clone});
+				   {.nameForm = form, .clone = clone, .root = root});
 }
 
 /* The guest's view of a placed entry: darwinfs's metadata and label. */
@@ -834,6 +839,86 @@ void testErase(const fs::path &root)
 	requirePlacedSeed(data, ksud, form);
 }
 
+/* A seed that requires root waits for a start with root on. */
+void testCondition(const fs::path &root)
+{
+	constexpr auto form = files::NameForm::utf8;
+	const auto parsed = android::parseSeedManifest(manifestJson({
+		[] {
+			auto seed = fileSeed(versionA, "daemon");
+			seed.condition = "\"root\"";
+			return seed;
+		}(),
+		packageSeed("org.example.browser", versionA, "apk")}));
+	require(parsed.seeds[0].requiresRoot && !parsed.seeds[1].requiresRoot,
+		"the condition parses, and a seed without one needs no root");
+	for (const char *bad : {"\"su\"", "\"\"", "\"Root\"", "1", "true", "null",
+				"[\"root\"]", "{}"}) {
+		auto seed = fileSeed(versionA, "daemon");
+		seed.condition = bad;
+		requireThrows<std::invalid_argument>([&] {
+			(void)android::parseSeedManifest(manifestJson({seed}));
+		});
+	}
+
+	const auto instance = makeInstance(root);
+	const auto &data = instance.folders.data;
+	auto browser = packageSeed("org.example.browser", versionA, "browser");
+	auto ksud = fileSeed(versionA, "daemon");
+	ksud.condition = "\"root\"";
+	writeRelease(instance.release, {browser, ksud});
+
+	const auto off = place(instance, form, true, false);
+	require(outcomes(off) == std::vector{SeedOutcome::placed} &&
+			off.seeds[0].name == browser.name,
+		"root off places the seeds without a condition only");
+	require(!fs::exists(data / ksud.path), "and not the conditional unit");
+	require(record(data) == recordText({{browser.name, versionA}}),
+		"nor records it");
+	const auto before = record(data);
+	require(outcomes(place(instance, form, true, false)) ==
+			std::vector{SeedOutcome::current},
+		"a second start with root off changes nothing");
+	require(record(data) == before, "and leaves the record as it was");
+
+	const auto on = place(instance, form, true, true);
+	require(outcomes(on) ==
+			std::vector{SeedOutcome::current, SeedOutcome::placed},
+		"the first start with root on places it");
+	requirePlacedSeed(data, ksud, form);
+	require(record(data) ==
+			recordText({{ksud.name, versionA}, {browser.name, versionA}}),
+		"and records it");
+
+	/* A newer version, root off: the unit and the record stay. */
+	ksud.version = versionB;
+	ksud.entries[0].content = "daemon 2";
+	writeRelease(instance.release, {browser, ksud});
+	const auto marked = readText(data / ksud.path);
+	const auto recorded = record(data);
+	require(place(instance, form, true, false).seeds.size() == 1,
+		"root off skips a conditional seed that is placed");
+	require(readText(data / ksud.path) == marked && record(data) == recorded,
+		"leaving its unit and its record");
+	/* Safe mode is root on for the seeds too: the caller passes true. */
+	require(outcomes(place(instance, form, true, true)) ==
+			std::vector{SeedOutcome::current, SeedOutcome::replaced},
+		"a start with root on replaces it");
+	require(readText(data / ksud.path) == "daemon 2", "with the new file");
+
+	/* An erase removes the record, and the next start with root on places
+	 * it again; one with root off does not. */
+	android::eraseFolders(instance.folders);
+	require(outcomes(place(instance, form, true, false)) ==
+			std::vector{SeedOutcome::placed},
+		"after an erase root off places the unconditional seeds");
+	require(!fs::exists(data / ksud.path), "and not the conditional one");
+	require(outcomes(place(instance, form, true, true)) ==
+			std::vector{SeedOutcome::current, SeedOutcome::placed},
+		"root on places it after the erase");
+	requirePlacedSeed(data, ksud, form);
+}
+
 /* Both escaping forms, and the form the data folder's volume gives. */
 void testNameForms(const fs::path &root)
 {
@@ -962,6 +1047,7 @@ int main()
 	testRefusals(scratch.path() / "refusals");
 	testRecovery(scratch.path() / "recovery");
 	testErase(scratch.path() / "erase");
+	testCondition(scratch.path() / "condition");
 	testNameForms(scratch.path() / "forms");
 	testCopies(scratch.path() / "copies");
 	return 0;

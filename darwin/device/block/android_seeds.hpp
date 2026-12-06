@@ -62,6 +62,9 @@ struct Seed {
 	std::string path;
 	/* 64 lowercase hex digits. */
 	std::string version;
+	/* `"condition": "root"`: the host handles the seed only at a start
+	 * with root on. */
+	bool requiresRoot = false;
 	/* The directories above the unit, outermost first. */
 	std::vector<SeedEntry> parents;
 	/* The unit first, then everything below it, each after its directory. */
@@ -149,6 +152,11 @@ struct SeedOptions {
 	 * copies the data where the volumes or the file system cannot clone,
 	 * or copy its bytes only, as placement also does when copyfile fails. */
 	bool clone = true;
+	/* This start has root on (KernelSU `--root=on` or `safe`). A seed
+	 * that requires root is skipped entirely otherwise: it is neither
+	 * placed nor replaced, its record entry and unit stay as they are, and
+	 * it has no entry in SeedPlacement::seeds. */
+	bool root = false;
 };
 
 /* Places the seeds of the release at `release` in `dataFolder` as the table

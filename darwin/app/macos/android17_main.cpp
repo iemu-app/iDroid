@@ -481,11 +481,23 @@ void take_bootloader_request(const uml::android::Storage &storage,
 	}
 }
 
-/* Places the release's seeds in the data folder before the guest mounts it,
- * after the bootloader message has been acted on, and says what changed. */
-void place_seeds(const uml::android::Storage &storage)
+/* Whether the arguments for the emulator state KernelSU on or in safe mode:
+ * the last --root= wins, as the emulator takes it. */
+bool kernelsu_on(const std::vector<std::string> &arguments)
 {
-	const auto placement = storage.placeSeeds();
+	bool on = false;
+	for (const auto &argument : arguments)
+		if (argument.starts_with("--root="))
+			on = argument != "--root=off";
+	return on;
+}
+
+/* Places the release's seeds in the data folder before the guest mounts it,
+ * after the bootloader message has been acted on, and says what changed.
+ * `root` is whether this start has KernelSU on. */
+void place_seeds(const uml::android::Storage &storage, bool root)
+{
+	const auto placement = storage.placeSeeds(root);
 	if (placement.recordReplaced)
 		std::fputs("Android: the seeds record could not be read and is "
 			   "written anew\n",
@@ -559,7 +571,8 @@ int main(int argc, char *argv[], char *envp[])
 			const uml::android::Storage storage{release, folders,
 							     options.media_folder};
 			take_bootloader_request(storage, options.rescue_erase);
-			place_seeds(storage);
+			const bool root_on = kernelsu_on(options.forwarded);
+			place_seeds(storage, root_on);
 			const auto boot = storage.selectBoot(options.root);
 			const auto host_arguments = options.forwarded;
 			options.forwarded =
@@ -571,10 +584,10 @@ int main(int argc, char *argv[], char *envp[])
 			configuration.restart_command_line =
 				[host_arguments, storage, serial,
 				 dots_per_inch = options.dots_per_inch,
-				 root = options.root,
+				 root = options.root, root_on,
 				 rescue_erase = options.rescue_erase] {
 					take_bootloader_request(storage, rescue_erase);
-					place_seeds(storage);
+					place_seeds(storage, root_on);
 					return boot_command_line(
 						host_arguments, storage,
 						storage.selectBoot(root), dots_per_inch,
