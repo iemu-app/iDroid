@@ -141,8 +141,9 @@ placed, and this version is recorded.
 - Regular files are cloned from the release with `copyfile(3)`'s
   `COPYFILE_CLONE`, which copies the data when the volumes or the file system
   cannot clone; only the bytes are taken, never the source's extended
-  attributes. Host permissions are darwinfs's own (0600 files, 0700
-  directories).
+  attributes, flags or times (a placed file is as new as its placement, so
+  PackageManager sees a replaced APK change). Host permissions are darwinfs's
+  own (0600 files, 0700 directories).
 - Host names are the darwinfs host form of the guest names for the data
   folder's name form.
 - Erasing the data folder (factory reset, `eraseFolders`) removes the record

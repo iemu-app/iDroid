@@ -102,7 +102,7 @@ meanwhile.
   renamed aside.
 - A regular file is cloned (`COPYFILE_CLONE`, which copies where the volume
   cannot clone; a plain copy of the bytes when copyfile fails), keeps none of
-  the source's extended attributes, user flags or mode, and is checked against
+  the source's extended attributes, user flags, mode or times, and is checked against
   its size and SHA-256 when it is placed, never at a start that places nothing.
 
 ## Installation identity

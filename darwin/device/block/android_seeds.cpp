@@ -1061,8 +1061,8 @@ private:
 
 	/* Copies `source` to the new file `destination`: a clone where
 	 * copyfile(3) can make one, and its copy of the data where it cannot.
-	 * COPYFILE_CLONE takes the source's extended attributes, mode and
-	 * flags as well, which takeOnlyBytes drops. A copyfile that fails is
+	 * COPYFILE_CLONE takes the source's extended attributes, mode, flags
+	 * and times as well, which takeOnlyBytes drops. A copyfile that fails is
 	 * followed by a copy of the bytes. True for a clone. */
 	bool copyFrom(const std::filesystem::path &source,
 		      const std::filesystem::path &destination) const
@@ -1086,10 +1086,12 @@ private:
 	}
 
 	/* What a copy keeps of the source besides its bytes is removed: its
-	 * user flags, its mode and every extended attribute it lists. A clone
-	 * of a compressed file stays compressed: its compression flag and
-	 * attributes, which list only with XATTR_SHOWCOMPRESSION, hold its
-	 * bytes. */
+	 * user flags, its mode, its times and every extended attribute it
+	 * lists. A clone of a compressed file stays compressed: its compression
+	 * flag and attributes, which list only with XATTR_SHOWCOMPRESSION, hold
+	 * its bytes. The file's times are the placement's, so that a file
+	 * replaced by one of the same release time still looks changed to the
+	 * guest (PackageManager compares an APK's modification time). */
 	static void takeOnlyBytes(int descriptor, const std::filesystem::path &path)
 	{
 		struct stat details {};
@@ -1101,6 +1103,9 @@ private:
 			failWith(errno, "cannot clear the flags of " + path.string());
 		if (fchmod(descriptor, hostFileMode) != 0)
 			failWith(errno, "cannot set the mode of " + path.string());
+		const std::array<timespec, 2> now{{{0, UTIME_NOW}, {0, UTIME_NOW}}};
+		if (futimens(descriptor, now.data()) != 0)
+			failWith(errno, "cannot set the times of " + path.string());
 		const auto size = flistxattr(descriptor, nullptr, 0, 0);
 		if (size < 0)
 			failWith(errno, "cannot list the attributes of " + path.string());

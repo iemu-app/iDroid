@@ -864,6 +864,8 @@ void testCopies(const fs::path &root)
 			require(setxattr(source.c_str(), name, forged.data(), forged.size(),
 					 0, XATTR_NOFOLLOW) == 0);
 		require(chmod(source.c_str(), 04755) == 0);
+		const std::array<timespec, 2> old{{{1'000'000'000, 0}, {1'000'000'000, 0}}};
+		require(utimensat(AT_FDCWD, source.c_str(), old.data(), 0) == 0);
 		require(chflags(source.c_str(), UF_NODUMP | UF_HIDDEN) == 0);
 		const auto placed = place(instance, form, clone);
 		require(outcomes(placed) == std::vector{SeedOutcome::placed});
@@ -880,6 +882,10 @@ void testCopies(const fs::path &root)
 		require(!attribute(placedFile, "org.example.other") &&
 				!attribute(placedFile, android::seedMarkAttribute),
 			"the source's attributes stay behind");
+		struct stat details {};
+		requireSyscall(stat(placedFile.c_str(), &details) == 0, "the file is there");
+		require(details.st_mtimespec.tv_sec > 1'000'000'000,
+			"and so do its times: the file is as new as its placement");
 		require(chflags(source.c_str(), 0) == 0);
 	}
 }
