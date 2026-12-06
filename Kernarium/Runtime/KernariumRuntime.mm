@@ -2406,7 +2406,11 @@ private:
         if (action == uml::android::BootloaderAction::factoryReset)
             return kernarium::restart::BootStart::factoryReset;
         sayBootloaderAction(action);
-        saySeeds(request_.androidStorage->placeSeeds());
+        /* The seeds that require root wait for a start with KernelSU on. */
+        const bool kernelSUOn =
+            request_.androidKernelSU == kernarium::androidroot::KernelSU::on ||
+            request_.androidKernelSU == kernarium::androidroot::KernelSU::safe;
+        saySeeds(request_.androidStorage->placeSeeds(kernelSUOn));
         androidBoot_ = request_.androidStorage->selectBoot(request_.androidRoot);
         return std::nullopt;
     }
