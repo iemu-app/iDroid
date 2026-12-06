@@ -109,7 +109,7 @@ class ArtifactTests(unittest.TestCase):
         write_json(path, description)
 
     def test_verifies_against_its_release_and_tree(self) -> None:
-        self.assertEqual(self.check(release=self.release)["schema"], 1)
+        self.assertEqual(self.check(release=self.release)["schema"], 2)
 
     def test_other_release_is_refused(self) -> None:
         other = make_release(self.scratch / "other", system_sha="cd" * 32)
@@ -214,16 +214,16 @@ class ArtifactTests(unittest.TestCase):
         self.rewrite_description(lambda d: d.update(extra=1))
         self.refuses("keys differ")
         self.rewrite_description(lambda d: (d.pop("extra"),
-                                            d.update(schema=2)))
+                                            d.update(schema=3)))
         self.refuses("schema")
-        self.rewrite_description(lambda d: (d.update(schema=1),
+        self.rewrite_description(lambda d: (d.update(schema=2),
                                             d["blob"].update(sha256="zz")))
         self.refuses("blob is malformed")
 
     def test_repeated_json_key_is_refused(self) -> None:
         text = (self.artifact / "artifact.json").read_text()
         (self.artifact / "artifact.json").write_text(
-            text.replace('"schema": 1\n', '"schema": 1,\n  "schema": 1\n'))
+            text.replace('"schema": 2\n', '"schema": 2,\n  "schema": 2\n'))
         self.refuses("repeated JSON key")
 
     def test_descriptor_round_trip_and_mismatch(self) -> None:
@@ -340,6 +340,98 @@ class ArtifactTests(unittest.TestCase):
                               "/apex/com.android.art/lib64/libart.so"])
             self.assertEqual(R.generator_paths(tree)[-1],
                              "tools/aot/coverage/services.odex.txt")
+
+
+def add_seeds(release: pathlib.Path, files: dict[str, bytes]) -> str:
+    """Give a release seeds: seeds.json naming `files` (paths under /data), the
+    files, and the manifest's record; returns the seeds' manifest digest."""
+    entries = []
+    for path, data in sorted(files.items()):
+        host = release / "seeds/files" / path
+        host.parent.mkdir(parents=True, exist_ok=True)
+        host.write_bytes(data)
+        entries.append({"path": path, "type": "file",
+                        "sha256": R.hashlib.sha256(data).hexdigest(),
+                        "size": len(data)})
+    write_json(release / "seeds/seeds.json", {"format": 1, "seeds": [
+        {"name": "org.example.seed", "entries": entries}]})
+    digest = R.sha256_file(release / "seeds/seeds.json")
+    manifest = json.loads((release / "release-manifest.json").read_text())
+    manifest["seeds"] = {"manifest_sha256": digest}
+    write_json(release / "release-manifest.json", manifest)
+    return digest
+
+
+class SeedTests(unittest.TestCase):
+    """The seeds' files, which the guest finds in /data: the artifact binds the
+    release's seeds, the list names them by pattern, and the rewrite takes each
+    distinct one once."""
+
+    def setUp(self) -> None:
+        self.scratch = pathlib.Path(tempfile.mkdtemp(prefix="aot-seeds."))
+        self.addCleanup(shutil.rmtree, self.scratch, True)
+        self.tree = make_tree(self.scratch / "tree")
+        self.release = make_release(self.scratch / "release")
+
+    def test_the_artifact_binds_the_releases_seeds(self) -> None:
+        self.assertEqual(R.release_identity(self.release)[R.SEEDS_KEY], "none")
+        digest = add_seeds(self.release, {"app/a/lib.so": b"\x7fELF a"})
+        self.assertEqual(R.release_identity(self.release)[R.SEEDS_KEY], digest)
+        artifact = self.scratch / "artifact"
+        description = make_artifact(artifact, self.tree, self.release)
+        self.assertEqual(description["release"][R.SEEDS_KEY], digest)
+        self.assertEqual(description["libraries"]["seed"], [])
+        R.verify(artifact, repo=self.tree, release=self.release)
+        # Other seeds are another release.
+        add_seeds(self.release, {"app/a/lib.so": b"\x7fELF b"})
+        with self.assertRaisesRegex(R.ArtifactError, "seeds_manifest_sha256|release_manifest_sha256"):
+            R.verify(artifact, repo=self.tree, release=self.release)
+        # A manifest that records seeds the release does not hold names nothing.
+        (self.release / "seeds/seeds.json").unlink()
+        with self.assertRaisesRegex(R.ArtifactError, "disagree on whether it has seeds"):
+            R.release_identity(self.release)
+
+    def test_the_list_names_seeds_under_data_only(self) -> None:
+        listed = self.tree / "tools/aot/libraries.txt"
+        listed.write_text(listed.read_text() + "seed /data/app/*/*/lib/arm64/*.so\n")
+        self.assertEqual(R.library_lists(self.tree)["seed"], ["/data/app/*/*/lib/arm64/*.so"])
+        for line in ("seed /system/lib64/libz.so", "library /data/app/x/lib.so"):
+            listed.write_text(f"{line}\n")
+            with self.assertRaisesRegex(R.ArtifactError, "unrecognised line"):
+                R.library_lists(self.tree)
+
+    def test_the_rewrite_takes_each_distinct_seed_file_once(self) -> None:
+        import rewrite  # noqa: PLC0415
+
+        add_seeds(self.release, {
+            "app/~~a/a-x/lib/arm64/liba.so": b"not code",
+            "app/~~b/b-x/lib/arm64/libb.so": b"\x7fELF same",
+            "app/~~c/c-x/lib/arm64/libc.so": b"\x7fELF same",
+            "adb/ksud": b"\x7fELF ksud",
+        })
+        executable = {"\x7fELF same".encode(), "\x7fELF ksud".encode()}
+
+        class Elf:
+            def __init__(self, data: bytes) -> None:
+                self.data = data
+
+            def has_executable_segment(self) -> bool:
+                return self.data in executable
+
+        original = rewrite.elf64.Elf
+        rewrite.elf64.Elf = Elf
+        try:
+            named, skipped, owners = rewrite.expand_seeds(
+                self.release / "seeds", ["/data/app/*/*/lib/arm64/*.so", "/data/adb/ksud"],
+                {R.hashlib.sha256(b"\x7fELF ksud").hexdigest()})
+        finally:
+            rewrite.elf64.Elf = original
+        self.assertEqual(named, ["/data/app/~~b/b-x/lib/arm64/libb.so"])
+        self.assertEqual(sorted(skipped), ["/data/adb/ksud", "/data/app/~~a/a-x/lib/arm64/liba.so",
+                                           "/data/app/~~c/c-x/lib/arm64/libc.so"])
+        self.assertEqual(owners, {"/data/app/~~b/b-x/lib/arm64/libb.so": "org.example.seed"})
+        with self.assertRaises(SystemExit):
+            rewrite.expand_seeds(self.release / "seeds", ["/system/lib64/libz.so"], set())
 
 
 if __name__ == "__main__":

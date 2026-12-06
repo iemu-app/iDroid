@@ -63,7 +63,8 @@ blob and the framework are generated and never committed.
   instruction. Make it again from a diagnostics boot of each new release.
 - `extract_image.py` unpacks the partitions and APEX payloads the libraries
   come from (an APEX by the name it is mounted under, from the system
-  partition or else the vendor partition); `licences.py` records, per library, the notice the image itself
+  partition or else the vendor partition), and checks the release's seeds
+  (`--seeds`) against its manifest; `licences.py` records, per library, the notice the image itself
   states (generated beside the framework, not tracked).
 - `fixture.py` writes the small libraries of the differential test (a
   diagnostics build only): page-edge branches, loops that update one cell,
@@ -92,6 +93,19 @@ lookup (below), paying the budget an indirect branch pays; a target that no
 verified library of the address space holds leaves by the absolute branch
 exit. A target inside the text that no rewritten function covers leaves by
 the branch exit.
+
+Seeds: a `seed` entry is a pattern over the guest paths of the release's
+[seeds](../../docs/android-seeds.md), the files the host places in `/data`,
+whose components may each hold a `*`; it names every file of the seeds it
+matches that has executable code, rewritten whole. The rewriter reads them where
+the release keeps them (`seeds/files`, mounted at `/data`), skips a match whose
+bytes a listed library or an earlier match already has, and records in
+`licences.json` the seed a file belongs to: the image's notice does not list
+seeds. The list names the seeds' native libraries; a seed's odex, compiled
+`speed`, is too large to rewrite whole (a unit past a branch's reach), and a
+partial entry, whose method list is named by file name, cannot tell one seed's
+`base.odex` from another's. The artifact binds the release's seeds (`seeds_manifest_sha256` in
+`artifact.json`, schema 2), so other seeds are another release.
 
 One path names one distinct file. A unit binds by the content of its pages,
 so it serves every identical copy that another APEX or partition ships; the

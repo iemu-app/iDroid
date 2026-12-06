@@ -10,7 +10,8 @@ guest/partition-layout.json). Each guest path is read from the partition the
 guest mounts it from: /system from the system partition (system as root),
 /system_ext, /product, /vendor and /odm from their own, and /apex/NAME from
 the EROFS payload of the APEX named NAME in one of those partitions' apex
-directories. A path RANGES.json names (tests/perf/locate_guest_coverage.py
+directories, and /data from the release's seeds (seeds/files, which the host
+places in /data). A path RANGES.json names (tests/perf/locate_guest_coverage.py
 --ranges) or the command line names, or with --all-code every ELF file the
 guest can map from the release, is written under OUTDIR at that path, and
 OUTDIR/release-files.json records the release and each file's SHA-256, and
@@ -33,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import erofs  # noqa: E402
+import seeds  # noqa: E402
 
 MOUNTED_PARTITIONS = ("system_ext", "product", "vendor", "odm")
 APEX_DIRECTORIES = ("/system/apex", "/system_ext/apex", "/product/apex", "/vendor/apex")
@@ -100,6 +102,12 @@ class Release:
         # What code_files() could not read, and why.
         self.skipped: list[str] = []
         self._apex_files: dict[str, str] | None = None
+        # The seeds' files by guest path, when the release has seeds.
+        self.seed_files: dict[str, Path] = {}
+        if "seeds" in manifest:
+            document = seeds.read_document(directory / seeds.MANIFEST, ReleaseFilesError)
+            for entry in seeds.file_entries(seeds.validate_document(document, ReleaseFilesError)):
+                self.seed_files[seeds.guest_path(entry["path"])] = directory / seeds.FILES / entry["path"]
 
     def _partition_path(self, path: str) -> tuple[erofs.Erofs, str] | None:
         for name in MOUNTED_PARTITIONS:
@@ -154,8 +162,8 @@ class Release:
 
     def code_files(self):
         """(guest path, bytes) of every ELF file the guest can map: the
-        libraries, executables and oat files of the partitions and of every
-        APEX's payload."""
+        libraries, executables and oat files of the partitions, of every
+        APEX's payload and of the seeds."""
         roots = [(self.partitions["system"], "/system", "")]
         roots += [(self.partitions[name], "/", f"/{name}") for name in MOUNTED_PARTITIONS
                   if name in self.partitions]
@@ -171,9 +179,17 @@ class Release:
                 data = image.read(inode)
                 if data[:4] == b"\x7fELF":
                     yield prefix + path, data
+        for path, host in sorted(self.seed_files.items()):
+            data = host.read_bytes()
+            if data[:4] == b"\x7fELF":
+                yield path, data
 
     def read(self, path: str) -> bytes:
         """A guest file's bytes."""
+        if path.startswith(seeds.DATA + "/"):
+            if path not in self.seed_files:
+                raise ReleaseFilesError(f"the release has no seed file {path}")
+            return self.seed_files[path].read_bytes()
         if path.startswith("/apex/"):
             name, _, rest = path[len("/apex/") :].partition("/")
             name = name.split("@", 1)[0]

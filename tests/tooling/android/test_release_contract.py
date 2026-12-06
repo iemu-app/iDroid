@@ -9,10 +9,13 @@ import argparse
 import copy
 import csv
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import seeds_fixture
 
 
 
@@ -127,8 +130,11 @@ def main() -> None:
         INPUT_TREES_SCHEMA,
         ROOT_SCHEMA,
         KERNELSU_SCHEMA,
+        SEEDS_SCHEMA,
         ROOT_RECORD_KEY,
+        SEEDS_RECORD_ACCEPTANCE_KEY,
         ACCEPTANCE_KEYS,
+        ROOT_ACCEPTANCE_KEYS,
         INPUT_TREES_ACCEPTANCE_KEYS,
         LEGACY_ACCEPTANCE_KEYS,
         INPUT_TREES_KEY,
@@ -152,8 +158,8 @@ def main() -> None:
         fail("release schema does not pin the Android product family")
     if schema["properties"]["schema_version"]["enum"] != list(SCHEMA_VERSIONS):
         fail("release schema's versions are not the verifier's")
-    if (SCHEMA_VERSION, SCHEMA_VERSIONS[-1]) != (KERNELSU_SCHEMA, KERNELSU_SCHEMA):
-        fail(f"the newest release schema is not {KERNELSU_SCHEMA}, the one a KernelSU root record needs")
+    if (SCHEMA_VERSION, SCHEMA_VERSIONS[-1]) != (SEEDS_SCHEMA, SEEDS_SCHEMA):
+        fail(f"the newest release schema is not {SEEDS_SCHEMA}, the one that carries seeds")
 
     aosp = parse_env(android_root / "metadata/lineage.env")
     kernel_root = root / "kernel/mainline-6.18"
@@ -168,6 +174,8 @@ def main() -> None:
     if tracked_schema == str(INPUT_TREES_SCHEMA):
         tracked_keys = INPUT_TREES_ACCEPTANCE_KEYS
     elif tracked_schema in (str(ROOT_SCHEMA), str(KERNELSU_SCHEMA)):
+        tracked_keys = ROOT_ACCEPTANCE_KEYS
+    elif tracked_schema == str(SEEDS_SCHEMA):
         tracked_keys = ACCEPTANCE_KEYS
     elif tracked_schema == str(LEGACY_SCHEMA_VERSION):
         tracked_keys = LEGACY_ACCEPTANCE_KEYS
@@ -460,14 +468,11 @@ def main() -> None:
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         verify_release(release_root, android_root, semantic=False)
 
-        # A schema 9 release may declare KernelSU as its root: a record of the
-        # manager its kernel preloads, which adds no file. Its descriptor has the
-        # schema 8 keys, binds the record, and a schema 8 release cannot carry it.
+        # A release may declare KernelSU as its root: in schema 10 the empty record,
+        # whose manager and ksud are seeds, which adds no root file. Its descriptor
+        # binds the record, and a schema 8 release cannot carry one.
         kernelsu = copy.deepcopy(manifest)
-        kernelsu["root"] = {"kernelsu": {
-            "manager_package": "com.resukisu.resukisu",
-            "manager_path": "/product/app/KernelSUManager/KernelSUManager.apk",
-        }}
+        kernelsu["root"] = {"kernelsu": {}}
         manifest_path.write_text(json.dumps(kernelsu, indent=2, sort_keys=True) + "\n")
         kernelsu_acceptance = temporary_root / "kernelsu-accepted-release.env"
         kernelsu_acceptance.write_text(render_acceptance(kernelsu))
@@ -480,14 +485,65 @@ def main() -> None:
             lambda: verify_release(release_root, android_root, acceptance_path=acceptance, semantic=False),
             "a KernelSU release against a rootless descriptor",
         )
-        older = copy.deepcopy(kernelsu)
-        older["schema_version"] = ROOT_SCHEMA
-        manifest_path.write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
-        expect_failure(
-            lambda: verify_release(release_root, android_root, semantic=False),
-            "a schema 8 release with a KernelSU root record",
-        )
+        for schema, label in ((ROOT_SCHEMA, "a schema 8 release with a KernelSU root record"),
+                              (KERNELSU_SCHEMA, "a schema 9 release with the empty KernelSU root record")):
+            older = copy.deepcopy(kernelsu)
+            older["schema_version"] = schema
+            manifest_path.write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
+            expect_failure(lambda: verify_release(release_root, android_root, semantic=False), label)
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+        # A release may carry seeds: seeds/seeds.json, which the manifest binds by
+        # digest and the inventory lists, declares the files below seeds/files. The
+        # descriptor binds the digest, or none.
+        if parse_env(acceptance)[SEEDS_RECORD_ACCEPTANCE_KEY] != "none":
+            fail("a release without seeds has a descriptor that binds some")
+        seeds_fixture.seeds_directory(release_root / "seeds")
+        seeded = copy.deepcopy(manifest)
+        seeded["seeds"] = {"manifest_sha256": sha256_path(release_root / "seeds/seeds.json")}
+        seeded["inventory"] = sorted(seeded["inventory"] + [{
+            "path": "seeds/seeds.json", "role": "seed-manifest", "format": "json",
+            "size": (release_root / "seeds/seeds.json").stat().st_size}], key=lambda entry: entry["path"])
+        manifest_path.write_text(json.dumps(seeded, indent=2, sort_keys=True) + "\n")
+        seeded_acceptance = temporary_root / "seeded-accepted-release.env"
+        seeded_acceptance.write_text(render_acceptance(seeded))
+        if parse_env(seeded_acceptance)[SEEDS_RECORD_ACCEPTANCE_KEY] != seeded["seeds"]["manifest_sha256"]:
+            fail("a release's descriptor does not bind its seeds")
+        verify_release(release_root, android_root, acceptance_path=seeded_acceptance, semantic=False)
+        verify_release(release_root, android_root, semantic=False)
+        expect_failure(
+            lambda: verify_release(release_root, android_root, acceptance_path=acceptance, semantic=False),
+            "a release with seeds against a descriptor without them",
+        )
+        seed_file = next((release_root / "seeds/files").rglob("base.apk"))
+        original = seed_file.read_bytes()
+        for label, change, undo in (
+            ("a file below seeds/files that seeds.json does not declare",
+             lambda: (release_root / "seeds/files/app/stray").write_bytes(b"x"),
+             lambda: (release_root / "seeds/files/app/stray").unlink()),
+            ("a seed file of another size", lambda: seed_file.write_bytes(original + b"x"),
+             lambda: seed_file.write_bytes(original)),
+            ("a missing seed file", lambda: seed_file.unlink(), lambda: seed_file.write_bytes(original)),
+            ("a seeds.json that is not the one the manifest binds",
+             lambda: (release_root / "seeds/seeds.json").write_text(
+                 (release_root / "seeds/seeds.json").read_text() + " "),
+             lambda: (release_root / "seeds/seeds.json").write_text(
+                 (release_root / "seeds/seeds.json").read_text()[:-1])),
+        ):
+            change()
+            expect_failure(lambda: verify_release(release_root, android_root, semantic=False), label)
+            undo()
+        verify_release(release_root, android_root, semantic=False)
+        older = copy.deepcopy(seeded)
+        older["schema_version"] = KERNELSU_SCHEMA
+        manifest_path.write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
+        expect_failure(lambda: verify_release(release_root, android_root, semantic=False),
+                       "a schema 9 release with seeds")
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        expect_failure(lambda: verify_release(release_root, android_root, semantic=False),
+                       "a seeds/ the manifest records no seeds for")
+        shutil.rmtree(release_root / "seeds")
+        verify_release(release_root, android_root, semantic=False)
 
         # A release of the mainline kernel line records no kernel tag and
         # carries the mainline product family. The ACK-built releases' tag and

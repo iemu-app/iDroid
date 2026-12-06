@@ -853,8 +853,22 @@ FIRST_BOOT_OAT=$OUT_DIR/first-boot-oat
 if [[ -f "$FIRST_BOOT_OAT/first-boot-oat.mk" ]]; then
 	export LINEAGE24_FIRST_BOOT_OAT_MK=$FIRST_BOOT_OAT/first-boot-oat.mk
 fi
+# The fork's seeds that Soong builds (docs/android-seeds.md): the modules its
+# seed sources name, which the build makes and installs nowhere; the publish
+# step takes their APKs (tools/build-seeds.py).
+SEED_SOURCES=$AOSP_SOURCE/vendor/idroid/seeds/sources.json
+SEED_MODULES=()
+if [[ -f "$SEED_SOURCES" ]]; then
+	SEED_MODULE_LIST=$(python3 -B -c '
+import json, sys
+for seed in json.load(open(sys.argv[1], encoding="utf-8"))["seeds"]:
+    if isinstance(seed.get("apk"), dict):
+        print(seed["apk"]["module"])
+' "$SEED_SOURCES") || fail "the seed sources are unreadable: $SEED_SOURCES"
+	[[ -z "$SEED_MODULE_LIST" ]] || mapfile -t SEED_MODULES <<<"$SEED_MODULE_LIST"
+fi
 m -j"$JOBS" target-files-package check_target_files_vintf \
-	sign_target_files_apks otatools
+	sign_target_files_apks otatools "${SEED_MODULES[@]}"
 rm -rf -- "$FIRST_BOOT_OAT.new"
 python3 -B "$FIRST_BOOT_TOOL" build --aosp-source "$AOSP_SOURCE" --out-dir "$OUT_DIR" \
 	--product "$(basename -- "$PRODUCT_OUT")" --output "$AOSP_SOURCE/$FIRST_BOOT_OAT.new" \

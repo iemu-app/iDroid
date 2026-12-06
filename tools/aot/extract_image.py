@@ -12,8 +12,11 @@ is unpacked from an already unpacked system partition; one that is not, such as
 a HAL's, comes from the vendor partition, which is unpacked for it. An APEX is
 found by the name its manifest gives, which is the name it is mounted under in
 /apex and need not be its file's; its notice is kept beside the unpacked root
-with its files under that name. Reads the release only; writes only under
---out.
+with its files under that name. The release's seeds (`--seeds`), whose files
+the guest finds in /data, need no unpacking: they are checked against the
+release's manifest (seeds/seeds.json's digest, each file's size and SHA-256) and
+read where the release keeps them, under seeds/files. Reads the release only;
+writes only under --out.
 """
 
 from __future__ import annotations
@@ -200,6 +203,50 @@ def extract_apex(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def sha256_of(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(8 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_seeds(arguments: argparse.Namespace) -> int:
+    """The release's seeds are the ones its manifest records."""
+    manifest = json.loads((arguments.release / "release-manifest.json"
+                           ).read_text())
+    seeds = arguments.release / "seeds"
+    record = manifest.get("seeds")
+    if not isinstance(record, dict) or not (seeds / "seeds.json").is_file():
+        print("the release has no seeds", file=sys.stderr)
+        return 1
+    digest = sha256_of(seeds / "seeds.json")
+    if digest != record.get("manifest_sha256"):
+        print("seeds/seeds.json is not the one the release manifest records",
+              file=sys.stderr)
+        return 1
+    identity = {"release_id": manifest["release_id"],
+                "seeds_manifest_sha256": digest}
+    stamp = arguments.out / "identity.json"
+    if stamp.exists() and json.loads(stamp.read_text()) == identity:
+        os.utime(stamp)
+        return 0
+    for seed in json.loads((seeds / "seeds.json").read_text())["seeds"]:
+        for entry in seed["entries"]:
+            if entry["type"] != "file":
+                continue
+            path = seeds / "files" / entry["path"]
+            if path.is_symlink() or not path.is_file() or \
+                    path.stat().st_size != entry["size"] or \
+                    sha256_of(path) != entry["sha256"]:
+                print(f"the seed file {entry['path']} is not the one "
+                      "seeds/seeds.json records", file=sys.stderr)
+                return 1
+    arguments.out.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", type=pathlib.Path, required=True,
@@ -207,12 +254,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--partition", default="system")
     parser.add_argument("--apex", help="unpack the APEX of this name "
                         "instead of a partition")
+    parser.add_argument("--seeds", action="store_true",
+                        help="check the release's seeds instead of unpacking "
+                        "an image")
     parser.add_argument("--system-root", type=pathlib.Path,
                         help="the unpacked system partition (with --apex)")
     parser.add_argument("--fsck-erofs", type=pathlib.Path, required=True,
                         help="an fsck.erofs that decodes Zstandard")
     parser.add_argument("--out", type=pathlib.Path, required=True)
     arguments = parser.parse_args(argv)
+    if arguments.seeds:
+        return check_seeds(arguments)
     if arguments.apex:
         return extract_apex(arguments)
     partition = partition_entry(arguments.release, arguments.partition)

@@ -39,10 +39,12 @@ input	android/lineage-24/tools/precompile-first-boot-apps.py	compiles the first-
 input	android/lineage-24/tools/android_image.py	the shared image reader, which selects the partition bytes the producer patches
 input	android/lineage-24/tools/magisk-boot.py	patches the release's init_boot with the pinned Magisk release
 input	android/lineage-24/tools/magisk_image.py	the patch's fixed inputs and formats, shared by the producer and the verifier
-input	android/lineage-24/tools/kernelsu_root.py	the KernelSU root record the publisher derives from the kernel and the image
+input	android/lineage-24/tools/build-seeds.py	builds the release's seeds
+input	android/lineage-24/tools/kernelsu_root.py	the KernelSU root record the publisher derives from the kernel and the seeds
 input	android/lineage-24/tools/publish-release.py	writes the manifest fields and assembles the release
 input	android/lineage-24/tools/release_common.py	derives the manifest's tracked fields and its constants
 input	android/lineage-24/tools/release_inputs.py	reads this list and records the object IDs
+input	android/lineage-24/tools/seeds.py	the seeds' layout, labels and manifest, shared by the builder and the verifier
 input	android/lineage-24/tools/render-pin-manifest.py	renders the local manifest that pins the synced source
 input	android/lineage-24/tools/sign_release.py	signs the target files
 input	android/lineage-24/tools/sync-device-tree.py	copies the overlay into the source tree

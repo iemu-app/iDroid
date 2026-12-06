@@ -4,12 +4,14 @@
 
 Schema 8 lets a release carry the Magisk root files of its own init_boot: a `root`
 record in the manifest and two files under root/. Schema 9 also lets the record be
-KernelSU's, which names the manager the release's kernel preloads and no file. A
-release without root stays valid, as does every release of schema 6 and 7. The
-release tooling refuses a release whose root/ is partial, whose patched image does
-not verify against its own stock init_boot, or whose APK is not the pinned one, and
-a KernelSU record its kernel/config does not carry, each by name. The files are the
-synthetic ones of magisk_fixture.py: no Magisk file is in the repository.
+KernelSU's, which names the manager the release's kernel preloads and no file;
+schema 10's KernelSU record is empty, and the release's seeds hold the manager,
+signed with the certificate the kernel trusts, and ksud. A release without root
+stays valid, as does every release of schema 6 and 7. The release tooling refuses
+a release whose root/ is partial, whose patched image does not verify against its
+own stock init_boot, or whose APK is not the pinned one, and a KernelSU record its
+kernel/config or its seeds do not carry, each by name. The files are the synthetic
+ones of magisk_fixture.py and seeds_fixture.py: no Magisk file is in the repository.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from unittest import mock
 from pathlib import Path
 
 import magisk_fixture
+import seeds_fixture
 from magisk_fixture import TEST_VERSION, Fixture, make_apk_bytes, patch_script
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -56,16 +59,24 @@ PAYLOADS = {
 KSU_PACKAGE = "com.resukisu.resukisu"
 KSU_PATH = "/product/app/KernelSUManager/KernelSUManager.apk"
 KSU_RECORD = {"kernelsu": {"manager_package": KSU_PACKAGE, "manager_path": KSU_PATH}}
+# Schema 10's: the kernel carries KernelSU, the seeds its manager and ksud.
+KSU_SEEDS_RECORD = {"kernelsu": {}}
+KSU_CERTIFICATE = seeds_fixture.CERTIFICATE
 
 
-def kernel_config(kernelsu: bool = True, package: str = KSU_PACKAGE, path: str = KSU_PATH) -> bytes:
-    """A kernel/config, with KernelSU and the manager it preloads or without KernelSU."""
+def kernel_config(kernelsu: bool = True, package: str = KSU_PACKAGE, path: str = KSU_PATH, *,
+                  preload: bool = True, certificate: bytes = KSU_CERTIFICATE) -> bytes:
+    """A kernel/config, with KernelSU and, with `preload`, the manager it preloads (a
+    schema 9 kernel), or without KernelSU. It trusts `certificate`."""
     lines = ["CONFIG_UML=y", "CONFIG_MODULES=n"]
     if kernelsu:
         lines += [
             "CONFIG_KSU=y", "CONFIG_KSU_MANUAL_HOOK=y",
-            f'CONFIG_KSU_MANAGER_PRELOAD_PATH="{path}"', f'CONFIG_KSU_MANAGER_PRELOAD_PACKAGE="{package}"',
+            f"CONFIG_KSU_MANAGER_CERT_SIZE={len(certificate)}",
+            f'CONFIG_KSU_MANAGER_CERT_SHA256="{hashlib.sha256(certificate).hexdigest()}"',
         ]
+        if preload:
+            lines += [f'CONFIG_KSU_MANAGER_PRELOAD_PATH="{path}"', f'CONFIG_KSU_MANAGER_PRELOAD_PACKAGE="{package}"']
     else:
         lines.append("# CONFIG_KSU is not set")
     return ("\n".join(lines) + "\n").encode()
@@ -77,7 +88,8 @@ def tools_stubbed():
     runs is the rest of verify_semantics, the root check among it."""
     with mock.patch.object(release_common, "run_checked", lambda *a, **k: None), \
             mock.patch.object(release_common, "verify_kernel_config", lambda *a, **k: None), \
-            mock.patch.object(release_common, "verify_disk_boot_payloads", lambda *a, **k: None):
+            mock.patch.object(release_common, "verify_disk_boot_payloads", lambda *a, **k: None), \
+            mock.patch.object(release_common, "image_file_contexts", lambda *a: [seeds_fixture.FILE_CONTEXTS]):
         yield
 
 
@@ -90,11 +102,13 @@ def load_installer():
 
 class ReleaseFixture:
     """A release directory of the newest schema with the Magisk root files (or, with
-    `kernelsu`, a KernelSU root record and a kernel/config that carries it), and the
-    means to change it."""
+    `kernelsu`, a KernelSU root record and a kernel/config that carries it: in schema
+    10 the empty record and the seeds of the manager and ksud, `seeds`), and the means
+    to change it."""
 
     def __init__(
         self, directory: Path, *, root: bool = True, schema: int | None = None, kernelsu: bool = False,
+        seeds: bool | None = None,
     ) -> None:
         self.directory = directory
         self.android_root = ROOT / "android/lineage-24"
@@ -113,8 +127,12 @@ class ReleaseFixture:
         shutil.copyfile(self.synthetic.disk, self.release / "guest/system.img")
         shutil.copyfile(self.synthetic.layout, self.release / "guest/partition-layout.json")
         self.kernelsu = kernelsu
+        self.seeds = seeds if seeds is not None else (kernelsu and self.schema >= release_common.SEEDS_SCHEMA)
+        if self.seeds:
+            seeds_fixture.seeds_directory(self.release / "seeds")
         if kernelsu:
-            (self.release / "kernel/config").write_bytes(kernel_config())
+            (self.release / "kernel/config").write_bytes(
+                kernel_config(preload=self.schema < release_common.SEEDS_SCHEMA))
             root = False
         self.root = root
         if root:
@@ -166,7 +184,10 @@ class ReleaseFixture:
         if self.schema < release_common.INPUT_TREES_SCHEMA:
             del manifest["outer"]["input_trees"]
         if self.kernelsu:
-            manifest["root"] = copy.deepcopy(KSU_RECORD)
+            manifest["root"] = copy.deepcopy(
+                KSU_SEEDS_RECORD if self.schema >= release_common.SEEDS_SCHEMA else KSU_RECORD)
+        if self.seeds:
+            manifest["seeds"] = {"manifest_sha256": release_common.sha256_path(self.release / "seeds/seeds.json")}
         if self.root and self.schema >= release_common.ROOT_SCHEMA:
             manifest["root"] = release_common.root_record(
                 self.release / "root", self.release / "guest/system.img",
@@ -392,11 +413,11 @@ class ManifestTests(unittest.TestCase):
     def test_a_release_with_root_files_verifies(self) -> None:
         fixture = self.fixture()
         manifest = fixture.verify()
-        self.assertEqual(manifest["schema_version"], 9)
+        self.assertEqual(manifest["schema_version"], 10)
         self.assertEqual(sorted(entry["path"] for entry in manifest["inventory"]), sorted(
             [*release_common.PAYLOAD_SPECS, "root/init_boot-magisk.img", f"root/Magisk-{TEST_VERSION}.apk"]))
         self.assertEqual(
-            release_common.parse_env(fixture.acceptance)["LINEAGE24_ACCEPTED_SCHEMA"], "9")
+            release_common.parse_env(fixture.acceptance)["LINEAGE24_ACCEPTED_SCHEMA"], "10")
         # A schema 8 release with them stays valid, under its own descriptor.
         older = copy.deepcopy(fixture.manifest)
         older["schema_version"] = 8
@@ -529,7 +550,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(kernelsu["required"], ["kernelsu"])
         entry = kernelsu["properties"]["kernelsu"]
         self.assertFalse(entry["additionalProperties"])
-        self.assertEqual(set(entry["required"]), set(kernelsu_root.ENTRY_KEYS))
+        self.assertEqual(entry["oneOf"], [{"maxProperties": 0}, {"required": sorted(kernelsu_root.ENTRY_KEYS)}])
         self.assertEqual(entry["properties"]["manager_package"]["maxLength"], kernelsu_root.MAX_PACKAGE)
         for key, pattern in (("manager_package", kernelsu_root.PACKAGE_RE), ("manager_path", kernelsu_root.PATH_RE)):
             self.assertEqual(entry["properties"][key]["pattern"], f"^{pattern.pattern}$")
@@ -542,19 +563,26 @@ class ManifestTests(unittest.TestCase):
             set(record["properties"]["boot_image"]["required"]),
             {"path", "sha256", "size", "stock_init_boot_sha256", "stock_init_boot_sha1"})
         self.assertEqual(record["properties"]["boot_image"]["properties"]["path"]["const"], magisk_image.PATCHED_PATH)
-        # A root record needs schema 8 or 9, a KernelSU one schema 9, and the input trees
-        # need schema 7 or later.
+        # A root record needs schema 8 or later, a KernelSU one schema 9 or later, its
+        # empty form and the seeds schema 10, and the input trees schema 7 or later.
         conditions = {
             json.dumps(rule["if"], sort_keys=True): rule["then"] for rule in schema["allOf"]}
         self.assertEqual(
             conditions[json.dumps({"required": ["root"]}, sort_keys=True)],
-            {"properties": {"schema_version": {"enum": [8, 9]}}})
+            {"properties": {"schema_version": {"enum": [8, 9, 10]}}})
         self.assertEqual(
             conditions[json.dumps(
                 {"required": ["root"], "properties": {"root": {"required": ["kernelsu"]}}}, sort_keys=True)],
-            {"properties": {"schema_version": {"const": 9}}})
+            {"properties": {"schema_version": {"enum": [9, 10]}}})
         self.assertEqual(
-            conditions[json.dumps({"properties": {"schema_version": {"enum": [7, 8, 9]}}}, sort_keys=True)],
+            conditions[json.dumps({"required": ["root"], "properties": {"root": {
+                "required": ["kernelsu"], "properties": {"kernelsu": {"maxProperties": 0}}}}}, sort_keys=True)],
+            {"properties": {"schema_version": {"const": 10}}})
+        self.assertEqual(
+            conditions[json.dumps({"required": ["seeds"]}, sort_keys=True)],
+            {"properties": {"schema_version": {"const": 10}}})
+        self.assertEqual(
+            conditions[json.dumps({"properties": {"schema_version": {"enum": [7, 8, 9, 10]}}}, sort_keys=True)],
             {"properties": {"outer": {"required": ["input_trees"]}}})
 
 
@@ -892,7 +920,7 @@ class KernelSUTests(unittest.TestCase):
         return ReleaseFixture(Path(tempfile.mkdtemp(dir=self.directory)), **options)
 
     def test_a_kernelsu_release_verifies_with_its_kernel_and_carries_no_files(self) -> None:
-        fixture = self.make(kernelsu=True)
+        fixture = self.make(kernelsu=True, schema=9)
         manifest = fixture.verify(semantic=True)
         self.assertEqual(manifest["schema_version"], 9)
         self.assertEqual(manifest["root"], KSU_RECORD)
@@ -900,8 +928,39 @@ class KernelSUTests(unittest.TestCase):
         self.assertFalse(any(entry["path"].startswith("root/") for entry in manifest["inventory"]))
         self.assertFalse((fixture.release / "root").exists())
 
-    def test_the_record_has_exactly_its_keys(self) -> None:
+    def test_a_schema_10_kernelsu_release_has_its_manager_and_ksud_as_seeds(self) -> None:
         fixture = self.make(kernelsu=True)
+        manifest = fixture.verify(semantic=True)
+        self.assertEqual(manifest["schema_version"], 10)
+        self.assertEqual(manifest["root"], KSU_SEEDS_RECORD)
+        self.assertEqual(set(release_common.payload_specs(manifest)) - set(release_common.PAYLOAD_SPECS),
+                         {"seeds/seeds.json"})
+        self.assertFalse((fixture.release / "root").exists())
+        # The kernel trusts another certificate than the manager seed's.
+        (fixture.release / "kernel/config").write_bytes(kernel_config(preload=False, certificate=b"other"))
+        fixture.write()
+        with self.assertRaisesRegex(SystemExit, "packages signed with the manager certificate the kernel trusts"):
+            fixture.verify(semantic=True)
+        # A kernel that preloads a manager is a schema 9 release's.
+        (fixture.release / "kernel/config").write_bytes(kernel_config())
+        fixture.write()
+        with self.assertRaisesRegex(SystemExit, "names no preloaded manager, and the kernel has "
+                                                "CONFIG_KSU_MANAGER_PRELOAD_PATH"):
+            fixture.verify(semantic=True)
+        # Without the ksud seed, root would not work at the first start.
+        bare = self.make(kernelsu=True, seeds=False)
+        seeds_fixture.seeds_directory(bare.release / "seeds", with_ksud=False)
+        bare.manifest["seeds"] = {"manifest_sha256": release_common.sha256_path(bare.release / "seeds/seeds.json")}
+        bare.write()
+        with self.assertRaisesRegex(SystemExit, "no file seed adb/ksud"):
+            bare.verify(semantic=True)
+        # Without seeds at all, there is no manager.
+        empty = self.make(kernelsu=True, seeds=False)
+        with self.assertRaisesRegex(SystemExit, "hold 0 packages signed with the manager certificate"):
+            empty.verify(semantic=True)
+
+    def test_the_record_has_exactly_its_keys(self) -> None:
+        fixture = self.make(kernelsu=True, schema=9)
         for label, edit in (
             ("a key beside kernelsu", lambda r: r.update(magisk={"name": "Magisk"})),
             ("an extra entry key", lambda r: r["kernelsu"].update(version="v1")),
@@ -917,7 +976,7 @@ class KernelSUTests(unittest.TestCase):
                     fixture.verify()
 
     def test_a_manager_package_or_path_that_is_not_one_is_refused(self) -> None:
-        fixture = self.make(kernelsu=True)
+        fixture = self.make(kernelsu=True, schema=9)
         for key, value in (
             ("manager_package", "resukisu"),
             ("manager_package", "com..resukisu"),
@@ -947,8 +1006,18 @@ class KernelSUTests(unittest.TestCase):
         fixture.write(longest)
         fixture.verify()
 
-    def test_only_schema_9_carries_a_kernelsu_record(self) -> None:
-        fixture = self.make(kernelsu=True)
+    def test_only_schema_9_and_later_carry_a_kernelsu_record(self) -> None:
+        # Schema 9 names the preloaded manager and schema 10 does not.
+        named, empty = self.make(kernelsu=True, schema=9), self.make(kernelsu=True)
+        for fixture, schema, message in ((named, 10, "is the empty object, and it names a preloaded manager"),
+                                         (empty, 9, "schema 9 release's KernelSU root record names its preloaded")):
+            with self.subTest(schema=schema):
+                other = copy.deepcopy(fixture.manifest)
+                other["schema_version"] = schema
+                other.pop("seeds", None)
+                fixture.write(other)
+                fixture.refuses(self, message)
+        fixture = self.make(kernelsu=True, schema=9)
         for schema, message in ((8, "schema 8 release manifest cannot carry a KernelSU root record"),
                                 (7, "cannot carry a root record"), (6, "cannot carry a root record")):
             with self.subTest(schema=schema):
@@ -960,7 +1029,7 @@ class KernelSUTests(unittest.TestCase):
                 fixture.refuses(self, message)
 
     def test_a_root_directory_beside_the_record_is_refused(self) -> None:
-        fixture = self.make(kernelsu=True)
+        fixture = self.make(kernelsu=True, schema=9)
         (fixture.release / "root").mkdir()
         fixture.refuses(self, "root/ beside its KernelSU root record")
         (fixture.release / "root/init_boot-magisk.img").write_bytes(fixture.synthetic.patched_reference())
@@ -968,14 +1037,16 @@ class KernelSUTests(unittest.TestCase):
 
     def test_the_kernel_config_carries_the_record_and_nothing_else_carries_kernelsu(self) -> None:
         cases = (
-            ("a KernelSU record over a kernel without it", dict(kernelsu=True), kernel_config(False),
+            ("a KernelSU record over a kernel without it", dict(kernelsu=True, schema=9), kernel_config(False),
              "root record is KernelSU's, and the kernel has CONFIG_KSU=n"),
-            ("a KernelSU record over a kernel that leaves CONFIG_KSU out", dict(kernelsu=True), b"CONFIG_UML=y\n",
-             "and the kernel has CONFIG_KSU=absent"),
-            ("another manager package", dict(kernelsu=True), kernel_config(package="me.weishu.kernelsu"),
+            ("a KernelSU record over a kernel that leaves CONFIG_KSU out", dict(kernelsu=True, schema=9),
+             b"CONFIG_UML=y\n", "and the kernel has CONFIG_KSU=absent"),
+            ("an empty KernelSU record over a kernel without it", dict(kernelsu=True), kernel_config(False),
+             "root record is KernelSU's, and the kernel has CONFIG_KSU=n"),
+            ("another manager package", dict(kernelsu=True, schema=9), kernel_config(package="me.weishu.kernelsu"),
              'manager_package is com.resukisu.resukisu, and the kernel\'s CONFIG_KSU_MANAGER_PRELOAD_PACKAGE '
              'is "me.weishu.kernelsu"'),
-            ("another manager path", dict(kernelsu=True),
+            ("another manager path", dict(kernelsu=True, schema=9),
              kernel_config(path="/product/app/Other/Other.apk"), "CONFIG_KSU_MANAGER_PRELOAD_PATH is"),
             ("a Magisk release over a KernelSU kernel", dict(), kernel_config(),
              "declares Magisk root files, and the kernel carries KernelSU"),
@@ -997,19 +1068,23 @@ class KernelSUTests(unittest.TestCase):
             fixture.verify(semantic=True)
 
     def test_the_descriptor_binds_the_kernelsu_record(self) -> None:
-        kernelsu, plain, magisk = self.make(kernelsu=True), self.make(root=False), self.make()
+        kernelsu = self.make(kernelsu=True, schema=9)
+        plain, magisk = self.make(root=False, schema=9), self.make(schema=9)
         key = release_common.ROOT_RECORD_KEY
         self.assertEqual(
             release_common.parse_env(kernelsu.acceptance)[key], magisk_image.root_record_digest(KSU_RECORD))
         self.assertEqual(len({fixture.acceptance.read_text() for fixture in (kernelsu, plain, magisk)}), 3)
         self.assertEqual(release_common.parse_env(kernelsu.acceptance)["LINEAGE24_ACCEPTED_SCHEMA"], "9")
+        seeded = self.make(kernelsu=True)
+        self.assertEqual(release_common.parse_env(seeded.acceptance)[key],
+                         magisk_image.root_record_digest(KSU_SEEDS_RECORD))
         for descriptor in (plain, magisk):
             with self.subTest(descriptor=descriptor.manifest.get("root", {}).keys()), \
                     self.assertRaisesRegex(SystemExit, key):
                 release_common.verify_release(
                     kernelsu.release, kernelsu.android_root, acceptance_path=descriptor.acceptance, semantic=False)
         # Another manager is another record.
-        other = self.make(kernelsu=True)
+        other = self.make(kernelsu=True, schema=9)
         manifest = copy.deepcopy(other.manifest)
         manifest["root"]["kernelsu"]["manager_package"] = "me.weishu.kernelsu"
         other.write(manifest)
@@ -1027,8 +1102,14 @@ class KernelSUTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             load_installer().main()
         installed = destination / fixture.name
-        self.assertEqual(json.loads((installed / "release-manifest.json").read_text())["root"], KSU_RECORD)
+        self.assertEqual(json.loads((installed / "release-manifest.json").read_text())["root"], KSU_SEEDS_RECORD)
         self.assertFalse((installed / "root").exists())
+        # The seeds are installed with the release, file for file.
+        self.assertEqual((installed / "seeds/seeds.json").read_bytes(),
+                         (fixture.release / "seeds/seeds.json").read_bytes())
+        self.assertEqual(sorted(p.relative_to(installed).as_posix() for p in (installed / "seeds").rglob("*")),
+                         sorted(p.relative_to(fixture.release).as_posix()
+                                for p in (fixture.release / "seeds").rglob("*")))
         # A candidate prints its descriptor; there is no Magisk pin to check it against.
         with tools_stubbed(), mock.patch.object(
                 sys, "argv", ["install-release.py", "--source", str(fixture.release), "--print-acceptance"]), \
@@ -1044,7 +1125,7 @@ class KernelSUTests(unittest.TestCase):
             load_installer().main()
 
     def test_the_magisk_verifier_names_a_kernelsu_record(self) -> None:
-        fixture = self.make(kernelsu=True)
+        fixture = self.make(kernelsu=True, schema=9)
         refused = subprocess.run(
             [sys.executable, "-B", str(TOOLS / "verify-magisk-boot.py"), "--release", str(fixture.release)],
             capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=60)
@@ -1060,9 +1141,10 @@ def load_publisher():
 
 
 class PublisherRootChoiceTests(unittest.TestCase):
-    """The publisher's root choice is the root its kernel artifact and image carry:
-    --kernelsu needs the KernelSU kernel and an image built with KernelSU and its
-    manager, and --magisk-apk and --without-root need neither."""
+    """The publisher's root choice is the root its kernel artifact, image and seeds
+    carry: --kernelsu needs the KernelSU kernel, which preloads no manager, an image
+    built with KernelSU and without its manager, and seeds that hold the manager the
+    kernel trusts and ksud; --magisk-apk and --without-root need none of them."""
 
     def setUp(self) -> None:
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -1083,49 +1165,56 @@ class PublisherRootChoiceTests(unittest.TestCase):
         return self.enterContext(zipfile.ZipFile(path))
 
     def test_the_kernel_carries_kernelsu_exactly_when_the_choice_is_kernelsu(self) -> None:
-        record = self.publisher.kernel_root_record(True, self.config(kernel_config()))
-        self.assertEqual(record, KSU_RECORD)
-        self.assertIsNone(self.publisher.kernel_root_record(False, self.config(kernel_config(False))))
-        self.assertIsNone(self.publisher.kernel_root_record(False, self.config(b"CONFIG_UML=y\n")))
+        check = self.publisher.check_kernel_root
+        check(True, self.config(kernel_config(preload=False)))
+        check(False, self.config(kernel_config(False)))
+        check(False, self.config(b"CONFIG_UML=y\n"))
         with self.assertRaisesRegex(SystemExit, r"kernel artifact carries KernelSU \(CONFIG_KSU=y\)"):
-            self.publisher.kernel_root_record(False, self.config(kernel_config()))
+            check(False, self.config(kernel_config(preload=False)))
         for config, value in ((kernel_config(False), "n"), (b"CONFIG_UML=y\n", "absent")):
             with self.subTest(value), self.assertRaisesRegex(
                     SystemExit, f"--kernelsu publishes the KernelSU kernel.*CONFIG_KSU={value}"):
-                self.publisher.kernel_root_record(True, self.config(config))
-        # The record is what the kernel preloads, and it must be one.
-        with self.assertRaisesRegex(SystemExit, "preloaded KernelSU manager.*manager_package is not"):
-            self.publisher.kernel_root_record(True, self.config(kernel_config(package="resukisu")))
-        with self.assertRaisesRegex(SystemExit, "preloaded KernelSU manager.*manager_path is not"):
-            self.publisher.kernel_root_record(True, self.config(
-                kernel_config().replace(b"CONFIG_KSU_MANAGER_PRELOAD_PATH", b"# CONFIG_UNRELATED")))
+                check(True, self.config(config))
+        # A kernel that preloads a manager predates the seeds.
+        with self.assertRaisesRegex(SystemExit, "preloads a KernelSU manager"):
+            check(True, self.config(kernel_config()))
+
+    def test_the_record_names_the_manager_seed_the_kernel_trusts(self) -> None:
+        seeds_dir = seeds_fixture.seeds_directory(Path(tempfile.mkdtemp(dir=self.directory)) / "seeds")
+        record = self.publisher.kernel_root_record(True, self.config(kernel_config(preload=False)), seeds_dir)
+        self.assertEqual(record, (KSU_SEEDS_RECORD, KSU_PACKAGE))
+        self.assertIsNone(self.publisher.kernel_root_record(False, self.config(kernel_config(False)), seeds_dir))
+        with self.assertRaisesRegex(SystemExit, "workspace has no seed sources"):
+            self.publisher.kernel_root_record(True, self.config(kernel_config(preload=False)), None)
+        with self.assertRaisesRegex(SystemExit, "hold 0 packages signed with the manager certificate"):
+            self.publisher.kernel_root_record(
+                True, self.config(kernel_config(preload=False, certificate=b"other")), seeds_dir)
+        unsigned = seeds_fixture.seeds_directory(
+            Path(tempfile.mkdtemp(dir=self.directory)) / "seeds", manager_certificate=None)
+        with self.assertRaisesRegex(SystemExit, "hold 0 packages signed"):
+            self.publisher.kernel_root_record(True, self.config(kernel_config(preload=False)), unsigned)
 
     def test_the_image_is_built_with_the_root_the_publisher_was_given(self) -> None:
         member = kernelsu_root.BUILD_CONFIG_MEMBER
-        apk = "PRODUCT/app/KernelSUManager/KernelSUManager.apk"
-        self.assertEqual(kernelsu_root.archive_member(KSU_PATH), apk)
-        with_manager = b"CONFIG_ROOT_KERNELSU=y\nCONFIG_KERNELSU_KERNEL_AND_MANAGER=y\n# CONFIG_ABI_32BIT_APPS is not set\n"
-        kernel_only = b"CONFIG_ROOT_KERNELSU=y\n# CONFIG_KERNELSU_KERNEL_AND_MANAGER is not set\nCONFIG_KERNELSU_KERNEL_ONLY=y\n"
+        kernelsu = b"CONFIG_ROOT_KERNELSU=y\n# CONFIG_ABI_32BIT_APPS is not set\n"
+        with_manager = b"CONFIG_ROOT_KERNELSU=y\nCONFIG_KERNELSU_KERNEL_AND_MANAGER=y\n"
         no_root = b"CONFIG_ROOT_NONE=y\n# CONFIG_ROOT_KERNELSU is not set\n"
         check = self.publisher.check_build_root
         # Accepted: an upstream image without the record, and one built without root,
-        # without root; a KernelSU image with its manager, with KernelSU.
+        # without root; a KernelSU image, whose manager is a seed, with KernelSU.
         check(self.archive({}), None)
         check(self.archive({member: no_root}), None)
-        check(self.archive({member: with_manager, apk: b"manager"}), KSU_RECORD)
+        check(self.archive({member: kernelsu}), KSU_SEEDS_RECORD)
         for label, members, record, message in (
-            ("a KernelSU image without --kernelsu", {member: with_manager, apk: b"manager"}, None,
+            ("a KernelSU image without --kernelsu", {member: kernelsu}, None,
              "built with KernelSU.*publish it with --kernelsu"),
-            ("a kernel-only image published as KernelSU", {member: kernel_only}, KSU_RECORD,
-             "with its manager, and the image is built without it"),
-            ("an image without root published as KernelSU", {member: no_root}, KSU_RECORD,
+            ("an image that preloads the manager", {member: with_manager}, KSU_SEEDS_RECORD,
+             "built with the KernelSU manager preloaded"),
+            ("an image without root published as KernelSU", {member: no_root}, KSU_SEEDS_RECORD,
              "does not set CONFIG_ROOT_KERNELSU=y"),
-            ("an upstream image published as KernelSU", {}, KSU_RECORD, "is missing"),
-            ("an image without the manager the kernel names", {member: with_manager}, KSU_RECORD,
-             "does not preload the KernelSU manager the kernel names: no " + re.escape(apk)),
-            ("an empty manager", {member: with_manager, apk: b""}, KSU_RECORD, "not a nonempty file"),
+            ("an upstream image published as KernelSU", {}, KSU_SEEDS_RECORD, "is missing"),
             ("a record that both sets and leaves out the choice",
-             {member: with_manager + b"# CONFIG_ROOT_KERNELSU is not set\n", apk: b"manager"}, KSU_RECORD,
+             {member: kernelsu + b"# CONFIG_ROOT_KERNELSU is not set\n"}, KSU_SEEDS_RECORD,
              "both sets and leaves out CONFIG_ROOT_KERNELSU"),
         ):
             with self.subTest(label), self.assertRaisesRegex(SystemExit, message):

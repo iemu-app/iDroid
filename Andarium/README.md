@@ -252,10 +252,12 @@ the iPad harness reads, as Debug does. A launch that sets no `ANDARIUM_` or
   packaged system disk must be the one of the accepted release installed below
   `.build/android/releases`, not only the one their own layout names, and the
   `root` record they carry, with its Magisk root files, is the installed
-  release's (none when it has none). The packaged system's record is KernelSU's
-  exactly when the packaged Android kernel has `CONFIG_KSU=y`, and names the
-  manager that kernel preloads; such a kernel is also checked against the
-  checkout's KernelSU fragment. It also
+  release's (none when it has none), and so are its `seeds/`, file for file. The
+  packaged system's record is KernelSU's exactly when the packaged Android
+  kernel has `CONFIG_KSU=y`: the empty record of schema 10 when that kernel
+  preloads no manager (the manager and ksud are seeds), a schema 9 record naming
+  the manager it preloads; such a kernel is also checked against the checkout's
+  KernelSU fragment. It also
   refuses a packaged kernel whose Linux banner names a build user or host other
   than the neutral `kernarium@kernarium`. With `--aot` it also checks the AOT
   artifact: an archive embeds `UmlArm64Aot.framework` (made by the packaging

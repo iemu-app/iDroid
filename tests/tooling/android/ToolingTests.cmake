@@ -107,6 +107,17 @@ uml_add_tooling_test(
     LABELS android;audit
     TIMEOUT 60)
 
+# The seeds a release places in /data (docs/android-seeds.md): seeds.json's form
+# and versions, the package and file layouts, the labels of the image's
+# file_contexts, the odex checks, and the seed builder with stand-in tools.
+uml_add_tooling_test(
+    NAME lineage24-seeds
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_seeds.py
+        --source-root ${PROJECT_SOURCE_DIR}
+    LABELS android;audit
+    TIMEOUT 120)
+
 # The root files a release can carry beside its system disk: the pin of the
 # Magisk release they are made from, the patcher's orchestration, and the
 # verifier that checks the patched init_boot against its own stock image.
