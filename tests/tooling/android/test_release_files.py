@@ -169,6 +169,27 @@ class ExtractorTests(unittest.TestCase):
         self.assertEqual(record["files"], {
             path: hashlib.sha256(data).hexdigest() for path, data in expected.items()})
 
+    def test_seed_files_are_read_at_their_data_paths(self) -> None:
+        import seeds_fixture  # noqa: PLC0415
+
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        release = scratch / "release"
+        write_release(release)
+        seeds_fixture.seeds_directory(release / "seeds")
+        (release / "release-manifest.json").write_text(json.dumps({"release_id": "test-r1", "seeds": {
+            "manifest_sha256": hashlib.sha256((release / "seeds/seeds.json").read_bytes()).hexdigest()}}))
+        library = "/data/app/~~idroid-org.example.browser/org.example.browser-idroid/lib/arm64/libweb.so"
+        result = self.run_tool(str(release), str(scratch / "out"), library, "/data/adb/ksud", "--all-code")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = json.loads((scratch / "out/release-files.json").read_text())["files"]
+        self.assertEqual((scratch / "out" / library.lstrip("/")).read_bytes(),
+                         (release / "seeds/files" / library[len("/data/"):]).read_bytes())
+        # Every ELF file of the seeds is code the guest can map.
+        self.assertIn("/data/adb/ksud", files)
+        self.assertIn("/data/app/~~idroid-com.resukisu.resukisu/com.resukisu.resukisu-idroid/oat/arm64/base.odex",
+                      files)
+        self.assertNotIn("/data/app/~~idroid-com.resukisu.resukisu/com.resukisu.resukisu-idroid/base.apk", files)
+
     def test_missing_files_and_bad_paths_fail(self) -> None:
         scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
         write_release(scratch / "release")

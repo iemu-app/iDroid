@@ -32,6 +32,7 @@ from unittest import mock
 REPOSITORY = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPOSITORY / "tests/tooling/android"))
 import magisk_fixture  # noqa: E402
+import seeds_fixture  # noqa: E402
 
 SCRIPT = REPOSITORY / "Andarium/scripts/stage-system-image.py"
 PACKAGER = REPOSITORY / "Kernarium/scripts/package-ios-frameworks.sh"
@@ -174,7 +175,7 @@ def make_checkout(
         "Andarium/scripts/stage-system-image.py", "kernel/common/artifacts/contract_checks.py",
         "android/lineage-24/tools/ubd-disk.py", "android/lineage-24/tools/verify-magisk-boot.py",
         "android/lineage-24/tools/magisk_image.py", "android/lineage-24/tools/android_image.py",
-        "android/lineage-24/tools/kernelsu_root.py",
+        "android/lineage-24/tools/kernelsu_root.py", "android/lineage-24/tools/seeds.py",
     ):
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPOSITORY / relative, root / relative)
@@ -851,6 +852,69 @@ class KernelSURootTests(unittest.TestCase):
                 result = self.stage(release)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(message, result.stderr)
+                self.assertFalse(self.output.exists())
+
+
+class SeedsTests(unittest.TestCase):
+    """A release with seeds stages seeds/seeds.json, which its manifest binds, and
+    the files it declares; seeds that do not check stage nothing."""
+
+    def setUp(self):
+        self._scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self._scratch.cleanup)
+        self.root = pathlib.Path(self._scratch.name)
+        self.output = self.root / "out/andarium-system"
+        self.checkout = make_checkout(self.root / "checkout")
+
+    def stage(self, release: pathlib.Path) -> subprocess.CompletedProcess:
+        return run_script(self.checkout.script, "--release", str(release), "--output", str(self.output))
+
+    def release(self, name: str = "releases") -> pathlib.Path:
+        release = make_release(self.root / name)
+        seeds_fixture.seeds_directory(release / "seeds")
+        manifest = json.loads((release / "release-manifest.json").read_text())
+        manifest["seeds"] = {"manifest_sha256": hashlib.sha256((release / "seeds/seeds.json").read_bytes()).hexdigest()}
+        (release / "release-manifest.json").write_text(json.dumps(manifest))
+        return release
+
+    def test_a_release_with_seeds_stages_them(self):
+        release = self.release()
+        result = self.stage(release)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seeds = sorted(path for path in tree(self.output) if path.startswith("seeds/"))
+        self.assertEqual(seeds, sorted(path for path in tree(release) if path.startswith("seeds/")))
+        self.assertIn("seeds/seeds.json", seeds)
+        self.assertIn("seeds/files/adb/ksud", seeds)
+        for path in seeds:
+            self.assertEqual((self.output / path).read_bytes(), (release / path).read_bytes())
+
+    def test_seeds_that_do_not_check_stage_nothing(self):
+        def changed_file(release):
+            next((release / "seeds/files").rglob("base.apk")).write_bytes(b"x")
+
+        def extra_file(release):
+            (release / "seeds/files/app/stray").write_bytes(b"x")
+
+        def other_manifest(release):
+            (release / "seeds/seeds.json").write_text((release / "seeds/seeds.json").read_text() + " ")
+
+        def no_record(release):
+            manifest = json.loads((release / "release-manifest.json").read_text())
+            del manifest["seeds"]
+            (release / "release-manifest.json").write_text(json.dumps(manifest))
+
+        for index, (change, needle) in enumerate((
+            (changed_file, "is not the size seeds/seeds.json records"),
+            (extra_file, "extra=['app/stray']"),
+            (other_manifest, "not the seeds' manifest the release manifest records"),
+            (no_record, "has a seeds/ its manifest records no seeds for"),
+        )):
+            with self.subTest(needle):
+                release = self.release(f"r{index}")
+                change(release)
+                result = self.stage(release)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(needle, result.stderr)
                 self.assertFalse(self.output.exists())
 
 

@@ -72,11 +72,14 @@ A package seed is one application in the layout PackageManager uses for an
 install, with names the host chose:
 
 ```
+app/                                    0771 system system
 app/~~idroid-<package>/                 0771 system system
 app/~~idroid-<package>/<package>-idroid/  0755 system system
     base.apk                            0644 system system
-    lib/arm64/*.so                      when the APK extracts its libraries
-    oat/arm64/base.odex, base.vdex      compiled with the filter `speed`
+    lib/, lib/arm64/                    0755 system system, when the APK extracts its libraries
+    lib/arm64/lib*.so                   0755 system system
+    oat/, oat/arm64/                    0751 system system, when the APK has dex code
+    oat/arm64/base.odex, base.vdex      0644 system system, compiled with the filter `speed`
 ```
 
 - One `~~` folder per package: PackageManager deletes the `~~` parent with the
@@ -154,14 +157,18 @@ an update by PackageManager's own code (its signature must match).
 
 ## Building seeds (the release)
 
-The release's publish step builds `seeds/` from the signed target files: the
-seed list of the iDroid product (lineage `config/seeds.toml`), each APK at the
-signature it ships with, its native libraries extracted, its odex compiled by
-the host dex2oat as above, and each entry's label taken from the image's
-`file_contexts`. The release manifest records the seeds' manifest digest, the
-verifier checks every file against `seeds.json`, and the AOT artifact covers
-the seeds' compiled code and libraries as it does the system image's, since
-AOT binds by page content wherever the guest file lives.
+The release's publish step builds `seeds/` from the signed target files
+([`build-seeds.py`](../android/lineage-24/tools/build-seeds.py)): the seed list of the
+iDroid product (lineage `config/seeds.toml`), which the fork writes into the
+Android workspace as the seed sources, each APK at the signature it ships with
+or, for an application the build makes, signed with the release key, its arm64
+native libraries extracted as the package manager extracts them, its odex
+compiled by the host dex2oat as above, and each entry's label taken from the
+image's `file_contexts`. A package whose native code is only 32-bit is refused.
+The output is a function of its inputs. The release manifest (schema 10)
+records the seeds' manifest digest, the verifier checks every file against `seeds.json`, and the
+AOT artifact covers the seeds' compiled code and libraries as it does the
+system image's, since AOT binds by page content wherever the guest file lives.
 
 The application bundle carries the release's `seeds/` with the release, and
 `check-embedded-artifacts` checks it against the release manifest.

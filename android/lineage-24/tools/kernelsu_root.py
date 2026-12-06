@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The KernelSU root record of an Android release.
 
-A release of schema 9 can declare KernelSU as its root instead of carrying the
-Magisk root files (magisk_image.py). KernelSU is part of the release's kernel, the
-Android kernel's root variant (kernel/mainline-6.18/config/android-kernelsu.fragment),
-and the image preloads its manager app, so the record names no file of the release:
-it names the manager's package and the path of its preloaded APK, which the kernel
-recognises it by (CONFIG_KSU_MANAGER_PRELOAD_PACKAGE and _PATH). This module owns
-that record, which of the two forms a `root` record is, the tie between a record
-and a kernel configuration, and the image's record of its root choice. The release
+A release of schema 9 or later can declare KernelSU as its root instead of carrying
+the Magisk root files (magisk_image.py). KernelSU is part of the release's kernel,
+the Android kernel's root variant (kernel/mainline-6.18/config/android-kernelsu.fragment),
+so the record names no root file. In schema 9 the image preloads the manager and the
+record names its package and the path of its APK, which the kernel recognises it by
+(CONFIG_KSU_MANAGER_PRELOAD_PACKAGE and _PATH). From schema 10 the record is the
+empty object `{"kernelsu": {}}`, which says only that the kernel carries KernelSU,
+a kernel that preloads no manager: the manager is a package seed of the release
+(seeds.py, docs/android-seeds.md), signed with the certificate the kernel trusts
+(CONFIG_KSU_MANAGER_CERT_SIZE and _SHA256), beside the file seed of KernelSU's
+daemon, adb/ksud, and the image carries neither. This module owns that record,
+which of the two forms a `root` record is, the tie between a record, the release's
+seeds and a kernel configuration, and the image's record of its root choice. The release
 verifier (release_common.py), the publisher, staging
 (Andarium/scripts/stage-system-image.py) and scripts/check-embedded-artifacts.py
 share it, each passing its own error type; the last runs it on the system Python of
@@ -19,13 +24,17 @@ from __future__ import annotations
 
 __import__("sys").dont_write_bytecode = True
 
+import hashlib
 import re
 
 import magisk_image
+import seeds
 
 # The release manifest schema that may carry a KernelSU root record. Schema 8 carries
 # only the Magisk form (magisk_image.ROOT_SCHEMA).
 KERNELSU_SCHEMA = 9
+# The release manifest schema whose KernelSU record names the manager seed.
+SEEDS_SCHEMA = 10
 KERNELSU_KEY = "kernelsu"
 ENTRY_KEYS = {"manager_package", "manager_path"}
 
@@ -34,18 +43,25 @@ ENTRY_KEYS = {"manager_package", "manager_path"}
 MAX_PACKAGE = 128
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 PATH_RE = re.compile(r"/product/app/[A-Za-z0-9_][A-Za-z0-9._-]*/[A-Za-z0-9_][A-Za-z0-9._-]*\.apk")
+# KernelSU's daemon, the path under /data of the file seed init runs when
+# KernelSU starts.
+KSUD_SEED = "adb/ksud"
 
 # The kernel configuration that carries KernelSU and names the manager it preloads.
 ENABLED = "CONFIG_KSU"
 PRELOAD_PACKAGE = "CONFIG_KSU_MANAGER_PRELOAD_PACKAGE"
 PRELOAD_PATH = "CONFIG_KSU_MANAGER_PRELOAD_PATH"
 PRELOAD_SYMBOLS = (("manager_package", PRELOAD_PACKAGE), ("manager_path", PRELOAD_PATH))
+# The manager certificate the kernel trusts: the DER's size and SHA-256.
+CERT_SIZE = "CONFIG_KSU_MANAGER_CERT_SIZE"
+CERT_SHA256 = "CONFIG_KSU_MANAGER_CERT_SHA256"
 FRAGMENT = "kernel/mainline-6.18/config/android-kernelsu.fragment"
 
 # The image's record of its iDroid build configuration (the lineage build's
-# config/idroid.config): its Root choice, and whether KernelSU comes with its manager
-# (KERNELSU_KERNEL_AND_MANAGER) or without (KERNELSU_KERNEL_ONLY). An image without
-# the record, which an upstream build makes, has no root.
+# config/idroid.config): its Root choice, and, in an image built before the manager
+# became a seed, whether KernelSU came with its preloaded manager
+# (KERNELSU_KERNEL_AND_MANAGER). An image without the record, which an upstream
+# build makes, has no root.
 BUILD_CONFIG_MEMBER = "PRODUCT/etc/idroid/build-config.txt"
 ROOT_OPTION = "CONFIG_ROOT_KERNELSU"
 MANAGER_OPTION = "CONFIG_KERNELSU_KERNEL_AND_MANAGER"
@@ -63,13 +79,33 @@ def describe(record: object) -> str:
     return "a KernelSU root record" if is_kernelsu(record) else "Magisk root files"
 
 
-def validate_kernelsu_record(value: object, error) -> dict:
-    """Check the KernelSU form of a `root` record; returns it."""
+def is_kernel_only(record: object) -> bool:
+    """Whether a `root` record is KernelSU's empty form (schema 10): the kernel
+    carries KernelSU and preloads no manager."""
+    return is_kernelsu(record) and record[KERNELSU_KEY] == {}
+
+
+def kernel_only_record() -> dict:
+    return {KERNELSU_KEY: {}}
+
+
+def validate_kernelsu_record(value: object, error, schema: int | None = None) -> dict:
+    """Check the KernelSU form of a `root` record; returns it. With `schema`, the
+    manifest's, the record names the preloaded manager in schema 9 and is empty
+    from schema 10."""
     if not isinstance(value, dict) or set(value) != {KERNELSU_KEY}:
         raise error(f"the KernelSU root record must be an object with exactly ['{KERNELSU_KEY}']")
     entry = value[KERNELSU_KEY]
+    if entry == {}:
+        if schema is not None and schema < SEEDS_SCHEMA:
+            raise error(f"a schema {schema} release's KernelSU root record names its preloaded manager")
+        return value
+    if schema is not None and schema >= SEEDS_SCHEMA:
+        raise error(f"a schema {schema} release's KernelSU root record is the empty object, and it names "
+                    "a preloaded manager")
     if not isinstance(entry, dict) or set(entry) != ENTRY_KEYS:
-        raise error(f"the root record's {KERNELSU_KEY} must be an object with exactly {sorted(ENTRY_KEYS)}")
+        raise error(f"the root record's {KERNELSU_KEY} must be an object with exactly {sorted(ENTRY_KEYS)}, "
+                    "or empty")
     package = entry["manager_package"]
     if not isinstance(package, str) or len(package) > MAX_PACKAGE or PACKAGE_RE.fullmatch(package) is None:
         raise error(
@@ -91,7 +127,7 @@ def validate_root_record(value: object, error, schema: int | None = None) -> dic
                 f"a schema {schema} release manifest cannot carry a KernelSU root record "
                 f"(schema {KERNELSU_SCHEMA} and later can)"
             )
-        return validate_kernelsu_record(value, error)
+        return validate_kernelsu_record(value, error, schema)
     return magisk_image.validate_root_record(value, error)
 
 
@@ -115,17 +151,20 @@ def config_string(value: str | None) -> str | None:
 
 def kernel_record(config: dict[str, str]) -> dict | None:
     """The KernelSU record a kernel configuration (symbol -> value, "n" for one not
-    set) implies: None without CONFIG_KSU=y, else the manager it preloads, not
-    validated."""
+    set) implies: None without CONFIG_KSU=y, the empty record for a kernel that
+    preloads no manager, else the manager it preloads (schema 9), not validated."""
     if config.get(ENABLED) != "y":
         return None
+    if all(config.get(symbol) is None for _, symbol in PRELOAD_SYMBOLS):
+        return kernel_only_record()
     return {KERNELSU_KEY: {key: config_string(config.get(symbol)) for key, symbol in PRELOAD_SYMBOLS}}
 
 
 def kernel_mismatches(record: object, config: dict[str, str]) -> list[str]:
     """How a release's root record (None, Magisk's or KernelSU's) and a kernel
     configuration disagree, each line naming both sides; empty when they agree. A
-    KernelSU record needs CONFIG_KSU=y and the manager the kernel preloads; any other
+    KernelSU record needs CONFIG_KSU=y: the empty one (schema 10) a kernel that
+    preloads no manager, a schema 9 one the manager the kernel preloads; any other
     record needs a kernel without KernelSU."""
     enabled = config.get(ENABLED, "absent")
     if not is_kernelsu(record):
@@ -134,6 +173,12 @@ def kernel_mismatches(record: object, config: dict[str, str]) -> list[str]:
         return []
     if enabled != "y":
         return [f"the release's root record is KernelSU's, and the kernel has {ENABLED}={enabled}"]
+    if is_kernel_only(record):
+        return [
+            f"the release's KernelSU root record names no preloaded manager, and the kernel has {symbol}="
+            f"{config[symbol]}"
+            for _, symbol in PRELOAD_SYMBOLS if config.get(symbol) is not None
+        ]
     problems = []
     # A record is compared as it was read, which may be before it is validated.
     entry = record[KERNELSU_KEY] if isinstance(record[KERNELSU_KEY], dict) else {}
@@ -164,3 +209,48 @@ def build_root(data: bytes | None, error) -> tuple[bool, bool]:
         return on in lines
 
     return chosen(ROOT_OPTION), chosen(MANAGER_OPTION)
+
+
+def trusted_certificate(config: dict[str, str]) -> tuple[int, str] | None:
+    """The size and SHA-256 of the manager certificate a kernel trusts, or None."""
+    size, digest = config.get(CERT_SIZE), config_string(config.get(CERT_SHA256))
+    if size is None or not size.isdigit() or digest is None or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        return None
+    return int(size), digest
+
+
+def manager_certificate(apk: bytes, error) -> tuple[int, str] | None:
+    """The size and SHA-256 of the certificate the KernelSU driver checks an APK by,
+    None for an APK without a v2 signature."""
+    der = seeds.v2_certificate(apk, error)
+    return None if der is None else (len(der), hashlib.sha256(der).hexdigest())
+
+
+def seed_record(seed_list: list[dict], files, config: dict[str, str], error) -> dict:
+    """The KernelSU record of a release whose seeds are `seed_list` (their files
+    below `files`) and whose kernel has `config`, once check_seeds holds."""
+    check_seeds(seed_list, files, config, error)
+    return kernel_only_record()
+
+
+def check_seeds(seed_list: list[dict], files, config: dict[str, str], error) -> str:
+    """A KernelSU release's seeds hold its manager, the one package seed signed
+    with the certificate the kernel trusts, and its daemon, the file seed adb/ksud,
+    so root works at the first start; returns the manager's package."""
+    trusted = trusted_certificate(config)
+    if trusted is None:
+        raise error(f"the kernel names no manager certificate ({CERT_SIZE} and {CERT_SHA256})")
+    managers = []
+    for seed in seed_list:
+        if seed["kind"] != "package":
+            continue
+        apk = files / seeds.package_directory(seed["name"]) / seeds.APK
+        if manager_certificate(apk.read_bytes(), error) == trusted:
+            managers.append(seed["name"])
+    if len(managers) != 1:
+        raise error(f"the seeds hold {len(managers)} packages signed with the manager certificate the kernel "
+                    f"trusts ({trusted[0]} bytes, SHA-256 {trusted[1]}), not one: {managers or 'none'}")
+    ksud = [seed for seed in seed_list if seed["path"] == KSUD_SEED]
+    if len(ksud) != 1 or ksud[0]["kind"] != "file":
+        raise error(f"the seeds hold no file seed {KSUD_SEED}, KernelSU's daemon, beside its manager")
+    return managers[0]

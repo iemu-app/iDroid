@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pinned_source  # noqa: E402
+import seeds  # noqa: E402
 import sign_release  # noqa: E402
 import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
@@ -30,6 +31,7 @@ from release_common import (  # noqa: E402
     PRODUCT_FAMILY,
     RELEASE_ID_RE,
     SCHEMA_VERSION,
+    SEEDS_KEY,
     error,
     fail,
     parse_config,
@@ -38,11 +40,16 @@ from release_common import (  # noqa: E402
     read_routes,
     require_release_build_variant,
     root_record,
+    sha256_path,
     tracked_identity,
     verify_disk_boot_payloads,
     verify_kernel_config,
     verify_release,
 )
+
+# The seed sources the product's fork writes into the Android workspace (its
+# config/seeds.toml): the release's seeds are built from them when present.
+SEED_SOURCES = "vendor/idroid/seeds/sources.json"
 
 
 def absolute_path(value: Path, label: str) -> Path:
@@ -174,32 +181,53 @@ def sdk_identity(darwin_sdk: Path) -> str:
     return "MacOSX.sdk (version unavailable)"
 
 
-def kernel_root_record(kernelsu: bool, config: dict[str, str]) -> dict | None:
-    """The KernelSU root record of a release whose kernel has `config`: with
-    --kernelsu, the manager the kernel preloads; otherwise none, and the kernel
-    carries no KernelSU."""
+def check_kernel_root(kernelsu: bool, config: dict[str, str]) -> None:
+    """A KernelSU release (--kernelsu) has the KernelSU kernel; any other a kernel
+    without KernelSU."""
     record = kernelsu_root.kernel_record(config)
-    if not kernelsu:
-        if record is not None:
-            fail(
-                "the kernel artifact carries KernelSU (CONFIG_KSU=y), the root of a release "
-                "published with --kernelsu"
-            )
-        return None
-    if record is None:
+    enabled = record is not None
+    if kernelsu and enabled and not kernelsu_root.is_kernel_only(record):
+        fail(
+            "the kernel artifact preloads a KernelSU manager "
+            f"({kernelsu_root.PRELOAD_PATH} and {kernelsu_root.PRELOAD_PACKAGE}), and a release "
+            "carries the manager as a seed: build the kernel from the tracked source"
+        )
+    if not kernelsu and enabled:
+        fail(
+            "the kernel artifact carries KernelSU (CONFIG_KSU=y), the root of a release "
+            "published with --kernelsu"
+        )
+    if kernelsu and not enabled:
         fail(
             "--kernelsu publishes the KernelSU kernel (build-kernel.sh --product android "
             f"--kernelsu), and the kernel artifact has CONFIG_KSU={config.get('CONFIG_KSU', 'absent')}"
         )
-    return kernelsu_root.validate_kernelsu_record(
-        record, lambda message: error(f"the kernel artifact's preloaded KernelSU manager: {message}"))
+
+
+def kernel_root_record(kernelsu: bool, config: dict[str, str], seeds_dir: Path | None) -> tuple[dict, str] | None:
+    """The KernelSU root record of a release whose kernel has `config` and whose
+    seeds are in `seeds_dir`, and its manager seed: with --kernelsu, the empty
+    record, once the seeds hold the manager, signed with the certificate the
+    kernel trusts, and ksud; otherwise none."""
+    if not kernelsu:
+        return None
+    if seeds_dir is None:
+        fail(
+            "--kernelsu publishes the KernelSU manager and ksud as seeds, and the workspace has no "
+            f"seed sources ({SEED_SOURCES})"
+        )
+    seed_list = seeds.validate_document(seeds.read_document(seeds_dir / "seeds.json", error), error)
+    manager = kernelsu_root.check_seeds(
+        seed_list, seeds_dir / "files", config,
+        lambda message: error(f"the release's KernelSU seeds: {message}"))
+    return kernelsu_root.kernel_only_record(), manager
 
 
 def check_build_root(archive: zipfile.ZipFile, record: dict | None) -> None:
     """The image's build configuration makes the root the publisher was given: a
-    KernelSU release (`record`) is an image built with KernelSU and its manager,
-    which it holds at the path the kernel preloads; any other is an image built
-    without KernelSU. An image without the record (an upstream build) has no root."""
+    KernelSU release (`record`) is an image built with KernelSU, without its
+    manager, which is a seed; any other is an image built without KernelSU. An
+    image without the record (an upstream build) has no root."""
     try:
         info = archive.getinfo(kernelsu_root.BUILD_CONFIG_MEMBER)
     except KeyError:
@@ -222,19 +250,11 @@ def check_build_root(archive: zipfile.ZipFile, record: dict | None) -> None:
             f"{'does not set' if data is not None else 'is missing, so it cannot set'} "
             f"{kernelsu_root.ROOT_OPTION}=y"
         )
-    if not manager:
+    if manager:
         fail(
-            f"--kernelsu publishes KernelSU with its manager, and the image is built without it "
-            f"({kernelsu_root.BUILD_CONFIG_MEMBER} does not set {kernelsu_root.MANAGER_OPTION}=y)"
+            f"the image is built with the KernelSU manager preloaded ({kernelsu_root.MANAGER_OPTION}=y in "
+            f"{kernelsu_root.BUILD_CONFIG_MEMBER}), and a release carries it as a seed"
         )
-    path = record[kernelsu_root.KERNELSU_KEY]["manager_path"]
-    member = kernelsu_root.archive_member(path)
-    try:
-        apk = archive.getinfo(member)
-    except KeyError:
-        fail(f"the image does not preload the KernelSU manager the kernel names: no {member} for {path}")
-    if apk.is_dir() or apk.file_size <= 0:
-        fail(f"the preloaded KernelSU manager {member} is not a nonempty file")
 
 
 def write_receipt(path: Path, rows: list[tuple[str, object]]) -> None:
@@ -318,8 +338,9 @@ def main() -> None:
         action="store_true",
         help=(
             "publish a KernelSU release: the kernel artifact is the KernelSU kernel, the "
-            "image is built with KernelSU and its manager, and the manifest's root record "
-            "names the manager the kernel preloads; the release has no root/ files"
+            "image is built with KernelSU, the seeds hold its manager, signed with the "
+            "certificate the kernel trusts, and ksud, and the manifest's root record is "
+            "KernelSU's empty one; the release has no root/ files"
         ),
     )
     args = parser.parse_args()
@@ -397,7 +418,9 @@ def main() -> None:
     kernel_config = kernel_payload / "config"
     kernel_release_file = kernel_payload / "kernel.release"
     verify_kernel_config(kernel_artifact, android_root, enforce_tracked_policy=True)
-    kernelsu = kernel_root_record(args.kernelsu, parse_config(kernel_config))
+    kernel_values = parse_config(kernel_config)
+    check_kernel_root(args.kernelsu, kernel_values)
+    seed_sources = aosp_source / SEED_SOURCES
     # The unsigned build is the input. Signing rebuilds its images, and the
     # disk is assembled from the signed archive, so everything below
     # verifies and publishes the signed artifacts.
@@ -423,6 +446,27 @@ def main() -> None:
         "--target-files-dir", str(signing_work / "signed-target-files"),
         "--artifacts", str(first_boot_artifacts),
     ])
+    # The seeds, from the fork's sources, compiled against the signed image and
+    # labelled from its file_contexts.
+    seeds_dir = None
+    if seed_sources.is_file():
+        seeds_dir = signing_work / "seeds"
+        run([
+            sys.executable, "-B", str(android_root / "tools/build-seeds.py"), "build",
+            "--sources", str(seed_sources),
+            "--aosp-source", str(aosp_source),
+            "--image-tree", str(signing_work / "signed-target-files"),
+            "--signing-keys", str(signing_keys),
+            "--output", str(seeds_dir),
+        ])
+    kernelsu_root_and_manager = kernel_root_record(args.kernelsu, kernel_values, seeds_dir)
+    kernelsu = kernelsu_root_and_manager[0] if kernelsu_root_and_manager else None
+    image_contexts = []
+    for guest in seeds.FILE_CONTEXTS:
+        first, _, rest = guest.lstrip("/").partition("/")
+        source = signing_work / "signed-target-files" / first.upper() / rest
+        if source.is_file():
+            image_contexts.append(source.read_text(encoding="utf-8"))
     run([
         str(android_root / "build/assemble-image.sh"),
         "--target-files", str(signed_archive),
@@ -579,6 +623,8 @@ def main() -> None:
             if root is not None:
                 for relative in kernelsu_root.root_payload_specs(root):
                     copy_regular(disk_dir / relative, staging / relative)
+            if seeds_dir is not None:
+                shutil.copytree(seeds_dir, staging / seeds.DIRECTORY, symlinks=True)
 
             resolved_manifest = run(
                 ["repo", "manifest", "-r"], cwd=aosp_source, capture=True
@@ -627,11 +673,13 @@ def main() -> None:
                     for name, digest in sorted(certificate_digests.items())
                 ),
             ]
-            if kernelsu is not None:
+            if seeds_dir is not None:
                 receipt_rows += [
-                    ("root_kernelsu_manager_package", kernelsu["kernelsu"]["manager_package"]),
-                    ("root_kernelsu_manager_path", kernelsu["kernelsu"]["manager_path"]),
+                    (f"seed_{seed['name']}", seed["version"])
+                    for seed in seeds.read_document(seeds_dir / "seeds.json", error)["seeds"]
                 ]
+            if kernelsu_root_and_manager is not None:
+                receipt_rows += [("root_kernelsu_manager_seed", kernelsu_root_and_manager[1])]
             elif root is not None:
                 receipt_rows += [
                     ("root_magisk", f"{root['magisk']['name']} {root['magisk']['version_name']}"),
@@ -688,7 +736,8 @@ def main() -> None:
                         "explicit AOSP VINTF checker",
                         "signed with a private release key set",
                         *(["pinned Magisk root files"] if magisk_apk is not None else []),
-                        *(["KernelSU kernel with its preloaded manager"] if kernelsu is not None else []),
+                        *(["seeds compiled against the signed image"] if seeds_dir is not None else []),
+                        *(["KernelSU kernel with its manager and ksud seeds"] if kernelsu is not None else []),
                     ],
                     "builder": {
                         "os": platform.platform(),
@@ -706,6 +755,8 @@ def main() -> None:
             }
             if root is not None:
                 manifest["root"] = root
+            if seeds_dir is not None:
+                manifest[SEEDS_KEY] = {"manifest_sha256": sha256_path(staging / seeds.MANIFEST)}
             for relative, (role, file_format) in sorted(payload_specs(manifest).items()):
                 payload = staging / relative
                 regular_file(payload, f"published payload {relative}")
@@ -719,7 +770,7 @@ def main() -> None:
                 json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
-            verify_release(staging, android_root)
+            verify_release(staging, android_root, file_contexts=image_contexts)
             os.replace(staging, destination)
             temporary_parent.rmdir()
         except BaseException:

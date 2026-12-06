@@ -25,7 +25,13 @@ Android release (--android-release):
     file that is not the recorded one or that no record declares fails; a
     KernelSU root record (schema 9) declares no file, so any root/ beside it
     fails. The descriptor binds the installed record's digest, and only a
-    schema 9 one admits a KernelSU record;
+    schema 9 or later one admits a KernelSU record;
+  - the seeds (seeds/, docs/android-seeds.md) are the accepted release's: a
+    staged or packaged system whose manifest's seeds record, seeds/seeds.json
+    or any file below seeds/files differs from the installed release's, or that
+    holds a seed file the release lacks, fails, and so does one with seeds when
+    the release has none. A descriptor of schema 10 or later binds the installed
+    seeds' manifest digest (or none); an earlier one admits no seeds;
   - the Git object ID of every input path of the release
     (android/lineage-24/support/release/input-paths.tsv) equals the one the
     descriptor records. A changed input fails, naming the path and the commits
@@ -53,8 +59,9 @@ Kernel bundle (--kernel android|arm64|x86_64):
 Root and kernel (--android-release with --kernel android):
   - with --app, the packaged system's root record is KernelSU's exactly when
     the packaged Android kernel's embedded configuration has CONFIG_KSU=y, and
-    then names the manager that kernel preloads
-    (CONFIG_KSU_MANAGER_PRELOAD_PACKAGE and _PATH). Without --app, the
+    then, for a schema 9 record, names the manager that kernel preloads
+    (CONFIG_KSU_MANAGER_PRELOAD_PACKAGE and _PATH); the empty record of
+    schema 10, whose manager is a seed, needs a kernel without those. Without --app, the
     installed accepted release and the accepted Android kernel bundle are tied
     the same way when the bundle is below .build/kernel/artifacts, where the
     build finds it by default.
@@ -123,11 +130,13 @@ import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 import release_artifact  # noqa: E402
 import release_inputs  # noqa: E402
+import seeds  # noqa: E402
 
 DECISION_ENV = "PENDING_INPUTS_DECISION"
 ANDROID_DESCRIPTOR = "android/lineage-24/metadata/accepted-release.env"
 INPUT_TREES_KEY = "LINEAGE24_ACCEPTED_INPUT_TREES"
 ROOT_RECORD_KEY = "LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256"
+SEEDS_RECORD_KEY = "LINEAGE24_ACCEPTED_SEEDS_SHA256"
 UNSIGNED_PROOF = "unsigned-proof"
 STAGED_SYSTEM = ".build/andarium-system"
 # Where install-release.py installs a release, below the work tree.
@@ -486,7 +495,69 @@ def installed_release(repo, report, descriptor, release_id):
         return None
     if not root_binding_holds(report, descriptor, manifest, installed / MANIFEST):
         return None
-    return digest, manifest.get("root")
+    if not seeds_binding_holds(report, descriptor, manifest, installed / MANIFEST):
+        return None
+    return digest, manifest.get("root"), installed, manifest.get("seeds")
+
+
+def seeds_binding_holds(report, descriptor, manifest, installed):
+    """The accepted descriptor and the installed release agree on the seeds: a
+    descriptor of schema 10 or later names the digest of the seeds' manifest, or
+    none; an earlier one admits no seeds."""
+    schema = descriptor.get("LINEAGE24_ACCEPTED_SCHEMA", "")
+    bound = descriptor.get(SEEDS_RECORD_KEY)
+    record = manifest.get("seeds")
+    digest = record.get("manifest_sha256") if isinstance(record, dict) else None
+    if int(schema) < kernelsu_root.SEEDS_SCHEMA:
+        if bound is None and record is None:
+            return True
+        report.error(
+            f"the accepted descriptor is schema {schema}, which admits no seeds, but "
+            f"{'it binds a seeds manifest' if bound is not None else 'the installed release carries seeds'}",
+            f"{ANDROID_DESCRIPTOR} and {installed}: a release with seeds is accepted by a schema "
+            f"{kernelsu_root.SEEDS_SCHEMA} descriptor",
+        )
+        return False
+    if bound != (digest if digest is not None else "none"):
+        report.error(
+            "the installed seeds are not the ones the accepted descriptor binds",
+            f"{installed} and {ANDROID_DESCRIPTOR} ({SEEDS_RECORD_KEY}) disagree: install "
+            "the accepted release again",
+        )
+        return False
+    return True
+
+
+def check_seed_files(report, system, manifest, installed, label):
+    """The seeds of a staged or packaged system are the accepted release's as
+    installed (`installed`, its directory): the same record, seeds/seeds.json and
+    files, and nothing more; a release without seeds has no seeds/."""
+    record = manifest.get("seeds")
+    held = system / seeds.DIRECTORY
+    try:
+        expected_manifest = read_json(installed / MANIFEST).get("seeds")
+    except ValueError as error:
+        report.error("the installed accepted release has an unreadable manifest", str(error))
+        return
+    if record != expected_manifest:
+        report.error(
+            f"{label} records other seeds than the accepted release",
+            f"{system / MANIFEST}: stage the accepted release with Andarium/scripts/stage-system-image.py",
+        )
+        return
+    if record is None:
+        if held.exists() or held.is_symlink():
+            report.error(f"{label} holds a {seeds.DIRECTORY}/ the accepted release does not",
+                         f"{held} is not part of the accepted release")
+        return
+    try:
+        if (held / "seeds.json").read_bytes() != (installed / seeds.MANIFEST).read_bytes():
+            raise ValueError(f"{held / 'seeds.json'} is not the accepted release's")
+        listed = seeds.validate_document(seeds.read_document(held / "seeds.json", ValueError), ValueError)
+        seeds.check_files(held, listed, ValueError)
+    except (OSError, ValueError) as error:
+        report.error(f"the seeds of {label} are not the accepted release's", str(error),
+                     "stage the accepted release with Andarium/scripts/stage-system-image.py")
 
 
 def root_binding_holds(report, descriptor, manifest, installed):
@@ -683,6 +754,7 @@ def check_android(repo, report, staged_root, app):
         check_staged_disk(report, staged, f"the staged system ({label})", expected)
     if installed is not None and is_accepted(staged_manifest, release_id):
         check_root_files(report, staged, staged_manifest, installed[1], f"the staged system ({label})")
+        check_seed_files(report, staged, staged_manifest, installed[2], f"the staged system ({label})")
     packaged_manifest = None
     if app is not None:
         packaged = app / PACKAGED_SYSTEM
@@ -697,6 +769,8 @@ def check_android(repo, report, staged_root, app):
         if installed is not None and is_accepted(packaged_manifest, release_id):
             check_root_files(
                 report, packaged, packaged_manifest, installed[1], f"the packaged system ({label})")
+            check_seed_files(
+                report, packaged, packaged_manifest, installed[2], f"the packaged system ({label})")
     check_input_trees(repo, report, descriptor, release_id, paths, label)
     return installed, packaged_manifest if is_accepted(packaged_manifest, release_id) else None
 
@@ -1192,8 +1266,9 @@ def check_kernel(repo, report, name, app):
 
 def check_kernel_root(report, record, config, system_label, kernel_label):
     """A system and an Android kernel have one root: the root record is KernelSU's
-    exactly when the kernel's configuration has CONFIG_KSU=y, and then names the
-    manager the kernel preloads."""
+    exactly when the kernel's configuration has CONFIG_KSU=y, and then a schema 9
+    record names the manager the kernel preloads and the empty one of schema 10
+    needs a kernel that preloads none."""
     problems = kernelsu_root.kernel_mismatches(record, resolved_config(config))
     if problems:
         report.error(

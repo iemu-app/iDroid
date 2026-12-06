@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/aot"))
 
 import release_artifact  # noqa: E402
 from release_common import (  # noqa: E402
+    declared_files,
     fail,
     load_manifest,
-    payload_specs,
     render_acceptance,
     verify_release,
 )
@@ -31,8 +31,9 @@ def reject_nonlocal_syntax(raw: str) -> None:
 
 
 def copy_declared(source: Path, staging: Path, manifest: dict) -> None:
-    """Copy the manifest and every file it declares, the root files among them."""
-    paths = ["release-manifest.json", *sorted(payload_specs(manifest))]
+    """Copy the manifest and every file it declares, the root files and the
+    seeds' manifest and files among them."""
+    paths = ["release-manifest.json", *declared_files(source, manifest)]
     for relative in paths:
         source_path = source / relative
         destination = staging / relative

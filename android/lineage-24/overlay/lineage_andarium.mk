@@ -1053,7 +1053,6 @@ PRODUCT_DEX_PREOPT_BOOT_FLAGS += --image-format=uncompressed
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed
 PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify
 PRODUCT_DEXPREOPT_SPEED_APPS += \
-    DuckDuckGo \
     GmsCore \
     IDroidLauncher \
     MediaProvider \

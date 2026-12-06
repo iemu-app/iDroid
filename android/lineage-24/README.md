@@ -786,9 +786,9 @@ outcomes are known and not defects of the image:
   artifact. The boot images (but for their telephony jars, below) and the
   system server's jars and applications are compiled `speed`, and so are the
   applications that run heavy code of their own (MediaProvider, and the
-  DuckDuckGo and microG applications that
-  iDroid's overlay preloads) and the ones whose odex the AOT artifact rewrites
-  (`tools/aot/libraries.txt`). Every other
+  microG applications that iDroid's overlay preloads) and the ones whose odex
+  the AOT artifact rewrites (`tools/aot/libraries.txt`), and so are the
+  release's [seeds](#seeds). Every other
   application is compiled `verify`, as its launch runs mostly framework code,
   and so are the jars outside the system server.
   `build-aosp.sh` verifies the filters in Soong's dexpreopt configuration and
@@ -1368,8 +1368,8 @@ ext4 checker or resizer, and the build makes no metadata or userdata image.
 
 `support/release/release-manifest.schema.json` defines the compact rootfs
 release. It binds the system disk and its layout, boot ranges, command line,
-target-file support, source provenance and, when the release has one, its
-[root](#root-files). The Android section records the
+target-file support, source provenance and, when the release has them, its
+[root](#root-files) and its [seeds](#seeds). The Android section records the
 security patch level and the build number (`ro.build.version.incremental`),
 which a release sets to its release number (`build-aosp.sh --build-number N`:
 `r26` is 26 and `r10000` is 10000, up to ten digits), and so does every proof
@@ -1470,19 +1470,22 @@ a link, a file that is not the recorded one, and a patched image that is not its
 own disk's `init_boot` plus exactly what Magisk adds.
 
 KernelSU is built into the KernelSU variant of the Android kernel
-(`build-kernel.sh --product android --kernelsu`), and the image preloads its
-manager when the iDroid build configuration selects KernelSU with its manager
-(`CONFIG_ROOT_KERNELSU` and `CONFIG_KERNELSU_KERNEL_AND_MANAGER` in
+(`build-kernel.sh --product android --kernelsu`), when the iDroid build
+configuration selects it (`CONFIG_ROOT_KERNELSU` in
 `/product/etc/idroid/build-config.txt`; an image without that file has no root).
-A schema 9 manifest records it as the manager's package and APK path, which the
-kernel recognises it by (`CONFIG_KSU_MANAGER_PRELOAD_PACKAGE` and `_PATH`), and
-no file: a release with that record has no `root/`
-([`tools/kernelsu_root.py`](tools/kernelsu_root.py)). `--kernelsu` takes the
-record from the kernel artifact's configuration and requires an image built
-with KernelSU and its manager that holds that APK; `--magisk-apk` and
+The image carries no part of KernelSU's userspace: the manager and ksud are
+[seeds](#seeds) of the release, the manager the one package seed signed with the
+certificate the kernel trusts (`CONFIG_KSU_MANAGER_CERT_SIZE` and `_SHA256`) and
+ksud the file seed `adb/ksud`. A schema 10 manifest records KernelSU as the empty
+record `{"kernelsu": {}}`, which names no file: a release with it has no `root/`
+([`tools/kernelsu_root.py`](tools/kernelsu_root.py)); a schema 9 manifest's
+record named the manager the image preloaded. `--kernelsu` requires the KernelSU
+kernel, which preloads no manager, an image built with KernelSU and without the
+manager, and seeds that hold the manager and ksud; `--magisk-apk` and
 `--without-root` refuse a kernel with `CONFIG_KSU=y` and an image built with
-KernelSU. The release verifier holds a release's own `kernel/config` to its
-record: `CONFIG_KSU=y` and the recorded manager for a KernelSU record, no
+KernelSU. The release verifier holds a release's own `kernel/config` and seeds to
+its record: `CONFIG_KSU=y`, no preloaded manager, and the two seeds for the empty
+KernelSU record; `CONFIG_KSU=y` and the recorded manager for a schema 9 one; no
 `CONFIG_KSU=y` otherwise.
 
 A descriptor of schema 8 and later binds the root record
@@ -1496,10 +1499,32 @@ release to the descriptor: a schema 6 or 7 descriptor admits no root, a schema 8
 one no KernelSU record, and one of schema 8 or later must name the installed
 record's digest, or `none`. It also ties the packaged system's root to the
 packaged Android kernel, which is updated on its own: a KernelSU record exactly
-when that kernel has `CONFIG_KSU=y`, naming the manager it preloads. Such a
+when that kernel has `CONFIG_KSU=y`, the empty one when that kernel preloads no
+manager and a schema 9 one naming the manager it preloads. Such a
 kernel's configuration is also checked against
 `kernel/mainline-6.18/config/android-kernelsu.fragment`, which the checkout must
 have.
+
+### Seeds
+
+A release of schema 10 can carry [seeds](../../docs/android-seeds.md), the
+applications and files the host places in a new guest's `/data`: `seeds/seeds.json`,
+which the manifest's `seeds` record binds by its SHA-256 and the inventory lists,
+and below `seeds/files` every file it declares, each by size and SHA-256
+([`tools/seeds.py`](tools/seeds.py)). A release without seeds has no `seeds/`. The
+publish step builds them with `tools/build-seeds.py` after it signs the target
+files, from the seed sources the product's fork writes into the workspace
+(`vendor/idroid/seeds/sources.json`); `build-aosp.sh` builds the Soong modules
+those sources name without installing them. The release verifier checks the files,
+each odex against its seed's final path and filter, and every label against the
+image's own `file_contexts` (read from the system disk, which needs Python 3.14);
+`install-release.py` and `Andarium/scripts/stage-system-image.py` carry `seeds/`
+and check it, `tools/extract-release-files.py` reads the seeds' files at their
+`/data` paths, and the AOT artifact covers their code
+([`tools/aot`](../../tools/aot/README.md)). A descriptor of schema 10 binds the
+seeds' manifest (`LINEAGE24_ACCEPTED_SEEDS_SHA256`: its digest, or `none`), and
+`scripts/check-embedded-artifacts.py` ties the staged and the packaged `seeds/` to
+the installed accepted release's, file for file.
 
 ### Superseded releases
 

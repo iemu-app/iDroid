@@ -8,6 +8,7 @@ __import__("sys").dont_write_bytecode = True
 import csv
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from kernel_artifact import verify_config_policy  # noqa: E402
 import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 import release_inputs  # noqa: E402
+import seeds  # noqa: E402
 
 _CHECKS = ContractChecks("Android release verifier")
 error = _CHECKS.error
@@ -42,16 +44,23 @@ parse_env = _CHECKS.parse_env
 # android/lineage-24/support/release/input-paths.tsv). Schema 8 may also carry the
 # Magisk root files of the release (the `root` record and its two files under
 # root/), and schema 9 that or a KernelSU root record, which names no file
-# (kernelsu_root.py); a release without root is valid. Releases of schema 6 were
-# published before the input trees and stay valid as history, and so do those of
-# schema 7 and 8; a release is built as the newest schema.
+# (kernelsu_root.py); a release without root is valid. Schema 10 may carry seeds,
+# the applications and files the host places in /data (seeds.py,
+# docs/android-seeds.md): the `seeds` record binds seeds/seeds.json, which declares
+# the files under seeds/files, and its KernelSU record names the manager seed.
+# Releases of schema 6 were published before the input trees and stay valid as
+# history, and so do those of schema 7 to 9; a release is built as the newest schema.
 LEGACY_SCHEMA_VERSION = 6
 INPUT_TREES_SCHEMA = 7
 ROOT_SCHEMA = magisk_image.ROOT_SCHEMA
 KERNELSU_SCHEMA = kernelsu_root.KERNELSU_SCHEMA
-SCHEMA_VERSION = KERNELSU_SCHEMA
-SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, INPUT_TREES_SCHEMA, ROOT_SCHEMA, KERNELSU_SCHEMA)
+SEEDS_SCHEMA = kernelsu_root.SEEDS_SCHEMA
+SCHEMA_VERSION = SEEDS_SCHEMA
+SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, INPUT_TREES_SCHEMA, ROOT_SCHEMA, KERNELSU_SCHEMA, SEEDS_SCHEMA)
 ROOT_KEY = "root"
+SEEDS_KEY = "seeds"
+SEEDS_RECORD_KEYS = {"manifest_sha256"}
+SEEDS_MANIFEST_SPEC = ("seed-manifest", "json")
 PRODUCT_FAMILY = "lineage-24-mainline-6.18-4k"
 DIRECTORY_PREFIX = "lineage24-mainline6.18-4k-"
 # The kernel artifact family of the Android product. Kernarium and CMake key
@@ -221,6 +230,9 @@ INVENTORY_KEYS = {"path", "role", "format", "size"}
 # written as a bare number. A schema 7 descriptor adds the input trees.
 INPUT_TREES_KEY = "LINEAGE24_ACCEPTED_INPUT_TREES"
 ROOT_RECORD_KEY = "LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256"
+# A descriptor of schema 10 and later binds the seeds' manifest (its SHA-256), or
+# their absence.
+SEEDS_RECORD_ACCEPTANCE_KEY = "LINEAGE24_ACCEPTED_SEEDS_SHA256"
 ACCEPTANCE_FIELDS = (
     ("LINEAGE24_ACCEPTED_SCHEMA", True),
     ("LINEAGE24_ACCEPTED_RELEASE_ID", False),
@@ -242,15 +254,49 @@ LEGACY_ACCEPTANCE_KEYS = {key for key, _ in ACCEPTANCE_FIELDS}
 INPUT_TREES_ACCEPTANCE_KEYS = LEGACY_ACCEPTANCE_KEYS | {INPUT_TREES_KEY}
 # A descriptor of schema 8 and later also binds the root record the reviewer saw, or
 # its absence, so releases with different roots, or none, never share a descriptor.
-ACCEPTANCE_KEYS = INPUT_TREES_ACCEPTANCE_KEYS | {ROOT_RECORD_KEY}
+ROOT_ACCEPTANCE_KEYS = INPUT_TREES_ACCEPTANCE_KEYS | {ROOT_RECORD_KEY}
+# The newest descriptor's keys (schema 10).
+ACCEPTANCE_KEYS = ROOT_ACCEPTANCE_KEYS | {SEEDS_RECORD_ACCEPTANCE_KEY}
 
 
 def payload_specs(manifest: dict) -> dict[str, tuple[str, str]]:
-    """The inventory role and format of every file a manifest's release holds."""
+    """The inventory role and format of every file a manifest's release holds, but the
+    seeds' files, which seeds/seeds.json declares (seed_files)."""
     specs = dict(PAYLOAD_SPECS)
     if ROOT_KEY in manifest:
         specs.update(kernelsu_root.root_payload_specs(manifest[ROOT_KEY]))
+    if SEEDS_KEY in manifest:
+        specs[seeds.MANIFEST] = SEEDS_MANIFEST_SPEC
     return specs
+
+
+def read_seeds(release_root: Path, manifest: dict) -> list[dict]:
+    """The seeds of a release, from its seeds/seeds.json once the manifest's record
+    binds it (none for a release without the record)."""
+    if SEEDS_KEY not in manifest:
+        return []
+    path = release_root / seeds.MANIFEST
+    magisk_image.real_directory(release_root / seeds.DIRECTORY, f"the release's {seeds.DIRECTORY}/", error)
+    document = seeds.read_document(path, error)
+    if sha256_path(path) != manifest[SEEDS_KEY]["manifest_sha256"]:
+        fail(f"{seeds.MANIFEST} is not the seeds' manifest the release manifest records")
+    return seeds.validate_document(document, error)
+
+
+def seed_files(release_root: Path, manifest: dict) -> list[str]:
+    """The release-relative paths of the seeds' files."""
+    return seeds.release_paths(read_seeds(release_root, manifest))
+
+
+def declared_files(release_root: Path, manifest: dict) -> list[str]:
+    """Every file of the release beside its manifest: the inventory and the seeds' files."""
+    return sorted(payload_specs(manifest)) + seed_files(release_root, manifest)
+
+
+def validate_seeds_record(value: object) -> dict:
+    record = require_exact_keys(value, SEEDS_RECORD_KEYS, "seeds record")
+    require_hex(record["manifest_sha256"], 64, "seeds manifest SHA-256")
+    return record
 
 
 def load_manifest(release_root: Path) -> dict:
@@ -265,7 +311,9 @@ def load_manifest(release_root: Path) -> dict:
 
 
 def validate_manifest(value: object) -> dict:
-    keys = TOP_LEVEL_KEYS | {ROOT_KEY} if isinstance(value, dict) and ROOT_KEY in value else TOP_LEVEL_KEYS
+    keys = set(TOP_LEVEL_KEYS)
+    if isinstance(value, dict):
+        keys |= {key for key in (ROOT_KEY, SEEDS_KEY) if key in value}
     manifest = require_exact_keys(value, keys, "release manifest")
     schema_version = manifest["schema_version"]
     if isinstance(schema_version, bool) or schema_version not in SCHEMA_VERSIONS:
@@ -274,6 +322,10 @@ def validate_manifest(value: object) -> dict:
         if schema_version < ROOT_SCHEMA:
             fail(f"a schema {schema_version} release manifest cannot carry a root record")
         kernelsu_root.validate_root_record(manifest[ROOT_KEY], error, schema_version)
+    if SEEDS_KEY in manifest:
+        if schema_version < SEEDS_SCHEMA:
+            fail(f"a schema {schema_version} release manifest cannot carry seeds")
+        validate_seeds_record(manifest[SEEDS_KEY])
     release_id = require_string(manifest["release_id"], "release ID")
     if RELEASE_ID_RE.fullmatch(release_id) is None:
         fail("release ID has an unsafe format")
@@ -603,6 +655,9 @@ def acceptance_values(manifest: dict) -> dict[str, str]:
         values[INPUT_TREES_KEY] = release_inputs.render_trees(manifest["outer"]["input_trees"])
     if manifest["schema_version"] >= ROOT_SCHEMA:
         values[ROOT_RECORD_KEY] = magisk_image.root_record_digest(manifest.get(ROOT_KEY))
+    if manifest["schema_version"] >= SEEDS_SCHEMA:
+        values[SEEDS_RECORD_ACCEPTANCE_KEY] = (
+            manifest[SEEDS_KEY]["manifest_sha256"] if SEEDS_KEY in manifest else "none")
     return values
 
 
@@ -615,7 +670,7 @@ def render_acceptance(manifest: dict) -> str:
     ]
     for key, numeric in ACCEPTANCE_FIELDS:
         lines.append(f"{key}={values[key]}" if numeric else f"{key}='{values[key]}'")
-    for key in (INPUT_TREES_KEY, ROOT_RECORD_KEY):
+    for key in (INPUT_TREES_KEY, ROOT_RECORD_KEY, SEEDS_RECORD_ACCEPTANCE_KEY):
         if key in values:
             lines.append(f"{key}='{values[key]}'")
     return "\n".join(lines) + "\n"
@@ -637,7 +692,10 @@ def inventory_map(manifest: dict) -> dict[str, dict]:
 
 def verify_inventory(release_root: Path, manifest: dict) -> None:
     specs = payload_specs(manifest)
-    expected_files = set(specs) | {"release-manifest.json"}
+    # seeds/seeds.json, bound by the manifest's record, declares the files below
+    # seeds/files: their set and sizes are checked here, their bytes with the seeds.
+    seed_list = read_seeds(release_root, manifest)
+    expected_files = set(specs) | {"release-manifest.json"} | set(seeds.release_paths(seed_list))
     expected_dirs = {"."}
     for relative in expected_files:
         parent = PurePosixPath(relative).parent
@@ -696,6 +754,8 @@ def verify_inventory(release_root: Path, manifest: dict) -> None:
         observed = (release_root / relative).stat().st_size
         if observed != entries[relative]["size"]:
             fail(f"release payload size differs for {relative}")
+    if seed_list:
+        seeds.check_files(release_root / seeds.DIRECTORY, seed_list, error, hashes=False)
     if ROOT_KEY in manifest and not kernelsu_root.is_kernelsu(manifest[ROOT_KEY]):
         magisk_image.check_root_files(release_root, manifest[ROOT_KEY], error)
 
@@ -797,12 +857,51 @@ def verify_disk_boot_payloads(
 
 def verify_kernel_root(release_root: Path, manifest: dict) -> None:
     """The release's own kernel carries KernelSU exactly when its root record is
-    KernelSU's, and then preloads the manager the record names: a release has one
-    root, and declares the one its kernel carries."""
-    problems = kernelsu_root.kernel_mismatches(
-        manifest.get(ROOT_KEY), parse_config(release_root / "kernel/config"))
+    KernelSU's, and then recognises its manager: the one the kernel preloads and
+    the record names (schema 9), or, for the empty record (schema 10), the
+    release's manager seed, signed with the certificate the kernel trusts, beside
+    the ksud seed. A release has one root, and declares the one its kernel carries."""
+    config = parse_config(release_root / "kernel/config")
+    record = manifest.get(ROOT_KEY)
+    problems = kernelsu_root.kernel_mismatches(record, config)
     if problems:
         fail("release root record and kernel/config disagree: " + "; ".join(problems))
+    if kernelsu_root.is_kernel_only(record):
+        kernelsu_root.check_seeds(read_seeds(release_root, manifest), release_root / seeds.FILES, config, error)
+
+
+def image_file_contexts(release_root: Path) -> list[str]:
+    """The file_contexts texts of a release's own image, in libselinux's load order.
+    Reading them from the compressed partitions needs Python 3.14 (erofs.py)."""
+    spec = importlib.util.spec_from_file_location(
+        "extract_release_files", Path(__file__).resolve().parent / "extract-release-files.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    texts = []
+    try:
+        release = module.Release(release_root)
+        for guest in seeds.FILE_CONTEXTS:
+            try:
+                texts.append(release.read(guest).decode("utf-8"))
+            except module.ReleaseFilesError:
+                if guest == seeds.FILE_CONTEXTS[0]:
+                    raise
+    except (module.ReleaseFilesError, module.erofs.ErofsError, UnicodeError) as failure:
+        fail(f"cannot read the image's file_contexts: {failure}")
+    return texts
+
+
+def verify_seeds(release_root: Path, manifest: dict, file_contexts: list[str] | None) -> None:
+    """The seeds' files are the bytes seeds.json records, each odex is compiled for
+    its seed's final path, and every entry carries the label the image's own
+    file_contexts give it (read from the system disk unless the caller has them)."""
+    seed_list = read_seeds(release_root, manifest)
+    if not seed_list:
+        return
+    seeds.check_files(release_root / seeds.DIRECTORY, seed_list, error)
+    seeds.check_compiled(release_root / seeds.DIRECTORY, seed_list, error)
+    texts = file_contexts if file_contexts is not None else image_file_contexts(release_root)
+    seeds.check_labels(seed_list, seeds.FileContexts(texts, error), error)
 
 
 def verify_root(release_root: Path, manifest: dict, *, pin: Path | None) -> None:
@@ -873,6 +972,7 @@ def verify_semantics(
     *,
     enforce_tracked_policy: bool,
     pin: Path | None = None,
+    file_contexts: list[str] | None = None,
 ) -> None:
     run_checked([
         str(android_root / "build/verify-kernel-elf.py"),
@@ -949,6 +1049,7 @@ def verify_semantics(
         manifest,
         pin=android_root / "metadata/magisk.env" if enforce_tracked_policy else pin,
     )
+    verify_seeds(release_root, manifest, file_contexts)
 
     schema = android_root / "support/release/release-manifest.schema.json"
     if not schema.is_file():
@@ -962,6 +1063,7 @@ def verify_release(
     acceptance_path: Path | None = None,
     semantic: bool = True,
     pin: Path | None = None,
+    file_contexts: list[str] | None = None,
 ) -> dict:
     if not release_root.is_absolute():
         fail("release source must be an absolute local path")
@@ -988,5 +1090,6 @@ def verify_release(
             manifest,
             enforce_tracked_policy=acceptance_path is None,
             pin=pin,
+            file_contexts=file_contexts,
         )
     return manifest

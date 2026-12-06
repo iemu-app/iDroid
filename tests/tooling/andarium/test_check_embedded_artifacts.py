@@ -43,6 +43,9 @@ import release_inputs  # noqa: E402
 sys.path.insert(0, str(REPOSITORY / "tools/aot"))
 import release_artifact  # noqa: E402
 
+sys.path.insert(0, str(REPOSITORY / "tests/tooling/android"))
+import seeds_fixture  # noqa: E402
+
 
 RELEASE_ID = "20261201-los24-r99"
 # The system partition digest the staged layout states, which the AOT blob of
@@ -228,7 +231,7 @@ class Fixture:
 
     def set_descriptors(
         self, trees=None, schema: int = 7, kernel_tree: str = TREE, release_id: str = RELEASE_ID,
-        root: str | None = None,
+        root: str | None = None, seeds: str | None = None,
     ) -> None:
         """The accepted descriptors, committed. `root` is the root record digest a schema 8
         descriptor binds (a digest, or "none"); without it a schema 8 descriptor binds nothing."""
@@ -242,6 +245,11 @@ class Fixture:
             lines.append(f"LINEAGE24_ACCEPTED_INPUT_TREES='{release_inputs.render_trees(trees)}'")
         if root is not None:
             lines.append(f"LINEAGE24_ACCEPTED_ROOT_RECORD_SHA256='{root}'")
+        # A schema 10 descriptor binds the seeds, or their absence.
+        if seeds is None and schema >= 10:
+            seeds = "none"
+        if seeds is not None:
+            lines.append(f"LINEAGE24_ACCEPTED_SEEDS_SHA256='{seeds}'")
         write(self.repo, DESCRIPTOR, "\n".join(lines) + "\n")
         write(
             self.repo, KERNEL_DESCRIPTOR,
@@ -1069,6 +1077,104 @@ class KernelSUTests(unittest.TestCase):
                    "the installed accepted release declares a KernelSU root record")
         # The packaged kernel, not the installed bundle, is what an archive is tied to.
         self.passes(self.fixture.run())
+
+
+class SchemaTenKernelSUTests(KernelSUTests):
+    """Schema 10's KernelSU record is empty: its kernel carries KernelSU and preloads
+    no manager, which is a seed."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        write(self.repo, KSU_FRAGMENT, "# the KernelSU variant\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n")
+        commit(self.repo, "kernel: the KernelSU variant preloads no manager")
+
+    def test_the_empty_record_and_a_kernel_that_preloads_nothing_pass(self) -> None:
+        config = CONFIG + "CONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n"
+        self.release(installed={"kernelsu": {}}, schema=10, config=config)
+        result = self.fixture.run()
+        self.passes(result)
+        self.assertIn("have the same root: a KernelSU root record", result.stdout)
+        # A kernel that preloads a manager is a schema 9 release's.
+        self.release(installed={"kernelsu": {}}, schema=10, config=ksu_config())
+        self.fails(self.fixture.run(decision=self.both), "disagree",
+                   "names no preloaded manager, and the kernel has CONFIG_KSU_MANAGER_PRELOAD_PATH")
+
+
+class SeedTests(unittest.TestCase):
+    """The seeds of the accepted release: the staged and the packaged system carry
+    them file for file, and the descriptor binds them."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fixture = Fixture(self.root)
+        self.repo = self.fixture.repo
+        self.seeds = seeds_fixture.seeds_directory(self.root / "seeds")
+        self.digest = release_artifact.sha256_file(self.seeds / "seeds.json")
+
+    def passes(self, result) -> None:
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def fails(self, result, *needles: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for needle in needles:
+            self.assertIn(needle, result.stderr)
+
+    def with_seeds(self, directory: Path) -> None:
+        shutil.rmtree(directory / "seeds", ignore_errors=True)
+        shutil.copytree(self.seeds, directory / "seeds")
+        manifest = json.loads((directory / "release-manifest.json").read_text())
+        manifest["seeds"] = {"manifest_sha256": self.digest}
+        write(directory, "release-manifest.json", json.dumps(manifest))
+
+    def release(self, schema: int = 10, bound: str | None = "digest") -> None:
+        self.fixture.set_descriptors(schema=schema, root="none" if schema >= 8 else None,
+                                     seeds=self.digest if bound == "digest" else bound)
+        self.with_seeds(self.fixture.install())
+        self.with_seeds(self.fixture.stage())
+        self.fixture.app = self.fixture.package()
+
+    def test_the_seeds_of_the_accepted_release_pass(self) -> None:
+        self.release()
+        self.passes(self.fixture.run())
+
+    def test_seeds_that_are_not_the_accepted_releases_fail_staged_and_packaged(self) -> None:
+        for packaged in (False, True):
+            for label, change, needle in (
+                ("a changed file", lambda system: next((system / "seeds/files").rglob("base.apk")).write_bytes(b"x"),
+                 "are not the accepted release's"),
+                ("an extra file", lambda system: (system / "seeds/files/app/stray").write_bytes(b"x"),
+                 "are not the accepted release's"),
+                ("no seeds", lambda system: shutil.rmtree(system / "seeds"), "are not the accepted release's"),
+                ("another record", lambda system: write(system, "release-manifest.json", json.dumps({
+                    **json.loads((system / "release-manifest.json").read_text()),
+                    "seeds": {"manifest_sha256": "0" * 64}})), "records other seeds than the accepted release"),
+            ):
+                with self.subTest(label, packaged=packaged):
+                    self.release()
+                    system = (self.fixture.app / "andarium-system") if packaged else (
+                        self.repo / ".build/andarium-system")
+                    change(system)
+                    result = self.fixture.run() if packaged else self.fixture.run(app=False)
+                    self.fails(result, "the packaged system" if packaged else "the staged system", needle)
+
+    def test_seeds_the_accepted_release_lacks_fail(self) -> None:
+        self.fixture.set_descriptors(schema=10, root="none", seeds="none")
+        self.with_seeds(self.fixture.stage())
+        self.fixture.app = self.fixture.package()
+        self.fails(self.fixture.run(), "records other seeds than the accepted release")
+        self.fixture.stage()
+        (self.repo / ".build/andarium-system/seeds").mkdir()
+        self.fails(self.fixture.run(app=False), "holds a seeds/ the accepted release does not")
+
+    def test_the_descriptor_binds_the_installed_seeds(self) -> None:
+        for schema, bound, needle in (
+            (10, "none", "the installed seeds are not the ones the accepted descriptor binds"),
+            (10, None, "the installed seeds are not the ones the accepted descriptor binds"),
+            (9, None, "descriptor is schema 9, which admits no seeds"),
+        ):
+            with self.subTest(schema=schema, bound=bound):
+                self.release(schema=schema, bound=bound)
+                self.fails(self.fixture.run(decision=RELEASE_ID), needle)
 
 
 AOT_DESCRIPTOR = release_artifact.ACCEPTED_DESCRIPTOR
