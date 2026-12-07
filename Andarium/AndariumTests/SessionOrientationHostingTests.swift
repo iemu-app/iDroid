@@ -176,6 +176,11 @@ struct SessionOrientationHostingTests {
         if fullScreen {
             #expect(await eventually { controller.preferredScreenEdgesDeferringSystemGestures == .all })
             #expect(controller.childForScreenEdgesDeferringSystemGestures == nil)
+            // A swipe from the bottom that ended gives the system that edge
+            // for a moment.
+            controller.edgeSwipeEnded(.bottom)
+            #expect(controller.preferredScreenEdgesDeferringSystemGestures == [.top, .left, .right])
+            #expect(await eventually { controller.preferredScreenEdgesDeferringSystemGestures == .all })
         } else {
             try await Task.sleep(for: .milliseconds(300))
             #expect(controller.preferredScreenEdgesDeferringSystemGestures == outside)

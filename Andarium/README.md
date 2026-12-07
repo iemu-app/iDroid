@@ -1046,7 +1046,11 @@ address space holds, so this is a fallback.
   radius where the scene covers the screen. An iPhone's display has one shape,
   upright, which Android turns with its own rotation; a display whose interface
   turns (an iPad's, the folding iPhone's inner one) has one for each of its
-  shapes, with no housing. A Mac passes none.
+  shapes, with no housing. A Mac passes none. Such a run defers the system
+  gestures of all four edges, so the first swipe from an edge is Android's
+  (`SessionGestureDeferral`); once a swipe up from the bottom edge ends,
+  whatever Android did with it, iOS has that edge for two seconds, so the next
+  swipe goes home (`EdgeSwipeTracker`).
 - **JIT.** A build on a device has a JIT row in Home's Performance section,
   off until the person turns it on and kept for the install
   (`JitPreference`). An iOS

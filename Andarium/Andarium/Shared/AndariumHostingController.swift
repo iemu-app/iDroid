@@ -10,6 +10,12 @@ protocol SceneGeometryObserver: AnyObject {
     func sceneGeometryDidChange()
 }
 
+/// Told by the window as a swipe from a screen edge ends (`EdgeSwipeTracker`).
+@MainActor
+protocol EdgeSwipeObserver: AnyObject {
+    func edgeSwipeEnded(_ released: ScreenEdges)
+}
+
 extension Phase {
     /// The guest's display is under the phase's screens: the boot and the
     /// run. `GuestLayer` draws it, and the scene's root keeps everything
@@ -37,6 +43,10 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     private let model: AppModel
     /// The run's deferred edges; nil leaves SwiftUI's preference in charge.
     private var deferredEdges: ScreenEdges?
+    /// The edges the system has for a moment after a swipe from them ended,
+    /// and the moment's number, which a later swipe moves on.
+    private var releasedEdges: ScreenEdges = []
+    private var releaseGeneration = 0
     private var updateScheduled = false
     /// What the last update found, which a later trigger compares with.
     private var appliedInputs: SceneUpdateInputs?
@@ -225,15 +235,37 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
             appliedInputs = inputs
             model.hostDrivesGuestRotation = SessionOrientationPolicy(
                 phase: inputs.phase, interfaceRotates: interfaceRotates).hostDrivesGuestRotation
-            let deferral = SessionGestureDeferral(
-                phase: inputs.phase, sceneSize: inputs.sceneSize, screenSize: inputs.screenSize)
-            if deferral.deferredEdges != deferredEdges {
-                deferredEdges = deferral.deferredEdges
-                setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-            }
+            applyDeferral(inputs)
             // One call per turn, whatever the number of layouts and geometry
             // updates that scheduled it.
             model.driver?.sceneGeometryDidChange()
+        }
+    }
+
+    private func applyDeferral(_ inputs: SceneUpdateInputs) {
+        let deferral = SessionGestureDeferral(
+            phase: inputs.phase, sceneSize: inputs.sceneSize, screenSize: inputs.screenSize,
+            released: releasedEdges)
+        if deferral.deferredEdges != deferredEdges {
+            deferredEdges = deferral.deferredEdges
+            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        }
+    }
+}
+
+extension AndariumHostingController: EdgeSwipeObserver {
+    /// The system has the edges for `EdgeSwipeTracker.release`, counted from
+    /// the last swipe that ended.
+    func edgeSwipeEnded(_ released: ScreenEdges) {
+        releasedEdges = released
+        releaseGeneration += 1
+        let generation = releaseGeneration
+        if let inputs = appliedInputs { applyDeferral(inputs) }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: EdgeSwipeTracker.release)
+            guard let self, self.releaseGeneration == generation else { return }
+            self.releasedEdges = []
+            if let inputs = self.appliedInputs { self.applyDeferral(inputs) }
         }
     }
 }

@@ -71,13 +71,32 @@ final class AndariumProcess {
 /// view takes it (the guest's display, a view of a region of it, a view over
 /// it, or Andarium's own), passes `touchBegan` once the window has delivered
 /// it, so what reacts to touches in general (`SessionTouches`) sees them all.
+/// A swipe up from the bottom edge, whoever takes it, tells the root
+/// (`EdgeSwipeObserver`) as it ends.
 final class AndariumWindow: UIWindow {
     var touchBegan: (@MainActor (UITouch) -> Void)?
+    private var edgeSwipes = EdgeSwipeTracker()
 
     override func sendEvent(_ event: UIEvent) {
         super.sendEvent(event)
-        guard event.type == .touches, let touchBegan, let touches = event.allTouches else { return }
-        for touch in touches where touch.phase == .began { touchBegan(touch) }
+        guard event.type == .touches, let touches = event.allTouches else { return }
+        for touch in touches {
+            if touch.phase == .began { touchBegan?(touch) }
+            trackEdgeSwipe(touch)
+        }
+    }
+
+    private func trackEdgeSwipe(_ touch: UITouch) {
+        let id = ObjectIdentifier(touch).hashValue
+        let y = Double(touch.location(in: self).y)
+        switch touch.phase {
+        case .began: edgeSwipes.began(id, y: y, height: Double(bounds.height))
+        case .moved: edgeSwipes.moved(id, y: y)
+        case .ended, .cancelled:
+            let released = edgeSwipes.ended(id)
+            if !released.isEmpty { (rootViewController as? EdgeSwipeObserver)?.edgeSwipeEnded(released) }
+        default: break
+        }
     }
 }
 
