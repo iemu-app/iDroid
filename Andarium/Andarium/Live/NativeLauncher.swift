@@ -357,6 +357,10 @@ final class NativeLauncher {
             guard active != oldValue else { return }
             // What shows as Andarium leaves is the task's last frame.
             if !active, let id = captureTarget(active: true) { capture(id) }
+            // The cards over an app close as Andarium leaves, as iOS's app
+            // switcher leaves an app in front: the app is what it comes back
+            // to, and a video it plays is in view to go into picture in picture.
+            if !active, overviewShown, !home.visible { overlay.hideOverview(animated: false) }
             updateCapture()
             updateShown()
         }
@@ -782,12 +786,13 @@ final class NativeLauncher {
     }
 
     /// The cards a swipe opened, whose frame was copied as the finger went down.
+    /// The app in front keeps running under them, as an app does in iOS's app
+    /// switcher, until a card, Home or a removal takes Android elsewhere.
     func showOverviewFromGesture() {
         guard !overviewShown else { return }
         returnTask = home.visible ? nil : tasks.foregroundTask?.id
         // The motion covers the screen: the cards show at once under it.
         overlay.showOverview(animated: false)
-        // Android's Home comes to the front under the cards, its frame copied above.
         updateHeldBack(cards: true)
     }
 
@@ -840,14 +845,17 @@ final class NativeLauncher {
     }
 
     func remove(_ task: LauncherTask) {
+        // The app running under the cards gives way to Home, not to the task
+        // Android has behind it.
+        if overviewShown, tasks.foreground == task.id { goHome(hostMotion: true) }
         send(.task(id: task.id, action: .remove))
         tasks = tasks.removing(task.id)
     }
 
     func removeAll() {
+        goHome()
         for task in tasks.tasks { send(.task(id: task.id, action: .remove)) }
         tasks = LauncherTaskList()
-        goHome()
     }
 
     /// Android's Home; `hostMotion` as for `bringToFront`.
@@ -872,8 +880,14 @@ final class NativeLauncher {
         goHome()
     }
 
-    /// Android's Back; over Home, it closes the panel in front first.
+    /// Android's Back; over Home, it closes the panel in front first. Over
+    /// the app that runs under the cards it closes them, which Android's Back
+    /// would not: the app would take it.
     func back() {
+        if overviewShown, !home.visible {
+            leaveOverview(to: returnTask)
+            return
+        }
         if home.visible, !overviewShown, homeModel.closeFrontPanel() { return }
         send(.back)
     }
