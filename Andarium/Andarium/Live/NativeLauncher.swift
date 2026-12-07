@@ -858,8 +858,8 @@ final class NativeLauncher {
 
     func remove(_ task: LauncherTask) {
         // The app running under the cards gives way to Home, not to the task
-        // Android has behind it.
-        if overviewShown, tasks.foreground == task.id { goHome(hostMotion: true) }
+        // Android has behind it, and the cards stay open over it.
+        if overviewShown, tasks.foreground == task.id { send(.goHome(animate: !offersMotion, cards: true)) }
         send(.task(id: task.id, action: .remove))
         tasks = tasks.removing(task.id)
     }

@@ -77,6 +77,7 @@ struct LauncherTests {
             .split(first: 31, second: 29),
             .goHome(),
             .goHome(animate: false),
+            .goHome(animate: false, cards: true),
             .open(Self.key(Self.mail), animate: false),
             .task(id: 31, action: .front, animate: false),
             .mode(.phone),
@@ -113,6 +114,9 @@ struct LauncherTests {
         #expect(try header(.launcher(.goHome())).0 == #"{"t":"launcher.home.go"}"#)
         // The host draws the motion: Android plays none of its own.
         #expect(try header(.launcher(.goHome(animate: false))).0 == #"{"animate":false,"t":"launcher.home.go"}"#)
+        // Home comes under the cards, which stay open.
+        #expect(try header(.launcher(.goHome(animate: false, cards: true))).0
+            == #"{"animate":false,"cards":true,"t":"launcher.home.go"}"#)
         #expect(try header(.launcher(.open(Self.key(Self.maps, user: 10), animate: false))).0
             == #"{"animate":false,"component":"com.example.maps\/com.example.maps.Maps","t":"launcher.open","user":10}"#)
         #expect(try header(.launcher(.task(id: 4, action: .front, animate: false))).0

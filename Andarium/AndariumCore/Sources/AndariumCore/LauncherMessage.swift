@@ -37,8 +37,10 @@ public enum LauncherMessage: Equatable, Sendable {
     /// the app in front, or in place of the split screen's app at that side
     /// (a guest whose `hello` names `launcher.split.open`).
     case splitOpen(LauncherAppKey, position: LauncherSplitPosition)
-    /// Go to Android's Home.
-    case goHome(animate: Bool = true)
+    /// Go to Android's Home; `cards` where the cards stay open over it (a
+    /// removed card's app gives way to Home), which its HOME intent then
+    /// does not close.
+    case goHome(animate: Bool = true, cards: Bool = false)
     /// The mode the guest's screen is used in, which the host decides from
     /// its smallest width; the host draws a large screen's navigation bar
     /// once it said one.
@@ -259,8 +261,10 @@ extension LauncherMessage {
             return (["t": "launcher.split", "first": first, "second": second], Data())
         case let .splitOpen(key, position):
             return (app("launcher.split.open", key).merging(["position": position.rawValue]) { $1 }, Data())
-        case let .goHome(animate):
-            return (animated(["t": "launcher.home.go"], animate), Data())
+        case let .goHome(animate, cards):
+            var header = animated(["t": "launcher.home.go"], animate)
+            if cards { header["cards"] = true }
+            return (header, Data())
         case let .mode(mode):
             return (["t": "launcher.mode", "mode": mode.rawValue], Data())
         case .back:
@@ -385,7 +389,7 @@ extension LauncherMessage {
             }
             return .splitOpen(try app(), position: position)
         case "launcher.home.go":
-            return .goHome(animate: animate)
+            return .goHome(animate: animate, cards: fields["cards"] as? Bool ?? false)
         case "launcher.mode":
             guard let mode = (fields["mode"] as? String).flatMap(LauncherMode.init) else { throw malformed }
             return .mode(mode)
