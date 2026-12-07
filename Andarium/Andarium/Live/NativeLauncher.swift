@@ -787,7 +787,8 @@ final class NativeLauncher {
 
     /// The cards a swipe opened, whose frame was copied as the finger went down.
     /// The app in front keeps running under them, as an app does in iOS's app
-    /// switcher, until a card, Home or a removal takes Android elsewhere.
+    /// switcher, until a card, a tap beside them, Home or a removal takes
+    /// Android elsewhere.
     func showOverviewFromGesture() {
         guard !overviewShown else { return }
         returnTask = home.visible ? nil : tasks.foregroundTask?.id
@@ -807,6 +808,14 @@ final class NativeLauncher {
         if offersCards { send(.cards(shown: held)) }
     }
 
+    /// A tap beside the cards: Android's Home, as iOS's app switcher goes to
+    /// the Home Screen. Over Home itself the cards only close, so Home stays on
+    /// its page.
+    func overviewTappedBeside() {
+        if !home.visible { goHome(hostMotion: true) }
+        overlay.hideOverview(animated: true)
+    }
+
     /// Closes the cards and brings task `id` to the front, or stays Home;
     /// the cards fade over Android's change.
     private func leaveOverview(to id: Int?) {
@@ -816,6 +825,9 @@ final class NativeLauncher {
 
     func overviewDidChange(shown: Bool) {
         overviewShown = shown
+        // A swipe up over the cards leaves Andarium, as one over iOS's app
+        // switcher does; the app under them keeps running.
+        (screen?.window?.rootViewController as? ScreenEdgeReleases)?.overlayReleases(shown ? .bottom : [])
         updateShown()
         homeContainer.dimmed = shown
         if !shown {

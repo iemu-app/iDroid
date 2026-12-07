@@ -181,6 +181,11 @@ struct SessionOrientationHostingTests {
             controller.edgeSwipeEnded(.bottom)
             #expect(controller.preferredScreenEdgesDeferringSystemGestures == [.top, .left, .right])
             #expect(await eventually { controller.preferredScreenEdgesDeferringSystemGestures == .all })
+            // The launcher's cards give the system the bottom edge while they show.
+            controller.overlayReleases(.bottom)
+            #expect(controller.preferredScreenEdgesDeferringSystemGestures == [.top, .left, .right])
+            controller.overlayReleases([])
+            #expect(controller.preferredScreenEdgesDeferringSystemGestures == .all)
         } else {
             try await Task.sleep(for: .milliseconds(300))
             #expect(controller.preferredScreenEdgesDeferringSystemGestures == outside)

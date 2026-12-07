@@ -778,7 +778,8 @@ lease with the automation host and a guest using 3-button navigation, whether
 the host's synthesized edge swipes start system gestures and what iOS does for
 each deferred edge. A run keeps the home indicator visible, which the bottom
 edge's deferral needs. After a swipe up from the bottom, completed or taken
-back, the next one within two seconds must go home.
+back, the next one within two seconds must go home, and so must a swipe up
+over the launcher's cards, the app under them still running.
 
 ### Window layout (device only)
 

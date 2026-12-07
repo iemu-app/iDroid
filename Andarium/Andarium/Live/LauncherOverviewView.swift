@@ -7,8 +7,8 @@ import UIKit
 /// right, each the last frame shown while its task was in front, or its
 /// app's icon when there is none (after a reboot, say); the two tasks of a
 /// split screen share one. A tap brings the task to the front, a swipe up
-/// removes it, Clear All removes them all, and a tap beside the cards goes
-/// back to what was shown. The menu of a card's icon splits the screen: the
+/// removes it, Clear All removes them all, and a tap beside the cards goes to
+/// Android's Home (`NativeLauncher.overviewTappedBeside`). The menu of a card's icon splits the screen: the
 /// next card tapped is shown beside it.
 final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     static let cardCorner: CGFloat = 18
@@ -221,7 +221,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
             updateSplitChoice()
             return
         }
-        dismiss()
+        launcher?.overviewTappedBeside()
     }
 
     // MARK: Split screen

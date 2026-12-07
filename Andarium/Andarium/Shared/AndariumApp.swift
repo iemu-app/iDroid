@@ -72,7 +72,7 @@ final class AndariumProcess {
 /// it, or Andarium's own), passes `touchBegan` once the window has delivered
 /// it, so what reacts to touches in general (`SessionTouches`) sees them all.
 /// A swipe up from the bottom edge, whoever takes it, tells the root
-/// (`EdgeSwipeObserver`) as it ends.
+/// (`ScreenEdgeReleases`) as it ends.
 final class AndariumWindow: UIWindow {
     var touchBegan: (@MainActor (UITouch) -> Void)?
     private var edgeSwipes = EdgeSwipeTracker()
@@ -94,7 +94,7 @@ final class AndariumWindow: UIWindow {
         case .moved: edgeSwipes.moved(id, y: y)
         case .ended, .cancelled:
             let released = edgeSwipes.ended(id)
-            if !released.isEmpty { (rootViewController as? EdgeSwipeObserver)?.edgeSwipeEnded(released) }
+            if !released.isEmpty { (rootViewController as? ScreenEdgeReleases)?.edgeSwipeEnded(released) }
         default: break
         }
     }

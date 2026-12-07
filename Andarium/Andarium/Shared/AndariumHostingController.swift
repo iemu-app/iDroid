@@ -10,10 +10,13 @@ protocol SceneGeometryObserver: AnyObject {
     func sceneGeometryDidChange()
 }
 
-/// Told by the window as a swipe from a screen edge ends (`EdgeSwipeTracker`).
+/// Gives screen edges to the system, which the run otherwise defers: for a
+/// moment after a swipe from one ends (the window, `EdgeSwipeTracker`), and
+/// while something over the guest keeps them (the launcher's cards).
 @MainActor
-protocol EdgeSwipeObserver: AnyObject {
+protocol ScreenEdgeReleases: AnyObject {
     func edgeSwipeEnded(_ released: ScreenEdges)
+    func overlayReleases(_ edges: ScreenEdges)
 }
 
 extension Phase {
@@ -47,6 +50,8 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     /// and the moment's number, which a later swipe moves on.
     private var releasedEdges: ScreenEdges = []
     private var releaseGeneration = 0
+    /// The edges the system has while something over the guest keeps them.
+    private var overlayEdges: ScreenEdges = []
     private var updateScheduled = false
     /// What the last update found, which a later trigger compares with.
     private var appliedInputs: SceneUpdateInputs?
@@ -245,7 +250,7 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     private func applyDeferral(_ inputs: SceneUpdateInputs) {
         let deferral = SessionGestureDeferral(
             phase: inputs.phase, sceneSize: inputs.sceneSize, screenSize: inputs.screenSize,
-            released: releasedEdges)
+            released: releasedEdges.union(overlayEdges))
         if deferral.deferredEdges != deferredEdges {
             deferredEdges = deferral.deferredEdges
             setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -253,7 +258,13 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     }
 }
 
-extension AndariumHostingController: EdgeSwipeObserver {
+extension AndariumHostingController: ScreenEdgeReleases {
+    func overlayReleases(_ edges: ScreenEdges) {
+        guard edges != overlayEdges else { return }
+        overlayEdges = edges
+        if let inputs = appliedInputs { applyDeferral(inputs) }
+    }
+
     /// The system has the edges for `EdgeSwipeTracker.release`, counted from
     /// the last swipe that ended.
     func edgeSwipeEnded(_ released: ScreenEdges) {

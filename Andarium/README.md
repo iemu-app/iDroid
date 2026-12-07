@@ -1289,9 +1289,11 @@ address space holds, so this is a fallback.
   while it was in front (`GuestMetalView.copyShownFrame`, kept in memory for
   the most recent tasks) or its app's icon; a tap brings the task to the front
   and a swipe up removes it. The app in front keeps running under them, as an
-  app does in iOS's app switcher, until a card, Home or a removal takes
-  Android elsewhere, and they close over it as Andarium leaves the foreground,
-  so a video it plays can go into picture in picture. The two tasks Android's split screen shows share
+  app does in iOS's app switcher: a tap beside them goes to Android's Home and
+  another card or a removal takes Android elsewhere, while a swipe up from the
+  bottom edge leaves Andarium (the cards hold no deferral of that edge), and
+  they close over the app as Andarium leaves the foreground, so a video it
+  plays can go into picture in picture. The two tasks Android's split screen shows share
   a card, and Split Screen in the menu of a card's icon has Android's split
   screen show the next card tapped beside it (WM Shell's, for a guest that
   offers `launcher.split`). In three-button navigation Recents opens them and

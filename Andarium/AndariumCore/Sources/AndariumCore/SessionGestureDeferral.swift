@@ -27,9 +27,10 @@ public struct ScreenEdges: OptionSet, Hashable, Sendable {
 /// Center. The guest's display covers the screen in such a run, and Android
 /// keeps its content clear of the home indicator (`GuestDisplayCutout`). The
 /// bottom edge holds only while the home indicator is visible, which the
-/// session's view leaves so. An edge `released` after a swipe from it
-/// (`EdgeSwipeTracker`) is not deferred, so the next swipe from it reaches the
-/// system. Outside a
+/// session's view leaves so. An edge `released` is not deferred, so a swipe
+/// from it reaches the system: for a moment after a swipe from it
+/// (`EdgeSwipeTracker`), and the bottom edge while the launcher's cards show,
+/// as a swipe up in iOS's app switcher leaves it. Outside a
 /// normal run, and in a window that does not fill the screen, the session
 /// takes no part and the screen keeps its own preference.
 public struct SessionGestureDeferral: Equatable, Sendable {
