@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 59 insertions(+), 5 deletions(-)
 
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
-index ccd664d12bc0e872d83bb818285898bf7cd6412b..b84e301cb12868b2f6e29baa46d2a78f063b886e 100644
+index b00847b78ace55cfb1a3354867f242f5c09d78e2..5f2ddefdc8068f684423f9028bb32a356466376b 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
 +++ b/core/java/com/android/internal/os/ZygoteInit.java
 @@ -106,6 +106,18 @@ public class ZygoteInit {
@@ -55,7 +55,7 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..b84e301cb12868b2f6e29baa46d2a78f
          Log.i(TAG, "Preloading compat config...");
          CompatibilityRules.loadSystemRules();
      }
-@@ -883,9 +898,33 @@ public class ZygoteInit {
+@@ -885,9 +900,33 @@ public class ZygoteInit {
                  throw new RuntimeException("No ABI list supplied.");
              }
  
@@ -90,7 +90,7 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..b84e301cb12868b2f6e29baa46d2a78f
                  bootTimingsTraceLog.traceBegin("ZygotePreload");
                  EventLog.writeEvent(LOG_BOOT_PROGRESS_PRELOAD_START,
                          SystemClock.uptimeMillis());
-@@ -895,10 +934,14 @@ public class ZygoteInit {
+@@ -897,10 +936,14 @@ public class ZygoteInit {
                  bootTimingsTraceLog.traceEnd(); // ZygotePreload
              }
  
@@ -109,7 +109,7 @@ index ccd664d12bc0e872d83bb818285898bf7cd6412b..b84e301cb12868b2f6e29baa46d2a78f
  
              bootTimingsTraceLog.traceEnd(); // ZygoteInit
  
-@@ -919,6 +962,17 @@ public class ZygoteInit {
+@@ -921,6 +964,17 @@ public class ZygoteInit {
                  }
              }
  

@@ -1620,6 +1620,8 @@ the two APKs of [`arm32/build-apk.sh`](../tests/integration/android/arm32/README
 AArch32 program runs from adb shell and from a 64-bit application, under the
 application seccomp policy. On an image with 32-bit applications the
 armeabi-v7a probe's JNI, OpenGL ES, Vulkan and WebView cases must pass, the
+boot's system server must have started within 30 s of the kernel (it does not
+wait for the secondary zygote, which does not run), the
 secondary zygote must be absent before it, running as its parent after it, and
 stopped again a grace period after it ends; on a 64-bit-only image its install
 must fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.

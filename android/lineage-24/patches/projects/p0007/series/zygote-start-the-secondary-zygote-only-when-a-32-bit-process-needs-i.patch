@@ -21,6 +21,12 @@ address space for the library and load it without one), the USAP pool
 status is not sent to it, so it keeps no pool, and the boot-completed notice
 waits for it.
 
+Nothing waits for it either. The system server, as the primary zygote forks
+it, does not wait for the secondary zygote's socket
+(ZygoteInit.waitForSecondaryZygote): that zygote does not run, so the wait
+would end only at ZygoteProcess's sixty-second connect timeout and hold every
+boot that long.
+
 The activity manager asks ZygoteProcess to stop it KILL_APP_ZYGOTE_DELAY_MS
 after a 32-bit process starts or ends, an app zygote of a 32-bit ABI stops or
 the system server starts, each of which puts the check off again, as an app
@@ -36,9 +42,10 @@ at boot and the system server preloads it.
 ---
  core/java/android/os/ZygoteProcess.java       | 265 ++++++++++++++++--
  .../android/webkit/WebViewLibraryLoader.java  |   7 +-
+ .../com/android/internal/os/ZygoteInit.java   |   4 +-
  .../com/android/server/am/ProcessList.java    |  34 +++
  .../java/com/android/server/SystemServer.java |  10 +-
- 4 files changed, 291 insertions(+), 25 deletions(-)
+ 5 files changed, 294 insertions(+), 26 deletions(-)
 
 diff --git a/core/java/android/os/ZygoteProcess.java b/core/java/android/os/ZygoteProcess.java
 index 7d4f78b7fb1256c622455163d9612be19127928e..e6f731674220869929098aa069ea40de7c50ab18 100644
@@ -444,6 +451,21 @@ index 1a8745c4e73910db2299e2b088e0903582205748..4245151ed9456befd2d5bf02edebed35
              if (DEBUG) Log.v(LOGTAG, "Create 32 bit relro");
              createRelroFile(false /* is64Bit */, packageName, libraryFileName);
              numRelros++;
+diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
+index ccd664d12bc0e872d83bb818285898bf7cd6412b..b00847b78ace55cfb1a3354867f242f5c09d78e2 100644
+--- a/core/java/com/android/internal/os/ZygoteInit.java
++++ b/core/java/com/android/internal/os/ZygoteInit.java
+@@ -797,7 +797,9 @@ public class ZygoteInit {
+ 
+         /* For child process */
+         if (pid == 0) {
+-            if (hasSecondZygote(abiList)) {
++            // A secondary zygote that starts on demand does not run yet: waiting for its socket
++            // would hold the boot until the connection times out.
++            if (hasSecondZygote(abiList) && !ZygoteProcess.secondaryZygoteStartsOnDemand()) {
+                 waitForSecondaryZygote(socketName);
+             }
+ 
 diff --git a/services/core/java/com/android/server/am/ProcessList.java b/services/core/java/com/android/server/am/ProcessList.java
 index d8e2cfaae0671d20740f11da8698eace47e925d4..46d16e83c624f52100abce16e01d60d3daea3c48 100644
 --- a/services/core/java/com/android/server/am/ProcessList.java

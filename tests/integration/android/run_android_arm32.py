@@ -7,6 +7,8 @@ The runner reads ``ro.product.cpu.abilist32``. On every guest it runs the static
 ``adb shell``, then installs the exec probe (``--exec-apk``), whose 64-bit process runs the same program from its
 native library directory; each must exit 0 with every check passed. On a guest without 32-bit applications the
 32-bit probe (``--probe-apk``) must be refused with INSTALL_FAILED_NO_MATCHING_ABIS. On a guest with them, the
+system server of the boot must have started within ``SYSTEM_SERVER_START_SECONDS`` of it (it must not wait for the
+secondary zygote, which does not run), the
 secondary zygote must not run before the first 32-bit launch, nor after the exec probe; the 32-bit probe must pass
 its cases (abi, jni, gles, vulkan, webview) in a process that the secondary zygote forked; after a force stop of
 the probe, the zygote must stop within ``--grace`` seconds (KILL_APP_ZYGOTE_DELAY_MS) plus a margin. A second launch
@@ -51,6 +53,9 @@ CASE_SECONDS = 35
 EXEC_SECONDS = 90
 # How much longer than the grace period the secondary zygote may take to stop.
 STOP_MARGIN_SECONDS = 30
+# How soon after the kernel starts the boot's system server must start. It starts in a few seconds; one that waits
+# for a secondary zygote that does not run starts only when ZygoteProcess's 60 s connect timeout ends that wait.
+SYSTEM_SERVER_START_SECONDS = 30
 POLL_SECONDS = 1.0
 
 
@@ -205,6 +210,22 @@ class Session:
 
     # --- 32-bit applications ------------------------------------------------------------------------------------
 
+    def system_server_start(self, name: str) -> None:
+        """Checks that the boot's system server started without waiting for the secondary zygote. A system server
+        that restarted since the boot starts later by nature, so only the first one is judged."""
+        count = self.guest.prop("sys.system_server.start_count")
+        uptime = self.guest.prop("sys.system_server.start_uptime")
+        if count != "1":
+            self.check(name, True, f"skipped: the system server started {count or '(unset)'} times")
+            return
+        try:
+            seconds = int(uptime) / 1000
+        except ValueError:
+            self.check(name, False, f"sys.system_server.start_uptime={uptime or '(unset)'}")
+            return
+        self.check(name, seconds < SYSTEM_SERVER_START_SECONDS,
+                   f"started {seconds:.1f} s after the kernel (limit {SYSTEM_SERVER_START_SECONDS} s)")
+
     def zygote(self) -> tuple[str, list[Proc]]:
         return self.guest.prop("init.svc.zygote_secondary"), secondary_zygotes(self.guest.processes())
 
@@ -314,6 +335,7 @@ def run(options: argparse.Namespace) -> int:
     state.record.update(abilist=abilist, abilist32=abilist32)
     try:
         if abilist32:
+            state.system_server_start("system-server-start")
             state.zygote_idle("zygote-idle-before", options.grace + STOP_MARGIN_SECONDS)
         if options.exec_binary:
             state.shell_program(options.exec_binary)
