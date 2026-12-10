@@ -10,12 +10,13 @@ import SwiftUI
 /// while the release this copy carries has root (`AppModel.rootAvailable`), so
 /// a copy without it has no trace of the feature; the words follow the root it
 /// has (`AppModel.rootKind`). The switch applies at the next start; Home is
-/// only shown while Android is stopped.
+/// only shown while Android is stopped. Before a guest exists it is the
+/// choice Start sets the guest up with, so its first boot already has root.
 struct RootSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.guest != nil, model.rootAvailable {
+        if model.rootAvailable {
             HomeSection(title: RootWords.sectionTitle) {
                 RootRow()
             } footer: {

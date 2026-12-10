@@ -9,24 +9,21 @@ import SwiftUI
 /// the three choices and a note per choice beneath, in a section of its own
 /// after Permissions on Home and in the session's Settings. The runtime reads
 /// the choice when Android starts, so a change applies at the next start, and
-/// the note says so.
+/// the note says so. Before a guest exists the row is the choice Start sets
+/// the guest up with.
 struct NetworkSection: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
-        if model.guest != nil {
-            HomeSection(title: NetworkModeWords.sectionTitle) {
-                OptionRow(title: NetworkModeWords.rowTitle, symbol: NetworkModeWords.symbol) {
-                    NetworkMenu()
-                        .labelsHidden()
-                        .fixedSize()
-                }
-                .accessibilityHint(NetworkModeWords.hint)
-            } footer: {
-                ForEach(NetworkModeWords.notes, id: \.self) { SectionNote($0) }
+        HomeSection(title: NetworkModeWords.sectionTitle) {
+            OptionRow(title: NetworkModeWords.rowTitle, symbol: NetworkModeWords.symbol) {
+                NetworkMenu()
+                    .labelsHidden()
+                    .fixedSize()
             }
-            .id("network")
+            .accessibilityHint(NetworkModeWords.hint)
+        } footer: {
+            ForEach(NetworkModeWords.notes, id: \.self) { SectionNote($0) }
         }
+        .id("network")
     }
 }
 
@@ -102,14 +99,15 @@ enum NetworkModeWords {
 }
 
 extension AppModel {
-    /// The guest's network as the Network row shows it.
-    var networkMode: GuestNetworkMode { guest?.network ?? .standard }
+    /// The guest's network as the Network row shows it, or before a guest
+    /// exists the one Start sets it up with (`choices`).
+    var networkMode: GuestNetworkMode { choices.network }
 
     /// The Network row: kept with the guest and read when Android next starts,
     /// so a run keeps the network it started with.
     func setNetworkMode(_ mode: GuestNetworkMode) {
-        guard guest != nil, guest?.network != mode else { return }
-        guest?.network = mode
+        guard choices.network != mode else { return }
+        choices.network = mode
         persistNow()
     }
 }

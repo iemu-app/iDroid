@@ -55,7 +55,7 @@ struct LocalizationTests {
             "The camera is restricted on this device. Turning this on explains why.",
             "Permissions", "Off", "Ask", "On", "Ask: iOS asks for access the first time Android uses it.",
             "Turn on Camera in Settings. It applies the next time the virtual machine starts.",
-            "Set up your virtual machine", "Factory Reset\u{2026}", "Factory Reset?",
+            "Start and set up", "Factory Reset\u{2026}", "Factory Reset?",
         ]
         for word in words {
             let english = text(word, in: "en")

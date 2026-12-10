@@ -16,10 +16,10 @@ let previewTestLanguage = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
 final class AccessibilityUITests: XCTestCase {
     /// Each screen with what it shows once it is up, which the audit waits for.
     private static let screens: [(name: String, ready: String)] = [
-        ("specs", "specs-start"), ("home", ""), ("home-update", ""), ("home-update-failed", ""),
+        ("specs", "home-start"), ("home", ""), ("home-update", ""), ("home-update-failed", ""),
         ("home-blocked", ""), ("home-ended", ""), ("home-memory-warning", ""), ("home-mic-denied", ""),
         ("home-aot", ""), ("home-aot-off", ""), ("home-aot-jit", ""),
-        ("specs-low-space", "specs-start"), ("system-edit", ""), ("info", ""), ("info-acknowledgements", ""),
+        ("specs-low-space", "home-start"), ("system-edit", ""), ("info", ""), ("info-acknowledgements", ""),
         ("info-license", ""), ("boot", ""), ("boot-first", ""),
         ("session", "side-keys"), ("session-open", "side-keys-power"), ("session-stats", ""),
         ("session-graphics-notice", ""), ("settings", "Settings"),
@@ -325,7 +325,7 @@ final class AccessibilityUITests: XCTestCase {
     @MainActor
     func testAFirstStartUnderVoiceOverAsksFirstAndTurnsNothingOn() {
         let app = launch("specs", "-voiceOver", "YES")
-        let start = app.buttons["specs-start"]
+        let start = app.buttons["home-start"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
         let notNow = app.buttons["screen-reader-card-not-now"]
@@ -338,7 +338,7 @@ final class AccessibilityUITests: XCTestCase {
     @MainActor
     func testAFirstStartWithoutVoiceOverLeavesTheScreenReaderOff() {
         let app = launch("specs")
-        let start = app.buttons["specs-start"]
+        let start = app.buttons["home-start"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
         openSettings(in: app)

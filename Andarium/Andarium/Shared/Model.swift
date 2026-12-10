@@ -160,11 +160,11 @@ final class AppModel {
     var confirmingErase = false
     /// The session's Factory Reset is asking to be confirmed.
     var confirmingFactoryReset = false
-    /// The specs page's choices as the person has changed them; nil until
-    /// they change one, the page showing `specsPrefill` or the host's
+    /// Home's choices before a guest exists, as the person has changed them;
+    /// nil until they change one, Home showing `specsPrefill` or the host's
     /// defaults meanwhile.
     var specsDraft: Guest?
-    /// What the specs page starts from after a factory reset: the choices the
+    /// What Home starts from after a factory reset: the choices the
     /// guest had. Nil on a first launch and after Erase virtual machine, where
     /// it starts from the host's defaults (`Guest.fresh`).
     var specsPrefill: Guest?
@@ -1103,11 +1103,11 @@ final class AppModel {
         }
     }
 
-    /// What the specs page shows, and what its Start sets up.
+    /// What Home shows before a guest exists, and what its Start sets up.
     var specs: Guest { specsDraft ?? specsPrefill ?? Guest.fresh(on: host) }
 
-    /// The specs page's Start: the virtual machine is set up with the page's
-    /// choices and Android starts.
+    /// Home's Start before a guest exists: the virtual machine is set up with
+    /// Home's choices and Android starts.
     func createFromSpecs() {
         create(specs, thenStart: true)
     }
@@ -1165,7 +1165,8 @@ final class AppModel {
     }
 
     /// Erase guest: everything the guest stored is deleted, its choices
-    /// included, and Andarium shows the specs page with the host's defaults.
+    /// included, and Home shows the host's defaults until Start sets a new
+    /// one up.
     func erase() {
         guard let driver, guest != nil else {
             guestErased(prefill: nil)
@@ -1186,7 +1187,7 @@ final class AppModel {
     }
 
     /// What is left once the guest's files are gone: no guest, no snapshots
-    /// and no Android apps, and the specs page, which starts from `prefill`
+    /// and no Android apps, and Home's choices, which start from `prefill`
     /// where there is one.
     private func guestErased(prefill: Guest?) {
         lifecycle.erase()
@@ -1200,7 +1201,7 @@ final class AppModel {
 
     /// The session's Factory Reset, confirmed: Android powers off, everything
     /// the virtual machine stored is erased as Erase virtual machine does, and
-    /// the specs page shows with the choices the guest had. A power-off that
+    /// Home shows with the choices the guest had. A power-off that
     /// fails leaves Android running and says so; a run that does not end
     /// released (`RunEnd.released`) erases nothing, its end screen says why.
     func factoryResetFromSettings() {
@@ -1236,7 +1237,7 @@ final class AppModel {
 
     /// Android's own factory reset ended the run (`RunEnd.factoryReset`):
     /// everything the virtual machine stored is erased as Erase virtual
-    /// machine does, and the specs page shows with the choices the guest had,
+    /// machine does, and Home shows with the choices the guest had,
     /// as the session's Factory Reset does. An erase that fails says so, and
     /// the next start ends the same way and erases again.
     private func eraseAfterAndroidFactoryReset() {
@@ -1252,7 +1253,7 @@ final class AppModel {
     }
 
     /// The erase of a factory reset, behind the busy overlay, once Android is
-    /// off: the specs page then starts from `prefill`.
+    /// off: Home's choices then start from `prefill`.
     private func eraseForFactoryReset(_ driver: any RuntimeDriver, prefill: Guest) async {
         busy = BusyState(
             title: String(localized: "Erasing virtual machine"),
@@ -2306,7 +2307,7 @@ final class AppModel {
     // MARK: Permissions
 
     /// The choices the permission rows show and change: the guest's, or the
-    /// specs page's while there is no guest.
+    /// choices Start sets one up with while there is no guest.
     var choices: Guest {
         get { guest ?? specs }
         set {

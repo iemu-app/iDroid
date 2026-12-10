@@ -7,7 +7,7 @@ import Testing
 import UIKit
 @testable import Andarium
 
-/// A model whose host has a fixed free space. Home and the specs page state the
+/// A model whose host has a fixed free space. Home states the
 /// device's, in a width of its own, and a test that lays a screen out twice
 /// to compare the two would otherwise see a layout change where the disk
 /// merely filled or emptied in between.
@@ -633,77 +633,13 @@ struct FoldSessionHostingTests {
 
     // MARK: The other screens
 
-    /// The specs page as `pose` lays it out, or as a display with no hinge
-    /// does in the same window when `plain`: its title and its Start. The page
-    /// is the view alone in a view the size of the pose, with the pose's safe
-    /// area: the navigation stack Home puts it in lays out by the window the
-    /// system has, which is not the pose's here, and its bar and strip are the
-    /// captures'.
-    private func specs(on pose: Pose, plain: Bool = false) async throws -> (title: CGRect, start: CGRect) {
-        let lease = try await HostWindow.take()
-        defer { lease.give() }
-        let model = steadyModel()
-        model.guest = nil
-        model.fold = plain ? nil : pose.reading
-        let container = UIViewController()
-        lease.window.rootViewController = container
-        let holder = UIView(frame: pose.reading.window)
-        container.view.addSubview(holder)
-        let host = UIHostingController(rootView: SpecsView().environment(model))
-        container.addChild(host)
-        host.view.frame = holder.bounds
-        holder.addSubview(host.view)
-        host.didMove(toParent: container)
-        defer {
-            host.willMove(toParent: nil)
-            host.view.removeFromSuperview()
-            host.removeFromParent()
-            holder.removeFromSuperview()
-        }
-        // The window is the application's own, not the pose's: give the view
-        // the pose's safe area, as the screen lays out in it.
-        host.view.layoutIfNeeded()
-        let window = pose.reading.window, safe = pose.reading.safeArea
-        let have = host.view.safeAreaInsets, extra = host.additionalSafeAreaInsets
-        host.additionalSafeAreaInsets = UIEdgeInsets(
-            top: extra.top + safe.minY - window.minY - have.top,
-            left: extra.left + safe.minX - window.minX - have.left,
-            bottom: extra.bottom + window.maxY - safe.maxY - have.bottom,
-            right: extra.right + window.maxX - safe.maxX - have.right)
-        try await Task.sleep(for: .milliseconds(800))
-        host.view.layoutIfNeeded()
-        let elements = Self.labelled(in: host.view, relativeTo: holder)
-        let title = try #require(
-            elements.first { $0.label.contains("Set up your virtual machine") }?.frame, "no specs page")
-        let start = try #require(elements.first { $0.label == "Start" }?.frame, "no Start")
-        return (title, start)
-    }
-
-    /// Flat, the specs page is where it is on a display that does not fold, as
-    /// on an iPad, in the same window; bent, it is on the half where the
-    /// system puts its alerts, off the fold, Start included.
-    @Test(arguments: Pose.allCases.filter(\.inner))
-    func theSpecsPageIsTheIPadsWhenFlatAndOnAHalfWhenBent(_ pose: Pose) async throws {
-        let shown = try await specs(on: pose)
-        let band = try #require(pose.reading.division).frame
-        if pose == .uprightFlat || pose == .turnedFlat {
-            let expected = try await specs(on: pose, plain: true)
-            #expect(near(shown.title, expected.title), "\(pose): the title is at \(shown.title), not as with no hinge at \(expected.title)")
-            #expect(near(shown.start, expected.start), "\(pose): Start is at \(shown.start), not as with no hinge at \(expected.start)")
-        } else {
-            let card = try #require(FoldHalves(pose.reading)).card
-            for (name, frame) in [("the title", shown.title), ("Start", shown.start)] {
-                #expect(!frame.intersects(band), "\(pose): \(name) is on the fold at \(frame)")
-                #expect(card.insetBy(dx: -1, dy: -1).contains(frame), "\(pose): \(name) \(frame) is not on \(card)")
-            }
-        }
-    }
-
     /// Home's Start, as a screen reads it: the bar's button (not Start in
-    /// recovery), on `pose` or, when `plain`, on a display with no hinge. The
-    /// rig is ended before it returns, for the window has one holder at a time.
-    private func homeStart(on pose: Pose, plain: Bool = false) async throws -> CGRect {
-        let rig = try await Rig(pose, phase: .home, withMachine: true, plain: plain, test: self)
+    /// recovery), on `pose` or, when `plain`, on a display with no hinge, with
+    /// a virtual machine or before one exists. The rig is ended before it
+    /// returns, for the window has one holder at a time.
+    private func homeStart(on pose: Pose, withMachine: Bool, plain: Bool = false) async throws -> CGRect {
+        let rig = try await Rig(
+            pose, phase: .home, withoutGuest: !withMachine, withMachine: withMachine, plain: plain, test: self)
         defer { rig.end() }
         return try #require(
             rig.labelled().first { $0.label == "Start" || $0.label.hasPrefix("Start and") }, "no Start in \(rig.labelled())"
@@ -712,13 +648,14 @@ struct FoldSessionHostingTests {
 
     /// Flat, Home is the iPad's: no pages, so Start is the same bar it is
     /// with no hinge, at the foot of the display across the fold; bent, Start
-    /// is at the foot of the first page and clear of the fold.
-    @Test(arguments: Pose.allCases.filter(\.inner))
-    func homeIsTheIPadsListWhenFlatAndTwoPagesWhenBent(_ pose: Pose) async throws {
-        let start = try await homeStart(on: pose)
+    /// is at the foot of the first page and clear of the fold. Home before a
+    /// virtual machine exists is the same page.
+    @Test(arguments: Pose.allCases.filter(\.inner), [true, false])
+    func homeIsTheIPadsListWhenFlatAndTwoPagesWhenBent(_ pose: Pose, withMachine: Bool) async throws {
+        let start = try await homeStart(on: pose, withMachine: withMachine)
         let band = try #require(pose.reading.division).frame
         if pose == .uprightFlat || pose == .turnedFlat {
-            let expected = try await homeStart(on: pose, plain: true)
+            let expected = try await homeStart(on: pose, withMachine: withMachine, plain: true)
             #expect(near(start, expected), "\(pose): Start is at \(start), not as with no hinge at \(expected)")
         } else {
             #expect(!start.intersects(band), "\(pose): Start is on the fold at \(start)")

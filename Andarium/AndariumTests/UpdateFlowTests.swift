@@ -563,7 +563,7 @@ final class UpdateFlowTests {
         #expect(model.busy?.title == "Erasing virtual machine")
         #expect(await eventually { model.busy == nil })
         #expect(driver.erased == 1)
-        // No guest: Home shows the specs page, with no notice that the guest
+        // No guest: Home shows the choices for a new one, with no notice that the guest
         // was erased.
         #expect(model.guest == nil)
         #expect(model.notice == nil)

@@ -3862,28 +3862,6 @@
         }
       }
     },
-    "Choose what it runs with. You can change these later." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンの構成を選んでください。あとで変更できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择它的配置。之后可以更改。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇它的配置。之後可以更改。"
-          }
-        }
-      }
-    },
     "Choose what to do with the unfinished update below. The app opens once Android has started." : {
       "localizations" : {
         "ja" : {
@@ -10243,29 +10221,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在傳送第%1$lld部分，共%2$lld部分…"
-          }
-        }
-      }
-    },
-    "Set up your virtual machine" : {
-      "comment" : "The title of the specs page, the first screen before any virtual machine exists.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仮想マシンを準備"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "设置你的虚拟机"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定你的虛擬機器"
           }
         }
       }

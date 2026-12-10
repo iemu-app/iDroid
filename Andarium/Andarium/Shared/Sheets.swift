@@ -5,13 +5,14 @@ import SwiftUI
 
 /// Edit on Home's System section: the guest's vCPUs and memory on their
 /// rulers, with the limits of the device. Save applies them; they take effect
-/// when the guest next starts.
+/// when the guest next starts, or before a guest exists when Start sets it
+/// up (`AppModel.choices`).
 struct SystemSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Guest?
 
-    private var current: Guest { model.guest ?? Guest.fresh(on: model.host) }
+    private var current: Guest { model.choices }
 
     private var draftBinding: Binding<Guest> {
         Binding(get: { draft ?? current }, set: { draft = $0 })
@@ -43,8 +44,8 @@ struct SystemSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         if let draft {
-                            model.guest?.cores = draft.cores
-                            model.guest?.memoryMiB = draft.memoryMiB
+                            model.choices.cores = draft.cores
+                            model.choices.memoryMiB = draft.memoryMiB
                         }
                         dismiss()
                     }
@@ -55,7 +56,7 @@ struct SystemSheet: View {
         }
         .presentationDetents([.height(470)])
         .presentationSizing(FixedSheetSizing(width: 540, height: 480))
-        .onAppear { draft = model.guest }
+        .onAppear { draft = model.choices }
     }
 }
 

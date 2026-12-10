@@ -160,7 +160,7 @@ struct LifecycleTests {
         #expect(!life.startsAtLaunch(host: ipad, plan: .unfinishedUpdate(to: "r2", canRetry: true, canRestore: true)))
         #expect(!life.startsAtLaunch(host: ipad, plan: .unfinishedUpdate(to: "r2", canRetry: false, canRestore: false)))
         #expect(!life.startsAtLaunch(host: ipad, plan: .blocked(.olderAndroid)))
-        // No guest: the specs page.
+        // No guest: Home, whose Start sets one up.
         #expect(!Lifecycle(guest: nil).startsAtLaunch(host: ipad, plan: .normal))
         // Less room than Android's first start needs, though a start's reserve fits.
         var short = ipad

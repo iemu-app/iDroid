@@ -361,16 +361,13 @@ struct FoldScreensTests {
         #expect(turned.first == rect(0, 82, 669, 373.5))
     }
 
-    @Test func bentSpecsPageSitsOnAHalfAndACardIsNeverPaddedOutward() throws {
+    @Test func aBentCardIsNeverPaddedOutward() throws {
         let book = try #require(FoldHalves(reading(.upright(bent: true), statusBarHidden: false)))
-        #expect(book.area(for: .specs) == book.card)
-        let standing = try #require(FoldHalves(reading(.turned(bent: true), statusBarHidden: false)))
-        #expect(standing.area(for: .specs) == standing.card)
         // A navigation bar takes the top 60 points of the space: a view keeps
         // to its area, and is never padded outward.
         let space = CGRect(x: 0, y: 60, width: 867, height: 575)
         #expect(book.insets(for: .card, in: space).trailing == space.maxX - book.card.maxX)
-        let around = book.insets(for: .specs, in: space)
+        let around = book.insets(for: .boot, in: space)
         #expect(around.top >= 0 && around.leading >= 0 && around.bottom >= 0 && around.trailing >= 0)
         // A space of the half's own leaves no padding.
         #expect(book.insets(for: .card, in: book.card) == FoldInsets())
@@ -388,7 +385,6 @@ struct FoldScreensTests {
         for pose in [Pose.upright(bent: true), .turned(bent: true)] {
             let halves = try #require(FoldHalves(reading(pose, statusBarHidden: false)))
             #expect(halves.area(for: .card) == halves.card)
-            #expect(halves.area(for: .specs) == halves.card)
         }
     }
 
@@ -397,7 +393,7 @@ struct FoldScreensTests {
             let read = reading(pose, statusBarHidden: false)
             let band = try #require(read.division?.frame)
             let halves = try #require(FoldHalves(read))
-            for screen in [FoldScreen.card, .boot, .specs] {
+            for screen in [FoldScreen.card, .boot] {
                 #expect(!halves.area(for: screen).intersects(band), "\(screen) bent \(pose)")
             }
         }

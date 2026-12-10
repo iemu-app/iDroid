@@ -340,7 +340,7 @@ struct AppEntry {
     /// An automation launch creates the guest if there is none, erases it
     /// when asked, and starts it. The person's launch starts Android where
     /// there is a guest and Home has nothing to say first; without a guest it
-    /// shows the specs page.
+    /// shows Home, whose Start sets one up.
     @MainActor
     func applyDeferred(to model: AppModel) async {
         let launch = overrides

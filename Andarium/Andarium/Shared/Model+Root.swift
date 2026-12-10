@@ -13,7 +13,9 @@ import Foundation
 extension AppModel {
     /// The switch as Home shows it: on is the person's choice, and a pause that
     /// the application put on root after a failed start does not turn it off.
-    var rootOn: Bool { guest?.root.on ?? false }
+    /// Before a guest exists it is the choice Start sets the guest up with
+    /// (`choices`).
+    var rootOn: Bool { choices.root.on }
 
     /// What Home owes the person about root, if anything.
     var rootAttention: RootState.Attention? { guest?.root.attention }
@@ -22,13 +24,13 @@ extension AppModel {
     /// next start; turning it on asks first (`rootWarningShowing`), and the
     /// switch stays off until the person confirms.
     func setRoot(_ on: Bool) {
-        guard guest != nil, rootAvailable else { return }
+        guard rootAvailable else { return }
         if on {
             guard !rootOn else { return }
             rootWarningShowing = true
         } else {
             guard rootOn || rootAttention != nil else { return }
-            guest?.root.setOn(false)
+            choices.root.setOn(false)
             rootPeriod &+= 1
             persistNow()
         }
@@ -37,8 +39,8 @@ extension AppModel {
     /// The warning's Turn On.
     func confirmRoot() {
         rootWarningShowing = false
-        guard guest != nil, rootAvailable else { return }
-        guest?.root.setOn(true)
+        guard rootAvailable else { return }
+        choices.root.setOn(true)
         rootPeriod &+= 1
         persistNow()
     }

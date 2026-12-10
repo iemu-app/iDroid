@@ -5,10 +5,10 @@ import Foundation
 import Testing
 @testable import Andarium
 
-/// The specs page sets the virtual machine up with its choices and starts
-/// Android; the person's launch starts Android at once unless Home has
-/// something to say first; and the session's Factory Reset powers Android off,
-/// erases the virtual machine and shows the specs page with the choices it had.
+/// Home before a guest exists sets the virtual machine up with its choices
+/// and starts Android; the person's launch starts Android at once unless Home
+/// has something to say first; and the session's Factory Reset powers Android
+/// off, erases the virtual machine and shows Home with the choices it had.
 @MainActor
 struct SpecsAndLaunchTests {
     private let host = HostDevice(
@@ -47,9 +47,9 @@ struct SpecsAndLaunchTests {
         return (model, driver)
     }
 
-    // MARK: The specs page
+    // MARK: Home before a guest exists
 
-    @Test func theSpecsPageStartsFromTheHostsDefaultsAndItsStartSetsUpAndStarts() async {
+    @Test func homeWithoutAGuestStartsFromTheHostsDefaultsAndItsStartSetsUpAndStarts() async {
         let (model, driver) = make(nil, plan: .firstStart)
         #expect(model.specs == Guest.fresh(on: host))
         #expect(model.specs.microphone == .ask && model.specs.camera == .ask && model.specs.location == .ask)
@@ -72,7 +72,29 @@ struct SpecsAndLaunchTests {
         #expect(model.specsDraft == nil && model.specsPrefill == nil)
     }
 
-    @Test func choosingOnOnTheSpecsPageAsksIOSThere() {
+    /// Root and the network are rows of Home before a guest exists too: the
+    /// new guest's first boot already has them.
+    @Test func rootAndTheNetworkChosenBeforeAGuestExistsAreTheNewGuests() async {
+        let (model, driver) = make(nil, plan: .firstStart)
+        model.rootAvailable = true
+        model.rootKind = .kernelSU
+        model.setRoot(true)
+        // Root asks first, and stays off until the person confirms.
+        #expect(model.rootWarningShowing && !model.rootOn)
+        model.confirmRoot()
+        model.setNetworkMode(.transparentProxy)
+        #expect(model.guest == nil)
+        #expect(model.rootOn && model.networkMode == .transparentProxy)
+        #expect(model.specs.root.on && model.specs.network == .transparentProxy)
+
+        model.createFromSpecs()
+        #expect(await eventually { !driver.begun.isEmpty })
+        #expect(model.guest?.root.on == true && model.guest?.network == .transparentProxy)
+        #expect(driver.begunGuests.first?.root.on == true)
+        #expect(driver.begunGuests.first?.network == .transparentProxy)
+    }
+
+    @Test func choosingOnOnHomeWithoutAGuestAsksIOSThere() {
         let (model, _) = make(nil)
         let fake = FakeMicrophone(.notAsked)
         model.microphone = MicrophoneController(model: model, source: fake) { _ in }
@@ -128,7 +150,7 @@ struct SpecsAndLaunchTests {
         ended.0.notice = .sessionEnded(SessionEndNotice(title: "Android stopped", text: "It panicked."))
         staysHome(ended.0, ended.1, "an earlier run that ended badly")
         let none = make(nil)
-        staysHome(none.0, none.1, "no guest: the specs page")
+        staysHome(none.0, none.1, "no guest: Home's choices for a new one")
         // iOS closing Andarium in the background is no reason to wait.
         let closed = make(Guest.fresh(on: host))
         closed.0.notice = .closedInBackground
@@ -199,8 +221,8 @@ struct SpecsAndLaunchTests {
 
     /// Android's Erase all data ends the run with the runtime's own result:
     /// the guest is released, and Andarium erases the virtual machine and
-    /// shows the specs page with the choices it had.
-    @Test func androidsEraseAllDataErasesTheVirtualMachineAndShowsTheSpecsPage() async {
+    /// shows Home with the choices it had.
+    @Test func androidsEraseAllDataErasesTheVirtualMachineAndShowsItsChoicesOnHome() async {
         let end = LiveRuntime.runEnd(
             result: Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET), memoryMiB: 2560, stoppedByUser: false)
         #expect(end.factoryReset && end.released && !end.poweredOff && !end.rescuePrompt && end.phase == .home)
@@ -221,7 +243,7 @@ struct SpecsAndLaunchTests {
         #expect(model.alert == nil)
         let specs = model.specs
         #expect(specs.cores == 3 && specs.microphone == .on && specs.camera == .off && specs.usedBytes == 0)
-        // Nothing starts until the specs page's Start.
+        // Nothing starts until Home's Start.
         #expect(driver.begun.count == 1)
     }
 

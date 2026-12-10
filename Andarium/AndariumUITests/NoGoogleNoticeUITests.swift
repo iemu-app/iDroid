@@ -8,7 +8,7 @@ import XCTest
 /// The first start: the launch gives the application a guest instance of its
 /// own (`ANDARIUM_GUEST_INSTANCE`, a folder in the Simulator's container that
 /// no other launch uses), so there is no virtual machine; the test starts one
-/// from the specs page, finds the panel last in the boot screen's column, below its
+/// from Home's Start, finds the panel last in the boot screen's column, below its
 /// first-run note, while the real runtime boots Android on the Simulator's
 /// software renderer, and waits for the boot to end, which takes the screen and
 /// the panel away.
@@ -27,9 +27,9 @@ final class NoGoogleNoticeUITests: XCTestCase {
         app.launchEnvironment["ANDARIUM_GUEST_INSTANCE"] = "no-google-notice-\(UUID().uuidString.prefix(8))"
         app.launch()
 
-        // No virtual machine yet: the specs page's Start sets one up and starts it.
-        let start = app.buttons["specs-start"]
-        XCTAssertTrue(start.waitForExistence(timeout: 120), "there is no specs page")
+        // No virtual machine yet: Home's Start sets one up and starts it.
+        let start = app.buttons["home-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 120), "there is no Start on Home")
         start.tap()
 
         // The first start's boot screen: its own note, and below it the panel.

@@ -101,7 +101,7 @@ public struct Guest: Equatable, Codable, Sendable {
     public var usedGiB: Double { Double(usedBytes) / Double(Limits.bytesPerGiB) }
 
     /// The same choices with nothing in it: what Android's own factory reset
-    /// leaves behind, and what the specs page offers after a factory reset.
+    /// leaves behind, and what Home offers after a factory reset.
     public var erased: Guest {
         var guest = self
         guest.usedBytes = 0

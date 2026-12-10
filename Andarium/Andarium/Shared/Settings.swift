@@ -190,7 +190,7 @@ struct SessionSettingsSheet: View {
 
     // MARK: Permissions
 
-    /// The permission rows of Home and the specs page (`PermissionRowState`)
+    /// The permission rows of Home (`PermissionRowState`)
     /// and Haptics. The location, the microphone and the haptics change at
     /// once; the camera changes at once only where the run's Android follows a
     /// change (its release says so to the runtime), and the notes say what
@@ -250,7 +250,7 @@ struct SessionSettingsSheet: View {
     // MARK: Factory Reset
 
     /// Factory Reset, last: confirmed, Android powers off, the virtual machine
-    /// is erased and the specs page shows with its choices
+    /// is erased and Home shows with its choices
     /// (`AppModel.factoryResetFromSettings`).
     private var factoryReset: some View {
         Section {

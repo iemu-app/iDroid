@@ -6,7 +6,10 @@ import SwiftUI
 /// The screen while no guest runs: the guest's storage, processors and memory,
 /// its options and Start. A launch starts Android at once unless Home has
 /// something to say first (`AppModel.startAtLaunch`), so it shows mostly after
-/// Android powers off. Without a guest it is the specs page (`SpecsView`).
+/// Android powers off. Before a guest exists it is the same page: its rows are
+/// the choices Start sets the guest up with (`AppModel.choices`, prefilled
+/// with the host's defaults or, after a factory reset, the choices the guest
+/// had), and Start sets it up and starts Android.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,11 +23,9 @@ struct HomeView: View {
             GeometryReader { geo in
                 let wide = geo.size.width >= 700
                 Group {
-                    if model.guest != nil, let fold = model.fold,
-                        let pages = HomePages(fold, frame: geo.frame(in: .global))
-                    {
+                    if let fold = model.fold, let pages = HomePages(fold, frame: geo.frame(in: .global)) {
                         pagesLayout(pages)
-                    } else if model.guest != nil {
+                    } else {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 if wide && geo.size.width > geo.size.height {
@@ -44,8 +45,6 @@ struct HomeView: View {
                             }
                         }
                         .safeAreaBar(edge: .bottom) { startBar(wide: wide) }
-                    } else {
-                        SpecsView()
                     }
                 }
             }
@@ -261,7 +260,13 @@ struct HomeView: View {
                 title: SnapshotWords.unfinishedTitle, text: text
             )
         }
-        if model.lowSpace {
+        if model.guest == nil, !model.canCreate {
+            NoticeCard(
+                symbol: "externaldrive.badge.exclamationmark", color: .orange,
+                title: StartSpaceWords.title,
+                text: String(localized: "Setting up the virtual machine needs \(Formats.size(bytes: model.createRequirementBytes)) of free space. This \(model.host.name) has \(Formats.size(bytes: model.host.freeStorageBytes)). Free up space in Settings › General › \(model.host.name) Storage.")
+            )
+        } else if model.lowSpace {
             NoticeCard(
                 symbol: "externaldrive.badge.exclamationmark", color: .orange,
                 title: String(localized: "\(Formats.size(bytes: model.host.freeStorageBytes)) free on this \(model.host.name)"),
@@ -379,13 +384,18 @@ struct HomeView: View {
     }
 }
 
-/// The main action starts Android normally.
+/// The main action starts Android normally; before a guest exists it sets
+/// the guest up with Home's choices first (`AppModel.createFromSpecs`).
 struct StartButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         Button {
-            model.start(.normal)
+            if model.guest == nil {
+                model.createFromSpecs()
+            } else {
+                model.start(.normal)
+            }
         } label: {
             Label(title, systemImage: "play.fill")
                 .frame(maxWidth: .infinity)
@@ -399,12 +409,18 @@ struct StartButton: View {
         .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .capsule)
         .opacity(blocked ? 0.4 : 1)
         .disabled(blocked)
+        .accessibilityIdentifier("home-start")
     }
 
-    private var blocked: Bool { !model.plan.allowsStart || !model.host.runsGuestGraphics }
+    private var blocked: Bool {
+        guard model.host.runsGuestGraphics else { return true }
+        guard model.guest != nil else { return !model.canCreate || model.busy != nil }
+        return !model.plan.allowsStart
+    }
 
     private var title: String {
-        guard model.guest != nil, model.plan.allowsStart else { return String(localized: "Start") }
+        guard model.guest != nil else { return String(localized: "Start and set up") }
+        guard model.plan.allowsStart else { return String(localized: "Start") }
         switch model.bootKind(.normal) {
         case .firstStart: return String(localized: "Start and set up")
         case .upgrade: return String(localized: "Update and start")
@@ -607,11 +623,16 @@ struct UnfinishedUpdateCard: View {
 }
 
 /// Erasing the guest: the one row, in a card of its own after the sections,
-/// with no heading and the spacing the other cards have.
+/// with no heading and the spacing the other cards have. There is none before
+/// a guest exists.
 struct EraseCard: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.guest != nil { button }
+    }
+
+    private var button: some View {
         Button {
             model.confirmingErase = true
         } label: {

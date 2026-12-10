@@ -53,7 +53,7 @@ public struct Lifecycle: Equatable, Sendable {
     }
 
     /// Erase guest: nothing is left of the guest, its choices included, and
-    /// the application shows the specs page, as before the first one was set
+    /// Home shows the choices for a new one, as before the first one was set
     /// up.
     public mutating func erase() {
         guest = nil

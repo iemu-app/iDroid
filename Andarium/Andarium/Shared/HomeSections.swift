@@ -167,27 +167,29 @@ struct RowDivider: View {
 /// choices (`ResolutionRow`), and on a tablet PC mode follows it
 /// (`LauncherDesktopRow`); Storage states what the guest's data takes;
 /// Snapshots states how many there are and the space they use, with Manage
-/// opening them.
+/// opening them. Before a guest exists CPU and memory and Resolution are the
+/// choices Start sets it up with (`AppModel.choices`), and there is no
+/// Storage or Snapshots yet.
 struct SystemSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let guest = model.guest {
-            HomeSection(title: "Virtual machine") {
-                SystemRow(
-                    symbol: "cpu", title: String(localized: "CPU and memory"), subtitle: Self.summary(of: guest),
-                    button: SystemRowButton(
-                        title: SystemRowButton.edit, identifier: "home-system-edit",
-                        accessibilityName: String(localized: "Edit system"),
-                        action: { model.sheet = .system }
-                    )
+        HomeSection(title: "Virtual machine") {
+            SystemRow(
+                symbol: "cpu", title: String(localized: "CPU and memory"), subtitle: Self.summary(of: model.choices),
+                button: SystemRowButton(
+                    title: SystemRowButton.edit, identifier: "home-system-edit",
+                    accessibilityName: String(localized: "Edit system"),
+                    action: { model.sheet = .system }
                 )
+            )
+            RowDivider()
+            ResolutionRow()
+            if LauncherDesktopRow.offered(model) {
                 RowDivider()
-                ResolutionRow()
-                if LauncherDesktopRow.offered(model) {
-                    RowDivider()
-                    LauncherDesktopRow()
-                }
+                LauncherDesktopRow()
+            }
+            if let guest = model.guest {
                 RowDivider()
                 StorageRow(guest: guest)
                 RowDivider()
@@ -387,7 +389,7 @@ struct HighRefreshNote: View {
 
 /// What the guest may use of this device: the location, the microphone and the
 /// camera, each Off, Ask or On (`PermissionChoice`), and the haptics on a
-/// device that has them. Home, the specs page and the session's Settings show
+/// device that has them. Home and the session's Settings show
 /// the same rows (`PermissionRowState`). The motion sensors are always the
 /// guest's where the device has them, so there is no row for them.
 struct CapabilitiesSection: View {
@@ -448,7 +450,7 @@ enum PermissionWords {
 
     /// That the last change of the camera waits for the next start
     /// (`CameraModeChange.nextStart`): the session's Settings says so, since
-    /// Home and the specs page show only before a run.
+    /// Home shows only before a run.
     static let cameraNextStart = String(localized: "A change of Camera applies the next time the virtual machine starts.")
 
     /// The notes under the rows of the session's Settings.
@@ -476,7 +478,7 @@ struct PermissionRowState {
 }
 
 extension AppModel {
-    /// The row of `device`, as Home, the specs page and Settings draw it.
+    /// The row of `device`, as Home and Settings draw it.
     func permissionRow(_ device: GuestDevice) -> PermissionRowState {
         switch device {
         case .location:
@@ -523,7 +525,7 @@ struct PermissionMenu: View {
     }
 }
 
-/// A permission row of Home and the specs page: the tile, the title and its
+/// A permission row of Home: the tile, the title and its
 /// line, and the menu.
 struct PermissionRow: View {
     let state: PermissionRowState
@@ -668,9 +670,7 @@ struct HomePerformanceSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.guest != nil,
-            model.highRefreshOffered || model.translatedLibrariesAvailable || model.jitAvailable
-        {
+        if model.highRefreshOffered || model.translatedLibrariesAvailable || model.jitAvailable {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Performance").homeSectionHeading()
                 VStack(alignment: .leading, spacing: Self.groupSpacing) {

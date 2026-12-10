@@ -127,7 +127,7 @@ every screen is laid out as on an iPad of the same size and shape.
   notices above them.
 - **Other screens.** Bent, Home is one page each side of the fold; flat it is
   Home as on an iPad, one scrolling list with Start at the foot of the screen.
-  Flat, the specs page, the boot, the busy, low-space and end cards, and the cards
+  Flat, the boot, the busy, low-space and end cards, and the cards
   inside a sheet (the system's) are laid out as on a display with no hinge,
   centred in the safe area as the Start bar and the system's alerts are. While
   the device is bent they keep to the half where the system puts its alerts,
@@ -414,21 +414,22 @@ control out.
   a thousand positions: it labels only the round numbers of gibibytes that do
   not touch and draws the ticks that have room (`RulerThinning`), and
   VoiceOver's increment and decrement then move to the next labelled one.
-- **Launch and setup.** Without a guest, Home is the specs page
-  (`SpecsView`): processors, memory, resolution and the permissions, from the
-  host's defaults (`Guest.fresh`), or after a factory reset (the session's,
-  or Android's own) from the choices the guest had; its Start sets the guest
-  up and starts Android.
+- **Launch and setup.** Without a guest, Home is the same page, its rows the
+  choices Start sets the guest up with (`AppModel.choices`): from the host's
+  defaults (`Guest.fresh`), or after a factory reset (the session's, or
+  Android's own) from the choices the guest had. There is no Storage,
+  Snapshots or Erase yet; its Start ("Start and set up") sets the guest up and
+  starts Android, Root and Network included.
   The person's own launch with a guest starts Android at once unless Home has
   something to say first (`Lifecycle.startsAtLaunch`,
   `AppModel.startAtLaunch`); a harness launch starts only as it states
   ([Automation](#automation)). Home shows then, and after Android powers off.
   Factory Reset, last in the session's Settings, asks first, then powers
-  Android off, erases the guest as Erase virtual machine does and shows the
-  specs page. Android's own Erase all data ends the run before the guest boots
+  Android off, erases the guest as Erase virtual machine does and shows Home
+  with the guest's choices. Android's own Erase all data ends the run before the guest boots
   again (`KERNARIUM_RUNTIME_RESULT_FACTORY_RESET`, `RunEnd.factoryReset`):
-  the guest is released, and Andarium erases it in the same way and shows the
-  specs page; an erase that fails says so, and the next start ends the same
+  the guest is released, and Andarium erases it in the same way and shows
+  Home; an erase that fails says so, and the next start ends the same
   way.
 - **Storage.** A guest's files live in `Library/Guest/` of the application's
   container behind `GuestStorage`. The system disk is Android's, read-only, and
