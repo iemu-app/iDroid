@@ -77,14 +77,32 @@ struct NowPlayingTests {
 }
 
 /// Opt-in real-guest test of the guest's Now Playing bridge: with
-/// `ANDARIUM_NOW_PLAYING_TESTS=1`, `ANDARIUM_START=normal` and a guest that
-/// runs the test player (`app.iemu.idroid.nowtest`, which logs every control it
-/// takes), the application's own session follows the player, and the
-/// controls it sends reach the player and come back as its new state.
+/// `ANDARIUM_NOW_PLAYING_TESTS=1` and `ANDARIUM_START=normal`, the test starts
+/// DeviceChecker's `now_playing_timeline` player, which activates its media
+/// session with no playback state, waits 2 s, buffers 1 s and then plays,
+/// as Media3 does, and logs every control it takes. The application's own
+/// session follows the player from the buffering on, and the controls it
+/// sends reach the player and come back as its new state.
 @Suite(.serialized)
 struct NowPlayingGuestTests {
     private static var enabled: Bool { ProcessInfo.processInfo.environment["ANDARIUM_NOW_PLAYING_TESTS"] == "1" }
-    private static let player = "app.iemu.idroid.nowtest"
+    private static let player = "app.iemu.idroid.devicechecker"
+
+    private func readyOperations() async throws -> AdbGuestOperations {
+        let store = AppEntry.fromArguments().adbKeyStore
+        let deadline = ContinuousClock.now + .seconds(15 * 60)
+        while ContinuousClock.now < deadline {
+            if let identity = try? store.existingIdentity() {
+                let operations = AdbGuestOperations(identity: identity, clock: GuestRunClock(), device: "device", run: GuestRunMark.random())
+                if let booted = try? await operations.shell("getprop sys.boot_completed"), booted.text.hasPrefix("1") {
+                    return operations
+                }
+            }
+            try await Task.sleep(for: .seconds(5))
+        }
+        Issue.record("Android did not finish booting in 15 minutes")
+        throw CancellationError()
+    }
 
     /// Waits up to `seconds` for the application's session to satisfy `condition`.
     @MainActor
@@ -104,7 +122,12 @@ struct NowPlayingGuestTests {
         guard Self.enabled else { return }
         let runtime = try #require(AndariumProcess.shared.model.driver as? LiveRuntime)
         let nowPlaying = runtime.hostServices.nowPlaying
-        let playing = try await wait(nowPlaying, seconds: 900, "of the playing test player") {
+        let operations = try await readyOperations()
+        _ = try await operations.shell("logcat -c")
+        _ = try await operations.shell(
+            "am start -S -n app.iemu.idroid.devicechecker/.MainActivity --es run now_playing_timeline --ez clear true")
+        // The session is active without a state for 2 s first: the bridge must still find it.
+        let playing = try await wait(nowPlaying, seconds: 90, "of the playing test player") {
             $0?.package == Self.player && $0?.state == .playing
         }
         #expect(playing?.title == "iDroid test tone")
