@@ -1192,12 +1192,6 @@ extern "C" int kernarium_runtime_loader_shared_storage_changed(
         runtime->shared_storage_changed(paths, count);
 }
 
-extern "C" int kernarium_runtime_loader_set_held_video_layers(int on)
-{
-    const kernarium_runtime_api* runtime = api();
-    return runtime == nullptr ? -ENODEV : runtime->set_held_video_layers(on);
-}
-
 extern "C" int kernarium_runtime_loader_set_camera_mode(uint32_t mode)
 {
     const kernarium_runtime_api* runtime = api();

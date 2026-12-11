@@ -6,8 +6,5 @@
 # product-owned driver options get a type those readers are allowed to see.
 vendor.mesa.    u:object_r:vendor_mesa_prop:s0
 
-# Whether a host holds the display (idroid_display_prop.te).
-vendor.idroid.display_held    u:object_r:vendor_idroid_display_prop:s0 exact bool
-
 # The fingerprint HAL's record of the users' secure IDs (hal_fingerprint_default.te).
 persist.vendor.andarium.fingerprint.    u:object_r:vendor_andarium_fingerprint_prop:s0

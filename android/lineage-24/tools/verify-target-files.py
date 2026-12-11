@@ -5874,8 +5874,6 @@ VSOCK_TYPES_WITHOUT_LISTEN = frozenset({
     "aisealhostservice", "hal_graphics_composer_default", "libcuttlefish_rild", "storageproxyd_system",
     "tombstone_transmit",
 })
-# The fork's composer also listens, for a host that holds the display (5564).
-VSOCK_TYPES_WITHOUT_LISTEN -= {"hal_graphics_composer_default"}
 # service.adb.listen_addrs moves adbd's own listener: only init and these domains set it, and no adb shell or
 # installed application does.
 ADB_LISTEN_ADDRS_PROPERTY = "service.adb.listen_addrs"

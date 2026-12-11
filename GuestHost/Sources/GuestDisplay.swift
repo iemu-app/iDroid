@@ -51,7 +51,7 @@ struct GuestVideoLayer: Equatable {
 /// each as it arrives.
 final class GuestVideoView: UIView {
     private let holder = CALayer()
-    /// What shows the pictures, which picture in picture also shows.
+    /// What shows the pictures.
     let display = AVSampleBufferDisplayLayer()
     private var shown: CVPixelBuffer?
     private var format: CMVideoFormatDescription?
@@ -215,9 +215,9 @@ struct GuestDisplayView: UIViewControllerRepresentable {
     /// the touch as well, from its start to its end. The view keeps it all
     /// the same. Nil gives the guest none.
     var regionTouchCopy: (@MainActor (_ region: UInt32, _ point: CGPoint) -> Bool)?
-    /// Told when the view of the largest video layer shown changes, nil when
-    /// none is shown, for picture in picture.
-    var videoViewDidChange: (@MainActor (GuestVideoView?) -> Void)?
+    /// Told when the display comes to show a video layer, or no longer
+    /// shows any.
+    var videoShownDidChange: (@MainActor (Bool) -> Void)?
     /// The hardware keyboard and mouse. A display with one takes the keys the
     /// system delivers to it and the system pointer's hover, buttons and
     /// scroll; a display without leaves them to the system, as Kernarium's
@@ -257,7 +257,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         controller.accessibilityContent = accessibility?.content
         controller.displayLayerView = displayLayerView
         controller.regionTouchCopy = regionTouchCopy
-        controller.videoViewDidChange = videoViewDidChange
+        controller.videoShownDidChange = videoShownDidChange
         return controller
     }
 
@@ -268,7 +268,7 @@ struct GuestDisplayView: UIViewControllerRepresentable {
         let view = controller.metalView
         controller.displayLayerView = displayLayerView
         controller.regionTouchCopy = regionTouchCopy
-        controller.videoViewDidChange = videoViewDidChange
+        controller.videoShownDidChange = videoShownDidChange
         view.contactDidChange = contactDidChange
         view.scale = scale
         view.hardwareInput = hardwareInput
@@ -302,9 +302,9 @@ final class GuestDisplayViewController: UIViewController {
     let metalView: GuestMetalView
     var displayLayerView: (@MainActor (UInt32) -> UIView?)?
     var regionTouchCopy: (@MainActor (UInt32, CGPoint) -> Bool)?
-    var videoViewDidChange: (@MainActor (GuestVideoView?) -> Void)?
-    /// The view of the largest video layer shown, last told.
-    private weak var primaryVideoView: GuestVideoView?
+    var videoShownDidChange: (@MainActor (Bool) -> Void)?
+    /// Whether a video layer was shown, last told.
+    private var videoShown = false
     /// The views of the display's regions and video layers, under the guest's
     /// display.
     private let layerHost = UIView()
@@ -424,12 +424,9 @@ final class GuestDisplayViewController: UIViewController {
             shownRegionViews = shown
             accessibilityContent?.displayRegionsDidChange()
         }
-        let primary = videoViews.values.max {
-            $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height
-        }
-        if primary !== primaryVideoView {
-            primaryVideoView = primary
-            videoViewDidChange?(primary)
+        if videoViews.isEmpty == videoShown {
+            videoShown = !videoViews.isEmpty
+            videoShownDidChange?(videoShown)
         }
     }
 

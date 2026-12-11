@@ -82,6 +82,8 @@ Presentation:
   no client is connected.
 - The native presenter can mirror the display to the application
   (`darwin/device/gpu/frame_tap.hpp`), as the Picture in Picture window needs.
+  The mirror is the guest's own frame: neither the regions nor the video
+  layers the host shows itself are in it.
 - A guest cannot tell a presented frame from a discarded one.
 
 Guest-visible guarantees:
@@ -318,13 +320,12 @@ version 1 submit ("KDL1") is still accepted unchanged.
   resource, no backing, not decoded), prints a one-line summary to stderr
   every 300 lookups and at a reset, and writes each lookup to
   `UML_GPU_DISPLAY_ACTIVITY_LOG` when it is set.
-- While the application holds the guest's display for picture in picture
-  (`set_held_video_layers`, runtime API 47), the guest's requests wait behind
-  the GPU hold, and its composer sends the same lists on vsock port 5564
-  instead, framed by a little-endian length. The runtime resolves their video
-  layers against the picture index by the backing the device noted for each
-  resource (`held_layer_reader.hpp`) and hands them to the video layers
-  callback on the main thread; no frame shows the regions meanwhile.
+- `set_held_video_layers` (runtime API 47) reads display-layers lists that a
+  composer sends on vsock port 5564 while the GPU is held, framed by a
+  little-endian length, resolves their video layers against the picture index
+  by the backing the device noted for each resource (`held_layer_reader.hpp`)
+  and hands them to the video layers callback on the main thread. The Android
+  image's composer has no such listener and no application calls it.
 - A display-layers context holds no resource: attaching an existing resource
   to it, or detaching any, succeeds and changes nothing, since the guest
   kernel does both when the composer imports a buffer to learn its resource
@@ -353,8 +354,6 @@ AndariumCore), and a guest without the listener refuses.
   the next 100 ms after the last answer came, or twice as long as that answer
   took if longer, keeps its last picture while the host cannot draw, and gives
   up on a request unanswered for 1 s.
-- While the host shows only its picture in picture (`sys.idroid.drawing`
-  false), nothing the guest renders finishes, so a capture fails at once.
 - The host answers one request at a time, from what is on screen: the view
   under the region, and over the display the native launcher's views without
   an app's opening or closing motion, a drawing of a keyboard where the

@@ -21,10 +21,6 @@ capture as it was. A mirror never waits: it composes with its newest picture
 and asks for the next 100 ms after the last answer, or twice as long as that
 answer took if longer, the stream waking it to compose again when the next
 one comes or is due. With no host connected nothing is asked.
-
-While the host shows only its picture in picture (sys.idroid.drawing is
-false), the GPU is the host's and nothing the guest renders finishes until it
-returns, so a capture fails at once with WOULD_BLOCK instead of waiting.
 ---
  services/surfaceflinger/Android.bp            |   1 +
  .../include/compositionengine/HostPictures.h  |  56 ++
@@ -36,9 +32,9 @@ returns, so a capture fails at once with WOULD_BLOCK instead of waiting.
  services/surfaceflinger/HostCaptureProtocol.h | 214 ++++++
  services/surfaceflinger/LayerFE.cpp           |  36 +
  services/surfaceflinger/LayerFE.h             |   5 +
- services/surfaceflinger/SurfaceFlinger.cpp    | 117 +++-
+ services/surfaceflinger/SurfaceFlinger.cpp    | 108 ++-
  services/surfaceflinger/SurfaceFlinger.h      |  13 +
- 12 files changed, 1322 insertions(+), 2 deletions(-)
+ 12 files changed, 1313 insertions(+), 2 deletions(-)
  create mode 100644 services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h
  create mode 100644 services/surfaceflinger/HostCapture.cpp
  create mode 100644 services/surfaceflinger/HostCapture.h
@@ -1378,7 +1374,7 @@ index 2f0fda60cc921169d2485a93e06ae574867e0153..9de26c349b58e0429a49d273342660ea
              compositionengine::LayerFE::LayerSettings&,
              compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
 diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
-index 9128394aa18b24846745d673566117732774fb07..e0d370b4844c4e62b622061bc6a70579d4233a95 100644
+index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b425116f54 100644
 --- a/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -154,6 +154,7 @@
@@ -1508,23 +1504,7 @@ index 9128394aa18b24846745d673566117732774fb07..e0d370b4844c4e62b622061bc6a70579
  void SurfaceFlinger::invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty) {
      const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
      for (const auto& [token, displayDevice] : displays) {
-@@ -8555,6 +8654,15 @@ void SurfaceFlinger::captureScreenCommon(ScreenshotArgs& args, ui::PixelFormat r
- 
-     args.captureListener = captureListener;
- 
-+    // While the host shows only its picture in picture (sys.idroid.drawing is
-+    // false), the GPU is the host's and nothing the guest renders finishes
-+    // until it returns: a capture fails at once instead of waiting.
-+    if (!base::GetBoolProperty("sys.idroid.drawing"s, true)) {
-+        ALOGD("Capture refused while the host holds the display");
-+        invokeScreenCaptureError(WOULD_BLOCK, captureListener);
-+        return;
-+    }
-+
-     auto result = setScreenshotSnapshotsAndDisplayState(args, reqPixelFormat);
-     if (!result.ok()) {
-         invokeScreenCaptureError(result.error(), captureListener);
-@@ -8888,6 +8996,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
+@@ -8888,6 +8987,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
      const bool enableLocalTonemapping =
              FlagManager::getInstance().local_tonemap_screenshots() && !args.preserveDisplayColors;
  
@@ -1533,7 +1513,7 @@ index 9128394aa18b24846745d673566117732774fb07..e0d370b4844c4e62b622061bc6a70579
      captureResults.capturedDataspace =
              pickBestDataspace(args.dataspace, args.colorMode, captureResults.capturedHdrLayers,
                                args.preserveDisplayColors);
-@@ -8927,7 +9037,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
+@@ -8927,7 +9028,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
      }
  
      auto present = [this, buffer = capturedBuffer, dataspace = captureResults.capturedDataspace,
@@ -1543,7 +1523,7 @@ index 9128394aa18b24846745d673566117732774fb07..e0d370b4844c4e62b622061bc6a70579
          std::unique_ptr<compositionengine::CompositionEngine> compositionEngine =
                  mFactory.createCompositionEngine();
          compositionEngine->setRenderEngine(mRenderEngine.get());
-@@ -8992,6 +9103,10 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
+@@ -8992,6 +9094,10 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
                                          .isSecure = args.isSecure,
                                          .enableLocalTonemapping = enableLocalTonemapping,
                                          .debugName = args.debugName});

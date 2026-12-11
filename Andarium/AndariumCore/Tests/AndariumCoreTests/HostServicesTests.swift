@@ -103,8 +103,10 @@ struct HostServicesTests {
             .nowPlayingCommand(.previous),
             .nowPlayingCommand(.stop),
             .nowPlayingCommand(.seek(milliseconds: 90_000)),
-            .pictureInPicture(active: true),
-            .pictureInPicture(active: false),
+            .displayMirror(on: true),
+            .displayMirror(on: false),
+            .sound(playing: true),
+            .sound(playing: false),
             .background,
             .shareTargets([.init(component: "com.example/.Share", label: "Example", icon: Data([1, 2])),
                            .init(component: "org.other/.Send", label: "其他", icon: Data())]),
@@ -265,6 +267,9 @@ struct HostServicesTests {
         #expect(try decoded(#"{"t":"screen.keep_on","on":true}"#) == [.screenKeepOn(true)])
         #expect(try decoded(#"{"t":"screen.keep_on","on":false}"#) == [.screenKeepOn(false)])
         #expect(throws: HostServicesMessage.Failure.malformed) { try decoded(#"{"t":"screen.keep_on"}"#) }
+        #expect(try decoded(#"{"t":"sound","playing":true}"#) == [.sound(playing: true)])
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decoded(#"{"t":"sound"}"#) }
+        #expect(throws: HostServicesMessage.Failure.malformed) { try decoded(#"{"t":"display.mirror","on":"yes"}"#) }
         #expect(try decoded(#"{"t":"nowplaying.command","action":"rewind"}"#)
             == [.unknown(type: "nowplaying.command")])
     }

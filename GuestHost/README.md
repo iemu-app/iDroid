@@ -69,6 +69,9 @@ Sources/GuestStopDelivery.swift        how an application delivers a run's host 
 Sources/LinuxKeyboard.swift            characters to Linux key codes
 Sources/ZstdUtil.swift                 streamed, sparse zstd decode
 Sources/MicrophonePermission.swift     the system microphone permission, read and requested
+Sources/GuestPictureInPicture.swift    the Picture in Picture window of the guest's whole
+                                       display, its anchor view and the runtime mirror's
+                                       relay
 Sources/MetalShaderCache.swift         the bound on Metal's per-application shader cache
 Sources/MesaShaderCache.swift          the place and size limit of Mesa's disk shader cache
 Sources/GuestProcessorLimit.swift      the vCPU count the applications default to and offer
@@ -197,6 +200,12 @@ Kernarium passes none.
 - The applications build with the same Swift settings (Swift 5 language mode,
   main-actor default isolation, approachable concurrency), because these
   sources rely on them.
-- Background running, picture in picture and the console are Kernarium's, and
-  stay in `Kernarium/Kernarium/`.
+- The Picture in Picture window (`GuestPictureInPicture`) is here: a floating
+  window of the guest's whole display, fed from the runtime's mirror of it
+  (`set_frame_sink`) at a slow rate while it is armed and a faster one while it
+  shows. Each application gives it its log prefix and whether the window's
+  playback audio session mixes with other audio, decides when it is wanted, and
+  is told when it starts, fails to start and stops; the window drops a
+  callback of an earlier run, or of a controller it has let go of. The
+  background policies and Kernarium's console stay in each application.
 - A change here is a change to both applications: build and test both.

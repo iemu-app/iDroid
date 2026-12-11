@@ -35,6 +35,7 @@ struct GuestLayer: View {
                     let centre = CGPoint(x: geo.frame(in: .global).midX, y: geo.frame(in: .global).midY)
                     ZStack {
                         Color.black.ignoresSafeArea()
+                        pictureInPictureAnchor
                         display
                             .frame(width: plan?.guest.width, height: plan?.guest.height)
                             .offset(x: plan.map { $0.guest.midX - centre.x } ?? 0, y: plan.map { $0.guest.midY - centre.y } ?? 0)
@@ -76,12 +77,24 @@ struct GuestLayer: View {
         return view
     }
 
+    /// Holds the layer of the Picture in Picture window in the view hierarchy,
+    /// behind the guest's display: iOS starts the window on its own only for a
+    /// layer that is on screen.
+    @ViewBuilder
+    private var pictureInPictureAnchor: some View {
+        if let runtime = model.driver as? LiveRuntime {
+            GuestPictureInPictureAnchor(window: runtime.pictureInPicture.window)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var display: GuestDisplayView {
         var display = GuestDisplayView(
             scale: model.resolution,
             accessibility: accessibility,
             // The application's views under the regions the guest leaves to
-            // it, and the video layers' view for picture in picture.
+            // it.
             displayLayerView: Self.regionView,
             // Android gets a copy of every touch on a view of its screen
             // that iOS draws, which its owner of the region drops: a web
@@ -90,7 +103,7 @@ struct GuestLayer: View {
             regionTouchCopy: { id, _ in
                 GuestWebViews.shared.copiesTouch(region: Int(id)) ?? (NativeLauncher.regionView(Int(id)) != nil)
             },
-            videoViewDidChange: { (model.driver as? LiveRuntime)?.videoViewDidChange($0) },
+            videoShownDidChange: { (model.driver as? LiveRuntime)?.videoShownDidChange($0) },
             // The hardware keyboard and mouse: the display takes the
             // keys and the system pointer, except while a sheet or an
             // alert needs them.
