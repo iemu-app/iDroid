@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "directory_watch.hpp"
 #include "host_form.hpp"
 #include "uml_darwin_files.h"
 #include "platform/descriptor.hpp"
@@ -9,8 +10,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -27,10 +31,18 @@ namespace uml::files {
  * workers make the calls that reach the file system, and its vCPU carriers
  * read and close directory snapshots on the guest kernel's stack, so none
  * keeps a large buffer on its own.
+ *
+ * A coherent mount (DARWIN_UML_HFS_MOUNT_COHERENT) hears what the host's own
+ * applications change in its share: the system's reports of the directory
+ * once such a mount exists (DirectoryWatch), and whatever else an
+ * application learns, through file coordination for one, become events
+ * (note_changes), which the guest kernel moves (events) once the notification
+ * descriptor (irq_fd) says some wait.
  */
 class HostDirectories final {
 public:
 	HostDirectories() = default;
+	~HostDirectories();
 	HostDirectories(const HostDirectories &) = delete;
 	HostDirectories &operator=(const HostDirectories &) = delete;
 
@@ -69,6 +81,7 @@ public:
 	int sync(int file) noexcept;
 	int allocate(int file, unsigned int mode, std::uint64_t offset,
 		     std::uint64_t length) noexcept;
+	int fgetattr(int file, darwin_uml_hfs_attributes &attributes) noexcept;
 
 	int opendir(int share, std::string_view path) noexcept;
 	long readdir(int directory, std::uint64_t position, void *buffer,
@@ -85,6 +98,24 @@ public:
 	int removexattr(int share, std::string_view path,
 			std::string_view name) noexcept;
 
+	/* The host changed `paths`, each a host path relative to the directory
+	 * shared as `tag`, '/'-separated, the empty path naming the directory
+	 * itself. Each coherent mount of the share gets an event of each, in
+	 * its own form of the names; a mount that would hold more than
+	 * max_pending_events paths, or that is given a path the guest cannot
+	 * name, gets one event of the whole share instead. Returns the number
+	 * of mounts that got events, -ENOENT when nothing is shared as `tag`,
+	 * or another negated Linux errno. With `whole`, each gets one event of
+	 * the whole share. */
+	int note_changes(std::string_view tag,
+			 std::span<const std::string_view> paths,
+			 bool whole = false) noexcept;
+	/* The notification descriptor: readable while events wait. */
+	int irq_fd() noexcept;
+	long events(void *buffer, std::size_t capacity) noexcept;
+
+	static constexpr std::size_t max_pending_events = 4096;
+
 	[[nodiscard]] std::size_t open_handles() const noexcept;
 
 private:
@@ -92,12 +123,17 @@ private:
 	 * it: each mount has its own root descriptor and options. */
 	struct Share final {
 		std::string tag;
+		std::filesystem::path directory;
 		uml::platform::UniqueDescriptor root;
 		bool read_only{};
 		/* The escaping form the volume needs, and the one this mount
 		 * uses: that or NameForm::as_is. */
 		NameForm escaped{NameForm::utf8};
 		NameForm names{NameForm::as_is};
+		/* The mount hears the host's changes. */
+		bool coherent{};
+		/* An added share's watch, once a coherent mount of it exists. */
+		std::unique_ptr<DirectoryWatch> watch;
 	};
 	struct File final {
 		uml::platform::UniqueDescriptor descriptor;
@@ -111,17 +147,30 @@ private:
 	struct Directory final {
 		std::vector<Entry> entries;
 	};
+	/* A coherent mount's events not yet moved: its changed paths, or the
+	 * whole share. */
+	struct Pending final {
+		bool all{};
+		std::set<std::string> paths;
+	};
 
 	[[nodiscard]] std::shared_ptr<Share> share(int identifier) const noexcept;
 	[[nodiscard]] std::shared_ptr<File> file(int identifier) const noexcept;
 	[[nodiscard]] std::shared_ptr<Directory> directory(int identifier) const noexcept;
 	int next_identifier() noexcept;
+	/* The caller holds mutex_. */
+	void signal() noexcept;
+	void quiet() noexcept;
 
 	mutable std::mutex mutex_;
 	std::vector<std::shared_ptr<Share>> shares_;
 	std::unordered_map<int, std::shared_ptr<Share>> mounts_;
 	std::unordered_map<int, std::shared_ptr<File>> files_;
 	std::unordered_map<int, std::shared_ptr<Directory>> directories_;
+	std::map<int, Pending> pending_;
+	uml::platform::UniqueDescriptor notify_read_;
+	uml::platform::UniqueDescriptor notify_write_;
+	bool unread_{};
 	int next_{1};
 };
 

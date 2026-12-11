@@ -19,6 +19,7 @@ typedef unsigned char u8;
 #define O_CREAT 0100
 #define O_EXCL 0200
 #define O_TRUNC 01000
+#define O_APPEND 02000
 #define O_DIRECTORY 040000
 #define AT_SYMLINK_NOFOLLOW 0x100
 #define AT_REMOVEDIR 0x200
@@ -111,6 +112,8 @@ static long sys6(long n, long a, long b, long c, long d, long e, long f)
 #define sync_() S0(81)
 #define ioctl_(fd, c, a) S3(29, fd, c, a)
 #define nanosleep_(t) S2(101, t, 0)
+#define utimensat_(p, t) S4(88, AT_FDCWD, p, t, 0)
+#define clock_gettime_(c, t) S2(113, c, t)
 
 #define FS_IOC_GETFLAGS 0x80086601L
 #define FS_IOC_SETFLAGS 0x40086602L
@@ -603,43 +606,303 @@ static void sleep_ms(long ms)
 	nanosleep_(interval);
 }
 
-/* The host changes the share while the guest has it mounted with
- * revalidate=100: the runner waits for "ready", then adds later.txt,
- * rewrites hostfile.txt, removes gone.txt and writes host-done. */
+static long now_ms(void)
+{
+	s64 now[2];
+	clock_gettime_(1, now);
+	return now[0] * 1000 + now[1] / 1000000;
+}
+
+/* Writes `length` bytes of `fill` from `offset`, a page at a time. */
+static long fill_file(int fd, long offset, char fill, long length)
+{
+	static char page[4096];
+	long done = 0;
+	memset(page, fill, sizeof(page));
+	while (done < length) {
+		long n = pwrite_(fd, page, length - done > 4096 ? 4096 : length - done,
+				 offset + done);
+		if (n <= 0)
+			return done;
+		done += n;
+	}
+	return done;
+}
+
+/* Whether `length` bytes at `at` are all `fill`. */
+static int all_of(const char *at, char fill, long length)
+{
+	for (long i = 0; i < length; i++)
+		if (at[i] != fill)
+			return 0;
+	return 1;
+}
+
+/* Whether a file starts with `length` bytes of `expected`, and with
+ * `whole`, holds nothing more. */
+static int file_holds(const char *path, const char *expected, long length,
+		      int whole)
+{
+	char buffer[64];
+	int fd = openat_(path, O_RDONLY, 0);
+	long r = fd >= 0 ? pread_(fd, buffer, sizeof(buffer), 0) : fd;
+	if (fd >= 0)
+		close_(fd);
+	return (whole ? r == length : r >= length) &&
+	       !memcmp(buffer, expected, length);
+}
+
+static int whole_file(const char *path, const char *expected, long length)
+{
+	return file_holds(path, expected, length, 1);
+}
+
+#define ACTIMEO 300
+#define PAGES 4
+#define MAPPED (PAGES * 4096)
+
+/*
+ * Two coherent mounts of one share, /mnt (A) and /mnt2 (B), each with its
+ * own caches: what B writes reaches A only through close-to-open and
+ * attributes older than actimeo, since the host reports no change the guest
+ * itself made.
+ */
 static void phase_three(void)
+{
+	struct kstat st, before;
+	char buffer[64];
+	long r;
+	int fd, a, b;
+
+	/* A same-size rewrite that puts the modification time back is told by
+	 * its change time. */
+	fd = openat_("/mnt2/x", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write_(fd, "aaaa", 4);
+	close_(fd);
+	CHECK(whole_file("/mnt/x", "aaaa", 4), "A reads x", 0);
+	stat_("/mnt2/x", &before);
+	fd = openat_("/mnt2/x", O_RDWR, 0);
+	pwrite_(fd, "bbbb", 4, 0);
+	close_(fd);
+	{
+		s64 times[4] = {before.atime, before.atime_ns, before.mtime,
+				before.mtime_ns};
+		r = utimensat_("/mnt2/x", times);
+	}
+	stat_("/mnt2/x", &st);
+	CHECK(r == 0 && st.mtime == before.mtime && st.mtime_ns == before.mtime_ns &&
+	      st.size == before.size, "B rewrote x and put its mtime back", r);
+	CHECK(whole_file("/mnt/x", "bbbb", 4),
+	      "opening x again reads the rewrite (close-to-open)", 0);
+
+	/* A reader that keeps the file open reads the rewrite once its
+	 * attributes are older than actimeo. */
+	a = openat_("/mnt/x", O_RDONLY, 0);
+	r = pread_(a, buffer, 4, 0);
+	CHECK(r == 4 && !memcmp(buffer, "bbbb", 4), "A keeps x open", r);
+	stat_("/mnt2/x", &before);
+	fd = openat_("/mnt2/x", O_RDWR, 0);
+	pwrite_(fd, "cccc", 4, 0);
+	close_(fd);
+	{
+		s64 times[4] = {before.atime, before.atime_ns, before.mtime,
+				before.mtime_ns};
+		utimensat_("/mnt2/x", times);
+	}
+	sleep_ms(ACTIMEO + 100);
+	r = pread_(a, buffer, 4, 0);
+	CHECK(r == 4 && !memcmp(buffer, "cccc", 4), "the open reader reads the rewrite",
+	      buffer[0]);
+	close_(a);
+
+	/* A clean shared mapping holds no page of the old file next to pages
+	 * of the new one once the change is seen. */
+	fd = openat_("/mnt2/clean", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	fill_file(fd, 0, 'o', MAPPED);
+	close_(fd);
+	a = openat_("/mnt/clean", O_RDONLY, 0);
+	{
+		char *p = (char *)mmap_(0, MAPPED, 1, 1, a, 0);
+		CHECK((long)p > 0, "A maps clean", (long)p);
+		if ((long)p > 0) {
+			volatile char seen0 = p[0], seen2 = p[2 * 4096];
+			CHECK(seen0 == 'o' && seen2 == 'o', "A has two of its pages", 0);
+			fd = openat_("/mnt2/clean", O_RDWR, 0);
+			fill_file(fd, 0, 'n', MAPPED);
+			close_(fd);
+			sleep_ms(ACTIMEO + 100);
+			pread_(a, buffer, 1, 4096);
+			CHECK(all_of(p, 'n', MAPPED),
+			      "the clean mapping is the new file throughout", p[0]);
+			munmap_(p, MAPPED);
+		}
+	}
+	close_(a);
+
+	/* A dirty shared mapping reaches the host before the change is taken:
+	 * the guest's page wins, the host's others, and neither tears. */
+	fd = openat_("/mnt/dirty", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	fill_file(fd, 0, 'o', MAPPED);
+	{
+		char *p = (char *)mmap_(0, MAPPED, 3, 1, fd, 0);
+		CHECK((long)p > 0, "A maps dirty", (long)p);
+		if ((long)p > 0) {
+			memset(p + 4096, 'G', 4096);
+			b = openat_("/mnt2/dirty", O_RDWR, 0);
+			fill_file(b, 0, 'H', MAPPED);
+			close_(b);
+			sleep_ms(ACTIMEO + 100);
+			pread_(fd, buffer, 1, 0);
+			CHECK(all_of(p, 'H', 4096) && all_of(p + 4096, 'G', 4096) &&
+			      all_of(p + 2 * 4096, 'H', 2 * 4096),
+			      "A's mapping: its own page and the host's others", p[0]);
+			munmap_(p, MAPPED);
+		}
+	}
+	close_(fd);
+	sleep_ms(ACTIMEO + 100);
+	b = openat_("/mnt2/dirty", O_RDONLY, 0);
+	{
+		static char back[MAPPED];
+		r = pread_(b, back, MAPPED, 0);
+		CHECK(r == MAPPED && all_of(back, 'H', 4096) &&
+		      all_of(back + 4096, 'G', 4096) &&
+		      all_of(back + 2 * 4096, 'H', 2 * 4096),
+		      "B reads the same file", r);
+	}
+	close_(b);
+
+	/* Closing a file writes its mapped pages back. */
+	fd = openat_("/mnt/closed", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	fill_file(fd, 0, 'o', 4096);
+	{
+		char *p = (char *)mmap_(0, 4096, 3, 1, fd, 0);
+		if ((long)p > 0) {
+			p[0] = 'Z';
+			munmap_(p, 4096);
+		}
+	}
+	close_(fd);
+	CHECK(file_holds("/mnt2/closed", "Zooo", 4, 0), "close wrote the mapped page", 0);
+
+	/* A name another writer replaced within actimeo opens as the new file,
+	 * whether A opened the old one or only looked it up. */
+	fd = openat_("/mnt2/z", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write_(fd, "old!", 4);
+	close_(fd);
+	fd = openat_("/mnt2/w", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write_(fd, "old!", 4);
+	close_(fd);
+	CHECK(whole_file("/mnt/z", "old!", 4) && stat_("/mnt/w", &st) == 0,
+	      "A holds z and w", 0);
+	for (int i = 0; i < 2; i++) {
+		fd = openat_("/mnt2/new", O_RDWR | O_CREAT | O_TRUNC, 0644);
+		write_(fd, "new!", 4);
+		close_(fd);
+		rename2_("/mnt2/new", i ? "/mnt2/w" : "/mnt2/z", 0);
+	}
+	CHECK(whole_file("/mnt/z", "new!", 4),
+	      "a replaced file A had open opens as the new one at once", 0);
+	CHECK(whole_file("/mnt/w", "new!", 4),
+	      "a replaced file A had looked up opens as the new one at once", 0);
+
+	/* A name another writer made shows once its absence is older than
+	 * actimeo, and at once once a listing has it. */
+	CHECK(stat_("/mnt/born", &st) == -ENOENT, "A finds no born", 0);
+	fd = openat_("/mnt2/born", O_RDWR | O_CREAT, 0644);
+	close_(fd);
+	sleep_ms(ACTIMEO + 100);
+	CHECK(stat_("/mnt/born", &st) == 0, "an absence older than actimeo is asked again",
+	      0);
+	CHECK(stat_("/mnt/listed", &st) == -ENOENT, "A finds no listed", 0);
+	fd = openat_("/mnt2/listed", O_RDWR | O_CREAT, 0644);
+	close_(fd);
+	fd = openat_("/mnt", O_RDONLY | O_DIRECTORY, 0);
+	{
+		static u8 dents[8192];
+		int found = 0;
+		long n;
+		while ((n = getdents_(fd, dents, sizeof(dents))) > 0)
+			for (long at = 0; at < n; at += *(u16 *)(dents + at + 16))
+				if (!memcmp(dents + at + 19, "listed", 7))
+					found = 1;
+		CHECK(found, "A's listing has listed", 0);
+	}
+	close_(fd);
+	CHECK(stat_("/mnt/listed", &st) == 0, "a name a listing has is found at once", 0);
+
+	/* An append goes at the end of the file as the host now has it. */
+	fd = openat_("/mnt2/log", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write_(fd, "1", 1);
+	close_(fd);
+	a = openat_("/mnt/log", O_WRONLY | O_APPEND, 0);
+	b = openat_("/mnt2/log", O_WRONLY | O_APPEND, 0);
+	write_(b, "2", 1);
+	close_(b);
+	sleep_ms(ACTIMEO + 100);
+	write_(a, "3", 1);
+	close_(a);
+	sleep_ms(ACTIMEO + 100);
+	CHECK(whole_file("/mnt2/log", "123", 3), "appends from both mounts", 0);
+}
+
+/*
+ * The host changes the share under a coherent mount whose names and
+ * attributes would last ten minutes: only the host's reports of its changes
+ * show them.  The runner waits for "ready", then rewrites hostfile.txt and
+ * hostmap.bin, removes gone.txt, adds later.txt and pushed.txt, and writes
+ * host-done.
+ */
+static void phase_push(void)
 {
 	struct kstat st;
 	char buffer[64];
-	long r = 0;
-	int fd;
+	long r = 0, started;
+	int fd, held, mapped;
+	char *p;
 
 	CHECK(stat_("/mnt/later.txt", &st) == -ENOENT, "a name the host has not made yet", 0);
-	fd = openat_("/mnt/hostfile.txt", O_RDONLY, 0);
-	r = read_(fd, buffer, sizeof(buffer));
-	close_(fd);
-	CHECK(r == 10, "the host file is cached", r);
+	CHECK(stat_("/mnt/pushed.txt", &st) == -ENOENT, "nor this one", 0);
+	CHECK(whole_file("/mnt/hostfile.txt", "from-host\n", 10), "the host file is cached",
+	      0);
+	held = openat_("/mnt/hostfile.txt", O_RDONLY, 0);
 	fd = openat_("/mnt/gone.txt", O_WRONLY | O_CREAT, 0644);
 	close_(fd);
 	CHECK(stat_("/mnt/gone.txt", &st) == 0, "a file the host will remove", 0);
+	mapped = openat_("/mnt/hostmap.bin", O_RDONLY, 0);
+	p = (char *)mmap_(0, MAPPED, 1, 1, mapped, 0);
+	CHECK((long)p > 0 && p[0] == 'o' && p[2 * 4096] == 'o', "a mapped host file",
+	      (long)p);
 	fd = openat_("/mnt/ready", O_WRONLY | O_CREAT, 0644);
 	close_(fd);
+	started = now_ms();
+	for (int tries = 0; tries < 200; ++tries) {
+		r = stat_("/mnt/pushed.txt", &st);
+		if (r == 0)
+			break;
+		sleep_ms(25);
+	}
+	CHECK(r == 0, "the host's new name shows at once", now_ms() - started);
 	for (int tries = 0; tries < 200; ++tries) {
 		r = stat_("/mnt/host-done", &st);
 		if (r == 0)
 			break;
-		sleep_ms(50);
+		sleep_ms(25);
 	}
 	CHECK(r == 0, "the host's change shows up", r);
-	sleep_ms(150);
-	fd = openat_("/mnt/later.txt", O_RDONLY, 0);
-	r = read_(fd, buffer, sizeof(buffer));
-	close_(fd);
-	CHECK(r == 5 && !memcmp(buffer, "late\n", 5), "a file the host added", r);
-	fd = openat_("/mnt/hostfile.txt", O_RDONLY, 0);
-	r = read_(fd, buffer, sizeof(buffer));
-	close_(fd);
+	r = pread_(held, buffer, sizeof(buffer), 0);
 	CHECK(r == 16 && !memcmp(buffer, "changed by host\n", 16),
-	      "a file the host rewrote", r);
+	      "a reader that kept it open reads the host's rewrite", r);
+	close_(held);
+	if ((long)p > 0) {
+		CHECK(all_of(p, 'n', MAPPED), "the mapping is the host's new file throughout",
+		      p[0]);
+		munmap_(p, MAPPED);
+	}
+	close_(mapped);
+	CHECK(whole_file("/mnt/later.txt", "late\n", 5), "a file the host added", 0);
+	CHECK(whole_file("/mnt/hostfile.txt", "changed by host\n", 16),
+	      "a file the host rewrote", 0);
 	CHECK(stat_("/mnt/gone.txt", &st) == -ENOENT, "a file the host removed", 0);
 	/* Big5 for a two-character name: not UTF-8. A mount without
 	 * escape_names shows the host's names as they are, so it is refused. */
@@ -682,10 +945,24 @@ static int run_tests()
 			sync_();
 			CHECK(umount_("/mnt") == 0, "umount again", 0);
 		}
-		r = mount_("fstest", "/mnt", "darwinfs", 0, "revalidate=100");
-		CHECK(r == 0, "mount with revalidate", r);
+		CHECK(mount_("fstest", "/mnt", "darwinfs", 0, "actimeo=100") == -22,
+		      "actimeo needs coherent", 0);
+		mkdir_("/mnt2", 0755);
+		r = mount_("fstest", "/mnt", "darwinfs", 0, "coherent,actimeo=300");
+		CHECK(r == 0, "mount coherent", r);
+		r = r ? r : mount_("fstest", "/mnt2", "darwinfs", 0,
+				   "coherent,actimeo=300");
+		CHECK(r == 0, "mount coherent twice", r);
 		if (r == 0) {
 			phase_three();
+			CHECK(umount_("/mnt2") == 0 && umount_("/mnt") == 0,
+			      "umount both", 0);
+		}
+		r = mount_("fstest", "/mnt", "darwinfs", 0,
+			   "coherent,actimeo=600000");
+		CHECK(r == 0, "mount coherent for ten minutes", r);
+		if (r == 0) {
+			phase_push();
 			CHECK(umount_("/mnt") == 0, "umount a third time", 0);
 		}
 		r = mount_("fstest", "/mnt", "darwinfs", 0, "escape_names");

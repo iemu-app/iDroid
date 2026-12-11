@@ -15,7 +15,9 @@ prepare the mounted root as the directory itself was, so the casefolding
 removal, default ACL and everything after see the host's files. A
 directory that is already the share is left as it is, and a share that
 does not mount fails the preparation rather than putting the user's
-files on the data disk.
+files on the data disk. The host's own applications change the share
+too, so it is mounted coherent: close-to-open, and the names, attributes
+and pages of what the host reports changed are dropped at once.
 
 MediaProvider reaches the lower filesystem through the pass-through bind
 of /data/media, which was not recursive, so it saw the empty directory
@@ -23,12 +25,12 @@ under the share and the emulated volume failed to mount. Bind it
 recursively, and detach what is mounted beneath it before unmounting it,
 which a plain unmount refuses while a mount is inside.
 ---
- FsCrypt.cpp | 34 ++++++++++++++++++++++++++++++++++
+ FsCrypt.cpp | 35 +++++++++++++++++++++++++++++++++++
  Utils.cpp   | 30 +++++++++++++++++++++++++++++-
- 2 files changed, 63 insertions(+), 1 deletion(-)
+ 2 files changed, 64 insertions(+), 1 deletion(-)
 
 diff --git a/FsCrypt.cpp b/FsCrypt.cpp
-index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..04bc0443b4410521e332b2be8c92a8c60e5d3e95 100644
+index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..fa9870e622fb1b8192ba94f38e053994c80350bc 100644
 --- a/FsCrypt.cpp
 +++ b/FsCrypt.cpp
 @@ -33,6 +33,7 @@
@@ -39,7 +41,7 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..04bc0443b4410521e332b2be8c92a8c6
  #include <sys/types.h>
  #include <sys/utsname.h>
  #include <unistd.h>
-@@ -441,6 +442,35 @@ static bool prepare_dir_with_policy(const std::string& dir, mode_t mode, uid_t u
+@@ -441,6 +442,36 @@ static bool prepare_dir_with_policy(const std::string& dir, mode_t mode, uid_t u
      return true;
  }
  
@@ -48,7 +50,8 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..04bc0443b4410521e332b2be8c92a8c6
 +// ro.boot.kernarium.host_media. It is mounted over the user's media directory
 +// as soon as that is prepared, before anything uses it. A file the host put
 +// there without a label of its own is media_rw_data_file, as the directory's
-+// files are, and the host's own applications change it too, so it revalidates.
++// files are, and the host's own applications change it too, so the mount is
++// coherent: close-to-open, and what the host reports changed is dropped at once.
 +static constexpr uint64_t DARWINFS_MAGIC = 0x64617277;
 +
 +static bool mount_host_shared_storage(const std::string& path) {
@@ -64,7 +67,7 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..04bc0443b4410521e332b2be8c92a8c6
 +    }
 +    if (mount("media", path.c_str(), "darwinfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
 +              "defcontext=u:object_r:media_rw_data_file:s0,uid=1023,gid=1023,"
-+              "file_mode=0660,dir_mode=0770,revalidate=1000") != 0) {
++              "file_mode=0660,dir_mode=0770,coherent") != 0) {
 +        PLOG(ERROR) << "Failed to mount the host's shared storage on " << path;
 +        return false;
 +    }
@@ -75,7 +78,7 @@ index eb9a5111eaa69bb2dc075f90aa04ccd5fefb8eca..04bc0443b4410521e332b2be8c92a8c6
  static bool destroy_dir(const std::string& dir) {
      LOG(DEBUG) << "Destroying: " << dir;
      if (rmdir(dir.c_str()) != 0 && errno != ENOENT) {
-@@ -1046,6 +1076,10 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
+@@ -1046,6 +1077,10 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
          }
          if (!prepare_dir_with_policy(media_ce_path, 02770, AID_MEDIA_RW, AID_MEDIA_RW, ce_policy))
              return false;

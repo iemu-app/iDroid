@@ -454,9 +454,11 @@ control out.
   made at creation and stored (`Guest.sharedStorageInFiles`); a guest created
   before the choice keeps it in /data. A test instance keeps its folders
   beside its guest. While the guest runs, `SharedStorageWatcher` (a
-  file presenter of the folder) sends what the Files app and other
-  applications change in it, through file coordination, to Android's media
-  index; Android scans the whole volume itself when it boots.
+  file presenter of the folder) tells the guest's mount what the Files app
+  and other applications change in it, through file coordination, so that
+  Android sees it at once (`shared_storage_changed`), and then sends it to
+  Android's media index, as do Andarium's own photo export and Quick Look
+  edits; Android scans the whole volume itself when it boots.
 - **Updates.** `InstanceRules.decide` applies the rules of the
   [Android README](../android/lineage-24/README.md#guest-instance-storage) and
   `StartPlan` is what Home shows of them before Start. An update clones both

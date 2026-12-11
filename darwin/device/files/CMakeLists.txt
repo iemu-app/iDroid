@@ -14,6 +14,7 @@ target_link_libraries(uml_files_host_form PRIVATE UML::BridgeAbi)
 # Host directories: the bridge's darwin_uml_hfs_* entries, which every product
 # that runs a kernel resolves.
 add_library(uml_files_device OBJECT
+    directory_watch.cpp
     host_directories.cpp
     bridge.cpp)
 add_library(UML::FilesDevice ALIAS uml_files_device)
@@ -23,3 +24,7 @@ target_include_directories(uml_files_device PUBLIC
 target_link_libraries(uml_files_device PUBLIC
     UML::BridgeAbi UML::Descriptor UML::DescriptorCeiling UML::FilesHostForm
     UML::NetworkDevice)
+# macOS reports a shared directory's changes through FSEvents.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    target_link_libraries(uml_files_device PUBLIC "-framework CoreServices")
+endif()

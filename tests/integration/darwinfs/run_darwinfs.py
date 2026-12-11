@@ -7,9 +7,11 @@ may mount. This runner builds the freestanding darwinfs_init.cpp as the
 guest's /init, with the flags of uml_add_freestanding_cxx_payload, puts it in a kernelless v4 boot image in the init_boot partition of an
 APFS clone of the release's system disk, boots that copy with
 --host-directory=fstest=SHARE, and checks the share from the host once the
-guest has powered off. While the guest runs a third mount with revalidate=,
-the runner changes the share under it once the guest says it is ready, and
-the guest checks it sees the change.
+guest has powered off. Two coherent mounts then check what each sees of the
+other's changes, and while the guest runs a coherent mount whose names and
+attributes would last ten minutes, the runner changes the share under it
+once the guest says it is ready: the guest sees the change only because the
+launcher reports the runner's changes to it (FSEvents).
 
     tests/integration/darwinfs/run_darwinfs.py --emulator BIN \\
         --release RELEASE --work DIR --share DIR --cxx CLANG++
@@ -31,6 +33,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TIMEOUT_SECONDS = 300
+PAGE = 4096
+MAPPED = 4 * PAGE
 
 
 def build_init(cxx: str, work: Path) -> bytes:
@@ -98,6 +102,7 @@ def make_share(share: Path) -> None:
         shutil.rmtree(share)
     share.mkdir(parents=True)
     (share / "hostfile.txt").write_text("from-host\n")
+    (share / "hostmap.bin").write_bytes(b"o" * MAPPED)
     os.symlink("/etc", share / "escape")
 
 
@@ -127,6 +132,15 @@ def host_checks(share: Path) -> int:
         ((share / "done").read_text() == "ok\n", "the guest's last file"),
         ((d / "map").read_bytes()[:26] == b"abcdefghijklmnopqrstuvwxyz",
          "mapped writes reached the host file"),
+        ((share / "dirty").read_bytes() ==
+         b"H" * PAGE + b"G" * PAGE + b"H" * 2 * PAGE,
+         "a dirty mapping's page and the other writer's are the host file"),
+        ((share / "closed").read_bytes()[:4] == b"Zooo",
+         "close wrote a mapped page back"),
+        ((share / "log").read_bytes() == b"123",
+         "appends from two mounts"),
+        ((share / "hostmap.bin").read_bytes() == b"n" * MAPPED,
+         "the host's rewrite of a mapped file stands"),
     ]
     for ok, name in checks:
         print(f"[{'PASS' if ok else 'FAIL'}] host: {name}")
@@ -137,9 +151,12 @@ def change_share(share: Path, deadline: float) -> None:
     """Once the guest says it is ready, change the share under it."""
     while time.monotonic() < deadline:
         if (share / "ready").exists():
-            (share / "later.txt").write_text("late\n")
             (share / "hostfile.txt").write_text("changed by host\n")
+            with (share / "hostmap.bin").open("r+b") as mapped:
+                mapped.write(b"n" * MAPPED)
             (share / "gone.txt").unlink(missing_ok=True)
+            (share / "later.txt").write_text("late\n")
+            (share / "pushed.txt").write_text("")
             (share / "host-done").write_text("")
             return
         time.sleep(0.05)

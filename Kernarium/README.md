@@ -222,7 +222,9 @@ which the runtime passes as `--network-mode` and
 `androidboot.kernarium.net_mode`
 ([host network](../darwin/README.md#host-network)). The request also chooses
 whether an Android guest's shared storage is a host directory of its own
-(`android_host_media_path`, through darwinfs); since API 49 it names the data
+(`android_host_media_path`, through darwinfs, which the application tells what
+the device's other applications change there: `shared_storage_changed`, API
+54); since API 49 it names the data
 and metadata folders (`android_data_folder_path`,
 `android_metadata_folder_path`), which every Android run has. Since API 48 it
 may state the shape of the host's

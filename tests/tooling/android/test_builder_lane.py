@@ -5102,8 +5102,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "hostdata /data darwinfs nodev,noatime,nosuid,escape_names latemount",
                 "/dev/block/by-name/userdata /data ext4 nodev,noatime,nosuid latemount,wait,check")},
              "UML fstab must mount /data once as 'hostdata /data darwinfs"),
-            ("revalidated-metadata-cause", {"fstab_edit": (
-                "nosuid,escape_names first_stage_mount", "nosuid,escape_names,revalidate=1000 first_stage_mount")},
+            ("coherent-metadata-cause", {"fstab_edit": (
+                "nosuid,escape_names first_stage_mount", "nosuid,escape_names,coherent first_stage_mount")},
              "UML fstab must mount /metadata once as"),
             ("late-metadata-cause", {"fstab_edit": (
                 "escape_names first_stage_mount", "escape_names latemount")},
@@ -7076,7 +7076,7 @@ def verify_folder_storage(android_root: Path) -> None:
     verifier.check_folder_fstab(fstab, "tracked")
     for label, old, new in (
         ("an ext4 /data", b"hostdata /data darwinfs", b"/dev/block/by-name/userdata /data ext4"),
-        ("a revalidated /data", b"escape_names latemount", b"escape_names,revalidate=1000 latemount"),
+        ("a coherent /data", b"escape_names latemount", b"escape_names,coherent latemount"),
         ("a late /metadata", b"escape_names first_stage_mount", b"escape_names latemount"),
         ("a misc partition", b"/metadata/misc /misc", b"/dev/block/by-name/misc /misc"),
         ("no misc", b"/metadata/misc /misc emmc defaults defaults\n", b""),

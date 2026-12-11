@@ -411,6 +411,13 @@ int kernarium_runtime_loader_connect_guest_socket(
     const char* address,
     uint32_t port,
     uint32_t timeout_ms);
+/* Tells the guest what the device's other applications changed in its shared
+ * storage folder; see kernarium_runtime_shared_storage_changed_function.
+ * Returns 0, or -ENODEV when no runtime is loaded or no guest runs with its
+ * shared storage in a folder. */
+int kernarium_runtime_loader_shared_storage_changed(
+    const char* _Nullable const* _Nullable paths,
+    uint32_t count);
 /* Whether the runtime reads a held display's video layers from the guest's
  * composer; see kernarium_runtime_set_held_video_layers_function. Returns 0,
  * or -ENODEV when no runtime is loaded or no guest runs. */

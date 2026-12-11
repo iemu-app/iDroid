@@ -26,6 +26,7 @@ static_assert(sizeof(darwin_uml_hfs_attributes) == 96);
 static_assert(sizeof(darwin_uml_hfs_change) == 48);
 static_assert(sizeof(darwin_uml_hfs_volume) == 56);
 static_assert(sizeof(darwin_uml_hfs_dirent) == 24);
+static_assert(sizeof(darwin_uml_hfs_event) == 16);
 
 namespace l = uml::network::host_sockets::linux_errno;
 
@@ -171,7 +172,45 @@ struct Split final {
 	return host;
 }
 
+/* A changed path as an event names it: its components without empty and "."
+ * ones, or false for one with a ".." component or too long to name. */
+[[nodiscard]] bool event_path(std::string_view path, std::string &out)
+{
+	out.clear();
+	while (!path.empty()) {
+		const auto slash = path.find('/');
+		const auto component = path.substr(0, slash);
+		path = slash == std::string_view::npos ? std::string_view{} :
+							 path.substr(slash + 1);
+		if (component.empty() || component == ".")
+			continue;
+		if (component == "..")
+			return false;
+		if (!out.empty())
+			out.push_back('/');
+		out.append(component);
+	}
+	return out.size() < DARWIN_UML_HFS_PATH_MAX;
+}
+
+[[nodiscard]] constexpr std::size_t event_length(std::size_t path) noexcept
+{
+	return (sizeof(darwin_uml_hfs_event) + path + 7) & ~std::size_t{7};
+}
+
 } // namespace
+
+HostDirectories::~HostDirectories()
+{
+	/* A watch's report takes mutex_, so the watches end outside it. */
+	std::vector<std::unique_ptr<DirectoryWatch>> watches;
+	{
+		const std::lock_guard lock{mutex_};
+		for (auto &share : shares_)
+			if (share->watch)
+				watches.push_back(std::move(share->watch));
+	}
+}
 
 int HostDirectories::add_share(std::string tag,
 			       const std::filesystem::path &directory,
@@ -198,6 +237,7 @@ int HostDirectories::add_share(std::string tag,
 		}
 	auto share = std::make_shared<Share>();
 	share->tag = std::move(tag);
+	share->directory = directory;
 	share->root = std::move(root);
 	share->read_only = read_only;
 	share->escaped = form;
@@ -268,6 +308,16 @@ int HostDirectories::mount(std::string_view tag, std::uint32_t &flags) noexcept
 			mounted->names =
 				(flags & DARWIN_UML_HFS_MOUNT_ESCAPE_NAMES) != 0 ?
 					shared->escaped : NameForm::as_is;
+			mounted->coherent =
+				(flags & DARWIN_UML_HFS_MOUNT_COHERENT) != 0;
+			if (mounted->coherent && !shared->watch)
+				shared->watch = DirectoryWatch::start(
+					shared->directory,
+					[this, tag = shared->tag](
+						std::span<const std::string_view> paths,
+						bool whole) {
+						(void)note_changes(tag, paths, whole);
+					});
 			const int identifier = next_identifier();
 			mounts_.emplace(identifier, std::move(mounted));
 			flags = shared->read_only ? DARWIN_UML_HFS_SHARE_READ_ONLY : 0;
@@ -282,6 +332,7 @@ int HostDirectories::mount(std::string_view tag, std::uint32_t &flags) noexcept
 int HostDirectories::unmount(int identifier) noexcept
 {
 	const std::lock_guard lock{mutex_};
+	pending_.erase(identifier);
 	return mounts_.erase(identifier) == 1 ? 0 : -l::einval;
 }
 
@@ -689,6 +740,16 @@ int HostDirectories::allocate(int identifier, unsigned int mode,
 	return 0;
 }
 
+int HostDirectories::fgetattr(int identifier,
+			      darwin_uml_hfs_attributes &attributes) noexcept
+{
+	const ScopedHostWait wait{HostWait::disk_read};
+	const auto found = file(identifier);
+	if (!found)
+		return -l::ebadf;
+	return fill(found->descriptor.get(), attributes);
+}
+
 int HostDirectories::opendir(int identifier, std::string_view path) noexcept
 {
 	const ScopedHostWait wait{HostWait::disk_read};
@@ -902,6 +963,141 @@ int HostDirectories::removexattr(int identifier, std::string_view path,
 	} catch (...) {
 		return -l::enomem;
 	}
+}
+
+int HostDirectories::note_changes(std::string_view tag,
+				  std::span<const std::string_view> paths,
+				  bool whole) noexcept
+{
+	const std::lock_guard lock{mutex_};
+	bool shared = false;
+	for (const auto &share : shares_)
+		shared = shared || share->tag == tag;
+	if (!shared)
+		return -l::enoent;
+	int heard = 0;
+	std::string normal;
+	for (const auto &[identifier, mount] : mounts_) {
+		if (mount->tag != tag || !mount->coherent)
+			continue;
+		try {
+			auto &pending = pending_[identifier];
+			pending.all = pending.all || whole;
+			for (const auto path : paths) {
+				if (pending.all)
+					break;
+				if (!event_path(path, normal)) {
+					pending.all = true;
+					break;
+				}
+				pending.paths.insert(guest_form(normal, mount->names));
+				if (pending.paths.size() > max_pending_events)
+					pending.all = true;
+			}
+			if (pending.all)
+				pending.paths.clear();
+		} catch (...) {
+			/* What could not be noted is the whole share. */
+			try {
+				pending_[identifier] = Pending{.all = true, .paths = {}};
+			} catch (...) {
+				return -l::enomem;
+			}
+		}
+		++heard;
+	}
+	if (heard != 0)
+		signal();
+	return heard;
+}
+
+int HostDirectories::irq_fd() noexcept
+{
+	const std::lock_guard lock{mutex_};
+	if (notify_read_.get() < 0) {
+		int pipe[2]{-1, -1};
+		if (::pipe(pipe) != 0)
+			return failure();
+		notify_read_.reset(pipe[0]);
+		notify_write_.reset(pipe[1]);
+		for (const int descriptor : pipe)
+			if (!uml::platform::configureDescriptor(descriptor,
+					{.closeOnExec = true, .nonblocking = true})) {
+				const int error = failure();
+				notify_read_.reset();
+				notify_write_.reset();
+				return error;
+			}
+		if (!pending_.empty())
+			signal();
+	}
+	return notify_read_.get();
+}
+
+long HostDirectories::events(void *buffer, std::size_t capacity) noexcept
+{
+	const std::lock_guard lock{mutex_};
+	if (buffer == nullptr || capacity == 0) {
+		quiet();
+		return 0;
+	}
+	auto *bytes = static_cast<std::uint8_t *>(buffer);
+	std::size_t used = 0;
+	const auto pack = [&](int mount, std::string_view path,
+			      std::uint32_t flags) {
+		const std::size_t length = event_length(path.size());
+		if (used + length > capacity)
+			return false;
+		darwin_uml_hfs_event header{};
+		header.share = mount;
+		header.length = static_cast<std::uint16_t>(length);
+		header.path_length = static_cast<std::uint16_t>(path.size());
+		header.flags = flags;
+		std::memcpy(bytes + used, &header, sizeof(header));
+		std::memcpy(bytes + used + sizeof(header), path.data(), path.size());
+		std::memset(bytes + used + sizeof(header) + path.size(), 0,
+			    length - sizeof(header) - path.size());
+		used += length;
+		return true;
+	};
+	for (auto at = pending_.begin(); at != pending_.end();) {
+		auto &pending = at->second;
+		if (pending.all) {
+			if (!pack(at->first, {}, DARWIN_UML_HFS_EVENT_ALL))
+				break;
+			pending.all = false;
+		}
+		while (!pending.paths.empty() &&
+		       pack(at->first, *pending.paths.begin(), 0))
+			pending.paths.erase(pending.paths.begin());
+		if (!pending.paths.empty())
+			break;
+		at = pending_.erase(at);
+	}
+	if (used == 0 && !pending_.empty())
+		return -l::einval;
+	if (pending_.empty())
+		quiet();
+	return static_cast<long>(used);
+}
+
+void HostDirectories::signal() noexcept
+{
+	if (unread_ || notify_write_.get() < 0)
+		return;
+	const char byte = 1;
+	if (::write(notify_write_.get(), &byte, 1) == 1)
+		unread_ = true;
+}
+
+void HostDirectories::quiet() noexcept
+{
+	if (!unread_)
+		return;
+	char drained[16];
+	while (::read(notify_read_.get(), drained, sizeof(drained)) > 0)
+		;
+	unread_ = false;
 }
 
 } // namespace uml::files
