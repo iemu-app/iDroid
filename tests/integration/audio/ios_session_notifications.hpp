@@ -23,3 +23,9 @@ void postInterruptionBegan();
 // What the system posts when the interrupter lets go, with its advice on
 // resuming.
 void postInterruptionEnded(bool shouldResume);
+
+#ifdef UML_AUDIO_LEGACY_SESSION
+// What an earlier system posts, late, for an interruption that began while the
+// app was suspended: its reason and the earlier flag both say so.
+void postInterruptionBeganWhileSuspended();
+#endif

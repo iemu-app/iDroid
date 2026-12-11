@@ -26,6 +26,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -58,12 +59,38 @@ struct NotificationFlags final {
 
     std::shared_ptr<const Waker> wake;
     // The engine or the route changed: set by the engine's own notification,
-    // and on iOS by the session's route change too.
+    // and by a route change of the session that the device thread found to
+    // concern the output (routeChanged).
     std::atomic_bool configurationChanged {};
     // The engine's own notification arrived, as opposed to a route change.
     std::atomic_bool engineChanged {};
     std::atomic<std::uint64_t> engineNumber {};
 #if TARGET_OS_IPHONE
+    /* The session's route changed: the device thread compares the route the
+     * observer read then with the one the output started on
+     * (routeChangeRestartsOutput). The number names the change in the log. */
+    void reportRoute(OutputRoute route, std::uint64_t number)
+    {
+        {
+            const std::lock_guard guard(routeLock);
+            latestRoute = std::move(route);
+            latestRouteChange = number;
+        }
+        signal(routeChanged);
+    }
+
+    [[nodiscard]] std::pair<OutputRoute, std::uint64_t> takeRoute()
+    {
+        const std::lock_guard guard(routeLock);
+        return {latestRoute, latestRouteChange};
+    }
+
+    std::atomic_bool routeChanged {};
+    std::atomic<std::uint64_t> routeChanges {};
+    std::mutex routeLock;
+    OutputRoute latestRoute;
+    std::uint64_t latestRouteChange {};
+
     /* What the system reported about an interruption: its beginning, or its
      * end with the system's advice on resuming, which belongs to that end. The
      * events are kept in the order they came, because the device thread acts on
@@ -257,6 +284,109 @@ struct Output final {
     }
 }
 
+#if TARGET_OS_IPHONE
+/* What the sink writes about the session's notifications and the output's
+ * starts, so that a device's log tells the causes of a gap apart. */
+
+// The output ports of `route` by type, for the log.
+[[nodiscard]] std::string portTypes(AVAudioSessionRouteDescription* route)
+{
+    std::string text;
+    for (AVAudioSessionPortDescription* port in route.outputs) {
+        const char* const type = port.portType.UTF8String;
+        if (!text.empty())
+            text += '+';
+        text += type != nullptr ? type : "?";
+    }
+    return text.empty() ? std::string("none") : text;
+}
+
+// The session's output route now, as the sink compares it (OutputRoute).
+[[nodiscard]] OutputRoute outputRouteNow()
+{
+    OutputRoute route;
+    @try {
+        AVAudioSession* const session = [AVAudioSession sharedInstance];
+        for (AVAudioSessionPortDescription* port in session.currentRoute.outputs) {
+            const char* const type = port.portType.UTF8String;
+            const char* const uid = port.UID.UTF8String;
+            route.ports += type != nullptr ? type : "";
+            route.ports += '/';
+            route.ports += uid != nullptr ? uid : "";
+            route.ports += ';';
+        }
+        route.sampleRate = session.sampleRate;
+    } @catch (NSException*) {
+    }
+    return route;
+}
+
+[[nodiscard]] const char* routeChangeReason(NSUInteger reason) noexcept
+{
+    switch (reason) {
+    case AVAudioSessionRouteChangeReasonNewDeviceAvailable:
+        return "new device";
+    case AVAudioSessionRouteChangeReasonOldDeviceUnavailable:
+        return "old device unavailable";
+    case AVAudioSessionRouteChangeReasonCategoryChange:
+        return "category change";
+    case AVAudioSessionRouteChangeReasonOverride:
+        return "override";
+    case AVAudioSessionRouteChangeReasonWakeFromSleep:
+        return "wake from sleep";
+    case AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory:
+        return "no suitable route";
+    case AVAudioSessionRouteChangeReasonRouteConfigurationChange:
+        return "route configuration change";
+    default:
+        return "unknown";
+    }
+}
+
+// AVAudioSessionInterruptionReason, by value: the deprecated reason has no
+// name the SDK lets a current target use.
+[[nodiscard]] const char* interruptionReason(NSUInteger reason) noexcept
+{
+    switch (reason) {
+    case 0:
+        return "another session";
+    case 1:
+        return "app was suspended";
+    case 2:
+        return "built-in microphone muted";
+    case 4:
+        return "route disconnected";
+    default:
+        return "unknown";
+    }
+}
+
+// Logs a route change of the session with what its notification carries, and
+// returns the route now.
+[[nodiscard]] OutputRoute logRouteChange(
+    NSNotification* notification, std::uint64_t number)
+{
+    const NSNumber* reason =
+        notification.userInfo[AVAudioSessionRouteChangeReasonKey];
+    AVAudioSessionRouteDescription* const previous =
+        notification.userInfo[AVAudioSessionRouteChangePreviousRouteKey];
+    auto route = outputRouteNow();
+    std::string now = "?";
+    @try {
+        now = portTypes([AVAudioSession sharedInstance].currentRoute);
+    } @catch (NSException*) {
+    }
+    std::fprintf(stderr,
+        "Audio route change %llu: %s (%s), outputs %s -> %s at %.0f Hz\n",
+        static_cast<unsigned long long>(number),
+        reason == nil ? "no reason" : routeChangeReason(reason.unsignedIntegerValue),
+        reason == nil ? "-" : std::to_string(reason.unsignedIntegerValue).c_str(),
+        previous == nil ? "?" : portTypes(previous).c_str(), now.c_str(),
+        route.sampleRate);
+    return route;
+}
+#endif
+
 /* The engine calls that report an error exist from iOS 27: `connect:to:format:
  * error:` and `playAndReturnError:`. Below it the calls without a report are
  * the only ones, and a failure there raises an exception, which every caller
@@ -401,22 +531,33 @@ public:
 #if TARGET_OS_IPHONE
         const std::weak_ptr<NotificationFlags> weakNotifications =
             notifications_;
+        /* Every route change is logged with its reason and the routes before
+         * and after it. Whether it restarts the output is the device
+         * thread's to say: a change that leaves the output ports and the
+         * sample rate as they were does not (routeChangeRestartsOutput). */
         routeObserver_ = [[NSNotificationCenter defaultCenter]
             addObserverForName:AVAudioSessionRouteChangeNotification
                         object:[AVAudioSession sharedInstance]
                          queue:nil
-                    usingBlock:^(NSNotification*) {
-                      if (const auto flags = weakNotifications.lock())
-                          flags->signal(flags->configurationChanged);
+                    usingBlock:^(NSNotification* notification) {
+                      const auto flags = weakNotifications.lock();
+                      if (!flags)
+                          return;
+                      const auto number = flags->routeChanges.fetch_add(
+                                              1, std::memory_order_acq_rel) +
+                          1U;
+                      flags->reportRoute(
+                          logRouteChange(notification, number), number);
                     }];
         if (@available(iOS 27.0, *)) {
             /* iOS 27 replaces the interruption notification with two: the
              * session becoming inactive, which also reports the app's own
              * deactivations, and the system's resumption recommendation. An
              * interruption is a deactivation that carries an interruption
-             * context. Every recommendation ends the interruption; whether the
-             * sink takes the session back at once depends on its advice (see
-             * endInterruption). */
+             * context, and it takes the output whatever its reason: the
+             * session is inactive. Every recommendation ends the
+             * interruption; whether the sink takes the session back at once
+             * depends on its advice (see endInterruption). */
             deactivationObserver_ = [[NSNotificationCenter defaultCenter]
                 addObserverForName:AVAudioSessionDidBecomeInactiveNotification
                             object:[AVAudioSession sharedInstance]
@@ -428,7 +569,22 @@ public:
                           const AVAudioSessionDeactivationContext* context =
                               notification.userInfo[
                                   AVAudioSessionDeactivationContextKey];
-                          if (context.interruptionContext != nil)
+                          const AVAudioSessionInterruptionContext* interruption =
+                              context.interruptionContext;
+                          std::fprintf(stderr,
+                              "Audio session inactive: by the %s, %s%s%s\n",
+                              context == nil ? "?"
+                                  : context.source ==
+                                      AVAudioSessionDeactivationSourceApp
+                                  ? "app"
+                                  : "system",
+                              interruption == nil ? "no interruption"
+                                                  : "interrupted: ",
+                              interruption == nil ? ""
+                                  : interruptionReason(interruption.reason),
+                              interruption == nil ? ""
+                                  : " (the output is taken)");
+                          if (interruption != nil)
                               flags->report({.began = true});
                         }];
             resumptionObserver_ = [[NSNotificationCenter defaultCenter]
@@ -443,14 +599,20 @@ public:
                           const AVAudioSessionResumptionContext* context =
                               notification.userInfo[
                                   AVAudioSessionResumptionContextKey];
-                          flags->report({.resumeRecommended =
-                                  context.recommendation ==
-                                  AVAudioSessionResumptionRecommendationShouldResume});
+                          const bool resume = context.recommendation ==
+                              AVAudioSessionResumptionRecommendationShouldResume;
+                          std::fprintf(stderr,
+                              "Audio session interruption ended: the system "
+                              "advises %s\n",
+                              resume ? "resuming" : "not resuming");
+                          flags->report({.resumeRecommended = resume});
                         }];
         } else {
             /* Before iOS 27 the system posts one notification, for an
-             * interruption's beginning and its end. The sink resumes on every
-             * end it reports, and takes the session back at once only on the
+             * interruption's beginning and its end. A beginning takes the
+             * output unless it reports a time the app was suspended
+             * (interruptionTakesOutput). The sink resumes on every end it
+             * reports, and takes the session back at once only on the
              * system's advice, which the end's options carry. iOS 27
              * deprecates the notification, which a system from iOS 27 on
              * never reaches here. */
@@ -464,18 +626,41 @@ public:
                           const auto flags = weakNotifications.lock();
                           if (!flags)
                               return;
-                          const NSNumber* type = notification.userInfo[
-                              AVAudioSessionInterruptionTypeKey];
+                          NSDictionary* const info = notification.userInfo;
+                          const NSNumber* type =
+                              info[AVAudioSessionInterruptionTypeKey];
                           if (type.unsignedIntegerValue ==
                               AVAudioSessionInterruptionTypeBegan) {
-                              flags->report({.began = true});
+                              const NSNumber* reason =
+                                  info[AVAudioSessionInterruptionReasonKey];
+                              const NSNumber* suspended =
+                                  info[AVAudioSessionInterruptionWasSuspendedKey];
+                              const bool takes = interruptionTakesOutput(
+                                  reason.unsignedIntegerValue,
+                                  suspended.boolValue);
+                              std::fprintf(stderr,
+                                  "Audio session interrupted: %s (%lu)%s, %s\n",
+                                  interruptionReason(reason.unsignedIntegerValue),
+                                  static_cast<unsigned long>(
+                                      reason.unsignedIntegerValue),
+                                  suspended.boolValue ? ", while suspended" : "",
+                                  takes ? "the output is taken"
+                                        : "the output is not taken");
+                              if (takes)
+                                  flags->report({.began = true});
                               return;
                           }
-                          const NSNumber* options = notification.userInfo[
-                              AVAudioSessionInterruptionOptionKey];
-                          flags->report({.resumeRecommended =
-                                  (options.unsignedIntegerValue &
-                                      AVAudioSessionInterruptionOptionShouldResume) != 0});
+                          const NSNumber* options =
+                              info[AVAudioSessionInterruptionOptionKey];
+                          const bool resume = (options.unsignedIntegerValue &
+                              AVAudioSessionInterruptionOptionShouldResume) != 0;
+                          std::fprintf(stderr,
+                              "Audio session interruption ended: options %lu, "
+                              "the system advises %s\n",
+                              static_cast<unsigned long>(
+                                  options.unsignedIntegerValue),
+                              resume ? "resuming" : "not resuming");
+                          flags->report({.resumeRecommended = resume});
                         }];
 #pragma clang diagnostic pop
         }
@@ -521,7 +706,8 @@ public:
         @try {
             [player_ stop];
             [engine_ stop];
-            deactivateSession();
+            // A stream set up again starts soon: the session stays a while.
+            releaseSessionSoon();
 #if TARGET_OS_IPHONE
             endStreamMute();
 #endif
@@ -620,6 +806,8 @@ public:
             return false;
 #if TARGET_OS_IPHONE
         settleResumption();
+        // The session the last stream left is this one's.
+        keepSession();
         // Another app holds the session: the stream starts muted and the
         // sink takes the session when that app lets go, not before.
         applyInterruptionEvents();
@@ -628,7 +816,7 @@ public:
         if (interrupted_) {
             if (session::otherAudioPlaying() || !activateSession()) {
                 faulted_ = false;
-                enterMute();
+                enterMute(MuteLog::Cause::interruption);
                 return true;
             }
             leaveMute();
@@ -696,7 +884,9 @@ public:
         } @catch (NSException*) {
         }
         abortPending();
-        deactivateSession();
+        // A guest that restarts its stream releases it first: the session
+        // stays a while, for the start that follows.
+        releaseSessionSoon();
 #if TARGET_OS_IPHONE
         endStreamMute();
 #endif
@@ -803,6 +993,7 @@ public:
     {
         @try {
 #if TARGET_OS_IPHONE
+            releaseDueSession();
             applyInterruptionEvents();
 #endif
             watchPace();
@@ -813,13 +1004,34 @@ public:
 #else
             const bool settled = true;
 #endif
-            const bool configurationChanged = settled &&
+            bool configurationChanged = settled &&
                 notifications_->configurationChanged.exchange(
                     false, std::memory_order_acq_rel);
             const bool engineChanged = configurationChanged &&
                 notifications_->engineChanged.exchange(
                     false, std::memory_order_acq_rel);
+#if TARGET_OS_IPHONE
+            // A route change with the engine's own change is acted on as the
+            // engine's.
+            if (settled &&
+                notifications_->routeChanged.exchange(
+                    false, std::memory_order_acq_rel)) {
+                if (configurationChanged)
+                    (void)notifications_->takeRoute();
+                else
+                    configurationChanged = routeConcernsOutput();
+            }
+#endif
             if (configurationChanged && configured_) {
+#if TARGET_OS_IPHONE
+                // An output that plays is restarted under the mute clock, by
+                // the thread that takes the session back (beginResume): the
+                // guest's periods go on completing while the system stops
+                // and starts the engine, which takes longer than a short
+                // guest buffer lasts.
+                if (running_ && !muted_)
+                    enterMute(MuteLog::Cause::restart);
+#endif
                 [player_ stop];
                 [engine_ stop];
                 // A muted sink's periods belong to the mute clock.
@@ -841,32 +1053,34 @@ public:
                 if (running_)
                     faulted_ = false;
             }
-            if (configurationChanged && running_ && !mutedNow()) {
+#if TARGET_OS_IPHONE
+            if (configurationChanged && running_ && muted_ && !interrupted_ &&
+                resumption_ == nullptr) {
+                // The route that was missing may be back: ask for it at
+                // once. Otherwise the output restarts now; an interruption
+                // has its own way back.
+                if (routeWait_.waiting())
+                    nextHintPoll_ = Clock::now();
+                else
+                    beginResume();
+            }
+            serviceMute();
+#else
+            if (configurationChanged && running_) {
                 auto result = OutputStart::failed;
-                bool refused = false;
                 if (activateSession()) {
                     sessionHeld_ = true;
                     result = bringUpOutput();
-                } else {
-                    refused = true;
                 }
                 if (result == OutputStart::running) {
                     faulted_ = false;
-                } else if (refused && waitForOutput(WaitCause::session)) {
-                    // Asked again by the mute's poll.
-                } else if (result != OutputStart::noRoute ||
-                    !waitForOutput(WaitCause::route)) {
+                } else {
                     abortPending();
                     // A missing route is asked for again with the next change.
                     running_ = result == OutputStart::noRoute;
                     fault("the output did not restart after a change");
                 }
             }
-#if TARGET_OS_IPHONE
-            // The route that was missing may be back: ask for it at once.
-            if (configurationChanged && routeWait_.waiting())
-                nextHintPoll_ = Clock::now();
-            serviceMute();
 #endif
         } @catch (NSException*) {
             abortPending();
@@ -937,8 +1151,6 @@ private:
     // The poll that asks whether another app let go of the session is also
     // the retry of a start that found no route or no session.
     static constexpr auto hintPollInterval = routeRetryInterval;
-    // A mute that starts within this long of a recovery is not logged.
-    static constexpr auto flapInterval = std::chrono::seconds(10);
 
     /* iOS posts the end of an interruption only when the interrupting app
      * deactivates its session. An app that simply stops, or is killed, posts
@@ -975,24 +1187,70 @@ private:
             // if the output has no route when the interruption ends.
             routeWait_.end();
             if (running_ && !muted_)
-                enterMute();
+                enterMute(MuteLog::Cause::interruption);
         }
     }
 
-    // The system took the session while the stream runs, or the output has no
-    // route: mute, or restart a mute the stream was stopped in. `line` is
-    // what a mute that is not a flap says.
-    void enterMute(const char* line =
-                       "Audio muted: another app holds the audio session\n")
+    [[nodiscard]] static const char* muteLine(MuteLog::Cause cause) noexcept
+    {
+        switch (cause) {
+        case MuteLog::Cause::interruption:
+            return "Audio muted: another app holds the audio session";
+        case MuteLog::Cause::sessionRefused:
+            return "Audio muted: the audio session would not activate";
+        case MuteLog::Cause::noRoute:
+            return "Audio muted: the output route is not available";
+        case MuteLog::Cause::restart:
+            return "Audio muted: the output restarts after a change of its "
+                   "route or engine";
+        }
+        return "Audio muted";
+    }
+
+    [[nodiscard]] static const char* causeName(MuteLog::Cause cause) noexcept
+    {
+        switch (cause) {
+        case MuteLog::Cause::interruption:
+            return "interruption";
+        case MuteLog::Cause::sessionRefused:
+            return "session refused";
+        case MuteLog::Cause::noRoute:
+            return "no route";
+        case MuteLog::Cause::restart:
+            return "restart";
+        }
+        return "?";
+    }
+
+    // The mutes so far by cause, for the lines that report one.
+    void writeMuteCounts() const noexcept
+    {
+        std::fprintf(stderr,
+            "mutes so far %llu: %llu interruption, %llu session refused, %llu "
+            "no route, %llu restart",
+            static_cast<unsigned long long>(muteLog_.total()),
+            static_cast<unsigned long long>(
+                muteLog_.count(MuteLog::Cause::interruption)),
+            static_cast<unsigned long long>(
+                muteLog_.count(MuteLog::Cause::sessionRefused)),
+            static_cast<unsigned long long>(
+                muteLog_.count(MuteLog::Cause::noRoute)),
+            static_cast<unsigned long long>(
+                muteLog_.count(MuteLog::Cause::restart)));
+    }
+
+    // The system took the session while the stream runs, the output has no
+    // route or no session, or it restarts: mute, or restart a mute the stream
+    // was stopped in. Every mute is counted by its cause; one line is logged
+    // for a mute that is not a flap (MuteLog).
+    void enterMute(MuteLog::Cause cause)
     {
         const auto now = Clock::now();
         if (!muted_) {
             muted_ = true;
             muteStarted_ = now;
-            // One line per mute, and none for a mute that follows a recovery
-            // closely: a session the system keeps taking back would otherwise
-            // log every second.
-            muteLogged_ = now - lastResumed_ > flapInterval;
+            muteCause_ = cause;
+            muteLogged_ = muteLog_.began(cause, now);
             // The handlers of buffers the player still holds stand down:
             // their periods are the clock's from here on.
             state_->epoch.fetch_add(1, std::memory_order_acq_rel);
@@ -1001,12 +1259,69 @@ private:
                 [engine_ pause];
             } @catch (NSException*) {
             }
-            if (muteLogged_)
-                std::fputs(line, stderr);
+            if (muteLogged_) {
+                std::fprintf(stderr, "%s (", muteLine(cause));
+                writeMuteCounts();
+                std::fputs(")\n", stderr);
+            }
         }
         muteClock_.restart(now);
         nextHintPoll_ = now + hintPollInterval;
         armMute();
+    }
+
+    // The output plays the stream: it runs unmuted, and the engine and the
+    // player run.
+    [[nodiscard]] bool outputPlays() const noexcept
+    {
+        if (!running_ || muted_ || faulted_)
+            return false;
+        @try {
+            return engine_.isRunning && player_.isPlaying;
+        } @catch (NSException*) {
+            return false;
+        }
+    }
+
+    /* Whether the route change the session posted concerns the output
+     * (routeChangeRestartsOutput). One that leaves an output that plays as it
+     * was is logged as such, and the output's latency, which a category set
+     * again may change, is measured again. */
+    [[nodiscard]] bool routeConcernsOutput()
+    {
+        const auto [route, number] = notifications_->takeRoute();
+        const bool plays = outputPlays();
+        if (routeChangeRestartsOutput(plays, startedRoute_, route)) {
+            if (plays) {
+                std::fprintf(stderr,
+                    "Audio route change %llu moves the output: it restarts\n",
+                    static_cast<unsigned long long>(number));
+            }
+            return true;
+        }
+        measureOutputLatency();
+        std::fprintf(stderr,
+            "Audio route change %llu leaves the output as it was: it plays "
+            "on\n",
+            static_cast<unsigned long long>(number));
+        return false;
+    }
+
+    // One line for each start of the output: the IO cycle the session runs
+    // at and the one the stream asked for, the output's latency and route.
+    void reportStart() const
+    {
+        @try {
+            AVAudioSession* const session = [AVAudioSession sharedInstance];
+            const auto outputs = portTypes(session.currentRoute);
+            std::fprintf(stderr,
+                "Audio output started: IO cycle %.1f ms (%.1f ms asked), "
+                "output latency %.1f ms, %.0f Hz, outputs %s\n",
+                session.IOBufferDuration * 1000.0, outputCycle_ * 1000.0,
+                session.outputLatency * 1000.0, session.sampleRate,
+                outputs.c_str());
+        } @catch (NSException*) {
+        }
     }
 
     // Hands the periods the mute clock still holds back to the player, oldest
@@ -1231,13 +1546,31 @@ private:
         }
         if (playing) {
             faulted_ = false;
-            lastResumed_ = Clock::now();
+            const auto now = Clock::now();
+            muteLog_.resumed(now);
+            startedRoute_ = outputRouteNow();
+            reportStart();
+            const auto milliseconds =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now - muteStarted_);
             if (muteLogged_) {
-                const auto milliseconds =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        lastResumed_ - muteStarted_);
-                std::fprintf(stderr, "Audio resumed after %lld ms\n",
+                std::fprintf(stderr, "Audio resumed after %lld ms (",
                     static_cast<long long>(milliseconds.count()));
+                writeMuteCounts();
+                std::fputs(")\n", stderr);
+            } else if (const auto quiet = muteLog_.takeQuiet(now); quiet != 0) {
+                // The mutes within a flap of a recovery, which log nothing
+                // one by one, are reported together now and then.
+                std::fprintf(stderr,
+                    "Audio mutes within %lld s of a recovery, not logged one "
+                    "by one: %llu since the last report, the last one for "
+                    "%lld ms, by %s (",
+                    static_cast<long long>(MuteLog::flapInterval.count()),
+                    static_cast<unsigned long long>(quiet),
+                    static_cast<long long>(milliseconds.count()),
+                    causeName(muteCause_));
+                writeMuteCounts();
+                std::fputs(")\n", stderr);
             }
             return;
         }
@@ -1322,7 +1655,12 @@ private:
                 case HandbackAction::stayMuted:
                     // Another app still holds the session, or an interruption
                     // began meanwhile: stay muted and ask again after the next
-                    // poll interval.
+                    // poll interval. A session refused outside an
+                    // interruption, as to a restart, is waited for with the
+                    // deadline.
+                    if (!interrupted_ &&
+                        outcome == Resumption::Outcome::sessionRefused)
+                        (void)waitForOutput(WaitCause::session);
                     nextHintPoll_ = now + hintPollInterval;
                     break;
                 }
@@ -1373,33 +1711,42 @@ private:
         auto next = nextHintPoll_;
         if (state_->pending.load(std::memory_order_acquire) != 0)
             next = std::min(next, muteClock_.deadline());
-        if (muteTimer_ == nil) {
-            muteTimer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+        armTimer(muteTimer_, next);
+    }
+
+    void cancelMuteTimer() noexcept { cancelTimer(muteTimer_); }
+
+    // Wakes the device thread at `when` through `timer`, made on first use.
+    void armTimer(
+        dispatch_source_t __strong& timer, Clock::time_point when) noexcept
+    {
+        if (timer == nil) {
+            timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                 dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0));
-            if (muteTimer_ == nil)
+            if (timer == nil)
                 return;
             const std::weak_ptr<NotificationFlags> weakNotifications =
                 notifications_;
-            dispatch_source_set_event_handler(muteTimer_, ^{
+            dispatch_source_set_event_handler(timer, ^{
               if (const auto flags = weakNotifications.lock())
                   flags->wake->notify();
             });
-            dispatch_resume(muteTimer_);
+            dispatch_resume(timer);
         }
         const auto delay = std::max(
-            Clock::duration::zero(), next - Clock::now());
-        dispatch_source_set_timer(muteTimer_,
+            Clock::duration::zero(), when - Clock::now());
+        dispatch_source_set_timer(timer,
             dispatch_time(DISPATCH_TIME_NOW,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(delay)
                     .count()),
             DISPATCH_TIME_FOREVER, NSEC_PER_MSEC);
     }
 
-    void cancelMuteTimer() noexcept
+    static void cancelTimer(dispatch_source_t __strong& timer) noexcept
     {
-        if (muteTimer_ != nil) {
-            dispatch_source_cancel(muteTimer_);
-            muteTimer_ = nil;
+        if (timer != nil) {
+            dispatch_source_cancel(timer);
+            timer = nil;
         }
     }
 #endif
@@ -1607,8 +1954,13 @@ private:
         @try {
             NSError* error = nil;
             measureOutputLatency();
-            if (startPlayer(player_, &error))
+            if (startPlayer(player_, &error)) {
+#if TARGET_OS_IPHONE
+                startedRoute_ = outputRouteNow();
+                reportStart();
+#endif
                 return OutputStart::running;
+            }
         } @catch (NSException*) {
         }
         return OutputStart::failed;
@@ -1686,15 +2038,15 @@ private:
         const bool said = routeWait_.waiting() && routeWait_.cause() == cause;
         routeWait_.begin(Clock::now(), cause);
         faulted_ = false;
-        const char* const line = cause == WaitCause::route
-            ? "Audio muted: the output route is not available\n"
-            : "Audio muted: the audio session would not activate\n";
+        const auto muteCause = cause == WaitCause::route
+            ? MuteLog::Cause::noRoute
+            : MuteLog::Cause::sessionRefused;
         if (!muted_) {
-            enterMute(line);
+            enterMute(muteCause);
         } else if (!said && muteLogged_) {
-            // Already muted, by an interruption that has just ended or by the
-            // other cause.
-            std::fputs(line, stderr);
+            // Already muted, by an interruption that has just ended, a
+            // restart, or the other cause.
+            std::fprintf(stderr, "%s\n", muteLine(muteCause));
         }
         return true;
 #else
@@ -1751,9 +2103,46 @@ private:
 
     void deactivateSession() noexcept
     {
+#if TARGET_OS_IPHONE
+        sessionRelease_.cancel();
+        cancelTimer(sessionTimer_);
+#endif
         sessionHeld_ = false;
         session::release(session::Client::playback);
     }
+
+    /* The stream let the session go, but a start may follow at once: a held
+     * session is given back after SessionRelease's delay unless a start keeps
+     * it. One the sink does not hold goes at once. */
+    void releaseSessionSoon() noexcept
+    {
+#if TARGET_OS_IPHONE
+        if (!sessionHeld_) {
+            deactivateSession();
+            return;
+        }
+        sessionRelease_.schedule(Clock::now());
+        armTimer(sessionTimer_, sessionRelease_.deadline());
+#else
+        deactivateSession();
+#endif
+    }
+
+#if TARGET_OS_IPHONE
+    // A start takes over the session a release left.
+    void keepSession() noexcept
+    {
+        sessionRelease_.cancel();
+        cancelTimer(sessionTimer_);
+    }
+
+    // Gives back a session whose release is due.
+    void releaseDueSession() noexcept
+    {
+        if (sessionRelease_.due(Clock::now()))
+            deactivateSession();
+    }
+#endif
 
     std::shared_ptr<const Waker> wake_;
     std::shared_ptr<NotificationFlags> notifications_;
@@ -1782,9 +2171,17 @@ private:
     std::shared_ptr<Resumption> resumption_;
     Clock::time_point muteStarted_ {};
     Clock::time_point nextHintPoll_ {};
-    Clock::time_point lastResumed_ {};
+    // The mutes by cause, and which are logged.
+    MuteLog muteLog_;
+    MuteLog::Cause muteCause_ {};
     bool muteLogged_ {};
     dispatch_source_t __strong muteTimer_ {};
+    // The session a released stream left, and when it goes.
+    SessionRelease sessionRelease_;
+    dispatch_source_t __strong sessionTimer_ {};
+    // The output route the output last started on: a route change that
+    // leaves it as it was does not restart an output that plays.
+    std::optional<OutputRoute> startedRoute_;
 #endif
     EngineHealth health_;
     // The sink has asked for the session and not given it back.

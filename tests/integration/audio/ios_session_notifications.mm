@@ -35,6 +35,20 @@ void postInterruptionBegan()
                     }];
 }
 
+void postInterruptionBeganWhileSuspended()
+{
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:AVAudioSessionInterruptionNotification
+                      object:[AVAudioSession sharedInstance]
+                    userInfo:@{
+                        AVAudioSessionInterruptionTypeKey :
+                            @(AVAudioSessionInterruptionTypeBegan),
+                        // AVAudioSessionInterruptionReasonAppWasSuspended.
+                        AVAudioSessionInterruptionReasonKey : @1,
+                        AVAudioSessionInterruptionWasSuspendedKey : @YES
+                    }];
+}
+
 void postInterruptionEnded(bool shouldResume)
 {
     [[NSNotificationCenter defaultCenter]

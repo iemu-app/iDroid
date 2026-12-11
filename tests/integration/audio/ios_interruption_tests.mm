@@ -12,6 +12,13 @@
 // session's activation, its hint about other apps' audio and the player's
 // scheduling are observed and driven through hooks on AVFAudio's methods.
 //
+// Route changes of the session, which iOS also posts for a category set again,
+// are posted the same way; one that moves the output reports another output
+// port through a hook on the session's current route. The session's own
+// state is modelled too: a release gives it back after a delay, and a system
+// that will not activate a session the app gave up, as for an app that is not
+// frontmost, refuses only an inactive one.
+//
 // The sequence of an app that returns from the background is modelled too: the
 // guest suspends, the output route goes away, the engine says its
 // configuration changed, and the guest resumes. A real engine is bound to the
@@ -87,6 +94,17 @@ std::atomic<int> activationsToFail {};
 // How long the system takes to give the session back, in milliseconds.
 std::atomic<int> activationDelay {};
 std::atomic<std::uint64_t> scheduledPeriods {};
+// The session as the hooks see it: active between an activation that
+// succeeded and a deactivation. With `refuseInactiveActivation` the system
+// refuses to activate a session that is not active, as it does for an app that
+// is not frontmost, and lets one that is active stay so.
+std::atomic<bool> sessionActive {};
+std::atomic<bool> refuseInactiveActivation {};
+std::atomic<std::uint64_t> deactivations {};
+// Engines stopped or paused, by anyone.
+std::atomic<std::uint64_t> engineStops {};
+// Not 0: the session's current route reports another output port, numbered.
+std::atomic<int> movedRoute {};
 
 // The output route of the engines. An engine made while it is down, or alive
 // when it goes, reports no format and cannot start for the rest of its life,
@@ -303,10 +321,126 @@ void installObserverHooks()
     }
 }
 
+} // namespace
+
+// The current route the hooks report when the output has moved: one output
+// port of another type, as a headset that connected would be. iOS makes route
+// descriptions itself, so these are subclasses that answer the reads the sink
+// makes.
+@interface PortDouble : AVAudioSessionPortDescription
+@property(nonatomic, copy) NSString* typeDouble;
+@property(nonatomic, copy) NSString* uidDouble;
+@end
+
+@implementation PortDouble
+- (AVAudioSessionPort)portType
+{
+    return self.typeDouble;
+}
+
+- (NSString*)portName
+{
+    return self.typeDouble;
+}
+
+- (NSString*)UID
+{
+    return self.uidDouble;
+}
+@end
+
+@interface RouteDouble : AVAudioSessionRouteDescription
+@property(nonatomic, copy) NSArray<AVAudioSessionPortDescription*>* outputsDouble;
+@end
+
+@implementation RouteDouble
+- (NSArray<AVAudioSessionPortDescription*>*)inputs
+{
+    return @[];
+}
+
+- (NSArray<AVAudioSessionPortDescription*>*)outputs
+{
+    return self.outputsDouble;
+}
+@end
+
+namespace {
+
+AVAudioSessionRouteDescription* movedRouteDouble(int number)
+{
+    auto* port = static_cast<PortDouble*>(
+        class_createInstance([PortDouble class], 0));
+    port.typeDouble = AVAudioSessionPortHeadphones;
+    port.uidDouble = [NSString stringWithFormat:@"moved-output-%d", number];
+    auto* route = static_cast<RouteDouble*>(
+        class_createInstance([RouteDouble class], 0));
+    route.outputsDouble = @[port];
+    return route;
+}
+
+void installSessionStateHooks()
+{
+    Method route = class_getInstanceMethod(
+        [AVAudioSession class], @selector(currentRoute));
+    using Route = AVAudioSessionRouteDescription* (*)(id, SEL);
+    static const auto routeOriginal =
+        reinterpret_cast<Route>(method_getImplementation(route));
+    method_setImplementation(route,
+        imp_implementationWithBlock(^AVAudioSessionRouteDescription*(id session) {
+          if (const int moved = movedRoute.load(); moved != 0)
+              return movedRouteDouble(moved);
+          return routeOriginal(session, @selector(currentRoute));
+        }));
+
+    // The sink gives the session back with the option that tells other apps.
+    Method deactivate = class_getInstanceMethod([AVAudioSession class],
+        @selector(setActive:withOptions:error:));
+    using Deactivate = BOOL (*)(id, SEL, BOOL, AVAudioSessionSetActiveOptions,
+        NSError* __autoreleasing*);
+    static const auto deactivateOriginal =
+        reinterpret_cast<Deactivate>(method_getImplementation(deactivate));
+    method_setImplementation(deactivate,
+        imp_implementationWithBlock(^BOOL(id session, BOOL active,
+            AVAudioSessionSetActiveOptions options, NSError* __autoreleasing* error) {
+          if (!active) {
+              ++deactivations;
+              sessionActive = false;
+          }
+          return deactivateOriginal(session,
+              @selector(setActive:withOptions:error:), active, options, error);
+        }));
+
+    for (const SEL selector : {@selector(stop), @selector(pause)}) {
+        Method method = class_getInstanceMethod([AVAudioEngine class], selector);
+        using Call = void (*)(id, SEL);
+        const auto original =
+            reinterpret_cast<Call>(method_getImplementation(method));
+        method_setImplementation(method, imp_implementationWithBlock(^(id engine) {
+          ++engineStops;
+          original(engine, selector);
+        }));
+    }
+}
+
+// What iOS posts when the session's route changes, with the route before it.
+void postRouteChange(AVAudioSessionRouteChangeReason reason)
+{
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:AVAudioSessionRouteChangeNotification
+                      object:[AVAudioSession sharedInstance]
+                    userInfo:@{
+                        AVAudioSessionRouteChangeReasonKey : @(reason),
+                        AVAudioSessionRouteChangePreviousRouteKey :
+                            [AVAudioSession sharedInstance].currentRoute
+                    }];
+}
+
 void installHooks()
 {
     installRouteHooks();
     installObserverHooks();
+    installSessionStateHooks();
     Method hint = class_getInstanceMethod([AVAudioSession class],
         @selector(secondaryAudioShouldBeSilencedHint));
     method_setImplementation(hint, imp_implementationWithBlock(^BOOL(id) {
@@ -325,8 +459,12 @@ void installHooks()
               ++activations;
               if (const auto delay = activationDelay.load(); delay > 0)
                   std::this_thread::sleep_for(std::chrono::milliseconds(delay));
-              if (activationsToFail.load() > 0) {
-                  --activationsToFail;
+              const bool refused =
+                  refuseInactiveActivation.load() && !sessionActive.load();
+              if (activationsToFail.load() > 0 || refused) {
+                  if (!refused)
+                      --activationsToFail;
+                  // AVAudioSessionErrorCodeCannotInterruptOthers.
                   if (error != nullptr) {
                       *error = [NSError errorWithDomain:NSOSStatusErrorDomain
                                                    code:560557684
@@ -335,8 +473,11 @@ void installHooks()
                   return NO;
               }
           }
-          return activateOriginal(
+          const BOOL done = activateOriginal(
               session, @selector(setActive:error:), active, error);
+          if (done)
+              sessionActive = active;
+          return done;
         }));
 
     Method schedule = class_getInstanceMethod([AVAudioPlayerNode class],
@@ -1890,6 +2031,250 @@ void aSessionThatNeverActivatesIsReported()
     stream.close();
 }
 
+// iOS posts route changes that leave the output as it was, such as a category
+// or mode another part of the app sets again. An output that plays goes on
+// playing through them: no engine stops, no period is discarded, and the guest
+// never waits.
+void aRouteChangeThatKeepsTheOutputStopsNothing()
+{
+    StderrCapture lines;
+    routeComesBack();
+    otherAudioPlaying = false;
+    Stream stream;
+    check(stream.open(), "the stream opens before the route changes");
+    auto seen = stream.window(500ms, 1000ms);
+    check(seen.playing(), "the stream plays before the route changes",
+        seen.text());
+
+    const auto stops = engineStops.load();
+    const auto mark = activations.load();
+    (void)stream.longestWait();
+    for (const auto reason : {AVAudioSessionRouteChangeReasonCategoryChange,
+             AVAudioSessionRouteChangeReasonRouteConfigurationChange,
+             AVAudioSessionRouteChangeReasonOverride,
+             AVAudioSessionRouteChangeReasonUnknown}) {
+        postRouteChange(reason);
+        (void)stream.window(0ms, 150ms, true);
+    }
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:AVAudioSessionRouteChangeNotification
+                      object:[AVAudioSession sharedInstance]];
+    seen = stream.window(0ms, 1500ms, true);
+    check(engineStops.load() == stops && activations.load() == mark,
+        "route changes that keep the output stop no engine and take no session",
+        std::to_string(engineStops.load() - stops) + " stops, " +
+            std::to_string(activations.load() - mark) + " activations");
+    check(seen.playing() && seen.nominal() && stream.healthy(),
+        "the stream plays on and no period is discarded", seen.text());
+    const auto longest = stream.longestWait();
+    check(longest < 100ms, "the guest never waited for a period",
+        "longest wait " + std::to_string(longest.count()) + " ms");
+    stream.close();
+    const auto text = lines.finish();
+    check(StderrCapture::count(text, "leaves the output as it was") >= 5 &&
+            StderrCapture::count(text, "moves the output") == 0 &&
+            StderrCapture::count(text, "Audio muted") == 0,
+        "each change is logged as one that keeps the output, and nothing mutes",
+        text);
+    check(StderrCapture::count(text, ": category change (3), outputs ") >= 1 &&
+            StderrCapture::count(text, ": no reason (-), outputs ") >= 1,
+        "every change is logged with its reason", text);
+}
+
+// A change that moves the output restarts it, under the mute clock and on
+// another thread: the guest's periods go on completing at the rate of audio
+// while the system takes its time, and none is discarded.
+void aRouteChangeThatMovesTheOutputRestartsIt()
+{
+    StderrCapture lines;
+    routeComesBack();
+    otherAudioPlaying = false;
+    Stream stream;
+    check(stream.open(), "the stream opens before the output moves");
+    auto seen = stream.window(500ms, 1000ms);
+    check(seen.playing(), "the stream plays before the output moves",
+        seen.text());
+
+    constexpr int slowMilliseconds = 400;
+    activationDelay = slowMilliseconds;
+    const auto stops = engineStops.load();
+    (void)stream.longestWait();
+    movedRoute = 1;
+    postRouteChange(AVAudioSessionRouteChangeReasonNewDeviceAvailable);
+    seen = stream.window(0ms, 250ms, true);
+    check(seen.scheduled == 0 && seen.completed > 0,
+        "the output restarts muted while the guest's periods complete",
+        seen.text());
+    const auto taken = stream.untilOutputPlayed(3000ms);
+    check(taken < 3000ms && engineStops.load() > stops,
+        "the output plays again on the new route",
+        std::to_string(taken.count()) + " ms");
+    seen = stream.window(300ms, 1500ms);
+    check(seen.playing() && stream.healthy(),
+        "and plays on, with no period discarded", seen.text());
+    const auto longest = stream.longestWait();
+    check(longest < 150ms,
+        "the periods kept completing through the restart",
+        "longest wait " + std::to_string(longest.count()) + " ms, activation " +
+            std::to_string(slowMilliseconds) + " ms");
+    activationDelay = 0;
+
+    // A change that leaves the moved output as it is restarts nothing.
+    const auto restarted = engineStops.load();
+    postRouteChange(AVAudioSessionRouteChangeReasonRouteConfigurationChange);
+    seen = stream.window(300ms, 1000ms, true);
+    check(engineStops.load() == restarted && seen.playing(),
+        "a change that keeps the moved output restarts nothing", seen.text());
+    movedRoute = 0;
+    stream.close();
+    const auto text = lines.finish();
+    check(StderrCapture::count(text, "moves the output: it restarts") == 1 &&
+            StderrCapture::count(text,
+                "Audio muted: the output restarts after a change") == 1 &&
+            StderrCapture::count(text, "Audio resumed after") == 1,
+        "the restart is logged, and so is the recovery", text);
+    check(StderrCapture::count(text, "Audio output started: IO cycle") >= 2 &&
+            StderrCapture::count(text, "outputs Headphones") >= 1,
+        "each start logs the session's IO cycle and the outputs", text);
+    check(StderrCapture::count(text, "Audio output unavailable (") == 0,
+        "and nothing is reported as a failure");
+}
+
+// A released stream keeps the session for a while, and gives it back once
+// that while has passed with no start.
+void aReleasedStreamKeepsTheSessionAWhile()
+{
+    routeComesBack();
+    otherAudioPlaying = false;
+    Stream stream;
+    check(stream.open(), "the stream opens before its release");
+    (void)stream.window(300ms, 500ms);
+    const auto before = deactivations.load();
+    stream.close();
+    stream.idle(1000ms);
+    check(deactivations.load() == before,
+        "a released stream keeps the session for a while",
+        std::to_string(deactivations.load() - before) + " deactivations");
+    stream.idle(1500ms);
+    check(deactivations.load() == before + 1,
+        "and gives it back after the delay, once",
+        std::to_string(deactivations.load() - before) + " deactivations");
+    check(!stream.wakes(1500ms), "no timer outlives the release");
+}
+
+// A guest that recovers from an underrun stops, releases, sets up, prepares and
+// starts its stream at once. The session never leaves the app in between, so a
+// system that will not activate it again, as for an app that is not frontmost,
+// has nothing to refuse, and the stream plays on.
+void aQuickRestartKeepsTheSession()
+{
+    StderrCapture lines;
+    routeComesBack();
+    otherAudioPlaying = false;
+    DeviceGuest guest;
+    check(guest.open(), "the device stream opens before the restart");
+    auto seen = guest.window(300ms, 1500ms);
+    check(seen.nominal() && seen.playing(),
+        "the device stream plays before the restart", seen.text());
+
+    refuseInactiveActivation = true;
+    const auto before = deactivations.load();
+    guest.close();
+    check(guest.open(), "the guest restarts its stream at once");
+    seen = guest.window(300ms, 2000ms);
+    check(seen.nominal() && seen.playing(),
+        "the restarted stream plays on the session it kept", seen.text());
+    check(deactivations.load() == before,
+        "and the session was never given back",
+        std::to_string(deactivations.load() - before) + " deactivations");
+
+    // The same restart after the session went: the system refuses it, and
+    // the stream plays muted until it relents.
+    guest.close();
+    guest.pump(2500ms);
+    check(deactivations.load() == before + 1,
+        "a stream that stays released gives the session back",
+        std::to_string(deactivations.load() - before) + " deactivations");
+    check(guest.open(), "the guest starts its stream after the session went");
+    seen = guest.window(300ms, 1500ms);
+    check(seen.nominal() && seen.scheduled == 0,
+        "a start the system refuses plays muted at the rate of audio",
+        seen.text());
+    refuseInactiveActivation = false;
+    seen = guest.window(1500ms, 1500ms);
+    check(seen.nominal() && seen.playing(),
+        "and plays once the system activates the session", seen.text());
+    check(guest.errors() == 0, "the guest saw no error",
+        std::to_string(guest.errors()));
+    guest.close();
+    const auto text = lines.finish();
+    check(StderrCapture::count(text,
+              "Audio muted: the audio session would not activate") == 1,
+        "the refused start is logged", text);
+}
+
+// Every mute is counted, those that follow a recovery closely and are not
+// logged on their own included, and the counts reach the log.
+void everyMuteIsCounted()
+{
+    StderrCapture lines;
+    routeComesBack();
+    otherAudioPlaying = false;
+    Stream stream;
+    check(stream.open(), "the stream opens before the mutes");
+    (void)stream.window(300ms, 500ms);
+    for (int round = 0; round < 2; ++round) {
+        otherAudioPlaying = true;
+        postInterruptionBegan();
+        const auto seen = stream.window(300ms, 600ms);
+        check(seen.muted(), "an interruption mutes the stream", seen.text());
+        otherAudioPlaying = false;
+        // The output consumes a period the guest wrote once the recovery is
+        // complete, and the recovery is what reports the mute.
+        const auto taken = stream.untilOutputPlayed(recoveryLimit + 500ms);
+        check(taken < recoveryLimit + 500ms,
+            "and the stream plays once nobody plays",
+            std::to_string(taken.count()) + " ms");
+    }
+    stream.close();
+    const auto text = lines.finish();
+    check(StderrCapture::count(text,
+              "Audio muted: another app holds the audio session") == 1 &&
+            StderrCapture::count(text, "Audio resumed after") == 1,
+        "only the first of two mutes close together is logged on its own", text);
+    check(StderrCapture::count(text,
+              "not logged one by one: 1 since the last report") == 1 &&
+            StderrCapture::count(text,
+                "mutes so far 2: 2 interruption, 0 session refused") == 1,
+        "the second is counted and reported with the counts", text);
+}
+
+#ifdef UML_AUDIO_LEGACY_SESSION
+// Before iOS 27 an interruption the system reports for a time the app was
+// suspended took the session while nothing ran, and mutes nothing now.
+void anInterruptionWhileSuspendedMutesNothing()
+{
+    StderrCapture lines;
+    routeComesBack();
+    otherAudioPlaying = false;
+    Stream stream;
+    check(stream.open(), "the stream opens before the late interruption");
+    auto seen = stream.window(300ms, 600ms);
+    check(seen.playing(), "the stream plays before the late interruption",
+        seen.text());
+    postInterruptionBeganWhileSuspended();
+    seen = stream.window(300ms, 1500ms, true);
+    check(seen.playing() && stream.healthy(),
+        "an interruption of the suspended app leaves playback running",
+        seen.text());
+    stream.close();
+    const auto text = lines.finish();
+    check(StderrCapture::count(text, "the output is not taken") == 1 &&
+            StderrCapture::count(text, "Audio muted") == 0,
+        "it is logged with its reason, and nothing mutes", text);
+}
+#endif
+
 } // namespace
 
 int main()
@@ -1920,6 +2305,14 @@ int main()
         aConnectionThatRaisesLeavesNoObserverBehind();
         refusedActivationAtStartIsTriedAgain();
         aSessionThatNeverActivatesIsReported();
+        aRouteChangeThatKeepsTheOutputStopsNothing();
+        aRouteChangeThatMovesTheOutputRestartsIt();
+        aReleasedStreamKeepsTheSessionAWhile();
+        aQuickRestartKeepsTheSession();
+        everyMuteIsCounted();
+#ifdef UML_AUDIO_LEGACY_SESSION
+        anInterruptionWhileSuspendedMutesNothing();
+#endif
     }
     std::printf("%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL",
         failures);
