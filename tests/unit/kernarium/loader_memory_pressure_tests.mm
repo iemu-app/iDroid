@@ -192,7 +192,11 @@ void tableTests()
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without connect_guest_socket was taken");
 
     api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
-    api.struct_size = offsetof(kernarium_runtime_api, connect_guest_socket);
+    api.shared_storage_changed = nullptr;
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without shared_storage_changed was taken");
+
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.struct_size = offsetof(kernarium_runtime_api, shared_storage_changed);
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without the last entry was taken");
 
     std::puts("loader table: ok");

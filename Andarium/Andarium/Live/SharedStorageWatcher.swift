@@ -67,3 +67,19 @@ nonisolated final class SharedStorageWatcher: NSObject, NSFilePresenter, @unchec
         completionHandler(nil)
     }
 }
+
+/// Tells the guest's mount of shared storage which paths the device's other
+/// applications changed, so that it drops what it holds of them at once
+/// (`shared_storage_changed`); Android is asked to index them only after.
+nonisolated func reportSharedStorageChanges(_ paths: [String]) {
+    guard !paths.isEmpty else { return }
+    let copies = paths.map { strdup($0) }
+    defer { copies.forEach { free($0) } }
+    let arguments = copies.map { UnsafePointer<CChar>($0) }
+    let result = arguments.withUnsafeBufferPointer {
+        kernarium_runtime_loader_shared_storage_changed($0.baseAddress, UInt32(clamping: $0.count))
+    }
+    if result != 0, result != -ENODEV {
+        print("Andarium: the guest did not take the shared storage changes (\(result))")
+    }
+}

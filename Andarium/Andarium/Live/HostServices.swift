@@ -107,7 +107,7 @@ final class HostServices {
         screen: { [weak self] in self?.screen }, keyboard: { [weak self] in self?.guestKeyboardFrame })
     private lazy var preview = PreviewBridge(
         send: { [weak self] message in self?.stream?.send(message) },
-        changed: { [weak self] paths in self?.stream?.send(.mediaScan(paths: paths)) })
+        changed: { [weak self] paths in self?.sharedStorageChanged(paths) })
     /// Android's chooser sessions whose sheet is open.
     private var sheets: [Int: UIActivityViewController] = [:]
     private var signIn: ASWebAuthenticationSession?
@@ -417,13 +417,25 @@ final class HostServices {
         guard let sharedStorage, capabilities.contains("media") else { return }
         let stream = self.stream
         watcher = SharedStorageWatcher(root: sharedStorage) { paths in
+            reportSharedStorageChanges(paths)
             stream?.send(.mediaScan(paths: paths))
         }
         // Android's photos go to the device's library and leave shared storage.
-        export = PhotoExport(root: sharedStorage) { paths in
-            stream?.send(.mediaScan(paths: paths))
+        export = PhotoExport(root: sharedStorage) { [weak self] paths in
+            self?.sharedStorageChanged(paths)
         }
         export?.start()
+    }
+
+    /// What Andarium itself changed in shared storage reaches the guest's
+    /// mount and then Android's media index, away from the main thread, since
+    /// the runtime may be busy suspending or resuming the guest.
+    private func sharedStorageChanged(_ paths: [String]) {
+        let stream = self.stream
+        DispatchQueue.global(qos: .utility).async {
+            reportSharedStorageChanges(paths)
+            stream?.send(.mediaScan(paths: paths))
+        }
     }
 
     /// What the person shared from another application goes to the guest once

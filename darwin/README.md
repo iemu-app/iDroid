@@ -492,7 +492,8 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
     and its cached pages at once. On macOS the host watches every share a
     coherent mount uses (FSEvents) and reports what other processes change;
     on iOS the application reports what file coordination tells it, through
-    `uml_emulator_host_directory_changed()`. The process's own writes, the
+    `uml_emulator_host_directory_changed()` (Andarium's
+    `SharedStorageWatcher`, runtime API 54). The process's own writes, the
     guest's among them, are never reported.
   - Locks are the guest's own in both modes: the host's applications take
     none the guest sees, so a file both sides write at once, such as a

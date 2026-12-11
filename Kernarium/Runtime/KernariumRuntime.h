@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 53U
+#define KERNARIUM_RUNTIME_API_VERSION 54U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -954,6 +954,19 @@ typedef int (*kernarium_runtime_connect_guest_socket_function)(
     uint32_t port,
     uint32_t timeout_ms);
 
+/* The device's other applications changed `count` paths in the Android
+ * guest's shared storage folder (android_host_media_path; runtime API 54):
+ * each relative to the folder, '/'-separated, the empty path naming the
+ * folder itself, as the application learns them through file coordination.
+ * Android's mount of the folder drops what it holds of each at once rather
+ * than within the second it would otherwise take (darwin/README.md, "Host
+ * directories"); tell it before asking Android to index the paths. Returns 0,
+ * or -ENODEV when no guest runs with its shared storage in a folder. It never
+ * waits for the guest. */
+typedef int (*kernarium_runtime_shared_storage_changed_function)(
+    const char* const* paths,
+    uint32_t count);
+
 /* The host's location, offered to an Android guest as a GNSS receiver
  * (darwin/device/gnss/README.md). A flag says which optional field is valid;
  * a field without its flag is left out of the guest's stream, never written
@@ -1596,6 +1609,7 @@ typedef struct kernarium_runtime_api {
         set_microphone_state_callback;
     kernarium_runtime_set_camera_mode_function set_camera_mode;
     kernarium_runtime_connect_guest_socket_function connect_guest_socket;
+    kernarium_runtime_shared_storage_changed_function shared_storage_changed;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)
