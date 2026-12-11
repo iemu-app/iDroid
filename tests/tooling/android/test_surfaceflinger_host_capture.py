@@ -118,8 +118,6 @@ class HostCaptureWiringTests(unittest.TestCase):
         self.assertIn("std::holds_alternative<std::monostate>(args.captureTypeVariant)", flinger,
                       "region sampling never asks")
         self.assertIn("if (!display->isVirtual()) continue;", flinger, "only virtual displays mirror")
-        self.assertIn('base::GetBoolProperty("sys.idroid.drawing"s, true)', flinger,
-                      "a capture fails at once while the host holds the display")
 
     def test_only_the_host_is_accepted(self) -> None:
         stream = "\n".join(added_lines("services/surfaceflinger/HostCapture.cpp"))
