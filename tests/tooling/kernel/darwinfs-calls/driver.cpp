@@ -199,6 +199,14 @@ int darwin_uml_hfs_allocate(int handle, unsigned int mode, uint64_t offset,
 	return 0;
 }
 
+int darwin_uml_hfs_fgetattr(int handle,
+			    struct darwin_uml_hfs_attributes *attributes)
+{
+	saw("fgetattr", handle);
+	seen.record = attributes;
+	return 0;
+}
+
 int darwin_uml_hfs_opendir(int share, const char *path)
 {
 	saw("opendir", share, path);
@@ -327,6 +335,10 @@ void dispatch()
 	CHECK(make({.op = OS_DARWINFS_TRUNCATE, .handle = 11,
 		    .offset = 1ULL << 40}) == 0);
 	CHECK(seen.entry == "truncate" && seen.offset == 1ULL << 40);
+	CHECK(make({.op = OS_DARWINFS_FGETATTR, .handle = 11,
+		    .record = record}) == 0);
+	CHECK(seen.entry == "fgetattr" && seen.handle == 11 &&
+	      seen.record == record);
 	CHECK(make({.op = OS_DARWINFS_SYNC, .handle = 11}) == 0);
 	CHECK(seen.entry == "sync" && seen.handle == 11);
 	CHECK(make({.op = OS_DARWINFS_ALLOCATE, .handle = 11, .length = 4096,

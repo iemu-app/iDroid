@@ -838,8 +838,19 @@ public:
 				return -UML_EMULATOR_RUNTIME_ERROR;
 			}
 		}
-		/* The run's host directories, shared before the guest starts. */
+		/* The run's host directories, shared before the guest starts,
+		 * which uml_emulator_host_directory_changed reaches until the
+		 * run ends. */
 		std::unique_ptr<uml::files::HostDirectories> host_directories;
+		struct HostDirectoriesPublication final {
+			Emulator &emulator;
+			~HostDirectoriesPublication()
+			{
+				const std::lock_guard lock{
+					emulator.host_directories_mutex_};
+				emulator.host_directories_ = nullptr;
+			}
+		} host_directories_publication{*this};
 		if (!prepared.host_directories.empty() && !prepared.informational) {
 			try {
 				host_directories =
@@ -859,6 +870,8 @@ public:
 			} catch (...) {
 				return -UML_EMULATOR_RUNTIME_ERROR;
 			}
+			const std::lock_guard lock{host_directories_mutex_};
+			host_directories_ = host_directories.get();
 		}
 		struct HostServicesPublication final {
 			uml::network::ProviderContext &context;
@@ -1893,6 +1906,26 @@ private:
 		return -UML_EMULATOR_OUT_OF_MEMORY;
 	}
 
+public:
+	/* The host changed paths in the directory the run shares as `tag`. */
+	[[nodiscard]] int host_directory_changed(
+		std::string_view tag,
+		std::span<const std::string_view> paths) noexcept
+	{
+		const std::lock_guard lock{host_directories_mutex_};
+		if (host_directories_ == nullptr)
+			return -UML_EMULATOR_UNSUPPORTED;
+		const int heard = host_directories_->note_changes(tag, paths);
+		if (heard == -ENOENT)
+			return -UML_EMULATOR_UNSUPPORTED;
+		return heard < 0 ? -UML_EMULATOR_OUT_OF_MEMORY : UML_EMULATOR_OK;
+	}
+
+private:
+	/* The running guest's host directories, or none. */
+	std::mutex host_directories_mutex_;
+	uml::files::HostDirectories *host_directories_{};
+
 	/* How the handle's most recent run ended, for uml_emulator_get_run_end. */
 	mutable std::mutex run_end_mutex_;
 	uml_emulator_run_end run_end_ {
@@ -2166,4 +2199,24 @@ extern "C" int uml_emulator_get_guest_memory(uml_emulator *emulator,
 		memory->struct_size < sizeof(*memory))
 		return -UML_EMULATOR_INVALID_ARGUMENT;
 	return emulator->implementation.read_guest_memory(*memory);
+}
+
+extern "C" int uml_emulator_host_directory_changed(uml_emulator *emulator,
+	const char *tag, const char *const paths[], size_t count)
+{
+	if (emulator == nullptr || tag == nullptr ||
+		(paths == nullptr && count != 0))
+		return -UML_EMULATOR_INVALID_ARGUMENT;
+	try {
+		std::vector<std::string_view> views;
+		views.reserve(count);
+		for (std::size_t index = 0; index < count; ++index) {
+			if (paths[index] == nullptr)
+				return -UML_EMULATOR_INVALID_ARGUMENT;
+			views.emplace_back(paths[index]);
+		}
+		return emulator->implementation.host_directory_changed(tag, views);
+	} catch (...) {
+		return -UML_EMULATOR_OUT_OF_MEMORY;
+	}
 }

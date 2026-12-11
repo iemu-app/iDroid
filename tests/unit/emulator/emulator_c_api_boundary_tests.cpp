@@ -129,6 +129,22 @@ void nullSafeOperationsRemainNoThrow()
     require(uml_emulator_get_capabilities(nullptr, &capabilities) ==
             -UML_EMULATOR_INVALID_ARGUMENT,
         "a null capability handle was accepted");
+    const char *const changed[] = {"a", nullptr};
+    require(uml_emulator_host_directory_changed(nullptr, "media", changed, 1) ==
+            -UML_EMULATOR_INVALID_ARGUMENT,
+        "a null handle took a host directory change");
+
+    auto emulator = make_emulator(kernelThatFailsOnce);
+    require(uml_emulator_host_directory_changed(emulator.get(), nullptr,
+                changed, 1) == -UML_EMULATOR_INVALID_ARGUMENT &&
+            uml_emulator_host_directory_changed(emulator.get(), "media",
+                nullptr, 1) == -UML_EMULATOR_INVALID_ARGUMENT &&
+            uml_emulator_host_directory_changed(emulator.get(), "media",
+                changed, 2) == -UML_EMULATOR_INVALID_ARGUMENT,
+        "a null tag or path was taken");
+    require(uml_emulator_host_directory_changed(emulator.get(), "media",
+                changed, 1) == -UML_EMULATOR_UNSUPPORTED,
+        "a handle that runs no guest took a host directory change");
 }
 
 } // namespace

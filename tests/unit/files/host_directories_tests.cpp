@@ -9,6 +9,10 @@
 #include "require.hpp"
 #include "scratch_directory.hpp"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#include <poll.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
@@ -16,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +30,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -648,6 +654,179 @@ void mountingRaisesTheDescriptorCeiling()
 
 } // namespace
 
+/* One event as the guest kernel reads it. */
+struct Event final {
+	int share{};
+	std::uint32_t flags{};
+	std::string path;
+};
+
+[[nodiscard]] std::vector<Event> moveEvents(HostDirectories &directories,
+					    std::size_t capacity = 8192)
+{
+	std::vector<Event> events;
+	std::vector<std::uint8_t> buffer(capacity);
+	for (;;) {
+		const long packed = directories.events(buffer.data(), buffer.size());
+		require(packed >= 0, "events");
+		if (packed == 0)
+			break;
+		for (long at = 0; at < packed;) {
+			darwin_uml_hfs_event header{};
+			std::memcpy(&header, buffer.data() + at, sizeof(header));
+			require(header.length % 8 == 0 &&
+					header.length >= sizeof(header) +
+						header.path_length,
+				"an event's record");
+			events.push_back({header.share, header.flags,
+				std::string{reinterpret_cast<const char *>(
+					buffer.data() + at + sizeof(header)),
+					header.path_length}});
+			at += header.length;
+		}
+	}
+	return events;
+}
+
+[[nodiscard]] bool readable(int descriptor, int milliseconds = 0)
+{
+	pollfd waiting{.fd = descriptor, .events = POLLIN, .revents = 0};
+	return ::poll(&waiting, 1, milliseconds) == 1;
+}
+
+void openFilesReportTheirAttributes()
+{
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
+		"share");
+	const int share = mountShare(directories, "data", false);
+	darwin_uml_hfs_attributes created{};
+	require(create(directories, share, "f", created), "create");
+	const int file = directories.open(share, "f");
+	require(file > 0, "open");
+	require(directories.write(file, "abc", 3, 0) == 3, "write");
+	/* The handle keeps to its file once the host renames it. */
+	std::filesystem::rename(scratch.path / "f", scratch.path / "g");
+	darwin_uml_hfs_attributes now{};
+	require(directories.fgetattr(file, now) == 0 && now.inode == created.inode &&
+			now.size == 3 && now.mode == created.mode,
+		"fgetattr follows the file");
+	require(directories.fgetattr(file + 1000, now) == -9, "an unknown handle");
+	require(directories.close(file) == 0, "close");
+}
+
+void coherentMountsHearTheHostsChanges()
+{
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("media", scratch.path, false, reason) == 0,
+		"share");
+	const int plain = mountShare(directories, "media", false);
+	std::uint32_t flags = DARWIN_UML_HFS_MOUNT_COHERENT;
+	const int coherent = directories.mount("media", flags);
+	require(coherent > 0 && coherent != plain, "a coherent mount");
+	const std::array<std::string_view, 1> nothing{"x"};
+	require(directories.note_changes("other", nothing) == -enoent,
+		"a tag nothing is shared as");
+
+	const std::array<std::string_view, 5> paths{
+		"DCIM/a.jpg", "/Download//b.txt/", "DCIM/a.jpg", "./c", ""};
+	require(directories.note_changes("media", paths) == 1,
+		"only the coherent mount hears it");
+	/* Events queued before the descriptor exists signal it once it does. */
+	const int descriptor = directories.irq_fd();
+	require(descriptor >= 0 && readable(descriptor), "the descriptor says so");
+	require(directories.events(nullptr, 0) == 0 && !readable(descriptor),
+		"moving nothing quiets it");
+	auto events = moveEvents(directories);
+	std::set<std::string> named;
+	for (const auto &event : events) {
+		require(event.share == coherent && event.flags == 0,
+			"events of the coherent mount");
+		named.insert(event.path);
+	}
+	require(events.size() == 4 &&
+			named == std::set<std::string>{"", "DCIM/a.jpg",
+						       "Download/b.txt", "c"},
+		"paths are normalized and merged");
+	require(moveEvents(directories).empty() && !readable(descriptor),
+		"nothing is left");
+
+	/* An event that does not fit waits for a buffer it fits in. */
+	const std::string long_name(300, 'n');
+	const std::array<std::string_view, 1> long_path{long_name};
+	require(directories.note_changes("media", long_path) == 1 &&
+			readable(descriptor), "a long path");
+	std::array<std::uint8_t, 64> small{};
+	require(directories.events(small.data(), small.size()) == -22,
+		"too small a buffer");
+	require(moveEvents(directories).size() == 1, "a larger one takes it");
+
+	/* A path that could leave the share, and too many paths, are the whole
+	 * share. */
+	const std::array<std::string_view, 2> escaping{"a", "../b"};
+	require(directories.note_changes("media", escaping) == 1, "escaping");
+	events = moveEvents(directories);
+	require(events.size() == 1 && events[0].path.empty() &&
+			events[0].flags == DARWIN_UML_HFS_EVENT_ALL,
+		"one event of the whole share");
+	std::vector<std::string> many;
+	for (std::size_t index = 0;
+	     index <= HostDirectories::max_pending_events; ++index)
+		many.push_back("f" + std::to_string(index));
+	const std::vector<std::string_view> many_views(many.begin(), many.end());
+	require(directories.note_changes("media", many_views) == 1, "many");
+	events = moveEvents(directories);
+	require(events.size() == 1 && events[0].flags == DARWIN_UML_HFS_EVENT_ALL,
+		"too many paths are the whole share");
+
+	/* An unmounted mount's events go with it. */
+	require(directories.note_changes("media", nothing) == 1, "before unmount");
+	require(directories.unmount(coherent) == 0 &&
+			moveEvents(directories).empty() && !readable(descriptor),
+		"unmounting drops them");
+	require(directories.note_changes("media", nothing) == 0,
+		"no coherent mount hears it");
+}
+
+void coherentMountsWatchTheDirectory()
+{
+#if defined(__APPLE__) && TARGET_OS_OSX
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("media", scratch.path, false, reason) == 0,
+		"share");
+	std::uint32_t flags = DARWIN_UML_HFS_MOUNT_COHERENT;
+	const int coherent = directories.mount("media", flags);
+	require(coherent > 0, "a coherent mount");
+	const int descriptor = directories.irq_fd();
+	/* The process's own changes are not reported, so another process
+	 * makes this one. */
+	const std::string command = "/usr/bin/touch '" +
+		(scratch.path / "from-elsewhere").string() + "'";
+	bool heard = false;
+	for (int attempt = 0; attempt < 50 && !heard; ++attempt) {
+		if (attempt % 10 == 0)
+			require(std::system(command.c_str()) == 0, "touch");
+		if (!readable(descriptor, 200))
+			continue;
+		for (const auto &event : moveEvents(directories))
+			heard = heard || event.path == "from-elsewhere" ||
+				(event.flags & DARWIN_UML_HFS_EVENT_ALL) != 0;
+	}
+	require(heard, "a file another process made is reported");
+	darwin_uml_hfs_attributes created{};
+	require(create(directories, coherent, "own", created), "create");
+	std::this_thread::sleep_for(std::chrono::milliseconds(500));
+	for (const auto &event : moveEvents(directories))
+		require(event.path != "own", "the process's own change is not");
+#endif
+}
+
 int main()
 {
 	pathsStayInsideTheShare();
@@ -659,5 +838,8 @@ int main()
 	caseInsensitiveVolumesKeepLinuxNames();
 	readOnlySharesRefuseChanges();
 	mountingRaisesTheDescriptorCeiling();
+	openFilesReportTheirAttributes();
+	coherentMountsHearTheHostsChanges();
+	coherentMountsWatchTheDirectory();
 	return 0;
 }

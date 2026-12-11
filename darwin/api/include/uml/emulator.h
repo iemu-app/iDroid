@@ -417,6 +417,20 @@ int uml_emulator_get_statistics(const struct uml_emulator *emulator,
  * thread. */
 int uml_emulator_get_guest_memory(struct uml_emulator *emulator,
 				  struct uml_emulator_guest_memory *memory);
+/* The host changed `count` paths in the directory the handle's run shares as
+ * `tag` (--host-directory=TAG=PATH): each a path relative to that directory,
+ * '/'-separated, with the host's names, the empty path naming the directory
+ * itself, and a change of a directory's entries naming the directory. A guest
+ * mount that follows the host's changes, darwinfs's coherent mount, drops
+ * what it holds of each path at once rather than when it would next ask; any
+ * other mount of the share hears nothing. Report what other applications
+ * change, not what the guest itself wrote. Safe to call from any thread while
+ * the run shares the directory; it never waits for the guest. Returns 0,
+ * -UML_EMULATOR_UNSUPPORTED when no run of the handle shares a directory as
+ * `tag`, and -UML_EMULATOR_INVALID_ARGUMENT for a null handle, tag or path. */
+int uml_emulator_host_directory_changed(struct uml_emulator *emulator,
+					const char *tag,
+					const char *const paths[], size_t count);
 
 #ifdef __cplusplus
 }

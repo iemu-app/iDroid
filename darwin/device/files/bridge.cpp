@@ -182,6 +182,14 @@ extern "C" int darwin_uml_hfs_allocate(int file, unsigned int mode, uint64_t off
 	});
 }
 
+extern "C" int darwin_uml_hfs_fgetattr(int file,
+				       struct darwin_uml_hfs_attributes *attributes)
+{
+	if (attributes == nullptr)
+		return -linux_efault;
+	return with_directories([&](auto &d) { return d.fgetattr(file, *attributes); });
+}
+
 extern "C" int darwin_uml_hfs_opendir(int share, const char *path)
 {
 	std::string_view name;
@@ -258,4 +266,16 @@ extern "C" int darwin_uml_hfs_removexattr(int share, const char *path,
 	return with_directories([&](auto &d) {
 		return d.removexattr(share, file, attribute);
 	});
+}
+
+extern "C" int darwin_uml_hfs_irq_fd(void)
+{
+	return with_directories([](auto &d) { return d.irq_fd(); });
+}
+
+extern "C" long darwin_uml_hfs_events(void *buffer, unsigned long capacity)
+{
+	if (buffer == nullptr && capacity != 0)
+		return -linux_efault;
+	return with_directories([&](auto &d) { return d.events(buffer, capacity); });
 }

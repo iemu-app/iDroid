@@ -423,8 +423,8 @@ ADDRESS (an IPv4 or IPv6 literal) and PORT, for tests of per-user rules.
 
 `--host-directory=TAG=PATH` (or `--host-directory-read-only=TAG=PATH`) shares a
 host directory that the guest mounts with `mount -t darwinfs TAG DIR`
-(options `uid=`, `gid=`, `file_mode=`, `dir_mode=`, `revalidate=`,
-`escape_names`). Each
+(options `uid=`, `gid=`, `file_mode=`, `dir_mode=`, `escape_names`,
+`coherent`, `actimeo=`). Each
 guest file is a host file under `files/host_directories`; the bridge entries
 are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
 `files-host-directories` checks the host side.
@@ -464,17 +464,39 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
   on it; only reading and closing a directory's snapshot, which copy and free
   memory, run on a vCPU. `write()` gives the host its bytes before it
   returns, and mapped pages are written back.
-- A share mounted without `revalidate=`, such as Android's /data, is the
-  guest's alone while it is mounted, and the host must not change it then.
-  The guest trusts every name it has looked up and every attribute it holds,
-  and asks the host for a file's attributes again only once a change of its
-  own has ended, since the host keeps its own times, sizes and allocation.
-  A share the host's own applications also change, such as the shared storage
-  the Files app shows, is mounted with `revalidate=MS`: a name or attributes
-  older than MS are asked for again, a name whether it still names the same
-  file or still none, and a file whose host modification time or size moved
-  since its pages were cached loses them, which opening a file always checks
-  (close-to-open consistency).
+- A share mounts in one of two modes; the page cache serves both, so mapped
+  files and executables work in either.
+  - **Guest-owned** (no `coherent`), such as Android's /data: the share is
+    the guest's alone while it is mounted, and the host must not change it
+    then. The guest trusts every name it has looked up and every attribute
+    it holds, and asks the host for a file's attributes again only once a
+    change of its own has ended, since the host keeps its own times, sizes
+    and allocation.
+  - **Coherent** (`coherent`, with `actimeo=MS`, 1000 by default), such as
+    the shared storage the Files app shows, which the host's own
+    applications change too: NFS's close-to-open consistency. Opening a
+    file asks the host for its attributes whatever their age, and a name
+    that now names another host file, or none, is looked up again; closing
+    a file writes its mapped pages back, and `write()` writes through. A
+    file has changed when its host identity, size, modification time or
+    change time has: the guest's mapped writes reach the host first (those
+    past an end the host cut are dropped, as a truncation drops them), then
+    the cached pages of the older version go, and while one cannot go the
+    file stays stale and the next access tries again. Names, absent ones
+    included, and attributes older than MS are asked for again by a lookup,
+    `stat`, `read`, `mmap`, `SEEK_END` and `readdir`, and an append goes at
+    the host's end of the file; `actimeo=0` asks on every access.
+  - A coherent mount also hears the host's changes as they happen, so MS is
+    only a backstop: what the host reports changed (`darwin_uml_hfs_events`)
+    expires that path's name, the names in its directory, its attributes
+    and its cached pages at once. On macOS the host watches every share a
+    coherent mount uses (FSEvents) and reports what other processes change;
+    on iOS the application reports what file coordination tells it, through
+    `uml_emulator_host_directory_changed()`. The process's own writes, the
+    guest's among them, are never reported.
+  - Locks are the guest's own in both modes: the host's applications take
+    none the guest sees, so a file both sides write at once, such as a
+    database, is not supported. `fsync` is a host `fsync` in both.
 - A file the guest has open holds a host descriptor until the guest lets
   its inode go, so mounting a share raises the process's descriptor ceiling
   as far as the host allows; an iOS application starts with a small one.

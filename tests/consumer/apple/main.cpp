@@ -44,6 +44,10 @@ int main()
 	};
 	const int guest_memory_status =
 		uml_emulator_get_guest_memory(emulator, &guest_memory);
+	/* A handle that runs no guest shares no directory. */
+	const char *const changed[] = {"Download"};
+	const int changed_status =
+		uml_emulator_host_directory_changed(emulator, "media", changed, 1);
 	const int release_status = uml_emulator_release_guest(emulator);
 	uml_emulator_request_stop(emulator);
 	uml_emulator_destroy(emulator);
@@ -53,6 +57,7 @@ int main()
 		release_status == -UML_EMULATOR_UNSUPPORTED &&
 		statistics_status == -UML_EMULATOR_UNSUPPORTED &&
 		guest_memory_status == -UML_EMULATOR_UNSUPPORTED &&
+		changed_status == -UML_EMULATOR_UNSUPPORTED &&
 		run_end.kind == UML_EMULATOR_RUN_END_NONE &&
 		run_end.restart_command[0] == '\0' &&
 		capabilities.abi_version == UML_EMULATOR_ABI_VERSION &&
