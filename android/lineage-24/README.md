@@ -1579,10 +1579,14 @@ share over `/data/media/0` as soon as it prepares the user's storage (route
 `p0036`; only vold may create the directory), owned by `media_rw` and labelled
 `media_rw_data_file`, before emulated storage comes up. darwinfs keeps the inode
 flags and project IDs vold sets and, like the data folder, folds no case, and
-the share's files are the host's: the mount revalidates after a second and keeps
-the host's names as they are, and MediaProvider's FUSE daemon caches nothing
-beneath the user's root when the host shares it (route `p0019`), so what the
-host's own applications change shows in Android.
+the share's files are the host's: the mount is coherent (close-to-open, names
+and attributes trusted for a second, and the host's reports of what it changed
+taken at once) and keeps the host's names as they are, and MediaProvider's FUSE
+daemon caches nothing beneath the user's root when the host shares it (route
+`p0019`), so what the host's own applications change shows in Android. /data
+and /metadata are the guest's alone while it runs and cache everything. Locks
+do not reach the host, so an app's database in shared storage that a host
+application writes at the same time is not supported.
 
 ## Guest instance storage
 
