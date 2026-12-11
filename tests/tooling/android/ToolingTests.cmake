@@ -190,6 +190,15 @@ uml_add_tooling_test(
     LABELS android
     TIMEOUT 60)
 
+# The shared storage runner without a guest: its guest reads on a shell, its
+# host changes, and its verdict on layers that keep a replaced file or not.
+uml_add_tooling_test(
+    NAME android17-shared-storage-runner
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_shared_storage_runner.py
+    LABELS android
+    TIMEOUT 60)
+
 # The Vulkan smoke runner's reading of what the image's check prints, rendered from
 # the check's own formats.
 uml_add_tooling_test(

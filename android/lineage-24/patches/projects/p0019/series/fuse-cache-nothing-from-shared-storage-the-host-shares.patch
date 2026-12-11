@@ -19,12 +19,34 @@ host's and an application that asks for its attributes again is told it
 does not exist; the whole-volume uncached mode lost every listing of the
 external storage provider that way. A darwinfs /data that only the
 guest changes keeps the cache.
+
+Nodes are found by name, and passthrough registers a backing file for a
+node at its first open and keeps it for every later open until the
+kernel forgets the node. The host often replaces a file instead of
+rewriting it, as the Files app and many applications save: it renames a
+new file over the old one, or deletes the file and makes it again. The
+daemon does not see that, so the name kept its node and every later
+open passed through to the old file. Beneath the user's root, a lookup
+that finds a name's lower file is no longer the one its node was made
+for therefore marks the node deleted, as an unlink or a rename over it
+through the daemon would, and gives the name a new node: the kernel
+takes a new inode for the name, and the old inode keeps serving the
+opens it already has. An open that finds the file replaced after its
+lookup fails with ESTALE, which has the kernel walk the path again, and
+a create that finds it so is not passed through.
+
+A backing file per open would not do. The kernel holds one backing file
+per inode while any of its files is open and fails an open that names
+another, and it looks the backing id up only after the daemon has
+replied, so the daemon could not close the id before the release
+either.
 ---
- jni/FuseDaemon.cpp | 30 +++++++++++++++++++++++++++++-
- 1 file changed, 29 insertions(+), 1 deletion(-)
+ jni/FuseDaemon.cpp | 71 ++++++++++++++++++++++++++++++++++++++++++++--
+ jni/node-inl.h     |  8 ++++++
+ 2 files changed, 77 insertions(+), 2 deletions(-)
 
 diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
-index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f77de7d816 100644
+index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..6bca787308896937e6e09a8726691dd2da2840f9 100644
 --- a/jni/FuseDaemon.cpp
 +++ b/jni/FuseDaemon.cpp
 @@ -110,6 +110,9 @@ const size_t MAX_READ_SIZE = FUSE_MAX_MAX_PAGES * getpagesize();
@@ -37,20 +59,31 @@ index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f7
  // Stolen from: UserManagerService
  constexpr int MAX_USER_ID = UINT32_MAX / PER_USER_RANGE;
  
-@@ -357,6 +360,12 @@ struct fuse {
+@@ -351,12 +354,23 @@ struct fuse {
+         return false;
+     }
+ 
++    // Whether |path| is beneath the user's root that the host shares (host_shared).
++    inline bool IsHostShared(const std::string& path) {
++        // The user's root and everything beneath it are the host's. The volume root is not,
++        // and an application asking for its attributes again would be told it does not exist.
++        return host_shared && android::base::StartsWith(path, GetEffectiveRootPath());
++    }
++
+     inline bool ShouldNotCache(const std::string& path) {
+         if (uncached_mode) {
+             // Cache is disabled for the entire volume.
              return true;
          }
  
 +        if (host_shared) {
-+            // The user's root and everything beneath it are the host's. The volume root is not,
-+            // and an application asking for its attributes again would be told it does not exist.
-+            return android::base::StartsWith(path, GetEffectiveRootPath());
++            return IsHostShared(path);
 +        }
 +
          if (supported_uncached_relative_paths.empty()) {
              // By default there is no supported uncached path. Just return early in this case.
              return false;
-@@ -384,6 +393,9 @@ struct fuse {
+@@ -384,6 +398,9 @@ struct fuse {
  
      const bool uncached_mode;
  
@@ -60,7 +93,26 @@ index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f7
      /*
       * Used to make JNI calls to MediaProvider.
       * Responsibility of freeing this object falls on corresponding
-@@ -799,7 +811,7 @@ static void pf_init(void* userdata, struct fuse_conn_info* conn) {
+@@ -679,6 +696,18 @@ static node* make_node_entry(fuse_req_t req, node* parent, const string& name,
+     }
+ 
+     node = parent->LookupChildByName(name, true /* acquire */, transforms);
++    if (node && !transforms && !S_ISDIR(e->attr.st_mode) && fuse->IsHostShared(path) &&
++        node->GetIno() != e->attr.st_ino) {
++        // The host replaced the file under this name (renamed another file over it, or deleted it
++        // and made it again), which the daemon does not see. The node is still the old file's, and
++        // so is its backing file for passthrough. Mark it deleted, as an unlink or a rename over it
++        // through the daemon would, so the name gets a node of its own and the kernel a new inode,
++        // and drop the reference just taken as do_forget would.
++        node->SetDeleted();
++        const int backing_id = node->GetBackingId();
++        if (node->Release(1) && backing_id) fuse_passthrough_close(req, backing_id);
++        node = nullptr;
++    }
+     if (!node) {
+         ino_t ino = e->attr.st_ino;
+         node = ::node::Create(parent, name, io_path, transforms_complete, transforms,
+@@ -799,7 +828,7 @@ static void pf_init(void* userdata, struct fuse_conn_info* conn) {
                       FUSE_CAP_EXPORT_SUPPORT | FUSE_CAP_FLOCK_LOCKS);
      // Disable writeback cache if it's uncached mode or if it's ARC. In ARC, due to the Downloads
      // bind-mount, we need to disable it on the primary emulated volume as well as on StubVolumes.
@@ -69,7 +121,54 @@ index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f7
          mask &= ~FUSE_CAP_WRITEBACK_CACHE;
      }
  
-@@ -2717,6 +2729,21 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
+@@ -1637,6 +1666,18 @@ static handle* create_handle_for_node(struct fuse* fuse, const string& path, int
+     return handle;
+ }
+ 
++// Whether |fd|, just opened by |node|'s path, is the lower file the node was made for. Beneath the
++// user's root that the host shares, the host may have replaced the file under that name since the
++// lookup that found the node, and the node's backing file for passthrough must stay the node's own
++// file. A deleted node, which an open reaches only through a file of the kernel's, is not checked.
++static bool is_node_file(struct fuse* fuse, node* node, const string& path, int fd) {
++    if (!fuse->IsHostShared(path) || node->GetTransforms() || node->IsDeleted()) {
++        return true;
++    }
++    struct stat st;
++    return fstat(fd, &st) != 0 || st.st_ino == node->GetIno();
++}
++
+ static bool do_passthrough_enable(fuse_req_t req, struct fuse_file_info* fi, unsigned int fd,
+                                   node* node) {
+     struct fuse* fuse = get_fuse(req);
+@@ -1766,6 +1807,13 @@ static void pf_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi) {
+             fuse_reply_err(req, errno);
+             return;
+         }
++        if (!is_node_file(fuse, node, build_path, fd)) {
++            // The host replaced the file after the lookup. ESTALE has the kernel walk the path
++            // again, and the lookup it makes then gives the name a node of its own.
++            close(fd);
++            fuse_reply_err(req, ESTALE);
++            return;
++        }
+     }
+ 
+     int keep_cache = 1;
+@@ -2450,9 +2498,12 @@ static void pf_create(fuse_req_t req,
+     // first close after a file has just been created.
+     int keep_cache = 1;
+     std::unique_ptr<RedactionInfo> ri = std::make_unique<RedactionInfo>();
++    // Should the host have replaced the file between the open above and make_node_entry's lookup,
++    // the node is not the file just opened, which therefore does not become its backing file.
+     const handle* h = create_handle_for_node(
+             fuse, child_path, fd, req->ctx.uid, 0 /* transforms_uid */, node, std::move(ri),
+-            /* allow_passthrough */ true, open_info.direct_io, &keep_cache);
++            /* allow_passthrough */ is_node_file(fuse, node, child_path, fd),
++            open_info.direct_io, &keep_cache);
+     fill_fuse_file_info(h, keep_cache, fi);
+ 
+     // TODO(b/173190192) ensuring that h->cached must be enabled in order to
+@@ -2717,6 +2768,21 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
          return;
      }
  
@@ -91,7 +190,7 @@ index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f7
      args = FUSE_ARGS_INIT(0, nullptr);
      if (fuse_opt_add_arg(&args, path.c_str()) || fuse_opt_add_arg(&args, "-odebug") ||
          fuse_opt_add_arg(&args, ("-omax_read=" + std::to_string(MAX_READ_SIZE)).c_str())) {
-@@ -2748,6 +2775,7 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
+@@ -2748,6 +2814,7 @@ void FuseDaemon::Start(android::base::unique_fd fd, const std::string& path,
                             enable_parallel_fuse_dir_ops, std::move(bpf_fd),
                             supported_transcoding_relative_paths,
                             supported_uncached_relative_paths);
@@ -99,3 +198,29 @@ index 5ac3716ad809408c64ee9eff84e28aa40651ad3d..8a80bcd601464342877421be6dbda6f7
      struct fuse& fuse_default = *fuse;
      fuse_default.mp = &mp;
  
+diff --git a/jni/node-inl.h b/jni/node-inl.h
+index 846b00a112a19a7a212e8ccf5f5cad5e96599245..a71fbb4d75b30677d19da447c6fb38829eb1d118 100644
+--- a/jni/node-inl.h
++++ b/jni/node-inl.h
+@@ -247,6 +247,11 @@ class node {
+         deleted_ = true;
+     }
+ 
++    bool IsDeleted() const {
++        std::lock_guard<std::recursive_mutex> guard(*lock_);
++        return deleted_;
++    }
++
+     void RenameChild(const std::string& old_name, const std::string& new_name, node* new_parent) {
+         ForChild(old_name, [=](node* child) {
+             child->Rename(new_name, new_parent);
+@@ -306,6 +311,9 @@ class node {
+ 
+     int GetTransformsReason() const { return transforms_reason_; }
+ 
++    // The inode number of the lower file this node was made for.
++    ino_t GetIno() const { return ino_; }
++
+     bool IsTransformsComplete() const {
+         return transforms_complete_.load(std::memory_order_acquire);
+     }
