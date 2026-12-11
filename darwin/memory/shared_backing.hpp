@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <signal.h>
 #include <span>
 
 namespace uml::memory {
@@ -177,5 +178,21 @@ void report_mapping_failure(const char *what, const void *address,
  * call then waits out the abort and tries once more, and no other failure is
  * tried again. 0 on success, -1 with errno set. */
 [[nodiscard]] int wire_host_range(void *address, std::size_t length) noexcept;
+
+/* Holds the calling thread's asynchronous signals while it lives and restores
+ * the thread's mask when it ends; a signal posted meanwhile is delivered then.
+ * A synchronous fault signal is never held: a thread that faults with it
+ * blocked runs the faulting instruction again forever. */
+class AsynchronousSignalHold final {
+public:
+	AsynchronousSignalHold() noexcept;
+	~AsynchronousSignalHold();
+	AsynchronousSignalHold(const AsynchronousSignalHold &) = delete;
+	AsynchronousSignalHold &operator=(const AsynchronousSignalHold &) = delete;
+
+private:
+	sigset_t previous_{};
+	bool held_{};
+};
 
 } // namespace uml::memory

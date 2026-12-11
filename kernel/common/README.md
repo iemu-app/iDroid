@@ -229,7 +229,11 @@ it. The bridge fields used below are defined by the comments in
   four `init_mm` PTEs and is one shared host page only when the four are
   present, name consecutive frames from a 16 KiB-aligned offset of one backing,
   and agree in protection; any other slot is a host-private copy coherent with
-  the frames only at a synchronization point (`guest-tlb-replay-runs`).
+  the frames only at a synchronization point (`guest-tlb-replay-runs`). While
+  the host turns a slot from one kind to the other it holds the slot
+  read-only, and its own thread's asynchronous signals held; for an access
+  that faulted there, `darwin_uml_vm_retry_fault()` answers once the slot
+  settles (`memory-native-direct-conversion`).
 - A fork invalidates on the host only the parent's writable private VMAs, the
   entries it write-protects; every other VMA of the parent keeps its host
   mappings and code stamps, and any other flush of an `mm` covers all of it
