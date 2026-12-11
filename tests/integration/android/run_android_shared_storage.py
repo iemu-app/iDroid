@@ -63,6 +63,8 @@ DEFAULT_DEADLINE = 2.0
 POLL_SECONDS = 0.1
 # How long the run's folder may take to show in the guest, and the guest's /sdcard to come up after a boot.
 SETUP_SECONDS = 60
+# KernelSU's su can answer some seconds after the boot completes; a build without su waits this long once.
+ROOT_SECONDS = 30
 # The longest a guest process holds a file open for replace-while-open.
 HOLD_SECONDS = 60
 GUEST_ROOT = "/sdcard"
@@ -346,12 +348,19 @@ def simulator_storage(device: str, bundle: str, instance: str | None) -> pathlib
     return container / "Documents"
 
 
-def has_root(device: Device) -> bool:
-    try:
-        result = device.shell("su -c id", timeout=20)
-    except subprocess.TimeoutExpired:
-        return False
-    return result.returncode == 0 and "uid=0(" in result.stdout
+def has_root(device: Device, seconds: float = ROOT_SECONDS) -> bool:
+    """Whether su gives the shell root, asked until it does or for ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            result = device.shell("su -c id", timeout=20)
+            if result.returncode == 0 and "uid=0(" in result.stdout:
+                return True
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(2)
 
 
 def wait_booted(device: Device, seconds: int, guest: subprocess.Popen | None) -> None:
