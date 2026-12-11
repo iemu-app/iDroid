@@ -60,8 +60,8 @@ final class LiveRuntime: RuntimeDriver {
     /// The effects of the pause, on the one serial queue of the runtime calls
     /// that wait: a stop is delivered on it too.
     private let pauseEffects: LivePauseEffects
-    /// The guest's video in the system's floating window.
-    private let pictureInPicture: GuestPictureInPicture
+    /// The Picture in Picture window of Android's whole display.
+    let pictureInPicture = LivePictureInPicture()
     /// Counts the time the guest runs, for the limits of adb operations and
     /// the boot screen's notice that a start is slow: it stops while the
     /// application holds the guest paused, and while it is away before the
@@ -289,7 +289,6 @@ final class LiveRuntime: RuntimeDriver {
         let effects = LivePauseEffects()
         pauseEffects = effects
         pause = PauseController(effects: effects, marker: marker, runClock: clock)
-        pictureInPicture = GuestPictureInPicture(nowPlaying: hostServices.nowPlaying)
         // A listener that was lost while the guest slept is opened again once
         // the guest is awake, which is later than the application's
         // activation.
@@ -299,7 +298,7 @@ final class LiveRuntime: RuntimeDriver {
         // the date moves it.
         model.clock = { [clock] in clock.seconds }
         effects.statistics = { [weak self] in await self?.readStatistics() }
-        effects.drawing = { [weak self] drawing in self?.hostServices.setPictureInPicture(!drawing) }
+        effects.composeWholeDisplay = { [weak self] on in self?.hostServices.setDisplayMirror(on) ?? false }
         model.microphone = MicrophoneController(model: model, source: SystemMicrophoneSource()) {
             // The runtime is told the setting and never asks the system
             // itself; a guest records silence while access is out of reach.
@@ -482,45 +481,35 @@ final class LiveRuntime: RuntimeDriver {
         model?.runEnded(RunEnd(result: 0, stoppedByUser: true), uptimeSeconds: nil)
     }
 
+    /// Whether the display shows a video layer, which offers the Picture in
+    /// Picture window.
+    func videoShownDidChange(_ shown: Bool) {
+        pictureInPicture.update { $0.videoShown = shown }
+    }
+
+    /// The window of Android's whole display is offered while Android plays
+    /// media or shows video, and keeps the guest running behind the edge
+    /// (`PauseController`) until it closes or Andarium returns.
+    private func observePictureInPicture() {
+        pictureInPicture.attach(pause)
+        hostServices.nowPlaying.didChange = { [weak self] in
+            guard let self else { return }
+            let plays = PictureInPictureOffer.plays(self.hostServices.nowPlaying.current?.state)
+            self.pictureInPicture.update { $0.sessionPlays = plays }
+        }
+        hostServices.soundDidChange = { [weak self] playing in
+            self?.pictureInPicture.update { $0.soundPlays = playing }
+        }
+    }
+
+    /// A guest paused for space is offered no window.
+    private func updateWindowOffer() {
+        let paused = pause.isPausedForSpace
+        pictureInPicture.update { $0.pausedForSpace = paused }
+    }
+
     /// The display view has a size. The first layout after a run is wanted
     /// starts it.
-    /// The largest video layer the display shows, which picture in picture
-    /// shows as Andarium leaves.
-    func videoViewDidChange(_ view: GuestVideoView?) {
-        pictureInPicture.use(view?.display)
-    }
-
-    /// While picture in picture is possible the guest keeps running as
-    /// Andarium leaves, its display held (`PauseController`): its composer
-    /// sends the video layers on vsock and its applications stop drawing
-    /// until Andarium returns.
-    private func observePictureInPicture() {
-        hostServices.nowPlaying.didChange = { [weak self] in self?.pictureInPicture.playbackDidChange() }
-        pictureInPicture.possibleDidChange = { [weak self] possible in
-            guard let self, self.pause.phase == .foreground else { return }
-            if possible { self.pause.pictureInPictureStarted() } else { self.pause.pictureInPictureEnded() }
-        }
-        pictureInPicture.didStart = { [weak self] in self?.pause.pictureInPictureStarted() }
-        pictureInPicture.didStop = { [weak self] in
-            guard let self else { return }
-            self.pause.pictureInPictureEnded()
-            // Back in the foreground, a video that still plays may go into
-            // the window again.
-            self.pictureInPicture.playbackDidChange()
-        }
-    }
-
-    /// A guest left running for a window that does not open (the person
-    /// turned automatic picture in picture off) is suspended after all.
-    private func expectPictureInPicture() {
-        guard pause.phase == .pictureInPicture, !pictureInPicture.isActive else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard let self, self.pause.phase == .pictureInPicture, !self.pictureInPicture.isActive else { return }
-            self.pause.pictureInPictureEnded()
-        }
-    }
-
     func viewDidLayout(_ view: GuestMetalView, _ geometry: GuestDisplayGeometry) {
         // Removing the guest screen can lay it out once more. A completed
         // run must not take ownership of that retired view again.
@@ -707,6 +696,7 @@ final class LiveRuntime: RuntimeDriver {
         let stop = RunStop()
         runStop = stop
         pause.guestDidStart()
+        pictureInPicture.guestStarted()
         runActive = true
         shuttingDown = false
         bootStartedAt = Date()
@@ -1372,6 +1362,7 @@ final class LiveRuntime: RuntimeDriver {
         kernarium_runtime_loader_set_console_output_handler(nil)
         console = nil
         pause.guestDidEnd()
+        pictureInPicture.guestEnded()
         runStop = nil
         view = nil
         geometry = nil
@@ -1973,6 +1964,7 @@ final class LiveRuntime: RuntimeDriver {
 
     private func pauseForSpace(freeBytes: UInt64) {
         guard pause.beginSpacePause() else { return }
+        updateWindowOffer()
         print("Andarium: the guest is pausing: \(Formats.size(bytes: freeBytes)) of the device's space is free")
         spaceAlertOpen = true
         motion.stop()
@@ -1984,7 +1976,9 @@ final class LiveRuntime: RuntimeDriver {
     /// Suspends the guest and says what came of it: the screen offers Resume
     /// over a guest that holds still, and Shut down over one that did not.
     private func settleSpacePause() async {
-        guard let outcome = await pause.settleSpacePause() else { return }
+        let outcome = await pause.settleSpacePause()
+        updateWindowOffer()
+        guard let outcome else { return }
         switch outcome {
         case .held:
             print("Andarium: the guest is paused")
@@ -2008,6 +2002,7 @@ final class LiveRuntime: RuntimeDriver {
             return true
         }
         guard pause.beginSpacePause() else { return false }
+        updateWindowOffer()
         await settleSpacePause()
         return false
     }
@@ -2092,6 +2087,7 @@ final class LiveRuntime: RuntimeDriver {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             if !pause.resumeFromSpacePause(finished: { continuation.resume() }) { continuation.resume() }
         }
+        updateWindowOffer()
     }
 
     // MARK: Lifecycle
@@ -2110,7 +2106,6 @@ final class LiveRuntime: RuntimeDriver {
                 $0.pause.didEnterBackground()
                 $0.holdStartClock()
                 $0.updateSpaceWatch()
-                $0.expectPictureInPicture()
             }),
             (UIApplication.willEnterForegroundNotification, {
                 $0.pause.willEnterForeground()
@@ -2137,6 +2132,7 @@ final class LiveRuntime: RuntimeDriver {
     private func didBecomeActive() {
         print(ConsoleReport.application(active: true))
         active = true
+        pause.didBecomeActive()
         // What iOS allows now is read before anything starts from the old
         // grant: updating the guest's rotation also sets the location session.
         model?.location?.refresh()
@@ -2187,19 +2183,39 @@ final class LivePauseEffects: PauseEffects {
         print("Andarium: guest GPU requests released (\(result))")
     }
 
-    /// Tells the guest's applications to stop drawing, or to draw again.
-    var drawing: ((Bool) -> Void)?
+    /// Tells the guest to compose its whole display, or no longer, and
+    /// returns whether it was told.
+    var composeWholeDisplay: ((Bool) -> Bool)?
+    /// Keeps the process scheduled while the policy waits for the window.
+    private var windowWait: PauseTaskAssertion?
 
-    func holdGuestDisplay() {
-        let result = kernarium_runtime_loader_set_held_video_layers(1)
-        print("Andarium: guest display held for picture in picture (\(result))")
-        drawing?(false)
+    func composeWholeDisplay(_ on: Bool) -> Bool {
+        let told = composeWholeDisplay?(on) ?? false
+        print("Andarium: the guest composes its whole display: \(on) (\(told ? "told" : "not offered"))")
+        return told
     }
 
-    func releaseGuestDisplay() {
-        drawing?(true)
-        let result = kernarium_runtime_loader_set_held_video_layers(0)
-        print("Andarium: guest display released (\(result))")
+    /// The trim may wait for the guest's console: it runs on the queue of the
+    /// other waiting calls.
+    func setPageCacheTrimming(_ on: Bool) {
+        queue.async {
+            let result = kernarium_runtime_loader_set_page_cache_trimming(on ? 1 : 0)
+            print("Andarium: guest page-cache trimming \(on ? "on" : "off") (\(result))")
+        }
+    }
+
+    func setBackgroundThrottle(_ on: Bool) {
+        let result = kernarium_runtime_loader_set_background_throttle(on ? 1 : 0)
+        print("Andarium: guest vCPUs at \(on ? "background" : "full") priority (\(result))")
+    }
+
+    func keepScheduled(_ on: Bool) {
+        if on {
+            windowWait = windowWait ?? PauseTaskAssertion(named: "picture-in-picture")
+        } else {
+            windowWait?.end()
+            windowWait = nil
+        }
     }
 
     func flushGuest(until deadline: DispatchTime?) {

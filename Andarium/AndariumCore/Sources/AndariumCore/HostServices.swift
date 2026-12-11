@@ -108,10 +108,16 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// A control the person used on the device, for the session's transport
     /// controls.
     case nowPlayingCommand(NowPlayingCommand)
-    /// Picture in picture shows the guest's video, while nothing shows the
-    /// rest of its display: the guest stops drawing it until this says
-    /// otherwise.
-    case pictureInPicture(active: Bool)
+    /// The device shows Android's display only through the runtime's copy of
+    /// it, in the Picture in Picture window: the guest composes every layer
+    /// itself, the hardware-decoded video it otherwise leaves to the device
+    /// included, until this says otherwise or the host goes away. Only for a
+    /// guest that offers `mirrorCapability`.
+    case displayMirror(on: Bool)
+    /// Whether Android's sound reaches its output, held a few seconds past
+    /// the last sound so that a gap between two tracks is none. Only from a
+    /// guest that offers `soundCapability`.
+    case sound(playing: Bool)
     /// The application is leaving the foreground, and iOS holds the guest soon
     /// after: the guest ends its system apps that sit cached, so that it holds
     /// less memory while it is held. Only for a guest that offers
@@ -455,6 +461,12 @@ public enum HostServicesMessage: Equatable, Sendable {
     /// What a guest that takes `background` names in its hello, and the host
     /// in its own.
     public static let backgroundCapability = "background"
+    /// What a guest that takes `display.mirror` names in its hello, and the
+    /// host in its own.
+    public static let mirrorCapability = "display.mirror"
+    /// What a guest that reports `sound` names in its hello, and the host in
+    /// its own.
+    public static let soundCapability = "sound"
 
     public struct SharedFile: Equatable, Sendable {
         public var name: String
@@ -663,8 +675,10 @@ public enum HostServicesMessage: Equatable, Sendable {
                       "speed": playing.speed, "actions": NowPlaying.Action.allCases.filter(playing.actions.contains)
                           .map(\.rawValue), "art": playing.art]
             body = playing.artwork ?? Data()
-        case let .pictureInPicture(active):
-            header = ["t": "pip", "active": active]
+        case let .displayMirror(on):
+            header = ["t": "display.mirror", "on": on]
+        case let .sound(playing):
+            header = ["t": "sound", "playing": playing]
         case .background:
             header = ["t": "background"]
         case let .screenKeepOn(on):
@@ -957,8 +971,12 @@ public enum HostServicesMessage: Equatable, Sendable {
                 speed: (fields["speed"] as? NSNumber)?.doubleValue ?? 1,
                 actions: Set((fields["actions"] as? [String] ?? []).compactMap(NowPlaying.Action.init(rawValue:))),
                 art: fields["art"] as? Int ?? 0, artwork: body.isEmpty ? nil : body))
-        case "pip":
-            return .pictureInPicture(active: fields["active"] as? Bool ?? false)
+        case "display.mirror":
+            guard let on = fields["on"] as? Bool else { throw Failure.malformed }
+            return .displayMirror(on: on)
+        case "sound":
+            guard let playing = fields["playing"] as? Bool else { throw Failure.malformed }
+            return .sound(playing: playing)
         case "background":
             return .background
         case "nowplaying.command":
@@ -1282,7 +1300,7 @@ public final class HostServicesStream: @unchecked Sendable {
         WebViewMessage.apiCapability,
         WebViewMessage.proxyCapability,
         GuestDNS.capability,
-        "nowplaying", "pip",
+        "nowplaying", HostServicesMessage.mirrorCapability, HostServicesMessage.soundCapability,
         "speech", "link", "launcher", "screen", SpellRequest.capability, AndroidAccessibilityMessage.capability,
         HostServicesMessage.backgroundCapability,
     ]

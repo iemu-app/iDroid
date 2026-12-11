@@ -47,6 +47,12 @@ final class HostServices {
     /// Whether something keeps Android's screen on, as a guest that reports
     /// it says (`screen.keep_on`); nil once no such guest is connected.
     var screenKeptOnChanged: (Bool?) -> Void = { _ in }
+    /// Whether Android's sound reaches its output, as a guest that reports it
+    /// says (`sound`); false once no such guest is connected.
+    var soundDidChange: ((Bool) -> Void)?
+    /// The device shows Android's display only through the runtime's copy of
+    /// it (`setDisplayMirror`).
+    private var displayMirrored = false
     private var connected = false
     private var active = false
     private var pasteboardSeen: Int?
@@ -170,6 +176,8 @@ final class HostServices {
             stream.stop()
             self.stream = nil
             connected = false
+            displayMirrored = false
+            soundDidChange?(false)
             endEditing()
             GuestWebViews.shared.send = nil
             GuestWebViews.shared.removeAll()
@@ -218,10 +226,13 @@ final class HostServices {
             accessibility.connect(offered: capabilities.contains(AndroidAccessibilityMessage.capability)) {
                 [weak self] message in self?.stream?.send(message)
             }
+            if displayMirrored { setDisplayMirror(true) }
             synchronize()
             deliverShares()
         case .disconnected:
             connected = false
+            // A guest that went away plays nothing; the next says again.
+            soundDidChange?(false)
             endEditing()
             watcher?.stop()
             watcher = nil
@@ -318,6 +329,9 @@ final class HostServices {
         case let .message(.screenKeepOn(on)):
             guard capabilities.contains("screen") else { return }
             screenKeptOnChanged(on)
+        case let .message(.sound(playing)):
+            guard capabilities.contains(HostServicesMessage.soundCapability) else { return }
+            soundDidChange?(playing)
         case let .message(.open(url, callbackScheme)):
             open(url, callbackScheme: callbackScheme)
         case let .message(.link(link)):
@@ -482,12 +496,17 @@ final class HostServices {
         sendKeyboardHeight()
     }
 
-    /// Says whether picture in picture shows the guest's video, for a guest
-    /// that takes it: the guest stops drawing the rest of its display while
-    /// it does.
-    func setPictureInPicture(_ active: Bool) {
-        guard capabilities.contains("pip") else { return }
-        stream?.send(.pictureInPicture(active: active))
+    /// Says whether the device shows Android's display only through the
+    /// runtime's copy of it, in the Picture in Picture window: a guest that
+    /// takes it composes every layer itself meanwhile, video included. A guest
+    /// that connects while it holds is told again. Returns whether the guest
+    /// was told.
+    @discardableResult
+    func setDisplayMirror(_ on: Bool) -> Bool {
+        displayMirrored = on
+        guard connected, capabilities.contains(HostServicesMessage.mirrorCapability) else { return false }
+        stream?.send(.displayMirror(on: on))
+        return true
     }
 
     private func sendKeyboardHeight() {
