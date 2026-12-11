@@ -10,7 +10,8 @@ import UIKit
 /// session's transport controls (`nowPlaying`, `nowPlayingCommand`). The
 /// device shows it while Andarium's audio plays, which is what the guest's
 /// media sounds through. The session's state is also what picture in picture
-/// shows and controls.
+/// shows and controls. The remote commands are installed once the guest has
+/// reported a session, so the device shows no bare, disabled entry before.
 @MainActor
 final class GuestNowPlaying {
     typealias Playing = HostServicesMessage.NowPlaying
@@ -26,7 +27,6 @@ final class GuestNowPlaying {
 
     func connect(_ send: @escaping (HostServicesMessage) -> Void) {
         self.send = send
-        installCommands()
     }
 
     /// The guest went away, and its session with it.
@@ -58,6 +58,7 @@ final class GuestNowPlaying {
             didChange?()
             return
         }
+        installCommands()
         if playing.art == 0 {
             artwork = nil
         } else if let data = playing.artwork, let image = UIImage(data: data) {
