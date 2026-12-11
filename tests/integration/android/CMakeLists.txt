@@ -160,6 +160,47 @@ if(UML_ANDROID_GUEST_PROC_RELEASE AND TARGET uml-darwin-android17)
         RESOURCE_GROUPS cpus:4)
 endif()
 
+# What the host changes in a guest's shared storage that the host shares
+# (MediaProvider's FUSE daemon over darwinfs, route p0019) shows in Android
+# through /sdcard and, where the build has su, /data/media/0 within the
+# runner's deadline: a new file, a deleted one, in-place rewrites, and files
+# replaced by a rename over them or deleted and made again. It boots Android
+# with the macOS launcher on a host folder of its own, so it is opt-in: name
+# the release under test.
+set(UML_ANDROID_SHARED_STORAGE_RELEASE "" CACHE PATH
+    "Installed Android release directory that the android-shared-storage test boots")
+if(UML_ANDROID_SHARED_STORAGE_RELEASE AND TARGET uml-darwin-android17)
+    uml_add_integration_test(
+        NAME android-shared-storage
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/run_android_shared_storage.py
+            --release ${UML_ANDROID_SHARED_STORAGE_RELEASE}
+            --emulator $<TARGET_FILE:uml-darwin-android17>
+        LABELS guest;boot;android
+        TIMEOUT 1800
+        PROCESSORS 4
+        RESOURCE_GROUPS cpus:4)
+endif()
+
+# The same checks on a running guest whose shared storage is a host folder,
+# such as Andarium's in the iOS Simulator (the runner's --simulator finds an
+# instance's folder). The guest is not booted here, so the test is opt-in:
+# name its adb serial and the folder.
+set(UML_ANDROID_SHARED_STORAGE_SERIAL "" CACHE STRING
+    "adb serial (host:port) of a running guest whose shared storage is a host folder, for android-shared-storage-running")
+set(UML_ANDROID_SHARED_STORAGE_FOLDER "" CACHE PATH
+    "The host folder of that guest's shared storage, for android-shared-storage-running")
+if(UML_ANDROID_SHARED_STORAGE_SERIAL AND UML_ANDROID_SHARED_STORAGE_FOLDER)
+    uml_add_integration_test(
+        NAME android-shared-storage-running
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/run_android_shared_storage.py
+            --serial ${UML_ANDROID_SHARED_STORAGE_SERIAL}
+            --host-folder ${UML_ANDROID_SHARED_STORAGE_FOLDER}
+        LABELS guest;android
+        TIMEOUT 600)
+endif()
+
 # The image's Vulkan check (kernarium_vk_ahb_import): CPU-written hardware buffers
 # imported and read back, and the driver's guest memory file descriptors beside
 # them (VK_KHR_external_memory_fd and VK_EXT_external_memory_dma_buf offered and
