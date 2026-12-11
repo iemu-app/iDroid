@@ -1577,12 +1577,17 @@ share over `/data/media/0` as soon as it prepares the user's storage (route
 flags and project IDs vold sets and, like the data folder, folds no case, and
 the share's files are the host's: the mount is coherent (close-to-open, names
 and attributes trusted for a second, and the host's reports of what it changed
-taken at once) and keeps the host's names as they are, and MediaProvider's FUSE
-daemon caches nothing beneath the user's root when the host shares it (route
-`p0019`), so what the host's own applications change shows in Android. /data
-and /metadata are the guest's alone while it runs and cache everything. Locks
-do not reach the host, so an app's database in shared storage that a host
-application writes at the same time is not supported.
+taken at once) and keeps the host's names as they are. Beneath the user's root
+when the host shares it, MediaProvider's FUSE daemon caches nothing, and a name
+whose file the host replaced (renamed another file over it, or deleted and made
+it again) gets a node of its own, so an open never passes through to the old
+file while one already open keeps it (route `p0019`). What the host's own
+applications change, in place or by replacing a file, therefore shows in
+Android through `/sdcard` as in `/data/media/0`;
+`tests/integration/android/run_android_shared_storage.py` checks both on a
+guest. /data and /metadata are the guest's alone while it runs and cache
+everything. Locks do not reach the host, so an app's database in shared storage
+that a host application writes at the same time is not supported.
 
 ## Guest instance storage
 
