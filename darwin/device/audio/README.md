@@ -65,12 +65,26 @@ iOS 27 reports an interruption through the session becoming inactive, which
 carries an interruption context for the system's own, and the system's
 resumption recommendation. Earlier iOS reports both in
 `AVAudioSessionInterruptionNotification`, whose end carries the same advice in
-its options. The sink and the microphone observe whichever the running system
+its options; a beginning it reports for a time the app was suspended mutes
+nothing. The sink and the microphone observe whichever the running system
 posts. The sink acts on interruption events in the order they arrived, an end
 that a later beginning overtook being skipped, and the microphone ignores a
 route change that began before an interruption did. The engine and player calls
 that report an error exist from iOS 27; earlier systems use the calls without a
 report, and a player that is not playing after its start is a failed start.
+
+iOS posts route changes that leave the output as it was, such as a category or
+mode another part of the app sets again. A route change restarts an output that
+plays only when its output ports or sample rate differ from those it started
+on; the engine's own configuration change always restarts it. A restart runs
+like taking the session back: muted, on another thread, while the mute clock
+completes the guest's periods.
+
+A released stream, or one set up again, keeps the session for 2 s, and a start
+within that time takes it over: a guest that recovers from an underrun stops,
+releases, prepares and starts its stream at once, and a session given back in
+between may not be given again while the app is not frontmost. A reset gives
+the session back at once.
 
 An engine made on an output route that was lost (the app spent time in the
 background) never starts again, so the sink replaces it. A start with no route,
@@ -79,6 +93,12 @@ fresh engine once a second for up to 15 s before it reports the output as
 unavailable, naming which of the two it waited for; an interruption ends that
 wait, and the wait begins again if the route is missing when the interruption
 ends.
+
+The sink logs every interruption and route-change notification with what it
+carries, every start of the output with the session's IO cycle, and every mute
+with the count of mutes so far by cause. A mute that begins within 10 s of a
+recovery is not logged on its own; those are counted and reported together at
+most once every 10 s.
 
 ## Capture
 

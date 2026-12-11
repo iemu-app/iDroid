@@ -4,15 +4,21 @@
 #include "require.hpp"
 
 #include <chrono>
+#include <optional>
 
 namespace {
 
 using uml::audio::EngineHealth;
 using uml::audio::HandbackAction;
 using uml::audio::handback;
+using uml::audio::interruptionTakesOutput;
+using uml::audio::MuteLog;
 using uml::audio::mustReplaceEngine;
+using uml::audio::OutputRoute;
 using uml::audio::ResumeResult;
 using uml::audio::RouteWait;
+using uml::audio::routeChangeRestartsOutput;
+using uml::audio::SessionRelease;
 using uml::audio::WaitCause;
 using uml::testing::require;
 using namespace std::chrono;
@@ -181,6 +187,109 @@ void aHandbackActsOnWhatIsCurrent()
     }
 }
 
+// A route change restarts an output that plays only when the output's ports
+// or sample rate are not those it started on.
+void aRouteChangeThatKeepsTheOutputRestartsNothing()
+{
+    const OutputRoute speaker {.ports = "Speaker/speaker;", .sampleRate = 48000.0};
+    const OutputRoute headphones {
+        .ports = "Headphones/wired;", .sampleRate = 48000.0};
+    require(!routeChangeRestartsOutput(true, speaker, speaker),
+        "a change that leaves the ports and the rate restarts nothing");
+    require(routeChangeRestartsOutput(true, speaker, headphones),
+        "another output port restarts the output");
+    require(routeChangeRestartsOutput(true, speaker,
+                {.ports = speaker.ports, .sampleRate = 44100.0}),
+        "and so does another sample rate on the same port");
+    require(routeChangeRestartsOutput(false, speaker, speaker),
+        "an output that does not play is set up again whatever changed");
+    require(routeChangeRestartsOutput(true, std::nullopt, speaker),
+        "and so is one that never started");
+}
+
+// Only an interruption reported for a time the app was suspended leaves the
+// output to the sink.
+void anInterruptionWhileSuspendedTakesNothing()
+{
+    require(interruptionTakesOutput(0, false),
+        "another app's session takes the output");
+    require(interruptionTakesOutput(2, false),
+        "so does the built-in microphone muted");
+    require(interruptionTakesOutput(4, false),
+        "and a route disconnected");
+    require(!interruptionTakesOutput(1, false),
+        "an interruption of the suspended app does not take it now");
+    require(!interruptionTakesOutput(0, true),
+        "nor does one flagged as reported while suspended");
+}
+
+// The session a released stream leaves goes after the delay unless a start
+// keeps it, and asking again does not postpone it.
+void aReleasedSessionGoesLater()
+{
+    require(uml::audio::sessionReleaseDelay == seconds(2) &&
+            SessionRelease::delay == uml::audio::sessionReleaseDelay,
+        "a released session is kept for 2 s");
+    SessionRelease release;
+    require(!release.pending() && !release.due(origin + hours(1)),
+        "nothing is released before a stream lets go");
+
+    release.schedule(origin);
+    require(release.pending() && release.deadline() == origin + seconds(2),
+        "a release is due 2 s after the stream let go");
+    require(!release.due(origin + seconds(2) - nanoseconds(1)) &&
+            release.due(origin + seconds(2)),
+        "and not a nanosecond before");
+
+    release.schedule(origin + seconds(1));
+    require(release.deadline() == origin + seconds(2),
+        "a stream set up again after its release does not postpone it");
+
+    release.cancel();
+    require(!release.pending() && !release.due(origin + hours(1)),
+        "a start keeps the session");
+
+    release.schedule(origin + minutes(1));
+    require(release.due(origin + minutes(1) + seconds(2)),
+        "a later release has a full delay of its own");
+}
+
+// Every mute is counted by its cause; one that follows a recovery closely is
+// not logged on its own, and those are reported together at most once per
+// flap interval.
+void everyMuteIsCounted()
+{
+    MuteLog log;
+    require(log.began(MuteLog::Cause::sessionRefused, origin),
+        "the first mute is logged");
+    log.resumed(origin + seconds(1));
+    require(!log.began(MuteLog::Cause::interruption, origin + seconds(5)),
+        "a mute within the flap interval of a recovery is not logged");
+    require(log.takeQuiet(origin + seconds(6)) == 1,
+        "but it is reported together with the others left unlogged");
+    log.resumed(origin + seconds(6));
+    require(!log.began(MuteLog::Cause::restart, origin + seconds(8)),
+        "the next flap is not logged either");
+    log.resumed(origin + seconds(9));
+    require(log.takeQuiet(origin + seconds(9)) == 0,
+        "and not reported again within the flap interval");
+    require(!log.began(MuteLog::Cause::interruption, origin + seconds(15)),
+        "a flap keeps counting");
+    require(log.takeQuiet(origin + seconds(16)) == 2,
+        "and the report after the interval counts every mute left unlogged");
+    require(log.takeQuiet(origin + minutes(5)) == 0,
+        "a report says each mute once");
+    require(log.began(MuteLog::Cause::noRoute, origin + seconds(16) +
+                MuteLog::flapInterval + seconds(1)),
+        "a mute well after the last recovery is logged again");
+
+    require(log.total() == 5 && log.count(MuteLog::Cause::interruption) == 2 &&
+            log.count(MuteLog::Cause::sessionRefused) == 1 &&
+            log.count(MuteLog::Cause::noRoute) == 1 &&
+            log.count(MuteLog::Cause::restart) == 1,
+        "every mute is counted by its cause, logged or not");
+}
+
 } // namespace
 
 int main()
@@ -193,5 +302,9 @@ int main()
     aWaitSaysWhatItAwaits();
     anInterruptionRestartsTheDeadline();
     aHandbackActsOnWhatIsCurrent();
+    aRouteChangeThatKeepsTheOutputRestartsNothing();
+    anInterruptionWhileSuspendedTakesNothing();
+    aReleasedSessionGoesLater();
+    everyMuteIsCounted();
     return 0;
 }

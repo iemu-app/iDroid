@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 
 namespace uml::audio {
 
@@ -164,5 +168,166 @@ enum class HandbackAction : std::uint8_t {
     }
     return HandbackAction::fail;
 }
+
+/* The output route as the sink compares it across a route change of the
+ * session: the output ports, by type and identifier, and the hardware's sample
+ * rate. */
+struct OutputRoute final {
+    std::string ports;
+    double sampleRate {};
+
+    [[nodiscard]] bool operator==(const OutputRoute&) const = default;
+};
+
+/* Whether a route change of the session restarts the output. iOS posts route
+ * changes that leave the output as it was, such as a category or mode set
+ * again by another part of the app, and a restart stops the engine for as long
+ * as the system takes to start it again. So an output that plays (`outputPlays`:
+ * the stream runs unmuted, and the engine and the player run) restarts only
+ * when its output ports or sample rate differ from those it `started` on. The
+ * engine's own configuration change always restarts it. */
+[[nodiscard]] inline bool routeChangeRestartsOutput(bool outputPlays,
+    const std::optional<OutputRoute>& started, const OutputRoute& now)
+{
+    return !outputPlays || !started.has_value() || *started != now;
+}
+
+/* Whether the beginning of an interruption, as a system before iOS 27 reports
+ * it, takes the output now. `reason` is the notification's
+ * AVAudioSessionInterruptionReason. One reported for a time the app was
+ * suspended (that reason, or the earlier was-suspended flag) took the session
+ * while nothing ran: the sink that runs again has its own start or route
+ * change to go by. Every other reason, a microphone muted or a route
+ * disconnected included, deactivated the session. iOS 27 reports an
+ * interruption only as the session becoming inactive, which always takes the
+ * output. */
+[[nodiscard]] constexpr bool interruptionTakesOutput(
+    std::uint64_t reason, bool wasSuspended) noexcept
+{
+    // AVAudioSessionInterruptionReasonAppWasSuspended.
+    constexpr std::uint64_t appWasSuspended = 1;
+    return !wasSuspended && reason != appWasSuspended;
+}
+
+/* How long a sink keeps the session after its stream is released or set up
+ * again before it gives the session back, unless a start takes it over first.
+ * A guest that recovers from an underrun stops, releases, prepares and starts
+ * its stream within milliseconds; a session given back in between may not be
+ * given again while the app is not frontmost, and the stream would play muted
+ * until the system relents. */
+inline constexpr std::chrono::seconds sessionReleaseDelay(2);
+
+/* The deadline of that release. */
+class SessionRelease final {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    static constexpr auto delay = sessionReleaseDelay;
+
+    /* The stream let go at `now`: the session goes at the deadline. Asking
+     * again does not postpone a release that is already due to happen. */
+    void schedule(Clock::time_point now) noexcept
+    {
+        if (!pending_) {
+            pending_ = true;
+            deadline_ = now + delay;
+        }
+    }
+
+    /* A start keeps the session, or the session went another way. */
+    void cancel() noexcept { pending_ = false; }
+
+    [[nodiscard]] bool pending() const noexcept { return pending_; }
+
+    [[nodiscard]] Clock::time_point deadline() const noexcept
+    {
+        return deadline_;
+    }
+
+    [[nodiscard]] bool due(Clock::time_point now) const noexcept
+    {
+        return pending_ && now >= deadline_;
+    }
+
+private:
+    bool pending_ {};
+    Clock::time_point deadline_ {};
+};
+
+/* The mutes of a playback sink, counted by cause, and which of them are
+ * logged. A mute that begins within `flapInterval` of the last recovery is not
+ * logged on its own, so that a session the system keeps taking back does not
+ * log every second; it is counted all the same, and the mutes left unlogged
+ * are reported together at most once per `flapInterval` (takeQuiet). */
+class MuteLog final {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    static constexpr auto flapInterval = std::chrono::seconds(10);
+
+    enum class Cause : std::uint8_t {
+        // Another app took the session.
+        interruption,
+        // The system would not activate the session.
+        sessionRefused,
+        // The output has no route.
+        noRoute,
+        // The output restarts after a change of its route or its engine.
+        restart,
+    };
+    static constexpr std::size_t causes = 4;
+
+    /* A mute begins at `now`: true when it is to be logged. */
+    [[nodiscard]] bool began(Cause cause, Clock::time_point now) noexcept
+    {
+        ++counts_[static_cast<std::size_t>(cause)];
+        const bool logged = !resumedOnce_ || now - lastResumed_ > flapInterval;
+        if (!logged)
+            ++quiet_;
+        return logged;
+    }
+
+    /* The output plays again. */
+    void resumed(Clock::time_point now) noexcept
+    {
+        resumedOnce_ = true;
+        lastResumed_ = now;
+    }
+
+    /* How many mutes went unlogged since the last report of them, when they
+     * are to be reported now, and 0 otherwise. */
+    [[nodiscard]] std::uint64_t takeQuiet(Clock::time_point now) noexcept
+    {
+        if (quiet_ == 0 ||
+            (reportedOnce_ && now - lastReported_ < flapInterval))
+            return 0;
+        reportedOnce_ = true;
+        lastReported_ = now;
+        const auto quiet = quiet_;
+        quiet_ = 0;
+        return quiet;
+    }
+
+    [[nodiscard]] std::uint64_t count(Cause cause) const noexcept
+    {
+        return counts_[static_cast<std::size_t>(cause)];
+    }
+
+    [[nodiscard]] std::uint64_t total() const noexcept
+    {
+        std::uint64_t sum = 0;
+        for (const auto count : counts_)
+            sum += count;
+        return sum;
+    }
+
+private:
+    std::array<std::uint64_t, causes> counts_ {};
+    std::uint64_t quiet_ {};
+    bool resumedOnce_ {};
+    bool reportedOnce_ {};
+    Clock::time_point lastResumed_ {};
+    Clock::time_point lastReported_ {};
+};
 
 } // namespace uml::audio
