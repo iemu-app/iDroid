@@ -575,7 +575,7 @@ def load_tool(path: Path):
 _VSOCK_TOOL = None
 
 # The inherited rules in the platform CIL and one permission absent from each.
-CLIPBOARD_DEVICE_RULES = (
+RELAY_DEVICE_RULES = (
     ("owntty_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
     ("null_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
     ("zero_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
@@ -638,6 +638,8 @@ def vsock_policy_fixture(
         ext += "(allow kernarium_stream_relay servicemanager (binder (call)))\n"
     if variant == "clipboard-system-server-vsock":
         ext += "(allow system_server kernarium_stream_relay (vsock_socket (getopt)))\n"
+    if variant == "system-server-vsock":
+        ext += "(allow system_server self (vsock_socket (getopt)))\n"
     speech_vsock = "create bind listen accept read write"
     common_socket = speech_vsock + " connect shutdown getattr getopt setopt ioctl"
     vsock_neverallow = common_socket + (
@@ -731,32 +733,32 @@ def vsock_policy_fixture(
     # Build 4 and accepted r34 compile the same platform aiseal_use(system_server) rule.
     aiseal_permissions = "read write getattr getopt"
     aiseal_rule = f"(allow system_server aisealhostservice (vsock_socket ({aiseal_permissions})))\n"
-    if variant == "clipboard-aiseal-widened":
+    if variant == "system-server-aiseal-widened":
         plat += aiseal_rule.replace(aiseal_permissions, aiseal_permissions + " connect")
     else:
         plat += aiseal_rule
-    if variant == "clipboard-aiseal-repeated-outside-platform":
+    if variant == "system-server-aiseal-repeated-outside-platform":
         ext += aiseal_rule
-    for device, permissions, extra in CLIPBOARD_DEVICE_RULES:
+    for device, permissions, extra in RELAY_DEVICE_RULES:
         source = "domain"
-        if variant == f"clipboard-{device}-widened":
+        if variant == f"relay-{device}-widened":
             permissions += f" {extra}"
-        if device == "null_device" and variant == "clipboard-device-other-source":
+        if device == "null_device" and variant == "relay-device-other-source":
             source = "coredomain"
         rule = f"(allow {source} {device} (chr_file ({permissions})))\n"
         plat += rule
-        if variant == f"clipboard-{device}-repeated-outside-platform":
+        if variant == f"relay-{device}-repeated-outside-platform":
             ext += rule
     camera_permissions = "read getattr map open"
-    if variant == "clipboard-vendor-camera-widened":
+    if variant == "relay-vendor-camera-widened":
         camera_permissions += " write"
-    camera_source = "coredomain" if variant == "clipboard-camera-other-source" else "domain"
+    camera_source = "coredomain" if variant == "relay-camera-other-source" else "domain"
     camera_target = (
-        "vendor_file" if variant == "clipboard-camera-other-target" else "vendor_camera_config"
+        "vendor_file" if variant == "relay-camera-other-target" else "vendor_camera_config"
     )
     camera_rule = f"(allow {camera_source} {camera_target} (file ({camera_permissions})))\n"
     vendor = camera_rule
-    if variant == "clipboard-camera-repeated-outside-vendor":
+    if variant == "relay-camera-repeated-outside-vendor":
         ext += camera_rule
     sepolicy = verifier.parents[1] / "overlay/sepolicy/system_ext/private"
     property_context += (
@@ -12421,6 +12423,181 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "adb-listen-addrs-without-a-label",
                 {"vsock_policy_variant": "no-property-label"},
                 "do not label service.adb.listen_addrs",
+            ),
+            # system_server holds the platform's vsock rights and no other.
+            (
+                "system-server-vsock",
+                {"vsock_policy_variant": "system-server-vsock"},
+                "system_server holds an unexpected vsock right",
+            ),
+            (
+                "system-server-aiseal-widened",
+                {"vsock_policy_variant": "system-server-aiseal-widened"},
+                "system_server holds an unexpected vsock right",
+            ),
+            (
+                "system-server-aiseal-repeated-outside-platform",
+                {"vsock_policy_variant": "system-server-aiseal-repeated-outside-platform"},
+                "system_server holds an unexpected vsock right",
+            ),
+            # The speech relay: its files, its init service, its domain and sockets and who may reach them.
+            # The relay without the property that names the profile.
+            (
+                "speech-relay-no-property",
+                {
+                    "speech_profile": False,
+                    "entries": {"SYSTEM_EXT/bin/kernarium_speech_relay": synthetic_aarch64_elf()},
+                },
+                "speech relay profile must set exactly ro.kernarium.speech=1",
+            ),
+            (
+                "speech-relay-no-binary",
+                {"entries": {"SYSTEM_EXT/bin/kernarium_speech_relay": None}},
+                "speech relay profile is missing SYSTEM_EXT/bin/kernarium_speech_relay",
+            ),
+            (
+                "speech-relay-no-init",
+                {"entries": {"SYSTEM_EXT/etc/init/kernarium_speech.rc": None}},
+                "speech relay profile is missing SYSTEM_EXT/etc/init/kernarium_speech.rc",
+            ),
+            (
+                "speech-relay-orphan-policy",
+                {"speech_profile": False, "vsock_policy_variant": "speech-relay-orphan-policy"},
+                "speech relay policy is present without the speech relay profile",
+            ),
+            (
+                "speech-relay-no-policy",
+                {"vsock_policy_variant": "speech-relay-no-policy"},
+                "create, bind or listen.*reviewed and missing: .*kernarium_speech_relay",
+            ),
+            (
+                "speech-relay-no-file-neverallow",
+                {"vsock_policy_variant": "speech-relay-no-file-neverallow"},
+                "speech relay lacks the sock_file neverallow",
+            ),
+            (
+                "speech-relay-domain-no-mls",
+                {"vsock_policy_variant": "speech-relay-domain-no-mls"},
+                "speech relay must be a plain MLS-trusted core domain",
+            ),
+            (
+                "speech-relay-socket-no-mls",
+                {"vsock_policy_variant": "speech-relay-socket-no-mls"},
+                "speech relay is missing required attributes for kernarium_speech_socket",
+            ),
+            (
+                "speech-relay-extra-vsock",
+                {"vsock_policy_variant": "speech-relay-extra-vsock"},
+                "speech relay holds unexpected vsock rights",
+            ),
+            (
+                "speech-relay-extra-unix",
+                {"vsock_policy_variant": "speech-relay-extra-unix"},
+                "speech relay holds unexpected dedicated UNIX stream rights",
+            ),
+            (
+                "speech-relay-wrong-transition",
+                {"vsock_policy_variant": "speech-relay-wrong-transition"},
+                "not only by init through kernarium_speech_relay_exec",
+            ),
+            (
+                "speech-relay-wrong-process-allow",
+                {"vsock_policy_variant": "speech-relay-wrong-process-allow"},
+                "may transition into kernarium_speech_relay",
+            ),
+            (
+                "speech-relay-no-owner",
+                {"relay_service_variant": "speech-relay-no-owner"},
+                "speech relay init service differs",
+            ),
+            (
+                "speech-relay-no-peer-app",
+                {"relay_service_variant": "speech-relay-no-peer-app"},
+                "speech relay init service differs",
+            ),
+            *(
+                (
+                    variant,
+                    {"vsock_policy_variant": variant},
+                    "speech relay lacks the vsock_socket neverallow",
+                )
+                for variant in (
+                    "speech-relay-narrow-neverallow",
+                    "speech-relay-compiled-no-server",
+                    "speech-relay-compiled-server-no-map",
+                    "speech-relay-compiled-no-vsock-neverallow",
+                )
+            ),
+            (
+                "speech-relay-binder",
+                {"vsock_policy_variant": "speech-relay-binder"},
+                "speech relay holds a forbidden binder grant",
+            ),
+            (
+                "speech-relay-file",
+                {"vsock_policy_variant": "speech-relay-file"},
+                "speech relay holds a forbidden file grant",
+            ),
+            (
+                "speech-relay-no-vsock",
+                {"vsock_policy_variant": "speech-relay-no-vsock"},
+                "create, bind or listen.*reviewed and missing: .*kernarium_speech_relay",
+            ),
+            (
+                "speech-relay-no-listen",
+                {"vsock_policy_variant": "speech-relay-no-listen"},
+                "may listen.*reviewed and missing: .*kernarium_speech_relay",
+            ),
+            (
+                "speech-relay-no-neverallow",
+                {"vsock_policy_variant": "speech-relay-no-neverallow"},
+                "speech relay lacks the unix_stream_socket neverallow",
+            ),
+            (
+                "speech-relay-shell-connect",
+                {"vsock_policy_variant": "speech-relay-shell-connect"},
+                "speech relay unix_stream_socket client must be only kernarium_speech",
+            ),
+            (
+                "speech-relay-socket-no-core",
+                {"vsock_policy_variant": "speech-relay-socket-no-core"},
+                "speech relay is missing required attributes for kernarium_speech_socket",
+            ),
+            (
+                "speech-relay-socket-no-write",
+                {"vsock_policy_variant": "speech-relay-socket-no-write"},
+                "speech engine lacks write on the speech relay sock_file",
+            ),
+            # What every relay inherits from the platform's domain-wide rules, and nothing more.
+            *(
+                (
+                    f"relay-{device}-widened",
+                    {"vsock_policy_variant": f"relay-{device}-widened"},
+                    "relay holds an unreviewed chr_file grant",
+                )
+                for device, _, _ in RELAY_DEVICE_RULES
+            ),
+            *(
+                (
+                    f"relay-{device}-repeated-outside-platform",
+                    {"vsock_policy_variant": f"relay-{device}-repeated-outside-platform"},
+                    "relay holds a forbidden chr_file grant",
+                )
+                for device, _, _ in RELAY_DEVICE_RULES
+            ),
+            (
+                "relay-device-other-source",
+                {"vsock_policy_variant": "relay-device-other-source"},
+                "relay holds an unreviewed chr_file grant",
+            ),
+            *(
+                (variant, {"vsock_policy_variant": variant}, "relay holds a forbidden file grant")
+                for variant in (
+                    "relay-camera-other-source",
+                    "relay-camera-other-target",
+                    "relay-vendor-camera-widened",
+                    "relay-camera-repeated-outside-vendor",
+                )
             ),
             (
                 "missing-location-feature",
