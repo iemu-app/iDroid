@@ -61,18 +61,25 @@ void report_mapping_failure(const char *what, const void *address,
 					   : "");
 }
 
-int wire_host_range(void *address, std::size_t length) noexcept
+AsynchronousSignalHold::AsynchronousSignalHold() noexcept
 {
-	/* Every signal that only arrives asynchronously. A fault signal is
-	 * never held: a thread that faults with it blocked re-executes the
-	 * faulting instruction forever. */
 	sigset_t held;
 	sigfillset(&held);
 	for (const int synchronous : {SIGILL, SIGTRAP, SIGABRT, SIGEMT, SIGFPE,
 		     SIGBUS, SIGSEGV, SIGSYS})
 		sigdelset(&held, synchronous);
-	sigset_t previous;
-	const bool masked = pthread_sigmask(SIG_BLOCK, &held, &previous) == 0;
+	held_ = pthread_sigmask(SIG_BLOCK, &held, &previous_) == 0;
+}
+
+AsynchronousSignalHold::~AsynchronousSignalHold()
+{
+	if (held_)
+		(void)pthread_sigmask(SIG_SETMASK, &previous_, nullptr);
+}
+
+int wire_host_range(void *address, std::size_t length) noexcept
+{
+	const AsynchronousSignalHold hold;
 	/* A signal can still abort the first attempt. XNU's psignal reads this
 	 * thread's mask under the process lock and, if the signal is not held,
 	 * sets the thread's abort flag a moment later; pthread_sigmask() changes
@@ -97,8 +104,6 @@ int wire_host_range(void *address, std::size_t length) noexcept
 		if (result == 0 || error != ENOMEM)
 			break;
 	}
-	if (masked)
-		(void)pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 	errno = error;
 	return result;
 }

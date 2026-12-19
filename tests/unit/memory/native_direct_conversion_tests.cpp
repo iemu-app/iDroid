@@ -5,7 +5,8 @@
  * Another carrier can store through the direct slot meanwhile, and the store
  * must not be lost from the native view: the slot is read-only from the
  * snapshot until the private quarters replace it, and a conversion that fails
- * gives the slot its write access back.
+ * gives the slot its write access back. A store that reaches the slot while it
+ * is held read-only waits for the conversion and lands.
  */
 #include "allocation_fault.hpp"
 #include "frame_accounting.hpp"
@@ -18,6 +19,8 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <csetjmp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -25,8 +28,11 @@
 #include <exception>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdexcept>
 #include <sys/mman.h>
+#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -204,6 +210,188 @@ void aFailedConversionKeepsTheSlotWritable()
 		"unmapping the direct slot failed");
 }
 
+/* Another carrier's store that reaches a slot the host holds read-only, while
+ * the slot turns from shared to private quarters or back, faults with SIGBUS
+ * on Darwin. The kernel then asks darwin_uml_vm_retry_fault(), as the handler
+ * below does, which waits for the conversion and answers that the store may
+ * run again; the store then lands. The converting thread holds its
+ * asynchronous signals meanwhile: kernel code a signal ran there would fault
+ * the same way and wait on the lock that thread holds. */
+struct HeldStoreProbe final {
+	std::atomic<AllocationSite> site{AllocationSite::none};
+	std::atomic<std::uintptr_t> target{};
+	std::atomic<bool> go{};
+	std::atomic<bool> faulted{};
+	std::atomic<bool> stored{};
+	std::atomic<bool> reached{};
+	std::atomic<int> signal{};
+	std::atomic<int> answer{-2};
+	std::atomic<bool> read_only{};
+	std::atomic<bool> signals_held{};
+	sigjmp_buf escape{};
+	std::byte value{};
+};
+
+HeldStoreProbe held;
+
+void retry_like_the_kernel(int signal, siginfo_t *info, void *) noexcept
+{
+	const auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
+	held.signal.store(signal, std::memory_order_relaxed);
+	held.faulted.store(true, std::memory_order_release);
+	if (address != held.target.load(std::memory_order_acquire)) {
+		held.answer.store(-3, std::memory_order_relaxed);
+		siglongjmp(held.escape, 1);
+	}
+	const int answer = darwin_uml_vm_retry_fault(address, 0, 1);
+	held.answer.store(answer, std::memory_order_relaxed);
+	if (answer != 1)
+		siglongjmp(held.escape, 1);
+}
+
+void observe_held_store(AllocationSite site) noexcept
+{
+	auto expected = site;
+	if (site == AllocationSite::none ||
+	    !held.site.compare_exchange_strong(expected, AllocationSite::none,
+		    std::memory_order_acq_rel))
+		return;
+	const auto target = held.target.load(std::memory_order_acquire);
+	held.read_only.store((protection_at(target) & VM_PROT_WRITE) == 0,
+		std::memory_order_relaxed);
+	sigset_t mask;
+	sigemptyset(&mask);
+	(void)pthread_sigmask(SIG_BLOCK, nullptr, &mask);
+	held.signals_held.store(sigismember(&mask, SIGALRM) == 1 &&
+		sigismember(&mask, SIGUSR1) == 1 &&
+		sigismember(&mask, SIGBUS) == 0 &&
+		sigismember(&mask, SIGSEGV) == 0, std::memory_order_relaxed);
+	held.reached.store(true, std::memory_order_relaxed);
+	held.go.store(true, std::memory_order_release);
+	/* The store's retry waits for the lock this thread holds, so wait only
+	 * until the store has faulted, or has landed without faulting. */
+	const auto deadline =
+		std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (!held.faulted.load(std::memory_order_acquire) &&
+	       !held.stored.load(std::memory_order_acquire) &&
+	       std::chrono::steady_clock::now() < deadline)
+		std::this_thread::yield();
+}
+
+/* Runs `convert` with a store to `target` from another thread inside the
+ * conversion's read-only interval, which `site` marks. */
+template<typename Convert>
+void storeDuringAConversion(std::uintptr_t target, AllocationSite site,
+	std::byte value, Convert &&convert)
+{
+	held.target.store(target, std::memory_order_release);
+	held.go.store(false);
+	held.faulted.store(false);
+	held.stored.store(false);
+	held.reached.store(false);
+	held.signal.store(0);
+	held.answer.store(-2);
+	held.read_only.store(false);
+	held.signals_held.store(false);
+	held.value = value;
+
+	struct sigaction action {};
+	action.sa_sigaction = retry_like_the_kernel;
+	action.sa_flags = SA_SIGINFO;
+	sigemptyset(&action.sa_mask);
+	struct sigaction previous_bus {};
+	struct sigaction previous_segv {};
+	require(sigaction(SIGBUS, &action, &previous_bus) == 0 &&
+		sigaction(SIGSEGV, &action, &previous_segv) == 0,
+		"the fault handlers could not be installed");
+
+	std::thread storer{[target] {
+		const auto deadline =
+			std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (!held.go.load(std::memory_order_acquire)) {
+			if (std::chrono::steady_clock::now() >= deadline)
+				return;
+			std::this_thread::yield();
+		}
+		if (sigsetjmp(held.escape, 1) == 0)
+			store(target, held.value);
+		held.stored.store(true, std::memory_order_release);
+	}};
+	held.site.store(site, std::memory_order_release);
+	uml::memory::testing::set_allocation_observer(observe_held_store);
+	const int converted = convert();
+	uml::memory::testing::set_allocation_observer(nullptr);
+	held.site.store(AllocationSite::none, std::memory_order_release);
+	/* A conversion that never reached the interval releases the store now. */
+	held.go.store(true, std::memory_order_release);
+	storer.join();
+	(void)sigaction(SIGBUS, &previous_bus, nullptr);
+	(void)sigaction(SIGSEGV, &previous_segv, nullptr);
+
+	require(converted == 0, "the conversion failed");
+	require(held.reached.load(), "the conversion reached no read-only interval");
+	require(held.read_only.load(),
+		"the slot stayed writable while it was converted");
+	require(held.signals_held.load(),
+		"the converting thread did not hold its asynchronous signals");
+	sigset_t mask;
+	sigemptyset(&mask);
+	(void)pthread_sigmask(SIG_BLOCK, nullptr, &mask);
+	require(sigismember(&mask, SIGALRM) == 0,
+		"the conversion did not give the thread its signals back");
+	require(held.faulted.load() && held.signal.load() == SIGBUS,
+		"a store to the read-only slot did not fault with SIGBUS");
+	require(held.answer.load() == 1,
+		"the retry did not let the held store run again");
+	require(held.stored.load() && load(target) == value,
+		"the held store did not land once the slot settled");
+}
+
+void aHeldStoreWaitsForTheConversion()
+{
+	ScratchBacking backing{backing_name, 4 * guest_page_size};
+	WindowSlot slot;
+	auto space = uml::memory::native_address_space();
+	require(space != nullptr, "native address space unavailable");
+	const auto base = slot.address();
+	const auto initial_direct = space->direct_mapping_count_for_testing();
+	const auto sibling = base + 3 * guest_page_size + marker_offset;
+	require(darwin_uml_vm_map(reinterpret_cast<void *>(base),
+		backing.descriptor(), 0, host_page(), PROT_READ | PROT_WRITE,
+		0, 1) == 0, "direct map failed");
+
+	/* Shared to private quarters: a quarter protect converts the slot. */
+	storeDuringAConversion(sibling, AllocationSite::native_mapping,
+		std::byte{0x41}, [&] {
+			return darwin_uml_vm_protect(
+				reinterpret_cast<void *>(base + guest_page_size),
+				guest_page_size, PROT_READ);
+		});
+	require(space->direct_mapping_count_for_testing() == initial_direct,
+		"the quarter protect did not convert the direct slot");
+	require(darwin_uml_vm_protect(
+		reinterpret_cast<void *>(base + guest_page_size),
+		guest_page_size, PROT_READ | PROT_WRITE) == 0,
+		"the quarter could not be made writable again");
+
+	/* Private quarters to shared: a whole-slot map replaces the shadow. */
+	storeDuringAConversion(sibling, AllocationSite::native_direct_record,
+		std::byte{0x42}, [&] {
+			return darwin_uml_vm_map(reinterpret_cast<void *>(base),
+				backing.descriptor(), 0, host_page(),
+				PROT_READ | PROT_WRITE, 0, 1);
+		});
+	require(space->direct_mapping_count_for_testing() == initial_direct + 1,
+		"the whole-slot map did not replace the shadow");
+	require(backing.get_byte(3 * guest_page_size + marker_offset) ==
+		std::byte{0x42},
+		"the held store did not reach the shared page");
+	require(darwin_uml_vm_unmap(reinterpret_cast<void *>(base),
+		host_page()) == 0 &&
+		space->direct_mapping_count_for_testing() == initial_direct,
+		"unmapping the slot failed");
+}
+
 /* The table of the kernel's direct ranges names the frame a kernel write
  * through a buffer reaches. A shadow over part of a recorded direct slot, or
  * the conversion of the slot to shadows, ends that mapping: the slot's pages
@@ -317,6 +505,7 @@ int main()
 		require(window.entered(), "could not configure the native window");
 		aStoreDuringTheConversionIsKept();
 		aFailedConversionKeepsTheSlotWritable();
+		aHeldStoreWaitsForTheConversion();
 		aShadowEndsTheDirectRangeItCovers();
 		theUnlockedAnswerFollowsTheSlot();
 	} catch (const std::exception &error) {

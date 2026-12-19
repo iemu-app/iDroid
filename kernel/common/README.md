@@ -86,10 +86,12 @@ it. The bridge fields used below are defined by the comments in
   treat as a failed boot.
 - A carrier reports each host signal it takes, with its pc and, for a fault,
   its address and ESR, except a fault a nofault accessor recovers
-  (`guest-kernel-nofault`). A host thread that carries no vCPU takes the host's
-  default action for SIGSEGV, SIGBUS, SIGTRAP, SIGILL and SIGFPE, and SIGALRM
-  never runs a guest tick there (`guest-run-end-stop`); embedders should keep
-  SIGALRM blocked on their own threads.
+  (`guest-kernel-nofault`) and a kernel access to a native slot the host held
+  read-only, of which it reports the first eight. A host thread that carries
+  no vCPU takes the host's default action for SIGSEGV, SIGBUS, SIGTRAP, SIGILL
+  and SIGFPE, and SIGALRM never runs a guest tick there
+  (`guest-run-end-stop`); embedders should keep SIGALRM blocked on their own
+  threads.
 - An embedded run returns to its host only once no kernel thread can execute
   the image: the run end joins every carrier and stops the RTC alarm helper
   itself, since a host stop skips Linux exitcalls. A public stop reaches every
@@ -229,7 +231,12 @@ it. The bridge fields used below are defined by the comments in
   four `init_mm` PTEs and is one shared host page only when the four are
   present, name consecutive frames from a 16 KiB-aligned offset of one backing,
   and agree in protection; any other slot is a host-private copy coherent with
-  the frames only at a synchronization point (`guest-tlb-replay-runs`).
+  the frames only at a synchronization point (`guest-tlb-replay-runs`). While
+  the host turns a slot from one kind to the other it holds the slot
+  read-only, with its own thread's asynchronous signals held: a kernel store
+  that reaches the slot meanwhile takes SIGBUS, waits for the host's answer
+  (`darwin_uml_vm_retry_fault()`) and runs again
+  (`memory-native-direct-conversion`).
 - A fork invalidates on the host only the parent's writable private VMAs, the
   entries it write-protects; every other VMA of the parent keeps its host
   mappings and code stamps, and any other flush of an `mm` covers all of it

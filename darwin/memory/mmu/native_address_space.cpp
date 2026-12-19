@@ -1181,12 +1181,17 @@ int NativeAddressSpace::convert_direct_slot_to_shadow_locked(
 	/* A store another carrier makes through the direct slot between the
 	 * snapshot and the remap would reach the backing but not the shadow
 	 * built from the snapshot, and the native view would lose it. The slot
-	 * is read-only for that interval instead: such a store faults, and its
-	 * retry waits on mutex_ until the shadow is published or the slot is
-	 * restored. This call's own stack, from its deepest callee up to its
-	 * frame, must not be in the slot, or it would fault the same way. */
+	 * is read-only for that interval instead: such a store faults (SIGBUS on
+	 * Darwin), and the kernel's retry (darwin_uml_vm_retry_fault) waits on
+	 * mutex_ until the shadow is published or the slot is restored. This
+	 * call's own stack, from its deepest callee up to its frame, must not be
+	 * in the slot, or it would fault the same way, and neither may kernel
+	 * code that a signal runs on this thread, whose retry would wait on the
+	 * mutex_ this thread holds: asynchronous signals are held until the
+	 * call returns. */
 	const int direct_protection = direct->second.protection;
 	const bool writable = (direct_protection & PROT_WRITE) != 0;
+	std::optional<AsynchronousSignalHold> hold;
 	if (writable) {
 		const auto frame = reinterpret_cast<std::uintptr_t>(
 			__builtin_frame_address(0));
@@ -1197,6 +1202,7 @@ int NativeAddressSpace::convert_direct_slot_to_shadow_locked(
 			errno = EBUSY;
 			return -1;
 		}
+		hold.emplace();
 		if (mprotect(reinterpret_cast<void *>(slot), host_page_size(),
 			direct_protection & ~PROT_WRITE) != 0)
 			return -1;
@@ -1335,11 +1341,15 @@ int NativeAddressSpace::convert_shadow_slot_to_direct_locked(
 		return -1;
 
 	/* Freeze the shadow while its writes are published: a store another
-	 * carrier makes meanwhile faults, and its retry waits on mutex_ for the
-	 * shared page. This call's own stack must not be in the slot, or it would
-	 * fault the same way; the caller then keeps the shadow. The stack is in
-	 * the slot when the slot holds any address from the lowest this call
-	 * and the functions it calls can reach up to this frame. */
+	 * carrier makes meanwhile faults (SIGBUS on Darwin), and the kernel's
+	 * retry (darwin_uml_vm_retry_fault) waits on mutex_ for the shared page.
+	 * This call's own stack must not be in the slot, or it would fault the
+	 * same way; the caller then keeps the shadow. The stack is in the slot
+	 * when the slot holds any address from the lowest this call and the
+	 * functions it calls can reach up to this frame. Kernel code that a
+	 * signal runs on this thread would fault the same way and wait on the
+	 * mutex_ this thread holds, so asynchronous signals are held until the
+	 * call returns. */
 	constexpr std::uintptr_t callee_stack_reach = 64 * 1024;
 	const int shadow_protection = tracked->second;
 	const auto frame = reinterpret_cast<std::uintptr_t>(
@@ -1354,6 +1364,9 @@ int NativeAddressSpace::convert_shadow_slot_to_direct_locked(
 		errno = EBUSY;
 		return -1;
 	}
+	std::optional<AsynchronousSignalHold> hold;
+	if ((shadow_protection & PROT_WRITE) != 0)
+		hold.emplace();
 	if (shadow_protection != PROT_READ &&
 	    mprotect(reinterpret_cast<void *>(slot), host_page_size(),
 		PROT_READ) != 0)
@@ -1413,7 +1426,11 @@ int NativeAddressSpace::convert_shadow_slot_to_direct_locked(
 	/* Everything that can throw comes before the replacement, which is
 	 * the last step that can fail. */
 	try {
+		UML_MEMORY_ALLOCATION_CHECKPOINT(
+			testing::AllocationSite::native_direct_record);
 		direct_slots_.insert(slot);
+		UML_MEMORY_ALLOCATION_CHECKPOINT(
+			testing::AllocationSite::native_direct_record);
 		direct_mappings_.insert_or_assign(
 			slot, DirectMapping{fd, offset, protection});
 	} catch (...) {
