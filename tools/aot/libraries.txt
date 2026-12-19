@@ -79,7 +79,7 @@ library /vendor/lib64/egl/libEGL_kernarium.so
 library /vendor/lib64/egl/libGLESv2_kernarium.so
 library /system/lib64/libprocessgroup.so
 library /vendor/lib64/hw/mapper.minigbm.so
-library /system/lib64/libperfetto.so
+library /system/lib64/libperfetto_c.so
 library /system/lib64/libdebugstore_cxx.so
 library /system/lib64/libidmap2.so
 library /system/lib64/android.hardware.media.c2-V2-ndk.so
