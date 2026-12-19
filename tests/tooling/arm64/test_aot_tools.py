@@ -10,7 +10,11 @@ checked against the engine by the arm64-aot-differential differential test.
 __import__("sys").dont_write_bytecode = True
 
 import collections
+import contextlib
+import gzip
 import hashlib
+import io
+import json
 import os
 import pathlib
 import re
@@ -24,6 +28,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools" / "
 
 import a64decode  # noqa: E402
 import asm as A  # noqa: E402
+import coverage  # noqa: E402
 import elf64  # noqa: E402
 import fixture  # noqa: E402
 import rewrite  # noqa: E402
@@ -667,6 +672,52 @@ class OatFileTests(unittest.TestCase):
         self.assertTrue(self.elf.has_executable_segment())
         self.assertFalse(elf64.Elf(fixture.build_oat(code=False)).has_executable_segment())
 
+    def test_method_names_come_from_the_debug_symbols(self) -> None:
+        names = self.elf.debug_function_names()
+        self.assertEqual(
+            [names[at] for at, _ in fixture.oat_functions()],
+            [f"method{index}" for index in range(len(fixture.oat_functions()))],
+        )
+        self.assertNotIn(fixture.OAT_TEXT + 0x300, names)  # no size
+        self.assertNotIn(fixture.OAT_TEXT + 0x400, names)  # not a function
+
+    def test_a_partial_library_keeps_only_the_listed_methods(self) -> None:
+        keep = {coverage.name_digest("method0"), coverage.name_digest("method7")}
+        library = rewrite.Library(
+            0,
+            "/aot-test/boot-fixture.oat",
+            self.elf,
+            a64decode.Decoder(a64decode.DEFAULT_TABLE),
+            rewrite.read_layout(rewrite.LAYOUT_HEADER),
+            keep=keep,
+        )
+        methods = fixture.oat_functions()
+        self.assertEqual(
+            [(f.start, f.end) for f in library.functions],
+            [(at, at + size) for at, size in (methods[0], methods[7])],
+        )
+        self.assertEqual(library.text_coverage["reason"], "listed methods only")
+        digests = [1] * ((library.table_end - library.table_base) // 4096)
+        library.build(digests)
+        # Only the kept methods' words have native code to enter; a branch to
+        # any other method leaves for the engine.
+        kept = set(range(methods[0][0], methods[0][0] + methods[0][1], 4)) | set(
+            range(methods[7][0], methods[7][0] + methods[7][1], 4)
+        )
+        self.assertTrue(library.entry_labels)
+        self.assertLessEqual(set(library.entry_labels), kept)
+
+    def test_a_partial_library_needs_method_symbols(self) -> None:
+        with self.assertRaises(ValueError):
+            rewrite.Library(
+                0,
+                "/aot-test/fixture.so",
+                elf64.Elf(fixture.build()),
+                a64decode.Decoder(a64decode.DEFAULT_TABLE),
+                rewrite.read_layout(rewrite.LAYOUT_HEADER),
+                keep=set(),
+            )
+
     def test_every_direct_branch_below_the_library_leaves_by_the_absolute_exit(self) -> None:
         library = rewrite.Library(
             0,
@@ -822,6 +873,113 @@ class LibraryPatternTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             rewrite.expand_libraries(self.root, {}, ["/system/lib64/libnothing.so"])
         self.assertIn("not a regular file of the image", str(raised.exception))
+
+
+class PartialEntryTests(unittest.TestCase):
+    """A partial entry rewrites one file for the methods its list names: it
+    may take a file the boot pattern matched, never one another entry names
+    itself."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        top = pathlib.Path(self.directory.name)
+        self.root = top / "image"
+        folder = self.root / "system" / "framework" / "arm64"
+        folder.mkdir(parents=True)
+        (folder / "boot-a.oat").write_bytes(fixture.build_oat())
+        (folder / "boot-c.oat").write_bytes(fixture.build_oat(code=False))
+        notice = self.root / "system" / "etc" / "NOTICE.xml.gz"
+        notice.parent.mkdir(parents=True)
+        with gzip.open(notice, "wt") as stream:
+            stream.write(
+                '<file-name contentId="1" lib="test">/system/framework/arm64/boot-a.oat'
+                '</file-name><file-content contentId="1"><![CDATA[notice]]></file-content>'
+            )
+        self.lists = top / "coverage"
+        self.lists.mkdir()
+        (self.lists / "boot-a.oat.txt").write_text(
+            coverage.HEADER
+            + "".join(coverage.name_digest(name) + "\n" for name in ("method1", "method7"))
+        )
+        patch = mock.patch.object(coverage, "COVERAGE_DIR", self.lists)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.out = top / "out"
+
+    def take(self, entries: list[str], libraries: list[str], named: set[str]):
+        return rewrite.take_partial(self.root, {}, entries, libraries, named)
+
+    def test_a_partial_entry_takes_the_file_a_pattern_matched(self) -> None:
+        libraries = ["/system/framework/arm64/boot-a.oat"]
+        keep = self.take(["/system/framework/arm64/boot-a.oat"], libraries, set())
+        self.assertEqual(libraries, [])
+        self.assertEqual(
+            keep,
+            {
+                "/system/framework/arm64/boot-a.oat": {
+                    coverage.name_digest("method1"),
+                    coverage.name_digest("method7"),
+                }
+            },
+        )
+
+    def test_a_file_named_twice_is_refused(self) -> None:
+        path = "/system/framework/arm64/boot-a.oat"
+        for entries, named in (([path], {path}), ([path, path], set())):
+            with self.subTest(entries=entries, named=named):
+                with self.assertRaises(SystemExit) as raised:
+                    self.take(entries, [path], named)
+                self.assertIn("listed twice", str(raised.exception))
+
+    def test_a_partial_entry_is_one_file_with_a_list(self) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            self.take(["/system/framework/arm64/boot*.oat"], [], set())
+        self.assertIn("one file", str(raised.exception))
+        (self.lists / "boot-a.oat.txt").unlink()
+        with self.assertRaises(SystemExit) as raised:
+            self.take(["/system/framework/arm64/boot-a.oat"], [], set())
+        self.assertIn("no method list", str(raised.exception))
+
+    def test_the_blob_holds_the_listed_methods_once(self) -> None:
+        arguments = [
+            "--root",
+            str(self.root),
+            "--library",
+            "/system/framework/arm64/boot*.oat",
+            "--partial",
+            "/system/framework/arm64/boot-a.oat",
+            "--release-id",
+            "partial-test",
+            "--release-manifest-sha256",
+            RELEASE["manifest_sha256"],
+            "--system-partition-sha256",
+            RELEASE["system_sha256"],
+            "--out",
+            str(self.out),
+            "--jobs",
+            "1",
+        ]
+        self.assertEqual(rewrite.main(arguments), 0)
+        manifest = json.loads((self.out / "manifest.json").read_text())
+        self.assertEqual(
+            [library["path"] for library in manifest["libraries"]],
+            ["/system/framework/arm64/boot-a.oat"],
+        )
+        self.assertEqual(manifest["skipped"], ["/system/framework/arm64/boot-c.oat"])
+        methods = fixture.oat_functions()
+        self.assertEqual(
+            (self.out / "functions.txt").read_text().splitlines(),
+            [f"0 {at:#x} {at + size:#x}" for at, size in (methods[1], methods[7])],
+        )
+        # A file a library entry names itself as well is named twice.
+        explicit = [
+            "/system/framework/arm64/boot-a.oat" if argument.endswith("boot*.oat") else argument
+            for argument in arguments
+        ]
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+            rewrite.main(explicit)
+        self.assertIn("/system/framework/arm64/boot-a.oat is listed twice", str(raised.exception))
 
 
 class ImageLinkTests(unittest.TestCase):

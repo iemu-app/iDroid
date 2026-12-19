@@ -45,6 +45,7 @@ extend-exclude = [
     "tests/unit/x86_64/masked_flags/source/**",
     "tools/aot/a64decode.py",
     "tools/aot/asm.py",
+    "tools/aot/coverage.py",
     "tools/aot/elf64.py",
     "tools/aot/extract_image.py",
     "tools/aot/licences.py",

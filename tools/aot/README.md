@@ -27,6 +27,21 @@ layout at build time.
 - Paths in `--library` resolve strictly inside the unpacked image root; a path
   listed twice or two paths with identical bytes are refused because units bind
   by page content.
+- A `partial` entry of the list rewrites one file for the methods its list,
+  `coverage/<file name>.txt`, names, and a branch to any other method leaves
+  for the engine; it is for an OAT file whose whole unit would be beyond the
+  reach of a branch. A partial entry takes its file from the `boot` pattern,
+  and a file a `library` entry names as well is refused. `coverage.py` makes a
+  list from a guest coverage recording (`DARWIN_UML_GUEST_COVERAGE`) that
+  `tests/perf/locate_guest_coverage.py --ranges` placed in the files
+  `android/lineage-24/tools/extract-release-files.py --all-code` extracted:
+  a digest of each covered method's symbol name in `.gnu_debugdata`, so a
+  recompiled file keeps its list and a renamed method drops out of it.
+  `carry_coverage.py` carries a list across a package rename. The lists are
+  generator inputs of the artifact, and
+  `android/lineage-24/tools/boot-image-methods.py` compiles the boot image's
+  profile-only jars for the methods they name; make both again when the code
+  a boot runs changes.
 - Both engines require host `FEAT_DotProd` and `FEAT_SHA512` for the
   accepted AOT artifact.
 - The blob magic identifies incompatible changes to the layout or host

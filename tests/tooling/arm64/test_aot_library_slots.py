@@ -59,10 +59,11 @@ class LibrarySlotsTests(unittest.TestCase):
 
     def test_the_list_and_the_fixtures_fit(self):
         lines = (ROOT / "tools" / "aot" / "libraries.txt").read_text().splitlines()
-        libraries = sum(line.startswith("library ") for line in lines)
+        libraries = sum(line.startswith(("library ", "partial ")) for line in lines)
         patterns = sum(line.startswith("boot ") for line in lines)
-        # Each boot pattern names at least one image, and a diagnostics build
-        # adds the library fixture and the boot fixture.
+        # Each library and partial entry is a unit, each boot pattern names
+        # at least one image, and a diagnostics build adds the library
+        # fixture and the boot fixture.
         self.assertLessEqual(
             libraries + patterns + 2, slots(), "tools/aot/libraries.txt outgrew library_slots"
         )

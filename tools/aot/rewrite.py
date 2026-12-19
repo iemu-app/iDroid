@@ -34,6 +34,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import a64decode  # noqa: E402
 import asm as A  # noqa: E402
+import coverage  # noqa: E402
 import elf64  # noqa: E402
 import licences  # noqa: E402
 
@@ -719,7 +720,8 @@ class Library:
                  count_retired: bool = False,
                  count_runs: bool = False,
                  count_tags: bool = False,
-                 i8mm_dispatched: bool = False) -> None:
+                 i8mm_dispatched: bool = False,
+                 keep: set[str] | None = None) -> None:
         self.count_retired = count_retired
         # A diagnostics layout that also counts, in the count word, the runs
         # of accesses the planner finds and those whose bytes would cross a
@@ -749,6 +751,19 @@ class Library:
                           if segment.vaddr <= f.start and
                           f.end <= segment.vaddr + segment.filesz and
                           f.start % 4 == 0 and f.end % 4 == 0]
+        # A partial library (coverage.py): only the methods its list names.
+        # A branch to any other leaves for the engine, as a branch out of the
+        # library does.
+        self.partial = keep is not None
+        if self.partial:
+            names = elf.debug_function_names()
+            if not names:
+                raise ValueError(f"{name}: a partial library needs method "
+                                 "symbols")
+            self.functions = [
+                f for f in self.functions
+                if f.start in names and
+                coverage.name_digest(names[f.start]) in keep]
         self.covered: set[int] = set()
         for function in self.functions:
             self.covered.update(range(function.start, function.end, 4))
@@ -849,6 +864,10 @@ class Library:
                 self.segment.vaddr + self.segment.filesz):
             return {"bytes": size, "reason": "invalid text bounds"}
         baseline = sum(at in self.covered for at in range(low, high, 4)) * 4
+        if self.partial:
+            # A direct edge would bring back the methods the list leaves out.
+            return {"bytes": size, "baseline_bytes": baseline,
+                    "added_bytes": 0, "reason": "listed methods only"}
         if ".eh_frame" not in self.elf.sections:
             # Boot OAT methods keep the exact ranges given by their symbols.
             return {"bytes": size, "baseline_bytes": baseline,
@@ -3140,18 +3159,46 @@ def expand_libraries(root: pathlib.Path, mounts: dict[str, pathlib.Path],
     return libraries, skipped
 
 
+def take_partial(root: pathlib.Path, mounts: dict[str, pathlib.Path],
+                 entries: list[str], libraries: list[str],
+                 named: set[str]) -> dict[str, set[str]]:
+    """The partial libraries of `entries` (coverage.py), each with the method
+    digests its list holds, by guest path. A partial entry is one file. It
+    takes that file from `libraries` when only a pattern matched it there
+    (the boot image's framework OAT among boot*.oat); a file another entry
+    names itself (`named`) is refused as listed twice."""
+    keep: dict[str, set[str]] = {}
+    for entry in entries:
+        if "*" in entry:
+            raise SystemExit(f"rewrite.py: {entry}: a partial library is one "
+                             "file")
+        listed = coverage.coverage_file(entry)
+        if not listed.is_file():
+            raise SystemExit(f"rewrite.py: {entry} has no method list "
+                             f"({listed.name})")
+        (guest,), _ = expand_libraries(root, mounts, [entry])
+        if guest in keep or guest in named:
+            raise SystemExit(f"rewrite.py: {guest} is listed twice")
+        if guest in libraries:
+            libraries.remove(guest)
+        keep[guest] = coverage.read_coverage(listed)
+    return keep
+
+
 def build_unit(job: tuple) -> dict:
     """One library to its self-contained unit (runs in a worker process)."""
     index, name, file_path, count_retired = job[:4]
     count_runs = len(job) > 4 and job[4]
     count_tags = len(job) > 5 and job[5]
     i8mm_dispatched = len(job) > 6 and job[6]
+    # The method digests of a partial library, None for a whole one.
+    keep = job[7] if len(job) > 7 else None
     decoder = a64decode.Decoder(a64decode.DEFAULT_TABLE)
     layout = read_layout(LAYOUT_HEADER)
     data = pathlib.Path(file_path).read_bytes()
     elf = elf64.Elf(data)
     library = Library(index, name, elf, decoder, layout, count_retired,
-                      count_runs, count_tags, i8mm_dispatched)
+                      count_runs, count_tags, i8mm_dispatched, keep)
     segment = library.segment
     digests = []
     pages = []
@@ -3380,6 +3427,11 @@ def main(argv: list[str] | None = None) -> int:
                         "component, e.g. /system/framework/arm64/boot*.oat "
                         "(a match with no executable code is skipped); "
                         "repeatable")
+    parser.add_argument("--partial", action="append", default=[],
+                        help="a library's guest path, rewritten for the "
+                        "methods its list (tools/aot/coverage/<file name>.txt)"
+                        " names only; it may be a file a --library pattern "
+                        "matched; repeatable")
     parser.add_argument("--generated", action="append", default=[],
                         metavar="GUESTPATH=FILE",
                         help="a library generated for the tests (tools/aot/"
@@ -3412,8 +3464,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jobs", type=int, default=0,
                         help="worker processes (default: about half the CPUs)")
     arguments = parser.parse_args(argv)
-    if not arguments.library and not arguments.generated:
-        parser.error("at least one --library or --generated input is required")
+    if not arguments.library and not arguments.partial and \
+            not arguments.generated:
+        parser.error("at least one --library, --partial or --generated input "
+                     "is required")
     mounts: dict[str, pathlib.Path] = {}
     for item in arguments.mount:
         guest, _, directory = item.partition("=")
@@ -3427,10 +3481,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--count-tags needs --count-retired")
     if tags and runs:
         parser.error("--count-tags and --count-runs share the count word")
+    entries = arguments.library
     arguments.library, skipped = expand_libraries(
-        arguments.root, mounts, arguments.library)
+        arguments.root, mounts, entries)
+    named, _ = expand_libraries(arguments.root, mounts,
+                                [entry for entry in entries if "*" not in entry])
+    keep = take_partial(arguments.root, mounts, arguments.partial,
+                        arguments.library, set(named))
+    arguments.library += list(keep)
     jobs = [(index, path, str(resolve_library(arguments.root, mounts, path)),
-             count, runs, tags, path in arguments.i8mm_dispatched)
+             count, runs, tags, path in arguments.i8mm_dispatched,
+             keep.get(path))
             for index, path in enumerate(arguments.library)]
     for item in arguments.generated:
         guest, _, host = item.partition("=")

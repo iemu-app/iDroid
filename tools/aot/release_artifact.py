@@ -15,11 +15,12 @@ UmlArm64Aot.framework and generates nothing.
 
 artifact.json names the release (its ID, the SHA-256 of its manifest and of
 the system partition the libraries were read from), the digest and layout
-version of the blob, the digest of the other two files, the libraries the
-rewrite was asked for, and the SHA-256 of every file the rewrite is a function
-of (the rewriter, its tables and tools/aot/libraries.txt). The inputs must
-match the tree being built, with a rewriter exception for descriptor-pinned
-legacy v3 blobs.
+version of the blob, the digest of the other two files, the entries of
+tools/aot/libraries.txt the rewrite was asked for (libraries, boot-code
+patterns and partial libraries), and the SHA-256 of every file the rewrite is
+a function of (the rewriter, its tables, tools/aot/libraries.txt and the
+partial libraries' method lists). The inputs must match the tree being built,
+with a rewriter exception for descriptor-pinned legacy v3 blobs.
 
 `build` runs on the Mac against an installed release and needs an fsck.erofs
 that decodes Zstandard (README.md). `verify` reads the directory and, with
@@ -51,7 +52,8 @@ from pathlib import Path
 import elf64
 import rewrite
 
-ARTIFACT_SCHEMA = 1
+# Schema 2 records the partial libraries of the library list.
+ARTIFACT_SCHEMA = 2
 ARTIFACT_FILES = ("artifact.json", "blob.bin", "licences.json", "manifest.json")
 BLOB_MAGIC = b"UMLAOT20"
 BLOB_MIN_VERSION = 4
@@ -92,6 +94,7 @@ NATIVE_LSR_T2_T1_6 = 0xD3400000 | 6 << 16 | 63 << 10 | NATIVE_T1 << 5 | NATIVE_T
 GENERATOR_INPUTS = (
     "tools/aot/a64decode.py",
     "tools/aot/asm.py",
+    "tools/aot/coverage.py",
     "tools/aot/elf64.py",
     "tools/aot/extract_image.py",
     "tools/aot/libraries.txt",
@@ -116,6 +119,8 @@ ARCHIVES_KEY = "LINEAGE24_ACCEPTED_AOT_ARCHIVES"
 ARCHIVE_STATES = ("no", "yes")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 RELEASE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+# The kinds of entry of tools/aot/libraries.txt.
+LIBRARY_KINDS = ("library", "boot", "partial")
 
 
 class ArtifactError(Exception):
@@ -165,18 +170,43 @@ def load_json(path: Path) -> dict:
     return _read_json(path)[0]
 
 
-def library_list(repo: Path) -> tuple[list[str], list[str]]:
-    """The libraries and the boot-code patterns of tools/aot/libraries.txt."""
-    libraries: list[str] = []
-    boot: list[str] = []
+def library_lists(repo: Path) -> dict[str, list[str]]:
+    """The entries of tools/aot/libraries.txt by kind: the libraries, the
+    boot-code patterns and the partial libraries (rewritten for the methods
+    their list under tools/aot/coverage names)."""
+    lists: dict[str, list[str]] = {kind: [] for kind in LIBRARY_KINDS}
     for line in (repo / "tools/aot/libraries.txt").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         kind, _, path = line.partition(" ")
-        if kind not in ("library", "boot") or not path.startswith("/") or " " in path:
+        if kind not in lists or not path.startswith("/") or " " in path:
             fail(f"tools/aot/libraries.txt: unrecognised line: {line}")
-        (libraries if kind == "library" else boot).append(path)
-    return libraries, boot
+        lists[kind].append(path)
+    for path in lists["partial"]:
+        name = path.rsplit("/", 1)[-1]
+        if not (repo / "tools/aot/coverage" / f"{name}.txt").is_file():
+            fail(
+                f"tools/aot/libraries.txt: {path} has no method list "
+                f"(tools/aot/coverage/{name}.txt)"
+            )
+    return lists
+
+
+def library_list(repo: Path) -> tuple[list[str], list[str]]:
+    """The libraries and the boot-code patterns of tools/aot/libraries.txt."""
+    lists = library_lists(repo)
+    return lists["library"], lists["boot"]
+
+
+def generator_paths(repo: Path) -> list[str]:
+    """The files the rewrite is a function of: the tools, and the method
+    lists of the partial libraries."""
+    lists = sorted(
+        f"tools/aot/coverage/{path.name}"
+        for path in (repo / "tools/aot/coverage").glob("*.txt")
+        if not path.name.startswith(".")
+    )
+    return [*GENERATOR_INPUTS, *lists]
 
 
 def blob_version(repo: Path) -> int:
@@ -189,7 +219,7 @@ def blob_version(repo: Path) -> int:
 
 def generator_digests(repo: Path) -> dict[str, str]:
     try:
-        return {path: sha256_file(repo / path) for path in GENERATOR_INPUTS}
+        return {path: sha256_file(repo / path) for path in generator_paths(repo)}
     except OSError as error:
         fail(f"cannot read a generator input: {error}")
 
@@ -200,7 +230,7 @@ def generator_changes(description: dict, repo: Path) -> list[str]:
     tree lacks counts."""
     recorded = description["generator"]
     changed = []
-    for path in GENERATOR_INPUTS:
+    for path in generator_paths(repo):
         try:
             current = sha256_file(repo / path)
         except OSError:
@@ -821,7 +851,7 @@ def _verify(
     libraries = description["libraries"]
     if (
         not isinstance(libraries, dict)
-        or set(libraries) != {"library", "boot"}
+        or set(libraries) != set(LIBRARY_KINDS)
         or not all(
             isinstance(value, list) and all(isinstance(item, str) for item in value)
             for value in libraries.values()
@@ -872,8 +902,7 @@ def _verify(
             )
         if not pinned_previous and blob["version"] != blob_version(repo):
             fail("the blob's layout version is not the tree's BLOB_VERSION")
-        listed_libraries, listed_boot = library_list(repo)
-        if libraries != {"library": listed_libraries, "boot": listed_boot}:
+        if libraries != library_lists(repo):
             fail("the artifact's library list is not tools/aot/libraries.txt")
 
     if release is not None:
@@ -893,7 +922,7 @@ def _verify(
     elif fsck_erofs is not None and not legacy:
         with tempfile.TemporaryDirectory(prefix=".aot-source-", dir=artifact.parent) as scratch:
             root, mounts = _extract_sources(
-                release, fsck_erofs, Path(scratch), repo, libraries["library"]
+                release, fsck_erofs, Path(scratch), repo, libraries
             )
             _check_blob_file(blob_path, manifest, lambda name: _source_file(root, mounts, name))
     else:
@@ -973,7 +1002,12 @@ def _run(arguments: list[str]) -> None:
 
 
 def write_description(
-    staging: Path, identity: dict, libraries: list[str], boot: list[str], repo: Path
+    staging: Path,
+    identity: dict,
+    libraries: list[str],
+    boot: list[str],
+    repo: Path,
+    partial: list[str] | None = None,
 ) -> dict:
     """Write artifact.json for the blob, manifest and notices in `staging`."""
     magic, version, _ = read_blob_header(staging / "blob.bin")
@@ -987,14 +1021,17 @@ def write_description(
             "version": version,
         },
         "files": {name: sha256_file(staging / name) for name in ("licences.json", "manifest.json")},
-        "libraries": {"library": libraries, "boot": boot},
+        "libraries": {"library": libraries, "boot": boot, "partial": list(partial or [])},
         "generator": generator_digests(repo),
     }
     (staging / "artifact.json").write_text(json.dumps(description, indent=2, sort_keys=True) + "\n")
     return description
 
 
-def _extract_sources(release, fsck_erofs, work, repo, libraries):
+def _extract_sources(release, fsck_erofs, work, repo, lists):
+    """The unpacked trees the entries of `lists` (library_lists) come from:
+    the system partition's root, and the mounts of the APEX and partition
+    images beyond it."""
     extract = [
         sys.executable,
         "-B",
@@ -1007,7 +1044,7 @@ def _extract_sources(release, fsck_erofs, work, repo, libraries):
     image = work / "image"
     _run([*extract, "--out", str(image)])
     mounts = {}
-    for kind, name in trees_for(libraries):
+    for kind, name in trees_for([*lists["library"], *lists["partial"]]):
         directory = work / f"{kind}-{name}"
         if kind == "apex":
             _run(
@@ -1028,7 +1065,7 @@ def _extract_sources(release, fsck_erofs, work, repo, libraries):
     return image / "root", mounts
 
 
-def _rewrite_release(root, mounts, output, repo, identity, libraries, boot, jobs):
+def _rewrite_release(root, mounts, output, repo, identity, lists, jobs):
     mount_args = [
         arg for guest, directory in mounts.items() for arg in ("--mount", f"{guest}={directory}")
     ]
@@ -1048,8 +1085,10 @@ def _rewrite_release(root, mounts, output, repo, identity, libraries, boot, jobs
         "--out",
         str(output),
     ]
-    for path in (*libraries, *boot):
+    for path in (*lists["library"], *lists["boot"]):
         command += ["--library", path]
+    for path in lists["partial"]:
+        command += ["--partial", path]
     if jobs:
         command += ["--jobs", str(jobs)]
     _run(command)
@@ -1072,14 +1111,12 @@ def describe(
     if any(unit["i8mm"]["native"] for unit in manifest.get("libraries", []) if unit.get("i8mm")):
         if release is None or fsck_erofs is None:
             fail("describe of a native I8MM artifact requires --release and --fsck-erofs")
-        libraries, boot = library_list(repo)
+        lists = library_lists(repo)
         with tempfile.TemporaryDirectory(prefix=".aot-qualify-", dir=artifact.parent) as scratch:
             work = Path(scratch)
-            root, mounts = _extract_sources(release, fsck_erofs, work, repo, libraries)
+            root, mounts = _extract_sources(release, fsck_erofs, work, repo, lists)
             output = work / "rewritten"
-            _rewrite_release(
-                root, mounts, output, repo, description["release"], libraries, boot, jobs
-            )
+            _rewrite_release(root, mounts, output, repo, description["release"], lists, jobs)
             regenerated = output / "blob.bin"
             if sha256_file(regenerated) != description["blob"]["sha256"] or not filecmp.cmp(
                 regenerated, artifact / "blob.bin", shallow=False
@@ -1097,18 +1134,20 @@ def build(
     if out.exists() or out.is_symlink():
         fail(f"{out} exists")
     identity = release_identity(release)
-    libraries, boot = library_list(repo)
+    lists = library_lists(repo)
     out.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
     try:
-        root, mounts = _extract_sources(release, fsck_erofs, work, repo, libraries)
+        root, mounts = _extract_sources(release, fsck_erofs, work, repo, lists)
         rewritten = work / "rewritten"
-        _rewrite_release(root, mounts, rewritten, repo, identity, libraries, boot, jobs)
+        _rewrite_release(root, mounts, rewritten, repo, identity, lists, jobs)
         staging = work / "artifact"
         staging.mkdir()
         for name in ("blob.bin", "licences.json", "manifest.json"):
             shutil.copyfile(rewritten / name, staging / name)
-        description = write_description(staging, identity, libraries, boot, repo)
+        description = write_description(
+            staging, identity, lists["library"], lists["boot"], repo, lists["partial"]
+        )
         verify(staging, repo=repo, release=release, _sources=(root, mounts))
         os.replace(staging, out)
     finally:

@@ -610,7 +610,7 @@ class ArtifactTests(unittest.TestCase):
         write_json(path, description)
 
     def test_verifies_against_its_release_and_tree(self) -> None:
-        self.assertEqual(self.check(release=self.release)["schema"], 1)
+        self.assertEqual(self.check(release=self.release)["schema"], 2)
 
     def test_source_record_cannot_escape_the_image(self):
         image = self.scratch / "image"
@@ -772,15 +772,19 @@ class ArtifactTests(unittest.TestCase):
     def test_malformed_description_is_refused(self) -> None:
         self.rewrite_description(lambda d: d.update(extra=1))
         self.refuses("keys differ")
-        self.rewrite_description(lambda d: (d.pop("extra"), d.update(schema=2)))
+        self.rewrite_description(lambda d: (d.pop("extra"), d.update(schema=1)))
         self.refuses("schema")
-        self.rewrite_description(lambda d: (d.update(schema=1), d["blob"].update(sha256="zz")))
+        self.rewrite_description(lambda d: (d.update(schema=2), d["blob"].update(sha256="zz")))
         self.refuses("blob is malformed")
+        self.rewrite_description(
+            lambda d: (d["blob"].update(sha256="00" * 32), d["libraries"].pop("partial"))
+        )
+        self.refuses("libraries are malformed")
 
     def test_repeated_json_key_is_refused(self) -> None:
         text = (self.artifact / "artifact.json").read_text()
         (self.artifact / "artifact.json").write_text(
-            text.replace('"schema": 1\n', '"schema": 1,\n  "schema": 1\n')
+            text.replace('"schema": 2\n', '"schema": 2,\n  "schema": 2\n')
         )
         self.refuses("repeated JSON key")
 
@@ -887,6 +891,48 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(len(libraries), len(set(libraries)))
         self.assertEqual(boot, ["/system/framework/arm64/boot*.oat"])
         self.assertEqual(R.blob_version(R.repository_root()), 5)
+        lists = R.library_lists(R.repository_root())
+        partial = lists["partial"]
+        self.assertIn("/system/framework/oat/arm64/services.odex", partial)
+        self.assertIn("/system/framework/arm64/boot-framework.oat", partial)
+        self.assertFalse(set(partial) & set(libraries))
+        for path in partial:
+            self.assertIn(
+                f"tools/aot/coverage/{path.rsplit('/', 1)[-1]}.txt",
+                R.generator_paths(R.repository_root()),
+            )
+
+    def test_a_partial_library_is_listed_and_its_list_is_an_input(self) -> None:
+        listing = self.tree / "tools/aot/libraries.txt"
+        listing.write_text(
+            listing.read_text() + "partial /system/framework/oat/arm64/services.odex\n"
+        )
+        with self.assertRaisesRegex(R.ArtifactError, "has no method list"):
+            R.library_lists(self.tree)
+        (self.tree / "tools/aot/coverage").mkdir()
+        (self.tree / "tools/aot/coverage/services.odex.txt").write_text("0123456789abcdef\n")
+        self.assertEqual(
+            R.library_lists(self.tree)["partial"], ["/system/framework/oat/arm64/services.odex"]
+        )
+        self.assertEqual(
+            R.library_list(self.tree)[0],
+            ["/system/lib64/libz.so", "/apex/com.android.art/lib64/libart.so"],
+        )
+        self.assertEqual(R.generator_paths(self.tree)[-1], "tools/aot/coverage/services.odex.txt")
+        # An artifact records the entry, and the list is an input of its blob.
+        lists = R.library_lists(self.tree)
+        description = R.write_description(
+            self.artifact,
+            R.release_identity(self.release),
+            lists["library"],
+            lists["boot"],
+            self.tree,
+            lists["partial"],
+        )
+        self.assertEqual(description["libraries"], lists)
+        self.check(release=self.release)
+        (self.tree / "tools/aot/coverage/services.odex.txt").write_text("fedcba9876543210\n")
+        self.refuses("tools/aot/coverage/services.odex.txt")
 
 
 class QualificationTests(unittest.TestCase):
@@ -908,7 +954,11 @@ class QualificationTests(unittest.TestCase):
 
             with (
                 mock.patch.object(R, "_extract_sources", return_value=(image, {})),
-                mock.patch.object(R, "library_list", return_value=([name], [])),
+                mock.patch.object(
+                    R,
+                    "library_lists",
+                    return_value={"library": [name], "boot": [], "partial": []},
+                ),
             ):
                 R.build(release, fsck, artifact, jobs=1)
                 for flags in ({}, {"release": release}):
@@ -949,6 +999,7 @@ class QualificationTests(unittest.TestCase):
                         R.verify(artifact, release=release, fsck_erofs=fsck)
                         with self.assertRaisesRegex(R.ArtifactError, "regenerated"):
                             R.describe(artifact, release=release, fsck_erofs=fsck, jobs=1)
+
 
 
 if __name__ == "__main__":
