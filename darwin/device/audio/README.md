@@ -77,6 +77,14 @@ device thread to all playback outputs:
   keeping the session and restarts asynchronously on audible audio
   (`playback_rest.hpp`).
 
+The application may hold the session active while no client needs it
+(`hold()` in `audio_session.hpp`, runtime API `set_audio_session_hold`): an
+inactive session drops the application from the system's Now Playing, so it
+holds the session while it is still Now Playing for a running guest. The hold
+activates nothing; clearing it deactivates a session it kept through the last
+release, unless a client has taken the session since. Each deactivation is
+logged on stderr.
+
 During a confirmed guest hold (`runtime/guest_hold_participant.hpp`), outputs
 behave as `paused` regardless of mode and acknowledge the hold once no session
 claim or activation thread remains active. Session claims are guarded against
@@ -179,9 +187,9 @@ output when `KERNARIUM_AUDIO_OUTPUT=null`
 Unit: `virtio-sound-protocol`, `virtio-sound-microphone`,
 `audio-background-hold`, `audio-mute-clock`, `audio-output-recovery`,
 `audio-output-cycle`, `audio-interruption-record`, `audio-underrun`,
-`audio-service-thread`, `audio-session-category`, `audio-output-rest`,
-`audio-media-cushion`, `audio-media-cushion-device`. Integration:
-`guest-virtio-sound-suspend`, `guest-virtio-sound-delay`,
+`audio-service-thread`, `audio-session-category`, `audio-session-hold`,
+`audio-output-rest`, `audio-media-cushion`, `audio-media-cushion-device`.
+Integration: `guest-virtio-sound-suspend`, `guest-virtio-sound-delay`,
 `guest-virtio-sound-two-streams`. Hardware (`UML_TEST_APPLE_AUDIO=ON`,
 [`../../../docs/testing.md`](../../../docs/testing.md)): `apple-audio-playback`,
 `apple-audio-interruption`, `apple-audio-interruption-ios26`,

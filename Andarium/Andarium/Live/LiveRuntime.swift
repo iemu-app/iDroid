@@ -554,6 +554,7 @@ final class LiveRuntime: RuntimeDriver {
         model.hapticsAvailable = hapticsAvailable
         self.keyboardMouse.setPointerAsTouch(model.pointerAsTouch)
         observeLifecycle()
+        observeAudioSessionHold()
         observeRotationPolicy()
         observeOverlay()
         preferences.start()
@@ -726,6 +727,19 @@ final class LiveRuntime: RuntimeDriver {
         pending = nil
         userStopped = false
         model?.runEnded(RunEnd(result: 0, stoppedByUser: true, beforeRuntime: true), uptimeSeconds: nil)
+    }
+
+    /// The runtime holds the process's audio session active while the policy
+    /// says Andarium is still the device's Now Playing application for the
+    /// guest (`PauseController.audioSessionHold`), which reads the state
+    /// `GuestNowPlaying` shows.
+    private func observeAudioSessionHold() {
+        let holder = AudioSessionHolder()
+        pause.onAudioSessionHoldChange = { hold in holder.set(hold) }
+        hostServices.nowPlaying.didChange = { [weak self] in
+            guard let self else { return }
+            self.pause.nowPlayingDidChange(self.hostServices.nowPlaying.current?.state)
+        }
     }
 
     /// The display view has a size. The first layout after a run is wanted
@@ -2940,6 +2954,22 @@ final class LiveRuntime: RuntimeDriver {
                 self.updateGuestRotation()
                 self.observeRotationPolicy()
             }
+        }
+    }
+}
+
+/// The runtime's hold on the process's audio session. The call may wait for
+/// the session, which the guest's audio thread also uses, so the calls run in
+/// order on a queue of their own.
+final class AudioSessionHolder: Sendable {
+    private let queue = DispatchQueue(label: "com.imxieyi.andarium.audio-session-hold", qos: .userInitiated)
+
+    func set(_ hold: PauseController.AudioSessionHold) {
+        print("Andarium: audio session hold " + (hold == .off ? "off" : "on (\(hold.rawValue))"))
+        let on: Int32 = hold == .off ? 0 : 1
+        queue.async {
+            let result = kernarium_runtime_loader_set_audio_session_hold(on)
+            if result != 0 { print("Andarium: audio session hold not set (\(result))") }
         }
     }
 }

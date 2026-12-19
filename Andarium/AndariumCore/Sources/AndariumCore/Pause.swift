@@ -126,6 +126,11 @@ public final class GuestAskability: @unchecked Sendable {
 /// Every decision is the pure `BackgroundMediaMachine`'s: this class feeds it
 /// the application's inputs with the settings and the time, and carries out
 /// the effects it returns on the runtime, the timers and the clock, in order.
+///
+/// From the machine's state and what Now Playing shows of the guest's media
+/// (`nowPlayingDidChange`), the controller also says when the process's audio
+/// session is held active while no guest sound needs it (`audioSessionHold`),
+/// since an inactive session takes Andarium out of the device's Now Playing.
 @MainActor
 public final class PauseController {
     public enum Phase: Equatable, Sendable {
@@ -141,6 +146,18 @@ public final class PauseController {
         /// `.paused` when the window closes or does not show, and in
         /// `.foreground` at the return.
         case pictureInPicture
+    }
+
+    /// Why the process's audio session is held active while no guest sound
+    /// needs it: Andarium is still the device's Now Playing application for a
+    /// guest that runs, and an inactive session would take it out, with the
+    /// remote Play that would resume the guest's media.
+    public enum AudioSessionHold: String, Equatable, Sendable {
+        case off
+        /// The guest runs behind the edge, kept for the window or its media.
+        case keptRunning = "kept running"
+        /// The guest's media session, as Now Playing shows it, is paused.
+        case pausedMedia = "media paused"
     }
 
     /// What an edge's own work may take: the watchdog answers to the edge
@@ -201,6 +218,12 @@ public final class PauseController {
     /// the media or the phase, once its effects were carried out: whoever
     /// shows the media (the Now Playing card) takes the new state from here.
     public var onMediaChanged: (@MainActor () -> Void)?
+    /// Held while a guest runs, not paused, and either is kept running
+    /// behind the edge or has its media session paused on Now Playing; `off`
+    /// otherwise.
+    public private(set) var audioSessionHold = AudioSessionHold.off
+    /// Runs when `audioSessionHold` changed.
+    public var onAudioSessionHoldChange: (@MainActor (AudioSessionHold) -> Void)?
     /// What the rule says now, over the state the host has read.
     public var mediaVerdict: MediaVerdict {
         guard let media else { return .refuse(.noSession) }
@@ -265,6 +288,8 @@ public final class PauseController {
     /// `compositionLead` after it: when its timer fires, or at once where an
     /// effect needs the GPU held first. A release before then withdraws it.
     private var compositionHold: (any PauseTimerHandle)?
+    /// The guest's media session, as Now Playing shows it, is paused.
+    private var nowPlayingPaused = false
 
     /// `spaceWait` is how the confirmation of a pause for space waits between
     /// its readings (`SpacePauser`): real time unless a test says otherwise.
@@ -318,6 +343,8 @@ public final class PauseController {
         compositionHold?.cancel()
         compositionHold = nil
         composing = false
+        // So did its media session.
+        nowPlayingPaused = false
         feed(.guestDidEnd)
     }
 
@@ -493,6 +520,31 @@ public final class PauseController {
         feed(.remote(command, card: card))
     }
 
+    // MARK: The audio session's hold
+
+    /// The guest's media session as the device's Now Playing shows it, nil for
+    /// none: a paused one holds the audio session, so that its Play reaches
+    /// Andarium.
+    public func nowPlayingDidChange(_ state: HostServicesMessage.NowPlaying.State?) {
+        nowPlayingPaused = state == .paused
+        syncAudioSessionHold()
+    }
+
+    /// Off unless a guest runs and is not paused, at the edge or for space.
+    private func syncAudioSessionHold() {
+        var hold = AudioSessionHold.off
+        if machine.guestRunning, !machine.isSpacePaused {
+            switch phase {
+            case .media, .pictureInPicture: hold = .keptRunning
+            case .foreground: hold = nowPlayingPaused ? .pausedMedia : .off
+            case .paused: hold = .off
+            }
+        }
+        guard hold != audioSessionHold else { return }
+        audioSessionHold = hold
+        onAudioSessionHoldChange?(hold)
+    }
+
     // MARK: Carrying out
 
     /// A resume returned: the machine settles what waited for it. Whoever put
@@ -514,6 +566,7 @@ public final class PauseController {
         }
         draining = false
         if machine.media != before.0 || machine.phase != before.1 { onMediaChanged?() }
+        syncAudioSessionHold()
     }
 
     private func environment(for input: BackgroundMediaMachine.Input) -> BackgroundMediaMachine.Environment {

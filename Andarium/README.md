@@ -456,7 +456,11 @@ show the end screen and require reopening the app.
   storage is written back every minute. The window's close, a window that does
   not show in 3 s, an audio interruption and the loss of the audio route pause
   the guest. DeviceChecker's Picture in Picture check confirms the window on a
-  device. Both modes close the microphone,
+  device. While a running guest is kept behind the edge, or is in front with
+  its `GuestNowPlaying` session paused, Andarium holds the audio session active
+  (`PauseController.audioSessionHold`, `set_audio_session_hold`, runtime API
+  67), since an inactive one takes it out of Now Playing. Both modes close the
+  microphone,
   pause on phone calls (`LiveCallProbe`), and can be disabled for testing with
   `ANDARIUM_BACKGROUND_MODES=off`. Limits: `SILENT` detection (~60 s) is
   guest-wide and counts periods discarded while output is unavailable. Opt-in

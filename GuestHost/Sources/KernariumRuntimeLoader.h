@@ -601,6 +601,10 @@ int kernarium_runtime_loader_connect_guest_socket(
 int kernarium_runtime_loader_shared_storage_changed(
     const char* _Nullable const* _Nullable paths,
     uint32_t count);
+/* Holds the process's audio session active while no guest stream needs it,
+ * or lets it go; see kernarium_runtime_set_audio_session_hold_function.
+ * Returns 0, or -ENODEV when no runtime is loaded. */
+int kernarium_runtime_loader_set_audio_session_hold(int on);
 /* Answers an Android guest's RescueParty request after a run returned
  * KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT; see
  * kernarium_runtime_answer_rescue_prompt_function. Returns its result, or

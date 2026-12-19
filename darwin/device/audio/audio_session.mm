@@ -3,6 +3,7 @@
 #include "audio_session.hpp"
 
 #include "audio_session_category.hpp"
+#include "audio_session_hold.hpp"
 
 #import <AVFAudio/AVFAudio.h>
 #import <Foundation/Foundation.h>
@@ -60,6 +61,8 @@ NSString* __strong heldMode;
 NSUInteger heldOptions {};
 // The session refused the Bluetooth options since the microphone last took it.
 bool bluetoothRefused {};
+// The application's hold, which keeps the session active with no client.
+SessionHold heldByApplication;
 
 /* The shortest IO cycle a client that needs the session asks for, or 0. */
 double preferredCycle() noexcept
@@ -206,6 +209,24 @@ Applied apply(const Guard& guard, bool activate) noexcept
     }
 }
 
+/* Gives the session back and lets other apps resume theirs. */
+void deactivate(const char* why) noexcept
+{
+    @try {
+        NSError* error = nil;
+        if ([[AVAudioSession sharedInstance]
+                setActive:NO
+              withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                    error:&error]) {
+            std::fprintf(stderr, "Audio session deactivated: %s\n", why);
+        } else {
+            std::fprintf(stderr, "Audio session not deactivated (%ld): %s\n",
+                static_cast<long>(error.code), why);
+        }
+    } @catch (NSException*) {
+    }
+}
+
 } // namespace
 
 bool otherAudioPlaying() noexcept
@@ -230,6 +251,7 @@ Acquired acquire(Client client, Guard guard) noexcept
         bluetoothRefused = false;
     switch (apply(guard, true)) {
     case Applied::done:
+        heldByApplication.acquired();
         return Acquired::activated;
     case Applied::superseded:
         needed = before;
@@ -251,14 +273,20 @@ void release(Client client) noexcept
         (void)apply({}, false);
         return;
     }
-    @try {
-        NSError* error = nil;
-        [[AVAudioSession sharedInstance]
-            setActive:NO
-          withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
-                error:&error];
-    } @catch (NSException*) {
+    if (heldByApplication.lastReleased()) {
+        deactivate("no stream needs it");
+        return;
     }
+    std::fprintf(stderr,
+        "Audio session kept active: no stream needs it, and the application "
+        "holds it\n");
+}
+
+void hold(bool on) noexcept
+{
+    const std::lock_guard guard(lock);
+    if (heldByApplication.set(on))
+        deactivate("the application's hold ended, and no stream needs it");
 }
 
 void preferIoCycle(Client client, double seconds) noexcept
@@ -294,6 +322,8 @@ Acquired acquire(Client, Guard) noexcept
 }
 
 void release(Client) noexcept {}
+
+void hold(bool) noexcept {}
 
 #endif
 

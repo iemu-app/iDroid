@@ -19,6 +19,8 @@ private final class ComposePauseFake: PauseEffects {
     let log: ComposeLog
     /// Whether the guest takes the word to compose its whole display.
     var composes = true
+    /// The guest's processor time; one that cannot be read never holds still.
+    var processorTime: UInt64? = 5
 
     init(_ log: ComposeLog) { self.log = log }
 
@@ -35,7 +37,7 @@ private final class ComposePauseFake: PauseEffects {
         finished()
     }
     func suspendGuestResident(reason: String, finished: @escaping @MainActor () -> Void) { finished() }
-    func guestProcessorTime() async -> UInt64? { 5 }
+    func guestProcessorTime() async -> UInt64? { processorTime }
 }
 
 @MainActor
@@ -110,12 +112,13 @@ private struct Rig {
     let log: ComposeLog
     private let scratch: ScratchDirectory
 
-    init(composes: Bool = true) throws {
+    init(composes: Bool = true, window: BackgroundWindowState = .possible) throws {
         log = ComposeLog()
         effects = ComposePauseFake(log)
         effects.composes = composes
         timers = ComposeTimers()
         settings = ComposeSettings()
+        settings.window = window
         scratch = try ScratchDirectory("andarium-pip-compose-")
         let settings = settings
         let timers = timers
@@ -134,6 +137,12 @@ private struct Rig {
 
     /// Past the composition's lead, and short of the window's own budget.
     func passTheLead() { timers.advance(by: PauseController.compositionLead + 0.1) }
+
+    /// Out of the foreground, with the guest kept for the window iOS shows.
+    func intoTheWindow() {
+        controller.didEnterBackground()
+        controller.windowDidStart()
+    }
 }
 
 @MainActor
@@ -234,6 +243,145 @@ struct PictureInPictureCompositionTests {
         rig.controller.willEnterForeground()
         #expect(!rig.calls.contains("hold"))
         #expect(!rig.calls.contains("compose(false)"))
+    }
+}
+
+/// When the policy holds the process's audio session active, so that Andarium
+/// stays the device's Now Playing application with no guest sound playing.
+@MainActor
+struct AudioSessionHoldTests {
+    /// The hold changes the policy told, from the guest's start on.
+    @MainActor
+    private final class Holds {
+        var told: [PauseController.AudioSessionHold] = []
+
+        /// The changes since the last look.
+        func callAsFunction() -> [PauseController.AudioSessionHold] {
+            defer { told.removeAll() }
+            return told
+        }
+    }
+
+    private static func rig(window: BackgroundWindowState = .possible) throws -> (Rig, Holds) {
+        let rig = try Rig(window: window)
+        let holds = Holds()
+        rig.controller.onAudioSessionHoldChange = { holds.told.append($0) }
+        return (rig, holds)
+    }
+
+    @Test func aGuestKeptForTheWindowHoldsTheSessionUntilItIsPaused() throws {
+        let (rig, holds) = try Self.rig()
+        #expect(rig.controller.audioSessionHold == .off)
+        // Armed: iOS has yet to show the window.
+        rig.controller.didEnterBackground()
+        #expect(holds() == [.keptRunning])
+        rig.controller.windowDidStart()
+        #expect(holds().isEmpty)
+        #expect(rig.controller.audioSessionHold == .keptRunning)
+        // The window's close pauses the guest, which holds nothing.
+        rig.controller.windowDidStop()
+        #expect(holds() == [.off])
+        rig.controller.willEnterForeground()
+        #expect(holds().isEmpty)
+    }
+
+    @Test func aPausedMediaSessionHoldsTheSessionInFront() throws {
+        let (rig, holds) = try Self.rig()
+        rig.controller.nowPlayingDidChange(.playing)
+        #expect(holds().isEmpty)
+        rig.controller.nowPlayingDidChange(.paused)
+        #expect(holds() == [.pausedMedia])
+        rig.controller.nowPlayingDidChange(.paused)
+        #expect(holds().isEmpty)
+        rig.controller.nowPlayingDidChange(.playing)
+        #expect(holds() == [.off])
+        rig.controller.nowPlayingDidChange(.paused)
+        rig.controller.nowPlayingDidChange(.stopped)
+        #expect(holds() == [.pausedMedia, .off])
+        // The session ends.
+        rig.controller.nowPlayingDidChange(.paused)
+        rig.controller.nowPlayingDidChange(nil)
+        #expect(holds() == [.pausedMedia, .off])
+    }
+
+    @Test func aGuestPausedAtTheEdgeLetsTheSessionGo() throws {
+        let (rig, holds) = try Self.rig()
+        rig.settings.mode = .pause
+        rig.controller.nowPlayingDidChange(.paused)
+        rig.controller.didEnterBackground()
+        #expect(rig.controller.phase == .paused)
+        #expect(holds() == [.pausedMedia, .off])
+        // Back in front, the guest runs and its media is still paused.
+        rig.controller.willEnterForeground()
+        #expect(holds() == [.pausedMedia])
+    }
+
+    @Test func mediaPausedBehindTheWindowKeepsTheHoldAndTheReturnFollowsTheMedia() throws {
+        let (rig, holds) = try Self.rig()
+        rig.controller.nowPlayingDidChange(.playing)
+        rig.intoTheWindow()
+        #expect(holds() == [.keptRunning])
+        // Paused from Control Center: the window still holds it.
+        rig.controller.nowPlayingDidChange(.paused)
+        #expect(holds().isEmpty)
+        rig.controller.willEnterForeground()
+        #expect(holds() == [.pausedMedia])
+        rig.controller.nowPlayingDidChange(.playing)
+        #expect(holds() == [.off])
+    }
+
+    @Test func aWindowThatDoesNotShowInTimeLetsTheSessionGo() throws {
+        let (rig, holds) = try Self.rig()
+        rig.controller.didEnterBackground()
+        rig.timers.advance(by: BackgroundMediaMachine.windowStartBudget + 0.1)
+        #expect(holds() == [.keptRunning, .off])
+        #expect(rig.controller.phase == .paused)
+    }
+
+    @Test func anInterruptionBehindTheWindowLetsTheSessionGo() throws {
+        let (rig, holds) = try Self.rig()
+        rig.intoTheWindow()
+        rig.controller.audioEvent(.interruptionBegan)
+        #expect(holds() == [.keptRunning, .off])
+    }
+
+    @Test func theHoldEndsWithTheGuestAndItsMediaSession() throws {
+        let (rig, holds) = try Self.rig()
+        rig.controller.nowPlayingDidChange(.paused)
+        rig.intoTheWindow()
+        #expect(holds() == [.pausedMedia, .keptRunning])
+        rig.controller.guestDidEnd()
+        #expect(holds() == [.off])
+        rig.controller.willEnterForeground()
+        // The next run starts with no media session.
+        rig.controller.guestDidStart()
+        #expect(holds().isEmpty)
+        #expect(rig.controller.audioSessionHold == .off)
+    }
+
+    @Test func aGuestPausedForSpaceLetsTheSessionGo() throws {
+        let (rig, holds) = try Self.rig()
+        rig.controller.nowPlayingDidChange(.paused)
+        #expect(rig.controller.beginSpacePause())
+        #expect(holds() == [.pausedMedia, .off])
+        #expect(rig.controller.resumeFromSpacePause {})
+        #expect(holds() == [.pausedMedia])
+    }
+
+    @Test func aGuestThatCouldNotBePausedForSpaceHoldsItAgain() async throws {
+        let (rig, holds) = try Self.rig()
+        rig.effects.processorTime = nil
+        rig.controller.nowPlayingDidChange(.paused)
+        #expect(rig.controller.beginSpacePause())
+        #expect(await rig.controller.settleSpacePause() == .running)
+        #expect(holds() == [.pausedMedia, .off, .pausedMedia])
+    }
+
+    @Test func aTerminatingGuestLetsTheSessionGo() throws {
+        let (rig, holds) = try Self.rig()
+        rig.controller.nowPlayingDidChange(.paused)
+        rig.controller.willTerminate()
+        #expect(holds() == [.pausedMedia, .off])
     }
 }
 

@@ -58,9 +58,11 @@ header comments in [`abi/`](abi/) own implementation mechanics, and the named
   mismatch falls back and warns on stderr, which test harnesses treat as boot
   failure.
 - Carriers report host signals (pc, fault address, ESR) except recovered
-  nofault accesses (`guest-kernel-nofault`). Non-carrier host threads keep
-  default fault signal actions and never run guest SIGALRM ticks; embedders
-  should keep SIGALRM blocked on their own threads (`guest-run-end-stop`).
+  nofault accesses (`guest-kernel-nofault`) and kernel accesses to a native
+  slot the host holds read-only, of which they report the first eight.
+  Non-carrier host threads keep default fault signal actions and never run
+  guest SIGALRM ticks; embedders should keep SIGALRM blocked on their own
+  threads (`guest-run-end-stop`).
 - Embedded runs return only after joining all carriers and stopping the RTC
   alarm helper (`guest-run-end-stop`). Before exitcalls run, the kernel reports
   clean shutdown reason (`power-off`, `halt`, `restart`) via
@@ -150,6 +152,11 @@ header comments in [`abi/`](abi/) own implementation mechanics, and the named
   vmalloc/`vmap()` allocate in four-page vmap groups, `flush_cache_vunmap()`
   publishes private aliases, and io_uring rejects non-aligned user rings with
   `EINVAL` (`guest-kernel-user-shared-memory`, `guest-erofs-lz4`).
+- While the host turns an `init_mm` slot between one shared page and private
+  copies it holds the slot read-only, with its own thread's asynchronous
+  signals held; a kernel store to the slot meanwhile takes SIGBUS, waits for
+  `darwin_uml_vm_retry_fault()` and runs again
+  (`memory-native-direct-conversion`).
 - Fork invalidates on the host only the parent's writable private VMAs; all
   other flushes cover the whole `mm` (`guest-fork-flush-*`, `guest-mmu-stress`).
 - User code PTEs carry the immutable bit (`guest_code` bit 1, `abi/darwin_uml_memory.h`)
