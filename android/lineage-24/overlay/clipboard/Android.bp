@@ -3,17 +3,12 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-filegroup {
-    name: "kernarium_stream_relay_source",
-    srcs: ["main.cpp"],
-}
-
 cc_binary {
     name: "kernarium_stream_relay",
     init_rc: ["kernarium_clipboard.rc"],
     system_ext_specific: true,
     cpp_std: "c++20",
-    srcs: ["main.cpp"],
+    srcs: [":kernarium_stream_relay_source"],
     shared_libs: ["libbase", "libcutils", "libselinux"],
     cflags: ["-Wall", "-Wextra", "-Werror"],
 }

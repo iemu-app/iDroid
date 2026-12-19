@@ -88,7 +88,7 @@ void run(const Profile& profile, const Options& options, int unixListener, int h
         replacementDeadline = Clock::time_point::max();
     };
 
-    // Section 3.6. A relay process owns exactly one pair and no queued frames.
+    // A relay process owns exactly one pair and no queued frames.
     for (;;) {
         const bool paired = monitor.get() >= 0 && host.get() >= 0;
         std::array<pollfd, 4> polls{{
@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
             || listen(unixListener.get(), 1) != 0
             || bind(hostListener.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0
             || listen(hostListener.get(), 1) != 0) {
-        std::fprintf(stderr, "clipboard relay listener setup failed: %d\n", errno);
+        std::fprintf(stderr, "stream relay listener setup failed: %d\n", errno);
         return 1;
     }
     run(args->profile, args->options, unixListener.get(), hostListener.get());

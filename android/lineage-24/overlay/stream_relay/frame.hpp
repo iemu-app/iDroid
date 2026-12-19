@@ -15,7 +15,8 @@ namespace kernarium::relay {
 
 using Clock = std::chrono::steady_clock;
 inline constexpr auto kDeadline = std::chrono::seconds(2);
-inline constexpr unsigned kMaxFrame = 44 + 4 + 393216;
+// The largest frame, its length prefix included, that an init entry may give a profile.
+inline constexpr unsigned kMaxFrame = 384 * 1024 + 48;
 
 struct Profile {
     unsigned port;
@@ -40,7 +41,7 @@ public:
         deadline_ = Clock::time_point::max();
     }
 
-    // Section 3.3 and 3.6. Read just the fixed header before trusting its length.
+    // Read just the fixed header before trusting its length.
     bool read(int fd) {
         const ssize_t count = recv(fd, bytes_.data() + received_, size_ - received_, MSG_DONTWAIT);
         if (count <= 0) {
@@ -68,7 +69,7 @@ public:
         return true;
     }
 
-    // Section 3.6. A pending write prevents reading the next frame in this direction.
+    // A pending write prevents reading the next frame in this direction.
     bool write(int fd) {
         const ssize_t count = send(fd, bytes_.data() + written_, size_ - written_,
                                    MSG_DONTWAIT | MSG_NOSIGNAL);
@@ -99,7 +100,7 @@ inline int pollTimeout(Clock::time_point deadline) {
             std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now())).count());
 }
 
-// G15/G17. A closed writer can still have a complete final STATE in the socket.
+// A closed writer can still have a complete final frame in the socket.
 // Drain only that leg, within the first pending frame's deadline and a single
 // close window. The caller resets the pair and wipes any incomplete frame.
 inline void drainClosedLeg(int source, int destination, Frame& frame) {

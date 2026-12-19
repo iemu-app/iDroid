@@ -704,9 +704,9 @@ uml_add_tooling_test(
 )
 
 # The guest half of the clipboard bridge, compiled and run on the host's JDK. It
-# skips (77) where the host has no C++ compiler or no JDK 17 or newer (a macOS
-# host with no JDK installed included); any other javac that cannot report its
-# version fails.
+# skips (77) where the host has no git or no JDK 17 or newer (a macOS host with
+# no JDK installed included); any other javac that cannot report its version
+# fails.
 uml_add_tooling_test(
     NAME lineage24-clipboard-guest
     COMMAND ${Python3_EXECUTABLE} -B
@@ -715,15 +715,6 @@ uml_add_tooling_test(
     TIMEOUT 120
 )
 set_tests_properties(lineage24-clipboard-guest PROPERTIES SKIP_RETURN_CODE 77)
-
-uml_add_tooling_test(
-    NAME lineage24-clipboard-relay-mutants
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_clipboard_guest.py --relay-mutants
-    LABELS android
-    TIMEOUT 120
-)
-set_tests_properties(lineage24-clipboard-relay-mutants PROPERTIES SKIP_RETURN_CODE 77)
 
 # That skip: the runner returns 77 for a missing tool or an old JDK first on
 # PATH, and the registration above declares 77 a skip rather than a failure.
@@ -737,10 +728,33 @@ uml_add_tooling_test(
         --test lineage24-clipboard-guest
         --subject "clipboard guest"
         --minimum 17
-        --also clang++
+        --also git
     LABELS android
     TIMEOUT 60
 )
+
+# The stream relay (android/lineage-24/overlay/stream_relay), which the speech
+# relay builds: its framing, its options and peer checks and its host arrivals,
+# compiled with the host's clang++; and the same with one rule broken at a time,
+# where the named assertion must fail. Both skip (77) where the host has no
+# clang++.
+uml_add_tooling_test(
+    NAME lineage24-stream-relay
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_stream_relay.py
+    LABELS android
+    TIMEOUT 120
+)
+set_tests_properties(lineage24-stream-relay PROPERTIES SKIP_RETURN_CODE 77)
+
+uml_add_tooling_test(
+    NAME lineage24-stream-relay-mutants
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_stream_relay.py --mutants
+    LABELS android
+    TIMEOUT 120
+)
+set_tests_properties(lineage24-stream-relay-mutants PROPERTIES SKIP_RETURN_CODE 77)
 
 uml_add_tooling_test(
     NAME android17-speech-engine

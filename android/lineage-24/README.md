@@ -347,7 +347,8 @@ init service advertise the `clipboard` boot option. The framework monitor
 (`p0007`) bridges literal text and HTML for the eligible foreground full
 user and uses Android's clipboard propagation rules for profiles.
 
-The relay (`overlay/clipboard/`) pairs system_server with host CID 2 on
+The relay (`overlay/clipboard/`, built from the stream relay in
+`overlay/stream_relay/`) pairs system_server with host CID 2 on
 vsock port 5562. The target-files verifier checks the startup condition,
 socket labels and SELinux grants. Rooted guests are outside the protection.
 

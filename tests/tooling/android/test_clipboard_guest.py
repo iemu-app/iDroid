@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Run the guest monitor, relay framing, and relay options on the host."""
+"""Run the guest monitor on the host."""
 
 from __future__ import annotations
 
 import argparse
 import re
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import time
@@ -18,7 +17,6 @@ import jdk_requirement
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 ROUTE = ROOT / "android/lineage-24/patches/projects/p0007/series"
-RELAY = ROOT / "android/lineage-24/overlay/clipboard"
 HARNESS = HERE / "clipboard"
 FIXTURE = ROOT / "tests/unit/andarium/fixtures/clipboard-golden-frames.txt"
 # The guest sources compile at this release; a host whose first javac is older skips.
@@ -102,69 +100,6 @@ MONITOR_MUTANTS = {
         "monitor",
         "mEvents.postDelayed(() -> completeSwitch(user, session,",
         "if (delay < 1000) mEvents.postDelayed(() -> completeSwitch(user, session,",
-    ),
-}
-RELAY_MUTANTS = {
-    "relay-length": ("frame", " || length > profile_.maximum - 4", "", "reject oversized length"),
-    "relay-hangup": (
-        "frame",
-        "if (monitorClosed != hostClosed)",
-        "if (!monitorClosed && !hostClosed)",
-        "complete final frame lost at hang-up",
-    ),
-    "relay-app-start": (
-        "options",
-        "appId >= kAppStart",
-        "appId >= kAppStart - 1",
-        "UID outside the application range",
-    ),
-    "relay-app-end": (
-        "options",
-        "appId <= kAppEnd",
-        "appId <= kAppEnd + 1",
-        "UID outside the application range",
-    ),
-    "relay-app-without-type": (
-        "options",
-        "options.peerApp && options.peerType.empty()",
-        "false",
-        "app requires a type",
-    ),
-    "relay-secondary-user": (
-        "options",
-        " && (!options.peerUserZero || uid < kUserOffset)",
-        "",
-        "user-zero speech denies other users and other domains",
-    ),
-    "relay-repeat-option": (
-        "options",
-        'option == "--hold-host" && !options.holdHost',
-        'option == "--hold-host"',
-        "repeated hold",
-    ),
-    "relay-held-deadline": (
-        "options",
-        "arrival == HostArrival::resetWithDeadline ?",
-        "(arrival == HostArrival::resetWithDeadline || arrival == HostArrival::resetAndHold) ?",
-        "a held host has no replacement deadline",
-    ),
-    "relay-unrequested-hold": (
-        "options",
-        "return HostArrival::drop;",
-        "return HostArrival::adopt;",
-        "ordinary host arrival",
-    ),
-    "relay-type-only-default": (
-        "options",
-        'context == "u:r:system_server:s0"',
-        'contextType(context) == "system_server"',
-        "the default requires the exact SELinux context",
-    ),
-    "relay-guest-first": (
-        "options",
-        "return arrival == HostArrival::adopt || arrival == HostArrival::replaceHeld;",
-        "return arrival == HostArrival::replaceHeld;",
-        "adopt the first queued host before accepting the guest",
     ),
 }
 
@@ -262,65 +197,12 @@ def run_bounded(command: list[str], work: Path, stderr: TextIO | None = None) ->
     return child.returncode
 
 
-def run_relay(clang: str, work: Path, mutant: str | None, stderr: TextIO | None = None) -> int:
-    headers = RELAY
-    suites = ("frame", "options")
-    if mutant:
-        suite, before, after, _ = RELAY_MUTANTS[mutant]
-        suites = (suite,)
-        headers = work
-        header = f"{suite}.hpp"
-        (work / header).write_text(mutate((RELAY / header).read_text(), before, after))
-
-    for suite in suites:
-        name = f"relay_{suite}_test"
-        executable = work / name
-        compile_or_apply(
-            [
-                clang,
-                "-std=c++20",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-I",
-                str(headers),
-                "-I",
-                str(RELAY),
-                str(HARNESS / f"{name}.cpp"),
-                "-o",
-                str(executable),
-            ],
-            work,
-        )
-        outcome = run_bounded([str(executable)], work, stderr)
-        if outcome:
-            return outcome
-    return 0
-
-
-def check_relay_mutants(clang: str, work: Path) -> None:
-    for mutant, (suite, _, _, assertion) in RELAY_MUTANTS.items():
-        directory = work / mutant
-        directory.mkdir()
-        with tempfile.TemporaryFile(mode="w+") as errors:
-            outcome = run_relay(clang, directory, mutant, errors)
-            errors.seek(0)
-            diagnostic = errors.read().strip()
-        label = " options" if suite == "options" else ""
-        if outcome != 1 or diagnostic != f"FAIL clipboard relay{label}: {assertion}":
-            raise RuntimeError(
-                f"{mutant}: expected failure at {assertion!r}, got exit {outcome}: {diagnostic!r}"
-            )
-        print(f"PASS {mutant} killed by {assertion}", flush=True)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", type=Path, default=FIXTURE)
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--mutant", choices=(*MUTANTS, *MONITOR_MUTANTS, *RELAY_MUTANTS))
+    selection.add_argument("--mutant", choices=(*MUTANTS, *MONITOR_MUTANTS))
     selection.add_argument("--scenario", choices=MONITOR_SCENARIOS)
-    selection.add_argument("--relay-mutants", action="store_true")
     parser.add_argument(
         "--topic",
         type=Path,
@@ -330,33 +212,17 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="clipboard-guest-") as directory:
         work = Path(directory)
-        if args.relay_mutants or args.mutant in RELAY_MUTANTS:
-            clang = shutil.which("clang++")
-            if clang is None:
-                print("SKIP clipboard relay mutants require clang++")
-                return jdk_requirement.SKIP
-            if args.relay_mutants:
-                check_relay_mutants(clang, work)
-                return 0
-            return run_relay(clang, work, args.mutant)
-
-        tools = jdk_requirement.find_jdk("clipboard guest", MINIMUM_JAVA, ("clang++",))
+        tools = jdk_requirement.find_jdk("clipboard guest", MINIMUM_JAVA, ("git",))
         if tools is None:
             return jdk_requirement.SKIP
-        clang, java, javac = tools["clang++"], tools["java"], tools["javac"]
-        if not args.mutant and not args.scenario:
-            outcome = run_relay(clang, work, None)
-            if outcome:
-                return outcome
+        git, java, javac = tools["git"], tools["java"], tools["javac"]
         topic = args.topic.resolve()
         source = Path("services/core/java/com/android/server/clipboard")
         paths = [
             source / f"KernariumClipboard{name}.java" for name in ("Wire", "Eligibility", "Monitor")
         ]
         paths.append(Path("core/java/android/provider/KernariumClipboardSetup.java"))
-        compile_or_apply(
-            ["git", "apply", *(f"--include={path}" for path in paths), str(topic)], work
-        )
+        compile_or_apply([git, "apply", *(f"--include={path}" for path in paths), str(topic)], work)
         guard = work / paths[1]
         monitor = work / paths[2]
         if args.mutant in MUTANTS:
