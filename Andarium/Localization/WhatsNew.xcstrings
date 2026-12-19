@@ -4,6 +4,12 @@
     "120 Hz" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "120 Hz"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -56,12 +62,24 @@
             "state" : "translated",
             "value" : "離開%@時，相機錄影現在會結束並儲存"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينتهي تسجيل الكاميرا الآن ويُحفظ عند مغادرة ⁨%@⁩"
+          }
         }
       }
     },
     "A terminal app on this device can now connect to ADB over network" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن الآن لتطبيق وحدة طرفية على هذا الجهاز الاتصال بـ ADB عبر الشبكة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -91,6 +109,12 @@
     "AOT" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOT"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -120,6 +144,12 @@
     "Add to Home Screen" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة إلى الشاشة الرئيسية"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -172,12 +202,60 @@
             "state" : "translated",
             "value" : "%@現已支援旁白。要朗讀Android畫面，請在「輔助使用」中開啟Android的螢幕閱讀器TalkBack。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعمل ⁨%@⁩ الآن مع التعليق الصوتي. لسماع شاشة Android، يمكن تشغيل TalkBack، قارئ الشاشة في Android، ضمن تسهيلات الاستخدام."
+          }
+        }
+      }
+    },
+    "Android can now speak with this device’s voices. Choose iOS voices in Android’s text-to-speech settings." : {
+      "comment" : "The body of the Text to speech entry in the release notes of version 1.3. \"iOS voices\" is the name of the speech engine as Android shows it in its text-to-speech settings. It is English in every language, so keep it exactly as written, in quotation marks where the language uses them. The person chooses the engine; it is never chosen automatically.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن الآن أن يتحدث Android بأصوات هذا الجهاز. يمكن اختيار «iOS voices» في إعدادات تحويل النص إلى كلام في Android."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android ahora puede hablar con las voces de este dispositivo. Elige «iOS voices» en los ajustes de conversión de texto a voz de Android."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidの読み上げに、このデバイスの音声を使えるようになりました。Androidのテキスト読み上げの設定で“iOS voices”を選んでください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android现在可以使用此设备的语音朗读。请在Android的文字转语音设置中选择“iOS voices”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android現在可以使用此裝置的語音朗讀。請在Android的文字轉語音設定中選擇「iOS voices」。"
+          }
         }
       }
     },
     "Android now fills the whole screen by default. Choose how much under Display on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يملأ Android الآن الشاشة بالكامل افتراضيًا. يمكن اختيار المساحة ضمن «العرض» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -207,6 +285,12 @@
     "Android now lowers the frame rate only when this device is very hot. To keep it even then, set When hot to Full frame rate under Performance." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يخفض Android الآن معدل الإطارات فقط عندما ترتفع حرارة هذا الجهاز بشدة. وللإبقاء عليه حتى حينها، يمكن ضبط «عند ارتفاع الحرارة» على «معدل الإطارات الكامل» ضمن «الأداء»."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -236,6 +320,12 @@
     "Android starts faster" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبدأ Android بشكل أسرع"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -265,6 +355,12 @@
     "Android’s system libraries now run from code translated ahead of time, so Android runs faster." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعمل مكتبات نظام Android الآن من شيفرة مترجمة مسبقًا، لذا يعمل Android بشكل أسرع."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -291,9 +387,50 @@
         }
       }
     },
+    "Apple Pencil" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil"
+          }
+        }
+      }
+    },
     "Apps you allow in Magisk can now run as root. Turn on Root access on Home, and the next start installs the official Magisk app." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن الآن تشغيل التطبيقات المسموح لها في Magisk بصلاحيات Root. عند تشغيل «صلاحيات Root» في الرئيسية، يتم تثبيت تطبيق Magisk الرسمي عند البدء التالي."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -323,6 +460,12 @@
     "Browse the virtual machine’s internal storage, and import or export files and folders." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن استعراض التخزين الداخلي للجهاز الافتراضي، واستيراد الملفات والمجلدات أو تصديرها."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -352,6 +495,12 @@
     "Camera" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكاميرا"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -378,9 +527,50 @@
         }
       }
     },
+    "Display" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العرض"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantalla"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示"
+          }
+        }
+      }
+    },
     "Email the developer from the Info menu on Home, or from Settings while the virtual machine runs, with screenshots and a bug report if you like." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن مراسلة المطور بالبريد الإلكتروني من قائمة «معلومات» في الرئيسية، أو من الإعدادات أثناء تشغيل الجهاز الافتراضي، مع إرفاق لقطات شاشة وتقرير أخطاء عند الرغبة."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -410,6 +600,12 @@
     "File browser" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مستعرض الملفات"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -439,6 +635,12 @@
     "Fixed 3D graphics failing to start in apps that run PC programs" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعذر بدء الرسومات ثلاثية الأبعاد في التطبيقات التي تشغل برامج الكمبيوتر"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -491,12 +693,24 @@
             "state" : "translated",
             "value" : "修正安裝超大APK時%@未預期結束的問題"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح إغلاق ⁨%@⁩ عند تثبيت APK كبير جدًا"
+          }
         }
       }
     },
     "Fixed Android failing to start on some devices with iOS 26" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعذر بدء Android على بعض الأجهزة التي تعمل بنظام iOS 26"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -526,6 +740,12 @@
     "Fixed Android losing the location while this device stays still" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح فقدان Android للموقع بينما يبقى هذا الجهاز ثابتًا"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -555,6 +775,12 @@
     "Fixed a crash when a network connection closes suddenly" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعطل عند إغلاق اتصال بالشبكة فجأة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -607,12 +833,24 @@
             "state" : "translated",
             "value" : "修正從背景返回%@時當機的問題"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعطل عند العودة إلى ⁨%@⁩ من الخلفية"
+          }
         }
       }
     },
     "Fixed a crash when using the gyroscope" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعطل عند استخدام الجيروسكوب"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -642,6 +880,12 @@
     "Fixed apps failing to reach servers for a while after the network returns" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعذر وصول التطبيقات إلى الخوادم لبعض الوقت بعد عودة الشبكة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -671,6 +915,12 @@
     "Fixed apps installed with Install APK not appearing on Android’s home screen" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح عدم ظهور التطبيقات المثبتة عبر «تثبيت APK» على الشاشة الرئيسية في Android"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -700,6 +950,12 @@
     "Fixed connections hanging after this device moves from Wi-Fi to cellular data" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح توقف استجابة الاتصالات بعد انتقال هذا الجهاز من Wi‑Fi إلى البيانات الخلوية"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -729,6 +985,12 @@
     "Fixed crashes in some 3D games and apps" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح حالات تعطل في بعض الألعاب والتطبيقات ثلاثية الأبعاد"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -758,6 +1020,12 @@
     "Fixed face scans failing in some apps that use the front camera" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح فشل مسح الوجه في بعض التطبيقات التي تستخدم الكاميرا الأمامية"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -787,6 +1055,12 @@
     "Fixed high CPU use and heat after a network connection drops" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح ارتفاع استخدام CPU والحرارة بعد انقطاع اتصال الشبكة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -816,6 +1090,12 @@
     "Fixed more crashes in 3D games and apps" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح المزيد من حالات التعطل في الألعاب والتطبيقات ثلاثية الأبعاد"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -845,6 +1125,12 @@
     "Fixed some 32-bit apps closing as soon as they open" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح إغلاق بعض تطبيقات 32 بت فور فتحها"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -874,6 +1160,12 @@
     "Fixed the camera preview freezing after you take a photo" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تجمد معاينة الكاميرا بعد التقاط صورة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -903,6 +1195,12 @@
     "Fixed the camera preview lagging behind in video mode" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تأخر معاينة الكاميرا في وضع الفيديو"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -932,6 +1230,12 @@
     "Fixed the start of a video recording having no sound" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح غياب الصوت في بداية تسجيل الفيديو"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -961,6 +1265,12 @@
     "Fixed the virtual machine crashing on many iPhones" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح توقف الجهاز الافتراضي بشكل غير متوقع على كثير من أجهزة iPhone"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -990,6 +1300,12 @@
     "Fixed the virtual machine not starting with more than 4 GiB of RAM" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح تعذر بدء الجهاز الافتراضي مع أكثر من ⁨4 GiB⁩ من RAM"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1042,12 +1358,24 @@
             "state" : "translated",
             "value" : "修正返回%@時虛擬機器的Wi-Fi短暫中斷的問題"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح انقطاع Wi‑Fi في الجهاز الافتراضي لفترة وجيزة عند العودة إلى ⁨%@⁩"
+          }
         }
       }
     },
     "Fixed the virtual machine’s Wi-Fi not reconnecting after it drops" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إصلاح عدم إعادة اتصال Wi‑Fi في الجهاز الافتراضي بعد انقطاعه"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1077,6 +1405,12 @@
     "Fixes and improvements" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إصلاحات وتحسينات"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1106,6 +1440,12 @@
     "Frame rate when hot" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "معدل الإطارات عند ارتفاع الحرارة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1135,6 +1475,12 @@
     "Haptics" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الحس اللمسي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1164,6 +1510,12 @@
     "Home now warns when Andarium was installed without the Increased Memory Limit capability" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعرض الرئيسية الآن تحذيرًا عند تثبيت Andarium من دون إمكانية Increased Memory Limit"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1193,6 +1545,12 @@
     "Install older Android apps" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تثبيت تطبيقات Android الأقدم"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1219,67 +1577,15 @@
         }
       }
     },
-    "JIT" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "JIT"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "JIT"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "JIT"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "JIT"
-          }
-        }
-      }
-    },
-    "JIT now turns on by itself when StikDebug attaches: on iPhone and iPad, tap Turn on JIT in Performance on Home. JIT improves CPU performance by more than 100% while reducing host load by about 5%. 32-bit apps run much slower with JIT, so leave JIT off if you use them." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "JIT se activa automáticamente cuando StikDebug se conecta. En iPhone y iPad, toca Activar JIT en Inicio › Rendimiento. JIT mejora el rendimiento de la CPU más de un 100 % y reduce la carga del dispositivo anfitrión cerca de un 5 %. Las apps de 32 bits funcionan mucho más lento con JIT, así que déjalo desactivado si las usas."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "StikDebugが接続すると、JITが自動的にオンになるようになりました。iPhoneとiPadでは、“ホーム”の“パフォーマンス”で“JITをオンにする”をタップしてください。JITはCPU性能を100%以上向上させ、ホストの負荷を約5%減らします。32ビットアプリはJITを使うと大幅に遅くなるため、使用する場合はJITをオフのままにしてください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "StikDebug连接后，JIT现在会自动打开。在iPhone和iPad上，请在“主页”的“性能”中轻点“打开JIT”。JIT可将CPU性能提升100%以上，同时将主机负载降低约5%。32位应用在使用JIT时会慢得多，如需使用这类应用，请不要打开JIT。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "StikDebug連接後，JIT現在會自動開啟。在iPhone和iPad上，請在「首頁」的「效能」中點一下「開啟JIT」。JIT可將CPU效能提升100%以上，同時將主機負載降低約5%。32位元應用程式在使用JIT時會慢得多，如需使用這類應用程式，請不要開啟JIT。"
-          }
-        }
-      }
-    },
     "Keep media playing" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استمرار تشغيل الوسائط"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1306,9 +1612,50 @@
         }
       }
     },
+    "Keep several Androids on one device, each profile with its own apps, accounts and files. Make and choose profiles under Profiles on Home, where your snapshots are too." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن الاحتفاظ بعدة أنظمة Android على جهاز واحد، لكل بيئة تطبيقاتها وحساباتها وملفاتها. يمكن إنشاء البيئات واختيارها ضمن «البيئات» في الرئيسية، حيث توجد لقطاتك أيضًا."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén varios Android en un mismo dispositivo, cada perfil con sus propias aplicaciones, cuentas y archivos. Crea y elige perfiles en Inicio › Perfiles, donde también están tus instantáneas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1台のデバイスで複数のAndroidを使えます。プロファイルごとに、アプリ、アカウント、ファイルは別々です。プロファイルの作成と選択は“ホーム”の“プロファイル”で行え、スナップショットもそこにあります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同一台设备上保留多个Android，每个环境都有各自的应用、账户和文件。可在“主页”的“环境”中创建和选择环境，快照也在那里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同一部裝置上保留多個Android，每個環境都有各自的應用程式、帳號和檔案。可在「首頁」的「環境」中建立和選擇環境，快照也在那裡。"
+          }
+        }
+      }
+    },
     "Keyboard, mouse and controllers" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لوحة المفاتيح والماوس وأذرع التحكم"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1338,6 +1685,12 @@
     "Location" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الموقع"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1367,6 +1720,12 @@
     "More fixes" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزيد من الإصلاحات"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1396,6 +1755,12 @@
     "More memory" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ذاكرة أكبر"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1425,6 +1790,12 @@
     "Music and podcasts now keep playing after you leave Andarium, with controls on the Lock Screen and in the Dynamic Island. It is the default choice under Background on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تستمر الموسيقى والبودكاست الآن في التشغيل بعد مغادرة Andarium، مع عناصر تحكم في شاشة القفل وفي Dynamic Island. وهذا هو الخيار الافتراضي ضمن «الخلفية» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1454,6 +1825,12 @@
     "On Home, choose the resolution of the virtual machine’s display, up to your screen’s native resolution." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في الرئيسية، يمكن اختيار دقة شاشة الجهاز الافتراضي، حتى الدقة الأصلية لشاشتك."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1480,31 +1857,37 @@
         }
       }
     },
-    "On a ProMotion iPhone or iPad, Android can now run at 120 Hz for smoother motion, using more battery. It is off until you turn it on in Performance on Home." : {
+    "On a ProMotion iPhone or iPad, Android can now run at 120 Hz for smoother motion, using more battery. It is off until you turn it on in Display on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على iPhone أو iPad يدعم ProMotion، يمكن الآن أن يعمل Android بمعدل ⁨120 Hz⁩ لحركة أكثر سلاسة، مع استهلاك أكبر للبطارية. ويبقى هذا الخيار معطلًا حتى تشغيله ضمن «العرض» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En un iPhone o iPad con ProMotion, Android puede funcionar a 120 Hz para ofrecer más fluidez a costa de un mayor consumo de batería. Esta función está desactivada hasta que la actives en Inicio › Rendimiento."
+            "value" : "En un iPhone o iPad con ProMotion, Android puede funcionar a 120 Hz para ofrecer más fluidez a costa de un mayor consumo de batería. Esta función está desactivada hasta que la actives en Inicio › Pantalla."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ProMotion対応のiPhoneやiPadでは、バッテリー消費は増えますが、Androidを120 Hzで動作させて動きを滑らかにできます。初期状態ではオフで、“ホーム”の“パフォーマンス”でオンにできます。"
+            "value" : "ProMotion対応のiPhoneやiPadでは、バッテリー消費は増えますが、Androidを120 Hzで動作させて動きを滑らかにできます。初期状態ではオフで、“ホーム”の“画面表示”でオンにできます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在支持ProMotion的iPhone或iPad上，Android现在可以以120 Hz运行，画面更流畅，但更耗电。默认关闭，可在“主页”的“性能”中打开。"
+            "value" : "在支持ProMotion的iPhone或iPad上，Android现在可以以120 Hz运行，画面更流畅，但更耗电。默认关闭，可在“主页”的“显示”中打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在支援ProMotion的iPhone或iPad上，Android現在可以以120 Hz執行，畫面更流暢，但更耗電。預設為關閉，可在「首頁」的「效能」中開啟。"
+            "value" : "在支援ProMotion的iPhone或iPad上，Android現在可以以120 Hz執行，畫面更流暢，但更耗電。預設為關閉，可在「首頁」的「顯示」中開啟。"
           }
         }
       }
@@ -1512,6 +1895,12 @@
     "On devices that allow it, the virtual machine’s RAM can now go above 4 GiB." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على الأجهزة التي تتيح ذلك، يمكن الآن أن تتجاوز ذاكرة RAM الخاصة بالجهاز الافتراضي ⁨4 GiB⁩."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1538,9 +1927,50 @@
         }
       }
     },
+    "On iPad, Apple Pencil now works in Android as a stylus, with pressure and tilt." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على iPad، يعمل Apple Pencil الآن في Android كقلم رقمي، مع دعم الضغط والإمالة."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el iPad, el Apple Pencil funciona en Android como lápiz óptico, con presión e inclinación."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPadでは、Apple PencilがAndroidのスタイラスとして使えます。筆圧と傾きにも対応します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在iPad上，Apple Pencil现在可以在Android中用作触控笔，支持压感和倾斜。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在iPad上，Apple Pencil現在可以在Android中用作觸控筆，支援壓力感應和傾斜。"
+          }
+        }
+      }
+    },
     "On iPad, the whole app now turns with the device, even while the virtual machine runs." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على iPad، يدور التطبيق بالكامل الآن مع الجهاز، حتى أثناء تشغيل الجهاز الافتراضي."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1570,6 +2000,12 @@
     "On iPhone and iPad with iOS 27, put an Android app’s icon on the Home Screen, and open the app from there, from Shortcuts or with Siri." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على iPhone وiPad بنظام iOS 27، يمكن وضع أيقونة تطبيق Android على الشاشة الرئيسية، وفتح التطبيق منها أو من الاختصارات أو باستخدام Siri."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1599,6 +2035,12 @@
     "On iPhone and iPad, Android can now keep running in a small window while you use other apps. Choose Picture in Picture under Background on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على iPhone وiPad، يمكن الآن أن يستمر Android في العمل داخل نافذة صغيرة أثناء استخدام تطبيقات أخرى. يمكن اختيار «صورة داخل الصورة» ضمن «الخلفية» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1628,6 +2070,12 @@
     "On iPhone, the virtual machine’s vibration now plays on the Taptic Engine. You can turn it off in Capabilities on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على iPhone، يتم الآن تشغيل اهتزاز الجهاز الافتراضي عبر Taptic Engine. يمكن إيقافه ضمن «الإمكانيات» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1657,6 +2105,12 @@
     "Picture in Picture" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صورة داخل الصورة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1683,9 +2137,50 @@
         }
       }
     },
+    "Profiles" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البيئات"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perfiles"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロファイル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "环境"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境"
+          }
+        }
+      }
+    },
     "Reduced stutters and sound dropouts under load" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تقليل حالات التقطع وانقطاع الصوت تحت الحمل العالي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1715,6 +2210,12 @@
     "Resolution" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الدقة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1741,9 +2242,50 @@
         }
       }
     },
+    "Resolution and screen area now sit together under Display on Home, and so does 120 Hz on a ProMotion iPhone or iPad." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أصبحت الدقة ومنطقة الشاشة معًا ضمن «العرض» في الرئيسية، وكذلك خيار ⁨120 Hz⁩ على iPhone أو iPad يدعم ProMotion."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La resolución y el área de pantalla ahora están juntas en Inicio › Pantalla, y también los 120 Hz en un iPhone o iPad con ProMotion."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解像度と画面の範囲が“ホーム”の“画面表示”にまとまりました。ProMotion対応のiPhoneやiPadでは、120 Hzもここで設定できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分辨率和屏幕区域现在都在“主页”的“显示”中；在支持ProMotion的iPhone或iPad上，120 Hz也在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解析度和螢幕範圍現在都在「首頁」的「顯示」中；在支援ProMotion的iPhone或iPad上，120 Hz也在這裡。"
+          }
+        }
+      }
+    },
     "Root access" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صلاحيات Root"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1773,6 +2315,12 @@
     "Rotation on iPad" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التدوير على iPad"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1802,6 +2350,12 @@
     "Save the virtual machine’s data and restore it later, from Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن حفظ بيانات الجهاز الافتراضي واستعادتها لاحقًا من الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1831,6 +2385,12 @@
     "Screen area" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "منطقة الشاشة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1860,6 +2420,12 @@
     "Send feedback" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إرسال ملاحظات"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1889,6 +2455,12 @@
     "Share this device’s location with the virtual machine. It is off until you turn it on in Capabilities on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن مشاركة موقع هذا الجهاز مع الجهاز الافتراضي. وهذه الميزة معطلة حتى تشغيلها ضمن «الإمكانيات» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1918,6 +2490,12 @@
     "Snapshots" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اللقطات"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1947,6 +2525,12 @@
     "Stability fixes" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إصلاحات الاستقرار"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1973,9 +2557,51 @@
         }
       }
     },
+    "Text to speech" : {
+      "comment" : "The title of the entry about Android speaking with the voices of this device. The name of the feature, as Android names text to speech in its settings.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحويل النص إلى كلام"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversión de texto a voz"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキスト読み上げ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字转语音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字轉語音"
+          }
+        }
+      }
+    },
     "The side keys now fade when idle, and Settings sets how much" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تتلاشى الأزرار الجانبية الآن عند عدم استخدامها، ويمكن ضبط مقدار ذلك من الإعدادات"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2005,6 +2631,12 @@
     "Update notice" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إشعار التحديث"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2057,12 +2689,24 @@
             "state" : "translated",
             "value" : "透過「安裝APK」安裝為非常舊的Android版本所開發的應用程式。安裝前，%@會提醒你該應用程式可能無法正常運作。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن استخدام «تثبيت APK» لتثبيت تطبيق مصمم لإصدار أقدم بكثير من Android. يحذّر ⁨%@⁩ أولًا من أن التطبيق قد لا يعمل بشكل صحيح."
+          }
         }
       }
     },
     "Use a hardware keyboard and game controllers with the virtual machine, and on iPad a mouse or trackpad too." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن استخدام لوحة مفاتيح خارجية وأذرع تحكم بالألعاب مع الجهاز الافتراضي، وعلى iPad الماوس أو لوحة التعقب أيضًا."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2092,6 +2736,12 @@
     "Use this device’s cameras in the virtual machine. It is off until you turn it on in Capabilities on Home." : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن استخدام كاميرات هذا الجهاز داخل الجهاز الافتراضي. وهذه الميزة معطلة حتى تشغيلها ضمن «الإمكانيات» في الرئيسية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2121,6 +2771,12 @@
     "VP9 videos now play with this device’s hardware decoder" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعمل فيديوهات VP9 الآن باستخدام وحدة فك الترميز العتادية في هذا الجهاز"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2150,6 +2806,12 @@
     "VoiceOver and TalkBack" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التعليق الصوتي وTalkBack"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2202,12 +2864,24 @@
             "state" : "translated",
             "value" : "%@有較新的版本時，會在「首頁」中提示你並說明如何更新。每天檢查一次，可在「資訊」中關閉。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند صدور إصدار أحدث من ⁨%@⁩، تُعلمك الرئيسية وتعرض طريقة التحديث. يتم التحقق مرة واحدة يوميًا، ويمكن إيقاف ذلك من «معلومات»."
+          }
         }
       }
     },
     "When Android asks for the location while Location is off, a notice offers to turn it on" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عندما يطلب Android الموقع بينما «الموقع» معطل، يظهر إشعار يتيح تشغيله"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2237,6 +2911,12 @@
     "With root on, Home can start Android in safe mode and reinstall the Magisk app" : {
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند تشغيل «صلاحيات Root»، يمكن من الرئيسية بدء Android في الوضع الآمن وإعادة تثبيت تطبيق Magisk"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",

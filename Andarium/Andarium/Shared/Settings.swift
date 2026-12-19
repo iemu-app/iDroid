@@ -66,7 +66,6 @@ struct SessionSettingsSheet: View {
                     } else if normalSession, model.capabilities.screenReader {
                         accessibility(session)
                     }
-                    clipboard
                     background
                     if normalSession { factoryReset }
                 }
@@ -143,13 +142,18 @@ struct SessionSettingsSheet: View {
         // The bar is outside the pages, so folders slide under it.
         .safeAreaBar(edge: .bottom) {
             if let browser = model.fileBrowser,
-               (model.filesAvailable && browser.browsing) || browser.transfer != nil || browser.conflict != nil {
+                (model.filesAvailable && browser.browsing) || browser.transfer != nil || browser.conflict != nil
+            {
                 FilesBar(browser: browser, usable: model.filesAvailable, bottomInset: filesBarInset)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .readFilesBarHeight(into: $filesBarHeight)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { filesBarInset = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.safeAreaInsets.bottom
+        } action: {
+            filesBarInset = $0
+        }
         .animation(.snappy, value: model.fileBrowser?.browsing)
         // A running transfer would end with the sheet, and so would a forward's
         // draft that is not applied.
@@ -219,26 +223,6 @@ struct SessionSettingsSheet: View {
         return model.capabilities.offersApkInstall(in: mode)
     }
 
-    // MARK: Clipboard
-
-    /// The system's Paste control, which sends the text of the device's
-    /// pasteboard to Android's: the one way to paste without a keyboard, and
-    /// the one that reads the pasteboard with no prompt. It is here only while
-    /// the run has the clipboard.
-    @ViewBuilder
-    private var clipboard: some View {
-        if normalSession, let paste = model.clipboardPaste {
-            Section {
-                ClipboardPasteControl(paste: paste)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("settings-clipboard-paste")
-            } header: {
-                Text(ClipboardWords.title)
-            }
-            .id("clipboard")
-        }
-    }
-
     // MARK: Background
 
     /// Home's "When you leave", the same row with the same choices and notes,
@@ -271,7 +255,9 @@ struct SessionSettingsSheet: View {
         Section {
             // Bluetooth and the clipboard are read when Android starts: they
             // are Home's alone.
-            ForEach(CapabilitiesSection.rows(hapticsAvailable: model.hapticsAvailable, bluetoothOffered: false), id: \.self) { row in
+            ForEach(
+                CapabilitiesSection.rows(hapticsAvailable: model.hapticsAvailable, bluetoothOffered: false), id: \.self
+            ) { row in
                 switch row {
                 case .location: SettingsPermissionRow(state: model.permissionRow(.location))
                 case .microphone: SettingsPermissionRow(state: model.permissionRow(.microphone))
@@ -291,8 +277,10 @@ struct SessionSettingsSheet: View {
             Text("Permissions")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(PermissionWords.sessionNotes(
-                    access: model.cameraAccess, cameraWaits: model.session.cameraChangeWaits), id: \.self) { Text($0) }
+                ForEach(
+                    PermissionWords.sessionNotes(
+                        access: model.cameraAccess, cameraWaits: model.session.cameraChangeWaits), id: \.self
+                ) { Text($0) }
             }
         }
         .id("permissions")
@@ -577,7 +565,9 @@ struct SessionSettingsSheet: View {
             if let problem = session.adbProblem {
                 Text(problem).foregroundStyle(.red)
             } else if session.adb {
-                Text("Android asks before a new computer or app connects. This turns off when Android stops or USB debugging goes off.")
+                Text(
+                    "Android asks before a new computer or app connects. This turns off when Android stops or USB debugging goes off."
+                )
             } else if !model.adbOverNetworkAvailable {
                 Text("Turn on USB debugging in Android\u{2019}s Developer options first.")
             } else {
@@ -710,12 +700,16 @@ struct SessionSettingsSheet: View {
     private func stats(_ session: SessionState) -> some View {
         @Bindable var session = session
         let memoryMiB = model.guest?.memoryMiB ?? Limits.defaultMemoryRangeMiB.lowerBound
+        #if !NO_JIT
         let jit = model.runOnJit
+        #endif
         return Section("Stats") {
             LabeledContent {
                 HStack(spacing: 10) {
                     // The engine this run is on, where there is one to say.
+                    #if !NO_JIT
                     if let jit { JitTag(jit: jit) }
+                    #endif
                     Sparkline(values: session.readout.history)
                         .frame(width: 44, height: 18)
                     value(session.readout.cpuText)
@@ -887,7 +881,11 @@ private struct FactoryResetAlert: ViewModifier {
             Button("Factory Reset", role: .destructive) { model.factoryResetFromSettings() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(String(localized: "Android shuts down, and everything the virtual machine has stored is deleted, its snapshots included. Then you choose its specs and permissions again, starting from the ones it has now. This can\u{2019}t be undone.").keepingTogether)
+            Text(
+                String(
+                    localized:
+                        "Android shuts down, and everything the virtual machine has stored is deleted, its snapshots included. Then you choose its specs and permissions again, starting from the ones it has now. This can\u{2019}t be undone."
+                ).keepingTogether)
         }
     }
 }
@@ -932,8 +930,10 @@ private struct PresentedSessionSettings: View {
             // On a turned inner display the sheet rises to the fold and
             // lets touches through to the guest above it.
             .foldSheet(model, reachesBehind: true, fullHeight: voiceOver)
-            .onReceive(NotificationCenter.default.publisher(
-                for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
+            .onReceive(
+                NotificationCenter.default.publisher(
+                    for: UIAccessibility.voiceOverStatusDidChangeNotification)
+            ) { _ in
                 voiceOver = model.voiceOverRunning()
             }
             // A change between reading it in `init` and listening above is not heard.

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#if !NO_JIT
+
 import AndariumCore
 import SwiftUI
 
@@ -49,7 +51,9 @@ extension JitStatusLook {
         symbol: "bolt.slash.fill", tone: .off, title: offTitle,
         step: String(
             localized: "To use JIT, open \(AppName.display) from StikDebug.", table: "JIT",
-            comment: "Under JIT is off on Home: no debugger is attached. Opening Andarium from StikDebug works whether or not Andarium is already open. JIT and StikDebug are names and stay as they are."),
+            comment:
+                "Under JIT is off on Home: no debugger is attached. Opening Andarium from StikDebug works whether or not Andarium is already open. JIT and StikDebug are names and stay as they are."
+        ),
         opensGuide: true)
 
     /// StikDebug is preparing the memory; it takes a few seconds.
@@ -57,7 +61,9 @@ extension JitStatusLook {
         symbol: "bolt.fill", tone: .working,
         title: String(
             localized: "Preparing JIT", table: "JIT",
-            comment: "Home's JIT status, and the detail of the system step on the boot screen, while StikDebug prepares JIT. JIT is a name and stays as it is."))
+            comment:
+                "Home's JIT status, and the detail of the system step on the boot screen, while StikDebug prepares JIT. JIT is a name and stays as it is."
+        ))
 
     /// Prepared for this virtual machine: the next start runs on the JIT.
     /// It stays so when StikDebug goes away.
@@ -68,8 +74,11 @@ extension JitStatusLook {
     static let needsReopen = JitStatusLook(
         symbol: "exclamationmark.triangle.fill", tone: .attention, title: offTitle,
         step: String(
-            localized: "The CPU or memory changed. Close \(AppName.display), then open it from StikDebug.", table: "JIT",
-            comment: "Under JIT is off on Home: the virtual machine's CPU or memory changed after JIT was prepared, and only a new Andarium process can prepare it again. JIT and StikDebug are names and stay as they are."),
+            localized: "The CPU or memory changed. Close \(AppName.display), then open it from StikDebug.",
+            table: "JIT",
+            comment:
+                "Under JIT is off on Home: the virtual machine's CPU or memory changed after JIT was prepared, and only a new Andarium process can prepare it again. JIT and StikDebug are names and stay as they are."
+        ),
         opensGuide: true)
 
     /// The debugger answered but the memory could not be prepared, or it is
@@ -78,7 +87,9 @@ extension JitStatusLook {
         symbol: "exclamationmark.triangle.fill", tone: .attention, title: offTitle,
         step: String(
             localized: "Close \(AppName.display), then open it from StikDebug with the universal script.", table: "JIT",
-            comment: "Under JIT is off on Home: a debugger was attached but JIT could not be prepared. StikDebug is another project's name, and \"universal script\" is the name StikDebug gives its script: keep both in English in every language."),
+            comment:
+                "Under JIT is off on Home: a debugger was attached but JIT could not be prepared. StikDebug is another project's name, and \"universal script\" is the name StikDebug gives its script: keep both in English in every language."
+        ),
         opensGuide: true)
 
     /// Home called StikDebug and waits for it to attach and serve; the app
@@ -87,7 +98,9 @@ extension JitStatusLook {
         symbol: "bolt.fill", tone: .working,
         title: String(
             localized: "Waiting for StikDebug", table: "JIT",
-            comment: "Home's JIT status after the person tapped Turn on JIT, while StikDebug is opened and attaches. StikDebug is another project's name and stays as it is."))
+            comment:
+                "Home's JIT status after the person tapped Turn on JIT, while StikDebug is opened and attaches. StikDebug is another project's name and stays as it is."
+        ))
 
     /// What VoiceOver says of Start while the call waits: the row's own words.
     static let waitingHint = waiting.title
@@ -97,7 +110,9 @@ extension JitStatusLook {
     /// row does not open the guide.
     static let unsupportedSentence = String(
         localized: "This copy of \(AppName.display) cannot use JIT.", table: "JIT",
-        comment: "Under JIT is off on Home, and the reason on the boot screen's question, when this copy of Andarium cannot prepare JIT at all: there is nothing to do about it. JIT is a name and stays as it is.")
+        comment:
+            "Under JIT is off on Home, and the reason on the boot screen's question, when this copy of Andarium cannot prepare JIT at all: there is nothing to do about it. JIT is a name and stays as it is."
+    )
     static let unsupported = JitStatusLook(
         symbol: "exclamationmark.triangle.fill", tone: .attention, title: offTitle, step: unsupportedSentence)
 
@@ -108,25 +123,33 @@ extension JitStatusLook {
         symbol: "exclamationmark.triangle.fill", tone: .attention, title: offTitle,
         step: String(
             localized: "StikDebug did not respond. Try again.", table: "JIT",
-            comment: "Under JIT is off on Home, after Turn on JIT got no answer from StikDebug in time or StikDebug could not be opened. StikDebug is another project's name and stays as it is."),
+            comment:
+                "Under JIT is off on Home, after Turn on JIT got no answer from StikDebug in time or StikDebug could not be opened. StikDebug is another project's name and stays as it is."
+        ),
         opensGuide: true)
 
     /// The note beneath the status, in every state of it.
     static let experimentalNote = String(
-        localized: "JIT is experimental: faster at heavy work, but apps may start more slowly. 32-bit apps run much slower with JIT.", table: "JIT",
-        comment: "The note beneath the JIT status on Home, in the footer style, shown in every state of the status: JIT is experimental; it is faster at heavy work, but apps may start more slowly with it, and 32-bit apps run much slower with it. JIT is a name and stays as it is.")
+        localized: "JIT is experimental: faster at heavy work, but apps may start more slowly.", table: "JIT",
+        comment:
+            "The note beneath the JIT status on Home, in the footer style, shown in every state of the status: JIT is experimental; it is faster at heavy work, but apps may start more slowly with it. JIT is a name and stays as it is."
+    )
 
     /// The control under the status where Home offers the call.
     static let turnOn = String(
         localized: "Turn on JIT", table: "JIT",
-        comment: "The button under JIT is off on Home that opens StikDebug, which then turns JIT on for Andarium. JIT and StikDebug are names and stay as they are.")
+        comment:
+            "The button under JIT is off on Home that opens StikDebug, which then turns JIT on for Andarium. JIT and StikDebug are names and stay as they are."
+    )
 
     /// The JIT page of the project's wiki, opened as the sideloading page is.
     static let guidePage = "wiki/JIT"
     static let guideURL = InfoSheet.projectURL.appending(path: guidePage)
     static let guideHint = String(
         localized: "Opens the JIT notes on GitHub.", table: "JIT",
-        comment: "VoiceOver hint of Home's JIT status while JIT is off: the row opens the project's wiki page about JIT. JIT and GitHub are names.")
+        comment:
+            "VoiceOver hint of Home's JIT status while JIT is off: the row opens the project's wiki page about JIT. JIT and GitHub are names."
+    )
 
     /// What VoiceOver says for the row: the state, then the step.
     var spoken: String {
@@ -178,14 +201,18 @@ struct JitStatusRow: View {
     var body: some View {
         if look.opensGuide {
             focusing(
-                Button { openURL(JitStatusLook.guideURL) } label: { content }
-                    .buttonStyle(PressedRowStyle())
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(look.spoken)
-                    .accessibilityHint(JitStatusLook.guideHint)
-                    .accessibilityRemoveTraits(.isButton)
-                    .accessibilityAddTraits(.isLink)
-                    .accessibilityIdentifier("home-jit-status"))
+                Button {
+                    openURL(JitStatusLook.guideURL)
+                } label: {
+                    content
+                }
+                .buttonStyle(PressedRowStyle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(look.spoken)
+                .accessibilityHint(JitStatusLook.guideHint)
+                .accessibilityRemoveTraits(.isButton)
+                .accessibilityAddTraits(.isLink)
+                .accessibilityIdentifier("home-jit-status"))
         } else {
             focusing(
                 content
@@ -285,6 +312,10 @@ struct JitStatusGroup: View {
                 RowDivider()
                 JitTurnOnRow(action: turnOn)
             }
-        } footer: { JitExperimentalNote() }
+        } footer: {
+            JitExperimentalNote()
+        }
     }
 }
+
+#endif

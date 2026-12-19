@@ -10,6 +10,9 @@ sgdisk makes at random. It skips when sgdisk is not installed.
 
 from __future__ import annotations
 
+import argparse
+import os
+
 __import__("sys").dont_write_bytecode = True
 
 import shutil
@@ -37,9 +40,12 @@ class GoldenDisks(unittest.TestCase):
     def test_boot_py_still_writes_these_disks(self) -> None:
         for size in golden.SIZES_GIB:
             committed = (COMMITTED / golden.golden_name(size)).read_bytes()
-            self.assertEqual(golden.masked(golden.generate(size)), golden.masked(committed),
-                             f"boot.py's {size} GiB disk changed; regenerate the golden files "
-                             "and read the unit test's expectations again")
+            self.assertEqual(
+                golden.masked(golden.generate(size)),
+                golden.masked(committed),
+                f"boot.py's {size} GiB disk changed; regenerate the golden files "
+                "and read the unit test's expectations again",
+            )
 
     def test_the_identifiers_are_random_per_disk(self) -> None:
         first, second = golden.generate(4), golden.generate(4)
@@ -48,7 +54,14 @@ class GoldenDisks(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # A library for every sgdisk this test starts: its sync() would otherwise
+    # wait for whatever the rest of the host is writing.
+    parser.add_argument("--sync-preload", type=Path)
+    arguments, remaining = parser.parse_known_args()
     if shutil.which("sgdisk") is None:
         print("sgdisk is not installed; skipping", file=sys.stderr)
         raise SystemExit(SKIP)
-    unittest.main()
+    if arguments.sync_preload is not None:
+        os.environ["DYLD_INSERT_LIBRARIES"] = str(arguments.sync_preload.resolve(strict=True))
+    unittest.main(argv=[sys.argv[0], *remaining])

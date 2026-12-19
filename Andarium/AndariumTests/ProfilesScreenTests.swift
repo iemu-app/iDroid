@@ -574,6 +574,10 @@ final class ProfilesScreenTests {
     @Test func theJointKeepsItsDotWithTheWordBeforeWhereALanguageBreaksAtSpaces() {
         #expect(ProfileWords.joined("In use", "No snapshots", language: "en") == "In use\u{00A0}\u{00B7} No snapshots")
         #expect(ProfileWords.joined("In use", "No snapshots", language: "es") == "In use\u{00A0}\u{00B7} No snapshots")
+        // Arabic breaks at spaces.
+        #expect(
+            ProfileWords.joined("قيد الاستخدام", "لا توجد لقطات", language: "ar")
+                == "قيد الاستخدام\u{00A0}\u{00B7} لا توجد لقطات")
         // Chinese and Japanese break between any two characters.
         #expect(ProfileWords.joined("使用中", "无快照", language: "zh-Hans") == "使用中 \u{00B7} 无快照")
         #expect(ProfileWords.joined("使用中", "なし", language: "ja") == "使用中 \u{00B7} なし")
@@ -682,7 +686,13 @@ final class ProfilesScreenTests {
         #expect(rows("theirs") == 1, "labels \(labels)")
         let button = try #require(ScreenTree.element(labelled: showAll, in: screen.view))
         #expect(button.accessibilityActivate())
-        #expect(await ScreenTree.eventuallyTrue { rows("theirs") == 4 },
-            "labels \(ScreenTree.labels(in: screen.view))")
+        // A list taller than its window draws only the rows near it (a folding iPhone's cover is shorter than
+        // this sheet), so the four are gathered a page at a time.
+        var theirs = Set<String>()
+        #expect(await ScreenTree.eventuallyTrue {
+            theirs.formUnion(ScreenTree.labels(in: screen.view).filter { $0.hasPrefix("theirs") })
+            if theirs.count < 4 { _ = ScreenTree.scrollAPage(in: screen.view) }
+            return theirs.count == 4
+        }, "rows \(theirs)")
     }
 }

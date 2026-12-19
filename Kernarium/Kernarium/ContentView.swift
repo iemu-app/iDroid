@@ -45,9 +45,9 @@ struct ContentView: View {
                     controller: serialConsole,
                     isVisible: guestViewMode == .serialConsole
                 )
-                    .opacity(guestViewMode == .serialConsole ? 1 : 0)
-                    .allowsHitTesting(guestViewMode == .serialConsole)
-                    .accessibilityHidden(guestViewMode != .serialConsole)
+                .opacity(guestViewMode == .serialConsole ? 1 : 0)
+                .allowsHitTesting(guestViewMode == .serialConsole)
+                .accessibilityHidden(guestViewMode != .serialConsole)
 
                 if let refusal = launcher.memoryRefusal {
                     MemoryRefusalNotice(
@@ -69,7 +69,7 @@ struct ContentView: View {
                             memoryMiB: launcher.runMemoryMiB
                         )
                     )
-                        .padding()
+                    .padding()
                 } else if let warning = launcher.gpuBudgetWarning {
                     GPUBudgetWarningNotice(warning: warning) {
                         launcher.dismissGPUBudgetWarning()
@@ -128,8 +128,8 @@ struct ContentView: View {
             let window = GuestPictureInPicture.shared
             window.wanted = {
                 // A guest paused for space is not shown in a window.
-                !GuestSpacePause.shared.holdsGuest &&
-                    EmulatorLauncher.shared.runningGuestName.map {
+                !GuestSpacePause.shared.holdsGuest
+                    && EmulatorLauncher.shared.runningGuestName.map {
                         BackgroundSettings().mode(forGuest: $0)
                     } == .pictureInPicture
             }
@@ -398,25 +398,20 @@ struct GuestRunEnd: Equatable {
     var message: String {
         let relaunch = "Relaunch Kernarium to start it again."
         if hostRefusedMemory {
-            let cause = "This device couldn\u{2019}t give it the memory it " +
-                "asked for. "
+            let cause = "This device couldn\u{2019}t give it the memory it " + "asked for. "
             return canLowerMemory
-                ? cause + "Choose a smaller size in Emulator settings, then " +
-                    "relaunch Kernarium."
+                ? cause + "Choose a smaller size in Emulator settings, then " + "relaunch Kernarium."
                 : cause + relaunch
         }
         if rescuePrompt {
-            return "Android failed to start several times and asked " +
-                "whether to erase its data. Kernarium kept the data. " +
-                relaunch
+            return "Android failed to start several times and asked "
+                + "whether to erase its data. Kernarium kept the data. " + relaunch
         }
         if factoryReset {
-            return "Android asked to erase all its data, and Kernarium " +
-                "erased it. " + relaunch
+            return "Android asked to erase all its data, and Kernarium " + "erased it. " + relaunch
         }
         if restartedInALoop {
-            return "Kernarium stopped booting it. Relaunch Kernarium to try " +
-                "again."
+            return "Kernarium stopped booting it. Relaunch Kernarium to try " + "again."
         }
         return shutDown
             ? relaunch
@@ -478,8 +473,7 @@ private struct MemoryRefusalNotice: View {
 enum MemoryRefusalText {
     static func message(reason: String, sizesOffered: Bool) -> String {
         sizesOffered
-            ? reason + ". Choose another size in Emulator settings and " +
-                "relaunch Kernarium."
+            ? reason + ". Choose another size in Emulator settings and " + "relaunch Kernarium."
             : reason + "."
     }
 }
@@ -553,11 +547,10 @@ struct GPUBudgetWarning: Equatable {
     var title: String { "Memory may run short" }
 
     var message: String {
-        "iOS lets Kernarium use \(limitMiB) MiB. After the guest\u{2019}s " +
-            "\(guestMemoryMiB) MiB and the emulator, only \(availableMiB) " +
-            "MiB is left for graphics, which take at least \(floorMiB) MiB, " +
-            "so iOS may end Kernarium. Give the guest less memory in " +
-            "Emulator settings."
+        "iOS lets Kernarium use \(limitMiB) MiB. After the guest\u{2019}s "
+            + "\(guestMemoryMiB) MiB and the emulator, only \(availableMiB) "
+            + "MiB is left for graphics, which take at least \(floorMiB) MiB, "
+            + "so iOS may end Kernarium. Give the guest less memory in " + "Emulator settings."
     }
 
     var systemName: String { "exclamationmark.triangle" }
@@ -776,8 +769,7 @@ enum ThermalStateReport {
             locale: Locale(identifier: "en_US_POSIX"),
             uptime
         )
-        return "Kernarium thermal state: phase=\(phase.rawValue) " +
-            "state=\(name(for: state)) uptime=\(uptimeText)"
+        return "Kernarium thermal state: phase=\(phase.rawValue) " + "state=\(name(for: state)) uptime=\(uptimeText)"
     }
 }
 
@@ -967,7 +959,8 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         self.configuration = configuration
         // An iPad's own Apple Pencil, and not the iPad app on a Mac or on a
         // Vision Pro (`GuestApplicationHost.hasStylusDevice`).
-        stylus = (hasStylusDevice ?? GuestApplicationHost.systemHasStylusDevice)
+        stylus =
+            (hasStylusDevice ?? GuestApplicationHost.systemHasStylusDevice)
             ? GuestStylusState.forRuntime() : nil
         self.applicationActive = applicationActive ?? (UIApplication.shared.applicationState == .active)
         self.session = session ?? .shared
@@ -975,9 +968,10 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         stylus?.isActive = false
         self.freeSpace = freeSpace
         self.space = space
-        self.deliverStop = deliverStop ?? {
-            GuestPersistence.shared.deliverStop($0, runtime: stopRuntime)
-        }
+        self.deliverStop =
+            deliverStop ?? {
+                GuestPersistence.shared.deliverStop($0, runtime: stopRuntime)
+            }
         observeStylusConditions()
     }
 
@@ -1007,9 +1001,11 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         geometry: GuestDisplayGeometry
     ) {
         guard phase == .idle else { return }
-        guard let rootfsFilename = RootfsImage.selectedFilename(
-            configuredFilename: configuration.rootfsFilename
-        ) else {
+        guard
+            let rootfsFilename = RootfsImage.selectedFilename(
+                configuredFilename: configuration.rootfsFilename
+            )
+        else {
             print("Kernarium: invalid rootfs filename")
             return
         }
@@ -1019,9 +1015,11 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         }
         // The runtime refuses a size this host does not admit; the settings
         // never offer one, so this says why rather than end on its bare result.
-        guard kernarium_runtime_loader_guest_memory_admitted(
-            UInt32(clamping: configuration.guestMemoryMiB)
-        ) != 0 else {
+        guard
+            kernarium_runtime_loader_guest_memory_admitted(
+                UInt32(clamping: configuration.guestMemoryMiB)
+            ) != 0
+        else {
             // Every layout of the guest view asks to start while the run is
             // idle, so a refusal is said, and published, once.
             if memoryRefusal == nil {
@@ -1041,8 +1039,7 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
             // idle, so a refusal is said, and published, once.
             if startShortage == nil {
                 print(
-                    "Kernarium: not enough free space to start: " +
-                        "\(shortage.message(device: Self.deviceName))"
+                    "Kernarium: not enough free space to start: " + "\(shortage.message(device: Self.deviceName))"
                 )
             }
             refusedStart = (view, geometry)
@@ -1054,9 +1051,11 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         runningGuestName = rootfsFilename
         runningGuestIsAndroid = selection.flavor == .android
         if case let .bundle(bundle) = selection { runningBundle = bundle }
-        guard kernarium_runtime_loader_select(
-            selection.flavor.rawValue
-        ) == 0 else {
+        guard
+            kernarium_runtime_loader_select(
+                selection.flavor.rawValue
+            ) == 0
+        else {
             print("Kernarium: cannot load the runtime")
             return
         }
@@ -1066,9 +1065,11 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         // The loader delivers each event on the main queue.
         kernarium_runtime_loader_set_restart_handler {
             @Sendable event, restartCount in
-            guard let restart = GuestRestartEvent(
-                event: event, restartCount: restartCount
-            ) else { return }
+            guard
+                let restart = GuestRestartEvent(
+                    event: event, restartCount: restartCount
+                )
+            else { return }
             MainActor.assumeIsolated {
                 EmulatorLauncher.shared.guestRestarted(restart)
             }
@@ -1195,8 +1196,7 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
             return PreparedBoot(rootfs: rootfs, overlay: overlay)
         } catch {
             print(
-                "Kernarium: cannot create " +
-                "\(configuration.overlaySizeGiB) GiB overlay disk: \(error)"
+                "Kernarium: cannot create " + "\(configuration.overlaySizeGiB) GiB overlay disk: \(error)"
             )
             return nil
         }
@@ -1236,23 +1236,24 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
         UIApplication.shared.isIdleTimerDisabled = false
         print("Kernarium: runtime returned \(result)")
         if result == Int32(KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT),
-           let bundle = runningBundle {
+            let bundle = runningBundle
+        {
             let answer = Self.keepDataAfterRescuePrompt(bundle)
             print(
                 answer == 0
-                    ? "Kernarium: Android asked whether to erase its data; " +
-                        "the data is kept and the next launch boots it"
-                    : "Kernarium: cannot answer Android's rescue request: " +
-                        "\(answer)"
+                    ? "Kernarium: Android asked whether to erase its data; "
+                        + "the data is kept and the next launch boots it"
+                    : "Kernarium: cannot answer Android's rescue request: " + "\(answer)"
             )
         }
         if result == Int32(KERNARIUM_RUNTIME_RESULT_FACTORY_RESET),
-           let bundle = runningBundle {
+            let bundle = runningBundle
+        {
             let erased = Self.eraseDataAfterFactoryReset(bundle)
             print(
                 erased == 0
-                    ? "Kernarium: Android asked to erase its data; the data " +
-                        "is erased and the next launch boots it afresh"
+                    ? "Kernarium: Android asked to erase its data; the data "
+                        + "is erased and the next launch boots it afresh"
                     : "Kernarium: cannot erase Android's data: \(erased)"
             )
         }
@@ -1264,11 +1265,12 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
     /// it held. A guest being resumed has its input ring off until the resume
     /// has run: a stroke begun meanwhile would be discarded with it.
     private func updateStylus() {
-        stylus?.isActive = GuestStylusAdmission(
-            runIsLive: phase == .running && !restarting, applicationIsActive: applicationActive,
-            guestIsAwake: !session.isResumingGuest,
-            heldElsewhere: stylusPausedForSpace || displayCovered
-        ).isOpen
+        stylus?.isActive =
+            GuestStylusAdmission(
+                runIsLive: phase == .running && !restarting, applicationIsActive: applicationActive,
+                guestIsAwake: !session.isResumingGuest,
+                heldElsewhere: stylusPausedForSpace || displayCovered
+            ).isOpen
     }
 
     func applicationActiveChanged(_ active: Bool) {

@@ -109,7 +109,9 @@ struct SystemControls: View {
         let safeMiB = host.memory.safeMemoryMiB(vCPUs: guest.cores)
         let distinct = safeMiB > graphicsLineMiB
         let risk = host.memory.risk(guest.memoryMiB, vCPUs: guest.cores, cameraLive: cameraLive)
-        return ControlRow(title: String(localized: "Memory"), symbol: "memorychip", value: Formats.size(mib: guest.memoryMiB)) {
+        return ControlRow(
+            title: String(localized: "Memory"), symbol: "memorychip", value: Formats.size(mib: guest.memoryMiB)
+        ) {
             Ruler(
                 index: Binding(
                     get: { stops.lastIndex(where: { $0 <= guest.memoryMiB }) ?? 0 },
@@ -132,8 +134,10 @@ struct SystemControls: View {
                 Label(MemoryWarning.note(safeMiB: safeMiB), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(distinct ? Color.red : Color.orange)
             case .graphics:
-                Label(GraphicsMemoryWarning.note(aboveMiB: graphicsLineMiB), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                Label(
+                    GraphicsMemoryWarning.note(aboveMiB: graphicsLineMiB), systemImage: "exclamationmark.triangle.fill"
+                )
+                .foregroundStyle(.orange)
             case .none:
                 EmptyView()
             }
@@ -155,7 +159,8 @@ struct GraphicsMemoryRow: View {
                 title: GraphicsMemoryWarning.title, symbol: "cube",
                 value: String(
                     localized: "\u{2248} \(Formats.size(mib: estimateMiB))",
-                    comment: "An estimated size of graphics memory, as in ≈ 1.68 GiB: the sign for about, then the size."),
+                    comment:
+                        "An estimated size of graphics memory, as in ≈ 1.68 GiB: the sign for about, then the size."),
                 valueColor: warns ? .orange : .primary
             )
             Text(GraphicsMemoryWarning.separateNote)

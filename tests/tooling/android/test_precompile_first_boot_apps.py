@@ -61,14 +61,14 @@ N: android=http://schemas.android.com/apk/res/android (line=2)
           A: http://schemas.android.com/apk/res/android:required(0x0101028e)=(type 0x12)0x0
 """
 
-FAKE_AAPT2 = r'''#!/usr/bin/env python3
+FAKE_AAPT2 = r"""#!/usr/bin/env python3
 import sys, zipfile
 apk = sys.argv[-1]
 with zipfile.ZipFile(apk) as archive:
     sys.stdout.write(archive.read("manifest.txt").decode())
-'''
+"""
 
-FAKE_DEX2OAT = r'''#!/usr/bin/env python3
+FAKE_DEX2OAT = r"""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
 oat = next(a.split("=", 1)[1] for a in args if a.startswith("--oat-file="))
@@ -80,18 +80,18 @@ with open(oat[:-4] + "vdex", "w") as stream:
     stream.write("vdex " + location)
 with open(os.environ["FIXTURE_LOG"], "a") as log:
     log.write(json.dumps(args) + "\n")
-'''
+"""
 
 
 # An fsck.erofs that extracts the APEX payload from the tree the fixture keeps beside
 # it (the AOSP 1.8 tool extracts a whole image only), and logs each call.
-FAKE_FSCK_EROFS = r'''#!/usr/bin/env python3
+FAKE_FSCK_EROFS = r"""#!/usr/bin/env python3
 import os, shutil, sys
 extract = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--extract="))
 with open(os.environ["FIXTURE_FSCK_LOG"], "a") as log:
     log.write(sys.argv[-1] + "\\n")
 shutil.copytree(os.environ["FIXTURE_APEX_TREE"], extract)
-'''
+"""
 
 
 def write_executable(path: Path, text: str) -> None:
@@ -121,7 +121,8 @@ def check_pure_functions(tool) -> None:
     if required != expected:
         fail(f"implicit libraries for a P-era system app: {required}")
     required, optional = tool.apply_backward_compatibility(
-        36, True, ["libreq", tool.HIDL_LIBRARIES[0]], [tool.HIDL_LIBRARIES[1]])
+        36, True, ["libreq", tool.HIDL_LIBRARIES[0]], [tool.HIDL_LIBRARIES[1]]
+    )
     if required != ["libreq"] or optional != []:
         fail(f"HIDL libraries must not stay for a modern target: {required} {optional}")
     required, _ = tool.apply_backward_compatibility(29, False, [], [])
@@ -139,11 +140,16 @@ def check_pure_functions(tool) -> None:
 def check_makefile(tool, scratch: Path) -> None:
     out = scratch / "mk"
     out.mkdir()
-    tool.write_makefile(out, [
-        {"odex": "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.odex",
-         "vdex": "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.vdex"},
-        {"odex": "product/app/F/oat/arm64/F.odex", "vdex": "product/app/F/oat/arm64/F.vdex"},
-    ])
+    tool.write_makefile(
+        out,
+        [
+            {
+                "odex": "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.odex",
+                "vdex": "system/framework/oat/arm64/apex@a@app@X@X.apk@classes.vdex",
+            },
+            {"odex": "product/app/F/oat/arm64/F.odex", "vdex": "product/app/F/oat/arm64/F.vdex"},
+        ],
+    )
     lines = (out / "first-boot-oat.mk").read_text().splitlines()
     wanted = [
         "PRODUCT_COPY_FILES += $(LINEAGE24_FIRST_BOOT_OAT_DIR)system/framework/oat/arm64/"
@@ -177,13 +183,20 @@ def write_config(aosp: Path, targets: dict[str, tuple[str, str]] | None = None) 
     targets = targets or ISA_TARGETS
     config = aosp / CONFIG_NAME
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(json.dumps({
-        "DisablePreopt": False,
-        "CpuVariant": {isa: variant for isa, (variant, _) in targets.items()},
-        "InstructionSetFeatures": {isa: features for isa, (_, features) in targets.items()},
-        "SpeedApps": ["Plain", "SystemUI"], "SystemServerApps": ["Settings"],
-        "DefaultCompilerFilter": "verify", "PreoptFlags": ["--no-inline-from=x.jar"],
-    }), encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            {
+                "DisablePreopt": False,
+                "CpuVariant": {isa: variant for isa, (variant, _) in targets.items()},
+                "InstructionSetFeatures": {isa: features for isa, (_, features) in targets.items()},
+                "SpeedApps": ["Plain", "SystemUI"],
+                "SystemServerApps": ["Settings"],
+                "DefaultCompilerFilter": "verify",
+                "PreoptFlags": ["--no-inline-from=x.jar"],
+            }
+        ),
+        encoding="utf-8",
+    )
     return config
 
 
@@ -199,19 +212,29 @@ def build_fixture(root: Path) -> Path:
     # its one ISA, with the flags the checked config tells dex2oat.
     for isa, (variant, features) in ISA_TARGETS.items():
         for module, name, dex, location in (
-                ("App", "package.invocation", "App.apk", "/system/app/App/App.apk"),
-                ("Lib", "javalib.invocation", "Lib.jar", "/system/framework/Lib.jar")):
+            ("App", "package.invocation", "App.apk", "/system/app/App/App.apk"),
+            ("Lib", "javalib.invocation", "Lib.jar", "/system/framework/Lib.jar"),
+        ):
             invocation = aosp / f"out/soong/.intermediates/x/dexpreopt/{module}/oat/{isa}/{name}"
             invocation.parent.mkdir(parents=True)
             tokens = [
-                "out/host/linux-x86/bin/dex2oatd", "--avoid-storing-invocation",
-                f"--write-invocation-to={invocation}", "--boot-image=/system/framework/boot.art",
-                "-Xbootclasspath:/system/framework/core-oj.jar", f"--dex-location={location}",
-                f"--dex-file=out/{dex}", f"--oat-file=out/{module}/oat/{isa}/x.odex",
-                "--compiler-filter=speed-profile", "--compilation-reason=prebuilt",
-                "--class-loader-context=PCL[]", "--strip", "--generate-debug-info",
-                f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
-                f"--instruction-set-features={features}", f"--oat-symbols=out/{module}/oat/{isa}/x.symbols.odex",
+                "out/host/linux-x86/bin/dex2oatd",
+                "--avoid-storing-invocation",
+                f"--write-invocation-to={invocation}",
+                "--boot-image=/system/framework/boot.art",
+                "-Xbootclasspath:/system/framework/core-oj.jar",
+                f"--dex-location={location}",
+                f"--dex-file=out/{dex}",
+                f"--oat-file=out/{module}/oat/{isa}/x.odex",
+                "--compiler-filter=speed-profile",
+                "--compilation-reason=prebuilt",
+                "--class-loader-context=PCL[]",
+                "--strip",
+                "--generate-debug-info",
+                f"--instruction-set={isa}",
+                f"--instruction-set-variant={variant}",
+                f"--instruction-set-features={features}",
+                f"--oat-symbols=out/{module}/oat/{isa}/x.symbols.odex",
                 "--no-inline-from=core-oj.jar",
             ]
             invocation.write_text("\n".join(tokens) + "\n", encoding="utf-8")
@@ -226,8 +249,12 @@ def build_fixture(root: Path) -> Path:
     # Every package runs in arm64: one that also carries 32-bit libraries, one
     # with 64-bit libraries only, and one whose libraries Soong installed beside
     # it, with Soong's own artifacts.
-    make_apk(product / "product/app/webview/webview.apk", XMLTREE, b"dex-web",
-             ("arm64-v8a", "armeabi-v7a"))
+    make_apk(
+        product / "product/app/webview/webview.apk",
+        XMLTREE,
+        b"dex-web",
+        ("arm64-v8a", "armeabi-v7a"),
+    )
     make_apk(product / "product/app/Plain/Plain.apk", XMLTREE, b"dex-plain", ("arm64-v8a",))
     make_apk(product / "product/app/Bundled/Bundled.apk", XMLTREE, b"dex-bundled")
     (product / "product/app/Bundled/lib/arm64").mkdir(parents=True)
@@ -239,11 +266,12 @@ def build_fixture(root: Path) -> Path:
     permissions = product / "system/etc/permissions"
     permissions.mkdir(parents=True)
     (permissions / "libs.xml").write_text(
-        '<permissions>\n'
+        "<permissions>\n"
         '  <library name="libreq" file="/system/framework/libreq.jar"/>\n'
         '  <library name="libopt" file="/system/framework/libopt.jar"/>\n'
         '  <library name="libold" file="/system/framework/libold.jar"/>\n'
-        '</permissions>\n')
+        "</permissions>\n"
+    )
     for jar in ("libreq", "libopt"):
         (product / "system/framework").mkdir(parents=True, exist_ok=True)
         (product / f"system/framework/{jar}.jar").write_text("jar")
@@ -256,7 +284,9 @@ def target_files_tree(aosp: Path, artifacts: Path, destination: Path) -> None:
     for partition in ("system", "product"):
         shutil.copytree(product / partition, destination / partition.upper(), dirs_exist_ok=True)
         if (artifacts / partition).is_dir():
-            shutil.copytree(artifacts / partition, destination / partition.upper(), dirs_exist_ok=True)
+            shutil.copytree(
+                artifacts / partition, destination / partition.upper(), dirs_exist_ok=True
+            )
 
 
 def run_tool(tool, *argv: str, expect_fail: bool = False) -> str:
@@ -300,8 +330,16 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     def refuse() -> str:
         nonlocal attempts
         attempts += 1
-        return run_tool(tool, "build", *common, "--product", "andarium",
-                        "--output", str(scratch / f"refused-{attempts}"), expect_fail=True)
+        return run_tool(
+            tool,
+            "build",
+            *common,
+            "--product",
+            "andarium",
+            "--output",
+            str(scratch / f"refused-{attempts}"),
+            expect_fail=True,
+        )
 
     # The template is Soong's recorded application invocation.
     arm64_application = recorded / "App/oat/arm64/package.invocation"
@@ -315,9 +353,11 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     # A package whose native libraries are all 32-bit, in the APK or beside it,
     # could not be installed on the 64-bit-only product.
     product = aosp / "out/target/product/andarium"
-    for name, abis, beside in (("Only32", ("armeabi-v7a",), False),
-                               ("Legacy32", ("armeabi",), False),
-                               ("Beside32", (), True)):
+    for name, abis, beside in (
+        ("Only32", ("armeabi-v7a",), False),
+        ("Legacy32", ("armeabi",), False),
+        ("Beside32", (), True),
+    ):
         apk = product / f"product/app/{name}/{name}.apk"
         make_apk(apk, XMLTREE, b"dex-" + name.encode(), abis)
         if beside:
@@ -332,31 +372,51 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     # and one without a default filter leaves the default to dex2oat.
     config_text = config.read_text()
     for broken, needle in (
-        (dict(json.loads(config_text), PreoptFlags=["--compiler-filter=speed"]), "name a compiler filter"),
-        ({key: value for key, value in json.loads(config_text).items() if key != "DefaultCompilerFilter"},
-         "names no default compiler filter"),
+        (
+            dict(json.loads(config_text), PreoptFlags=["--compiler-filter=speed"]),
+            "name a compiler filter",
+        ),
+        (
+            {
+                key: value
+                for key, value in json.loads(config_text).items()
+                if key != "DefaultCompilerFilter"
+            },
+            "names no default compiler filter",
+        ),
     ):
         config.write_text(json.dumps(broken))
         message = refuse()
         if needle not in message:
-            fail(f"a dexpreopt configuration that cannot decide the filters must be refused ({needle}): {message}")
+            fail(
+                f"a dexpreopt configuration that cannot decide the filters must be refused ({needle}): {message}"
+            )
     config.write_text(config_text)
 
     # An invocation whose ISA flags are not the checked config's is a leftover of another build, whatever
     # its place in the sort order: an earlier-sorting application invocation and a library with other
     # flags are passed over.
-    old_features, stale_features = "--instruction-set-features=lse,dotprod", "--instruction-set-features=default"
+    old_features, stale_features = (
+        "--instruction-set-features=lse,dotprod",
+        "--instruction-set-features=default",
+    )
 
     def leftover(module: str, name: str, source: str) -> None:
         path = recorded / module / "oat/arm64" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         assert old_features in source
-        path.write_text(source.replace(old_features, stale_features).replace("/Lib/", f"/{module}/").replace(
-            "/App/", f"/{module}/").replace("--no-inline-from=core-oj.jar", "--no-inline-from=stale.jar"))
+        path.write_text(
+            source.replace(old_features, stale_features)
+            .replace("/Lib/", f"/{module}/")
+            .replace("/App/", f"/{module}/")
+            .replace("--no-inline-from=core-oj.jar", "--no-inline-from=stale.jar")
+        )
 
     # "AStale" sorts before "App".
     leftover("AStale", "package.invocation", arm64_text)
-    leftover("Other", "javalib.invocation", (recorded / "Lib/oat/arm64/javalib.invocation").read_text())
+    leftover(
+        "Other", "javalib.invocation", (recorded / "Lib/oat/arm64/javalib.invocation").read_text()
+    )
     stale_run = scratch / "stale"
     run_tool(tool, "build", *common, "--product", "andarium", "--output", str(stale_run))
     stale_runs = invocations(log)
@@ -365,9 +425,13 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     for (location, isa), text in stale_runs.items():
         variant, features = ISA_TARGETS[isa]
         if [a for a in text if a.startswith("--instruction-set")] != [
-                f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
-                f"--instruction-set-features={features}"] or "--no-inline-from=core-oj.jar" not in text:
-            fail(f"{location} ({isa}) was compiled from an invocation that is not the checked config's: {text}")
+            f"--instruction-set={isa}",
+            f"--instruction-set-variant={variant}",
+            f"--instruction-set-features={features}",
+        ] or "--no-inline-from=core-oj.jar" not in text:
+            fail(
+                f"{location} ({isa}) was compiled from an invocation that is not the checked config's: {text}"
+            )
     log.unlink()
     shutil.rmtree(stale_run)
     shutil.rmtree(recorded / "AStale")
@@ -376,7 +440,9 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     # An invocation counts when each ISA flag stands in it once, with the config's value. A template that
     # names the features twice (the config's list, then a later one that takes a feature away) is
     # a leftover too: an earlier-sorting one is passed over, and as the only one it refuses the build.
-    repeated = arm64_text.replace("/App/", "/AStale/").rstrip("\n") + "\n--instruction-set-features=-lse\n"
+    repeated = (
+        arm64_text.replace("/App/", "/AStale/").rstrip("\n") + "\n--instruction-set-features=-lse\n"
+    )
     twice = recorded / "AStale/oat/arm64/package.invocation"
     twice.parent.mkdir(parents=True)
     twice.write_text(repeated.replace("--no-inline-from=core-oj.jar", "--no-inline-from=stale.jar"))
@@ -384,7 +450,10 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     run_tool(tool, "build", *common, "--product", "andarium", "--output", str(twice_run))
     for (location, isa), text in invocations(log).items():
         features = [a for a in text if a.startswith("--instruction-set-features=")]
-        if features != [f"--instruction-set-features={ISA_TARGETS[isa][1]}"] or "--no-inline-from=stale.jar" in text:
+        if (
+            features != [f"--instruction-set-features={ISA_TARGETS[isa][1]}"]
+            or "--no-inline-from=stale.jar" in text
+        ):
             fail(f"{location} ({isa}) was compiled from a template that repeats a flag: {features}")
     log.unlink()
     shutil.rmtree(twice_run)
@@ -392,24 +461,34 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     arm64_application.write_text(arm64_text.rstrip("\n") + "\n--instruction-set-features=-lse\n")
     message = refuse()
     arm64_application.write_text(arm64_text)
-    if "no recorded arm64 application dex2oat invocation with the checked config's flags" not in message \
-            or "'--instruction-set-features=-lse'" not in message:
-        fail(f"a template that repeats an ISA flag must refuse and show both of its flags: {message}")
+    if (
+        "no recorded arm64 application dex2oat invocation with the checked config's flags"
+        not in message
+        or "'--instruction-set-features=-lse'" not in message
+    ):
+        fail(
+            f"a template that repeats an ISA flag must refuse and show both of its flags: {message}"
+        )
 
     # The flags that the config tells and no recorded invocation carries refuse the build, and the message
     # names both.
     write_config(aosp, {"arm64": ("cortex-a53", "default")})
     message = refuse()
     write_config(aosp)
-    if "no recorded arm64 application dex2oat invocation with the checked config's flags " \
-            "['--instruction-set=arm64', '--instruction-set-variant=cortex-a53', " \
-            "'--instruction-set-features=default']" not in message:
-        fail(f"a config that no recorded invocation matches must refuse and name the flags: {message}")
+    if (
+        "no recorded arm64 application dex2oat invocation with the checked config's flags "
+        "['--instruction-set=arm64', '--instruction-set-variant=cortex-a53', "
+        "'--instruction-set-features=default']" not in message
+    ):
+        fail(
+            f"a config that no recorded invocation matches must refuse and name the flags: {message}"
+        )
     if "other flags recorded" not in message:
         fail(f"the refusal must show the flags that were recorded: {message}")
-    for broken, wanted in (("{", "cannot read the dexpreopt config"),
-                           ('{"CpuVariant": {"arm64": "cortex-a53"}}',
-                            "has no InstructionSetFeatures for arm64")):
+    for broken, wanted in (
+        ("{", "cannot read the dexpreopt config"),
+        ('{"CpuVariant": {"arm64": "cortex-a53"}}', "has no InstructionSetFeatures for arm64"),
+    ):
         config.write_text(broken)
         message = refuse()
         if wanted not in message:
@@ -428,18 +507,28 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         ("/product/app/webview/webview.apk", "arm64"),
     ]
     if compiled != expected:
-        fail("only packages without artifacts are compiled, never Soong's or a dexless package's, "
-             f"each for arm64 alone: {compiled}")
+        fail(
+            "only packages without artifacts are compiled, never Soong's or a dexless package's, "
+            f"each for arm64 alone: {compiled}"
+        )
     entries = {(p["location"], p["isa"]): p for p in manifest["packages"]}
     entry = entries[("/product/app/Foo/Foo.apk", "arm64")]
     if entry["odex"] != "product/app/Foo/oat/arm64/Foo.odex" or entry["filter"] != "verify":
         fail(f"manifest entry: {entry}")
     filters = {location: entry["filter"] for (location, _), entry in entries.items()}
-    if filters != {"/product/app/Foo/Foo.apk": "verify", "/product/app/Plain/Plain.apk": "speed",
-                   "/product/app/webview/webview.apk": "verify"}:
-        fail(f"a speed application compiles speed and every other one the default filter: {filters}")
-    if entry["target_sdk"] != 36 or entry["class_loader_context"] != \
-            "PCL[]{PCL[/system/framework/libreq.jar]#PCL[/system/framework/libopt.jar]}":
+    if filters != {
+        "/product/app/Foo/Foo.apk": "verify",
+        "/product/app/Plain/Plain.apk": "speed",
+        "/product/app/webview/webview.apk": "verify",
+    }:
+        fail(
+            f"a speed application compiles speed and every other one the default filter: {filters}"
+        )
+    if (
+        entry["target_sdk"] != 36
+        or entry["class_loader_context"]
+        != "PCL[]{PCL[/system/framework/libreq.jar]#PCL[/system/framework/libopt.jar]}"
+    ):
         fail(f"class loader context or target SDK: {entry}")
     runs = invocations(log)
     if set(runs) != {(location, isa) for location, isa in expected}:
@@ -455,12 +544,21 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         # The ISA flags are the ones Soong recorded, and the boot image location is Soong's.
         variant, features = ISA_TARGETS[isa]
         isa_flags = [a for a in invocation if a.startswith("--instruction-set")]
-        if isa_flags != [f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
-                         f"--instruction-set-features={features}"] or \
-                "--boot-image=/system/framework/boot.art" not in invocation:
+        if (
+            isa_flags
+            != [
+                f"--instruction-set={isa}",
+                f"--instruction-set-variant={variant}",
+                f"--instruction-set-features={features}",
+            ]
+            or "--boot-image=/system/framework/boot.art" not in invocation
+        ):
             fail(f"{location} ({isa}) did not keep Soong's ISA flags: {invocation}")
-        for token, wanted in (("--compiler-filter", filters[location]), ("--compilation-reason", "prebuilt"),
-                              ("--dex-location", location)):
+        for token, wanted in (
+            ("--compiler-filter", filters[location]),
+            ("--compilation-reason", "prebuilt"),
+            ("--dex-location", location),
+        ):
             values = [a for a in invocation if a.startswith(token + "=")]
             if values != [f"{token}={wanted}"]:
                 fail(f"{token} must be set once to {wanted}: {values}")
@@ -469,27 +567,49 @@ def check_build_and_verify(tool, scratch: Path) -> None:
 
     staging = scratch / "target-files"
     target_files_tree(aosp, first, staging)
-    verify = ["verify", "--host-bin", str(aosp / "out/host/linux-x86/bin"),
-              "--target-files-dir", str(staging), "--artifacts", str(first)]
+    verify = [
+        "verify",
+        "--host-bin",
+        str(aosp / "out/host/linux-x86/bin"),
+        "--target-files-dir",
+        str(staging),
+        "--artifacts",
+        str(first),
+    ]
     run_tool(tool, *verify)
 
     # Output that already exists is never overwritten.
-    run_tool(tool, "build", *common, "--product", "andarium", "--output", str(first), expect_fail=True)
+    run_tool(
+        tool, "build", *common, "--product", "andarium", "--output", str(first), expect_fail=True
+    )
 
     # Installing the artifacts into the build output makes a rebuild with --previous
     # recognise them as its own and reproduce the same output.
     product = aosp / "out/target/product/andarium"
     shutil.copytree(first / "product", product / "product", dirs_exist_ok=True)
     second = scratch / "second"
-    run_tool(tool, "build", *common, "--product", "andarium", "--output", str(second),
-             "--previous", str(first), "--jobs", "2")
-    if (first / "manifest.json").read_bytes() != (second / "manifest.json").read_bytes() or \
-            (first / "first-boot-oat.mk").read_bytes() != (second / "first-boot-oat.mk").read_bytes():
+    run_tool(
+        tool,
+        "build",
+        *common,
+        "--product",
+        "andarium",
+        "--output",
+        str(second),
+        "--previous",
+        str(first),
+        "--jobs",
+        "2",
+    )
+    if (first / "manifest.json").read_bytes() != (second / "manifest.json").read_bytes() or (
+        first / "first-boot-oat.mk"
+    ).read_bytes() != (second / "first-boot-oat.mk").read_bytes():
         fail("a rebuild over its own installed output must be identical")
     # Without --previous, installed artifacts look like Soong's and nothing is left to do.
     third = scratch / "third"
-    message = run_tool(tool, "build", *common, "--product", "andarium", "--output", str(third),
-                       expect_fail=True)
+    message = run_tool(
+        tool, "build", *common, "--product", "andarium", "--output", str(third), expect_fail=True
+    )
     if "nothing to precompile" not in message:
         fail(f"unexpected failure without --previous: {message}")
 
@@ -533,8 +653,17 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     for package in legacy["packages"]:
         del package["isa"]
     (old / "manifest.json").write_text(json.dumps(legacy))
-    message = run_tool(tool, "verify", "--host-bin", str(aosp / "out/host/linux-x86/bin"),
-                       "--target-files-dir", str(staging), "--artifacts", str(old), expect_fail=True)
+    message = run_tool(
+        tool,
+        "verify",
+        "--host-bin",
+        str(aosp / "out/host/linux-x86/bin"),
+        "--target-files-dir",
+        str(staging),
+        "--artifacts",
+        str(old),
+        expect_fail=True,
+    )
     if "predates per-ISA artifacts" not in message:
         fail(f"a manifest without ISAs must be refused: {message}")
 
@@ -571,21 +700,32 @@ def check_erofs_apex_payloads(tool, scratch: Path) -> None:
         work.mkdir()
         return tool.apex_packages(layout, tools, work)
 
-    both = packages_of(synthetic_erofs_image(files=(
-        "app/Dex/Dex.apk", "app/Resources/Resources.apk", "priv-app/Nested/more/Priv.apk")))
+    both = packages_of(
+        synthetic_erofs_image(
+            files=(
+                "app/Dex/Dex.apk",
+                "app/Resources/Resources.apk",
+                "priv-app/Nested/more/Priv.apk",
+            )
+        )
+    )
     locations = sorted(package.device_location for package in both)
-    if locations != ["/apex/com.android.fixture/app/Dex/Dex.apk",
-                     "/apex/com.android.fixture/priv-app/Nested/more/Priv.apk"]:
+    if locations != [
+        "/apex/com.android.fixture/app/Dex/Dex.apk",
+        "/apex/com.android.fixture/priv-app/Nested/more/Priv.apk",
+    ]:
         fail(f"an EROFS payload must yield its APKs with dex code: {locations}")
     if sorted(package.odex_name for package in both) != [
-            "apex@com.android.fixture@app@Dex@Dex.apk@classes.odex",
-            "apex@com.android.fixture@priv-app@Nested@more@Priv.apk@classes.odex"]:
+        "apex@com.android.fixture@app@Dex@Dex.apk@classes.odex",
+        "apex@com.android.fixture@priv-app@Nested@more@Priv.apk@classes.odex",
+    ]:
         fail("an APK in an EROFS payload is named as one in an ext4 payload")
     if len(log.read_text().split()) != 1:
         fail(f"fsck.erofs must extract the payload once: {log.read_text()!r}")
     only_app = packages_of(synthetic_erofs_image(files=("app/Dex/Dex.apk",)))
     if [package.device_location for package in only_app] != [
-            "/apex/com.android.fixture/app/Dex/Dex.apk"]:
+        "/apex/com.android.fixture/app/Dex/Dex.apk"
+    ]:
         fail("an EROFS payload without /priv-app must yield its /app APKs alone")
     no_apps = packages_of(synthetic_erofs_image(files=("etc/init.rc",)))
     if no_apps or log.read_text():

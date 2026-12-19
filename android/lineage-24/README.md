@@ -794,7 +794,11 @@ render target or overlay usage) with the four-byte X format, since the host has
 no 24-bit pixel format, and reports every 24-bit buffer that the CPU, a camera
 or a video codec touches as unsupported (`kernarium_ahb_rgb888`). The guest
 Vulkan driver refuses such a buffer, since the renderer has no 24-bit image: its
-image-format query and its hardware-buffer format properties say so.
+image-format query and its hardware-buffer format properties say so. The
+platform's Vulkan loader asks it that way before it lists a 24-bit surface
+format, and lists none to an instance that has no such query. Nor does it give a
+Vulkan 1.0 instance without `VK_KHR_get_physical_device_properties2` the queries
+of that extension (`kernarium_vk_surface_formats`).
 
 Where the host renders them, apps get 10-bit (`RGBA_1010102`) and half-float
 (`RGBA_FP16`) EGL window and pbuffer configs and Vulkan images and swapchains,
@@ -1082,6 +1086,11 @@ owner-only key directory, refuses non-`user` variants, signs in a private work
 directory deleted unconditionally afterwards, rewrites release certificates to
 `keys/releasekey.x509.pem` (`verify-target-files.py --signed`), and requires
 `otacerts.zip` in system to trust only the release certificate.
+
+The [attended release request](../../tools/android-release-request) gates
+installation on the signing invocation's final result, checks selected signing
+keys against public identities from the prior release before transfer, and
+requires operator settlement after an interrupted run.
 
 ### Root files
 

@@ -3,6 +3,12 @@
   "strings" : {
     "CFBundleDisplayName" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -37,6 +43,12 @@
     },
     "CFBundleName" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -71,6 +83,12 @@
     },
     "NSBluetoothAlwaysUsageDescription" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Andarium تقنية Bluetooth فقط عند تشغيل Bluetooth LE، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامها."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -105,6 +123,12 @@
     },
     "NSCameraUsageDescription" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Andarium الكاميرا فقط عند تشغيل «الكاميرا»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامها."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -168,11 +192,23 @@
             "state" : "translated",
             "value" : "當Android中的應用程式要求確認是你本人時（例如解鎖密碼管理工具），iDroid Emu會使用Face ID。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عندما يطلب تطبيق في Android التأكد من هويتك، مثل فتح قفل مدير كلمات المرور، يستخدم iDroid Emu وجهك عبر Face ID."
+          }
         }
       }
     },
     "NSLocalNetworkUsageDescription" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تستخدم التطبيقات التي تعمل في Andarium هذا الإذن للاتصال بالأجهزة على شبكتك المحلية. الوصول إلى الإنترنت لا يتطلبه."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -207,6 +243,12 @@
     },
     "NSLocationWhenInUseUsageDescription" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يشارك Andarium موقع هذا الجهاز فقط عند تشغيل «الموقع»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامه."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -241,6 +283,12 @@
     },
     "NSMicrophoneUsageDescription" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسجّل Andarium الصوت من الميكروفون فقط عند تشغيل «الميكروفون»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامه."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -303,6 +351,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在Android中儲存的照片和影片（例如截圖）會存入你的照片圖庫。"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُحفظ الصور ومقاطع الفيديو المحفوظة في Android، مثل لقطات الشاشة، في مكتبة الصور."
           }
         }
       }

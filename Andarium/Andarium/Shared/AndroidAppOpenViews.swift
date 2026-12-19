@@ -91,7 +91,12 @@ struct AppOpenWaitingCard: View {
     private var text: String {
         switch hold {
         case .space: AndroidAppsWords.waitingSpaceText(device: model.host.name)
+        #if !NO_JIT
         case .stikDebug: AndroidAppsWords.waitingJitText
+        #else
+        // Nothing in this build waits for StikDebug (`jitAvailable` is never set).
+        case .stikDebug: AndroidAppsWords.waitingUpdateText
+        #endif
         case .update, .snapshot: AndroidAppsWords.waitingUpdateText
         }
     }
@@ -140,7 +145,7 @@ struct AppOpenFailureBanner: View {
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)
                     .background(banner.failure == .notInAndroid ? Color.gray : Color.orange, in: .circle)
-                    .offset(x: 5, y: 5)
+                    .offset(trailing: 5, y: 5)
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {

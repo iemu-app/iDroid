@@ -5,13 +5,15 @@ uml_add_tooling_test(
     COMMAND
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_kernel_slice_contract.sh
     LABELS kernel;audit
-    TIMEOUT 240)
+    TIMEOUT 240
+)
 
 uml_add_tooling_test(
     NAME kernel-config-fragments
     COMMAND ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_config_fragments.sh
     LABELS kernel;audit
-    TIMEOUT 60)
+    TIMEOUT 60
+)
 
 # The source identity tool against fixture repositories, then the tracked
 # records against every kernel submodule that is checked out.
@@ -20,7 +22,8 @@ uml_add_tooling_test(
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_kernel_source.py
     LABELS kernel;android;audit
-    TIMEOUT 180)
+    TIMEOUT 180
+)
 
 uml_add_tooling_test(
     NAME kernel-artifact-contract
@@ -31,7 +34,8 @@ uml_add_tooling_test(
         --schema
             ${PROJECT_SOURCE_DIR}/kernel/common/artifacts/kernel-artifact-manifest.schema.json
     LABELS kernel;audit
-    TIMEOUT 30)
+    TIMEOUT 30
+)
 
 uml_add_tooling_test(
     NAME kernel-video-protocol-sync
@@ -40,7 +44,8 @@ uml_add_tooling_test(
         --tool ${PROJECT_SOURCE_DIR}/kernel/common/video/sync-protocol.py
         --header ${PROJECT_SOURCE_DIR}/kernel/common/video/virtio_video.h
     LABELS kernel;audit
-    TIMEOUT 30)
+    TIMEOUT 30
+)
 
 uml_add_tooling_test(
     NAME kernel-gpu-protocol-sync
@@ -49,7 +54,8 @@ uml_add_tooling_test(
         --tool ${PROJECT_SOURCE_DIR}/kernel/common/gpu/sync-protocol.py
         --header ${PROJECT_SOURCE_DIR}/kernel/common/gpu/virtio_gpu_uml.h
     LABELS kernel;audit
-    TIMEOUT 30)
+    TIMEOUT 30
+)
 
 uml_add_tooling_test(
     NAME kernel-input-protocol-sync
@@ -58,13 +64,15 @@ uml_add_tooling_test(
         --tool ${PROJECT_SOURCE_DIR}/kernel/common/input/sync-protocol.py
         --header ${PROJECT_SOURCE_DIR}/kernel/common/input/virtio_input_uml.h
     LABELS kernel;audit
-    TIMEOUT 30)
+    TIMEOUT 30
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-host-compat
     COMMAND ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_host_compat.sh
     LABELS kernel;audit
-    TIMEOUT 30)
+    TIMEOUT 30
+)
 
 uml_add_tooling_test(
     NAME apple-shared-kernel-image-policy
@@ -75,7 +83,8 @@ uml_add_tooling_test(
         --carrier-verifier
             ${PROJECT_SOURCE_DIR}/Kernarium/scripts/verify-signed-kernel-carrier.py
     LABELS kernel;audit
-    TIMEOUT 30)
+    TIMEOUT 30
+)
 
 # The Darwin port tests compile its files from every checked-out kernel
 # submodule, and skip (77) when none is checked out.
@@ -83,48 +92,55 @@ uml_add_tooling_test(
     NAME kernel-darwin-irq-edge
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_irq_edge.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-ipi-drain
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_ipi_drain.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-userspace-generation
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_userspace_generation.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-ubd-hold
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_ubd_hold.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-host-calls
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_host_calls.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-darwinfs-calls
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_darwinfs_calls.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 uml_add_tooling_test(
     NAME kernel-darwin-mconsole-suspend
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_mconsole_suspend.py
     LABELS kernel
-    TIMEOUT 120)
+    TIMEOUT 120
+)
 
 set_tests_properties(
     kernel-darwin-irq-edge
@@ -134,7 +150,8 @@ set_tests_properties(
     kernel-darwin-darwinfs-calls
     kernel-darwin-mconsole-suspend
     kernel-darwin-userspace-generation
-    PROPERTIES SKIP_RETURN_CODE 77)
+    PROPERTIES SKIP_RETURN_CODE 77
+)
 
 uml_add_tooling_test(
     NAME aarch32-elf32-wrapper
@@ -143,7 +160,8 @@ uml_add_tooling_test(
         --compiler ${CMAKE_CXX_COMPILER}
         --wrapper ${PROJECT_SOURCE_DIR}/tests/integration/aarch32/make_elf32.py
     LABELS kernel;aarch32
-    TIMEOUT 60)
+    TIMEOUT 60
+)
 
 uml_add_tooling_test(
     NAME aarch32-elf32-linker
@@ -152,4 +170,5 @@ uml_add_tooling_test(
         --compiler ${CMAKE_CXX_COMPILER}
         --linker ${PROJECT_SOURCE_DIR}/tests/integration/aarch32/link_elf32.py
     LABELS kernel;aarch32
-    TIMEOUT 60)
+    TIMEOUT 60
+)

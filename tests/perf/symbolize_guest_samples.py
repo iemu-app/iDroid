@@ -42,6 +42,7 @@ usage: symbolize_guest_samples.py SAMPLES ELF_OR_DIR... [--top N] [--min-words N
 """
 
 from __future__ import annotations
+
 # Standalone runners must not leave source-adjacent bytecode caches.
 __import__("sys").dont_write_bytecode = True
 
@@ -74,6 +75,7 @@ class Placed:
     """A sample that is not a gadget block: an offset in the AOT blob, or a
     host symbol (with thread and space 0 when the carrier ran no guest code:
     the guest kernel or an idle wait)."""
+
     count: int
     place: int | str
     thread: int
@@ -85,6 +87,7 @@ class Placed:
 class Outside:
     """Samples outside guest code: the carrier's wait and its host call
     chain, the sampled PC's frame first and then its callers'."""
+
     count: int
     wait: str
     frames: tuple[str, ...]
@@ -130,37 +133,52 @@ def read_profile(path: pathlib.Path) -> Profile:
             thread = int(fields[5], 16) if len(fields) >= 6 else 0
             space = int(fields[6]) if len(fields) >= 7 else 0
             bucket = int(fields[7]) if len(fields) >= 8 else 0
-            blocks.append(Block(int(fields[1]), int(fields[2], 16),
-                                int(fields[3]), words, thread, space, bucket))
+            blocks.append(
+                Block(
+                    int(fields[1]), int(fields[2], 16), int(fields[3]), words, thread, space, bucket
+                )
+            )
         elif fields[0] == "host" and len(fields) >= 3:
             host.append((int(fields[1]), fields[2]))
         elif fields[0] == "aot" and len(fields) >= 6:
-            aot.append(Placed(int(fields[1]), int(fields[2], 16),
-                              int(fields[3], 16), int(fields[4]),
-                              int(fields[5])))
+            aot.append(
+                Placed(
+                    int(fields[1]),
+                    int(fields[2], 16),
+                    int(fields[3], 16),
+                    int(fields[4]),
+                    int(fields[5]),
+                )
+            )
         elif fields[0] == "origin" and len(fields) >= 6:
-            origins.append(Placed(int(fields[1]), fields[2], int(fields[3], 16),
-                                 int(fields[4]), int(fields[5])))
+            origins.append(
+                Placed(
+                    int(fields[1]), fields[2], int(fields[3], 16), int(fields[4]), int(fields[5])
+                )
+            )
         elif fields[0] == "frame" and len(fields) >= 3:
             frames[int(fields[1])] = fields[2]
         elif fields[0] == "stack" and len(fields) >= 3:
-            stacks[int(fields[1])] = tuple(int(frame) for frame in
-                                           fields[2].split(",") if frame)
+            stacks[int(fields[1])] = tuple(int(frame) for frame in fields[2].split(",") if frame)
         elif fields[0] == "outside" and len(fields) >= 5:
-            outside.append((int(fields[1]), fields[2], int(fields[3]),
-                            int(fields[4])))
-    chains = [Outside(count, wait,
-                      tuple(frames.get(frame, f"[frame {frame}]")
-                            for frame in stacks.get(stack, ())), bucket)
-              for count, wait, stack, bucket in outside]
+            outside.append((int(fields[1]), fields[2], int(fields[3]), int(fields[4])))
+    chains = [
+        Outside(
+            count,
+            wait,
+            tuple(frames.get(frame, f"[frame {frame}]") for frame in stacks.get(stack, ())),
+            bucket,
+        )
+        for count, wait, stack, bucket in outside
+    ]
     return Profile(header, blocks, host, aot, origins, chains)
 
 
 def subtract(profile: Profile, baseline: Profile) -> Profile:
     """The samples taken after baseline was dumped from the same run."""
+
     def block_key(block: Block) -> tuple:
-        return (block.address, block.words, block.thread, block.space,
-                block.bucket)
+        return (block.address, block.words, block.thread, block.space, block.bucket)
 
     def placed_key(sample: Placed) -> tuple:
         return (sample.place, sample.thread, sample.space, sample.bucket)
@@ -176,8 +194,11 @@ def subtract(profile: Profile, baseline: Profile) -> Profile:
     earlier_host = collections.Counter()
     for count, name in baseline.host:
         earlier_host[name] += count
-    host = [(count - earlier_host[name], name) for count, name in profile.host
-            if count > earlier_host[name]]
+    host = [
+        (count - earlier_host[name], name)
+        for count, name in profile.host
+        if count > earlier_host[name]
+    ]
     host.sort(key=lambda item: -item[0])
     blocks.sort(key=lambda block: -block.count)
 
@@ -185,25 +206,29 @@ def subtract(profile: Profile, baseline: Profile) -> Profile:
         counts = collections.Counter()
         for sample in before:
             counts[placed_key(sample)] += sample.count
-        return [dataclasses.replace(sample, count=sample.count -
-                                    counts[placed_key(sample)])
-                for sample in samples
-                if sample.count > counts[placed_key(sample)]]
+        return [
+            dataclasses.replace(sample, count=sample.count - counts[placed_key(sample)])
+            for sample in samples
+            if sample.count > counts[placed_key(sample)]
+        ]
 
     earlier_outside = collections.Counter()
     for sample in baseline.outside:
-        earlier_outside[(sample.wait, sample.frames, sample.bucket)] += \
-            sample.count
+        earlier_outside[(sample.wait, sample.frames, sample.bucket)] += sample.count
     outside = []
     for sample in profile.outside:
-        count = sample.count - earlier_outside[(sample.wait, sample.frames,
-                                                sample.bucket)]
+        count = sample.count - earlier_outside[(sample.wait, sample.frames, sample.bucket)]
         if count > 0:
             outside.append(dataclasses.replace(sample, count=count))
 
-    return Profile(profile.header, blocks, host,
-                   later(profile.aot, baseline.aot),
-                   later(profile.origins, baseline.origins), outside)
+    return Profile(
+        profile.header,
+        blocks,
+        host,
+        later(profile.aot, baseline.aot),
+        later(profile.origins, baseline.origins),
+        outside,
+    )
 
 
 @dataclasses.dataclass
@@ -215,47 +240,49 @@ class Elf:
 
 
 def is_elf64(data: bytes) -> bool:
-    return (len(data) >= 64 and data[:4] == b"\x7fELF" and data[4] == 2 and
-            data[5] == 1)
+    return len(data) >= 64 and data[:4] == b"\x7fELF" and data[4] == 2 and data[5] == 1
 
 
 def elf_sections(data: bytes) -> list[tuple]:
-    shoff, = struct.unpack_from("<Q", data, 0x28)
+    (shoff,) = struct.unpack_from("<Q", data, 0x28)
     shentsize, shnum = struct.unpack_from("<HH", data, 0x3A)
-    return [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize)
-            for i in range(shnum)] if shoff else []
+    return (
+        [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+        if shoff
+        else []
+    )
 
 
 def elf_section(data: bytes, wanted: str) -> bytes | None:
     sections = elf_sections(data)
-    shstrndx, = struct.unpack_from("<H", data, 0x3E)
+    (shstrndx,) = struct.unpack_from("<H", data, 0x3E)
     if shstrndx >= len(sections):
         return None
     names = sections[shstrndx][4]
     for section in sections:
         start = names + section[0]
-        if data[start:data.find(b"\0", start)].decode(errors="replace") == wanted:
-            return data[section[4]:section[4] + section[5]]
+        if data[start : data.find(b"\0", start)].decode(errors="replace") == wanted:
+            return data[section[4] : section[4] + section[5]]
     return None
 
 
 def elf_symbols(data: bytes) -> list[tuple[int, int, str]]:
     symbols = []
     sections = elf_sections(data)
-    for kind, link, entsize, offset, size in (
-            (s[1], s[6], s[9], s[4], s[5]) for s in sections):
+    for kind, link, entsize, offset, size in ((s[1], s[6], s[9], s[4], s[5]) for s in sections):
         if kind not in (2, 11) or entsize == 0:  # SHT_SYMTAB, SHT_DYNSYM
             continue
         strings = sections[link]
         base, limit = strings[4], strings[4] + strings[5]
         for at in range(offset, offset + size, entsize):
-            name_offset, info, _, section, value, symbol_size = \
-                struct.unpack_from("<IBBHQQ", data, at)
+            name_offset, info, _, section, value, symbol_size = struct.unpack_from(
+                "<IBBHQQ", data, at
+            )
             # STT_NOTYPE or STT_FUNC, defined in a section (not SHN_ABS).
             if info & 0xF not in (0, 2) or section in (0, 0xFFF1):
                 continue
             end = data.find(b"\0", base + name_offset, limit)
-            name = data[base + name_offset:end].decode(errors="replace")
+            name = data[base + name_offset : end].decode(errors="replace")
             if name and not name.startswith("$"):  # not a mapping symbol
                 symbols.append((value, symbol_size, name))
     return symbols
@@ -265,15 +292,16 @@ def read_elf(path: pathlib.Path) -> Elf | None:
     data = path.read_bytes()
     if not is_elf64(data):
         return None
-    phoff, = struct.unpack_from("<Q", data, 0x20)
+    (phoff,) = struct.unpack_from("<Q", data, 0x20)
     phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
     segments = []
     for index in range(phnum):
         kind, flags, offset, vaddr, _, filesz = struct.unpack_from(
-            "<IIQQQQ", data, phoff + index * phentsize)
+            "<IIQQQQ", data, phoff + index * phentsize
+        )
         if kind == 1 and flags & 1 and filesz >= 4:  # PT_LOAD, PF_X
             words = array.array("I")
-            words.frombytes(data[offset:offset + filesz - filesz % 4])
+            words.frombytes(data[offset : offset + filesz - filesz % 4])
             segments.append((vaddr, words))
     symbols = elf_symbols(data)
     # Android strips its libraries but keeps the local function symbols in an
@@ -312,8 +340,7 @@ def symbol_for(elf: Elf, address: int) -> str:
     return f"{address:#x}"
 
 
-def locate(blocks: list[Block], elves: list[Elf], minimum: int
-           ) -> dict[int, tuple[Elf, int]]:
+def locate(blocks: list[Block], elves: list[Elf], minimum: int) -> dict[int, tuple[Elf, int]]:
     """Map block index to (ELF, virtual address) where its words occur."""
     wanted = collections.defaultdict(list)
     for index, block in enumerate(blocks):
@@ -330,7 +357,7 @@ def locate(blocks: list[Block], elves: list[Elf], minimum: int
                     if index in located:
                         continue
                     prefix = blocks[index].words
-                    if tuple(words[position:position + len(prefix)]) == prefix:
+                    if tuple(words[position : position + len(prefix)]) == prefix:
                         located[index] = (elf, vaddr + 4 * position)
     return located
 
@@ -360,21 +387,22 @@ class AotBlob:
 
     def __init__(self, path: pathlib.Path):
         self.data = path.read_bytes()
-        magic, _, _, count, records, enter, hash_at, slots, _ = \
-            struct.unpack_from(self.HEADER, self.data, 0)
+        magic, _, _, count, records, enter, hash_at, slots, _ = struct.unpack_from(
+            self.HEADER, self.data, 0
+        )
         if not magic.startswith(b"UMLAOT"):
             raise ValueError(f"{path} is not an AOT blob")
         self.enter = enter
         self.libraries: list[AotLibrary] = []
         for index in range(count):
             at = records + self.RECORD_SIZE * index
-            name = self.data[at:at + 96].split(b"\0")[0].decode()
-            (table_base, table_end, table_offset, table_words, _, _, _, _, _,
-             unit_offset, _) = struct.unpack_from("<QQIIIIQIIII", self.data,
-                                                  at + 152)
-            self.libraries.append(AotLibrary(name, table_base, table_end,
-                                             table_offset, table_words,
-                                             unit_offset))
+            name = self.data[at : at + 96].split(b"\0")[0].decode()
+            (table_base, table_end, table_offset, table_words, _, _, _, _, _, unit_offset, _) = (
+                struct.unpack_from("<QQIIIIQIIII", self.data, at + 152)
+            )
+            self.libraries.append(
+                AotLibrary(name, table_base, table_end, table_offset, table_words, unit_offset)
+            )
         self.libraries.sort(key=lambda library: library.unit_offset)
         for library, following in zip(self.libraries, self.libraries[1:]):
             library.unit_end = following.unit_offset
@@ -390,20 +418,16 @@ class AotBlob:
 
     def native(self, library: AotLibrary, word: int) -> int | None:
         """The blob offset of a guest word's native code, or None."""
-        entry, = struct.unpack_from("<H", self.data,
-                                    library.table_offset + 2 * word)
+        (entry,) = struct.unpack_from("<H", self.data, library.table_offset + 2 * word)
         if entry == 0:
             return None
-        anchors = library.table_offset + ((2 * library.table_words + 4095)
-                                          & ~4095)
-        relative, = struct.unpack_from("<i", self.data,
-                                       anchors + 4 * (word // 1024))
+        anchors = library.table_offset + ((2 * library.table_words + 4095) & ~4095)
+        (relative,) = struct.unpack_from("<i", self.data, anchors + 4 * (word // 1024))
         native = anchors + relative + 4 * entry
-        if entry == word % self.ROW_WORDS + 1 and self._row_page(
-                library, word // self.ROW_WORDS):
+        if entry == word % self.ROW_WORDS + 1 and self._row_page(library, word // self.ROW_WORDS):
             # A page of a wide function reaches its words through a row of
             # branches: follow the word's branch.
-            instruction, = struct.unpack_from("<I", self.data, native)
+            (instruction,) = struct.unpack_from("<I", self.data, native)
             if instruction & 0xFC000000 == 0x14000000:
                 imm = instruction & 0x03FFFFFF
                 if imm & 0x02000000:
@@ -416,34 +440,35 @@ class AotBlob:
         count = min(self.ROW_WORDS, library.table_words - first)
         entries = array.array("H")
         at = library.table_offset + 2 * first
-        entries.frombytes(self.data[at:at + 2 * count])
-        return all(entry in (0, index + 1)
-                   for index, entry in enumerate(entries))
+        entries.frombytes(self.data[at : at + 2 * count])
+        return all(entry in (0, index + 1) for index, entry in enumerate(entries))
 
     def _bounds(self, library: AotLibrary) -> tuple[int, int]:
         if library.bounds is None:
             entries = array.array("H")
-            entries.frombytes(self.data[library.table_offset:
-                                        library.table_offset +
-                                        2 * library.table_words])
+            entries.frombytes(
+                self.data[library.table_offset : library.table_offset + 2 * library.table_words]
+            )
             low, high = library.unit_end, library.unit_offset
             for page in range(0, library.table_words, self.ROW_WORDS):
-                chunk = entries[page:page + self.ROW_WORDS]
+                chunk = entries[page : page + self.ROW_WORDS]
                 if not any(chunk):
                     continue
-                words = [page + index for index, entry in enumerate(chunk)
-                         if entry]
-                natives = [self.native(library, word) for word in
-                           (words if self._row_page(library,
-                                                    page // self.ROW_WORDS)
-                            else (words[0], words[-1]))]
+                words = [page + index for index, entry in enumerate(chunk) if entry]
+                natives = [
+                    self.native(library, word)
+                    for word in (
+                        words
+                        if self._row_page(library, page // self.ROW_WORDS)
+                        else (words[0], words[-1])
+                    )
+                ]
                 low = min(low, *natives)
                 high = max(high, *natives)
             library.bounds = (low, high)
         return library.bounds
 
-    def function_at(self, library: AotLibrary, offset: int,
-                    elf: Elf | None) -> str:
+    def function_at(self, library: AotLibrary, offset: int, elf: Elf | None) -> str:
         """The guest function whose native code (or out-of-line stubs, which
         follow it) holds a blob offset. A unit opens with the exits its
         functions share and closes with shared thunks and stubs
@@ -461,8 +486,7 @@ class AotBlob:
                 if not library.table_base <= address < library.table_end:
                     continue
                 first = (address - library.table_base) // 4
-                last = min(first + max(size // 4, 1),
-                           (library.table_end - library.table_base) // 4)
+                last = min(first + max(size // 4, 1), (library.table_end - library.table_base) // 4)
                 for word in range(first, min(last, first + 64)):
                     native = self.native(library, word)
                     if native is not None:
@@ -481,6 +505,7 @@ class Attribution:
     """Where samples went: the kind of code (gadgets, aot, host work for the
     thread, or outside guest code), the library, the function, and the
     origin."""
+
     kind: str
     library: str
     function: str
@@ -498,10 +523,16 @@ def kernel_names(elf: Elf, places: set[str]) -> dict[str, str]:
     parsed = {}
     for place in places:
         address, _, words = place.partition("/")
-        parsed[place] = (int(address, 16),
-                         bytes.fromhex("".join(
-                             word[6:8] + word[4:6] + word[2:4] + word[0:2]
-                             for word in words.split(",") if word)))
+        parsed[place] = (
+            int(address, 16),
+            bytes.fromhex(
+                "".join(
+                    word[6:8] + word[4:6] + word[2:4] + word[0:2]
+                    for word in words.split(",")
+                    if word
+                )
+            ),
+        )
     offsets: collections.Counter[int] = collections.Counter()
     for address, pattern in parsed.values():
         if len(pattern) < 16:
@@ -573,8 +604,7 @@ def short_function(name: str) -> str:
             parentheses += 1
         elif character == ")":
             parentheses = max(0, parentheses - 1)
-        elif character == " " and parentheses == 0 and \
-                not text[:at].endswith("operator"):
+        elif character == " " and parentheses == 0 and not text[:at].endswith("operator"):
             cut = at + 1
     return text[cut:] or name
 
@@ -585,8 +615,7 @@ def shown_chain(frames: tuple[str, ...]) -> tuple[str, ...]:
     frame that repeats the one before it once."""
     shown: list[str] = []
     for frame in frames:
-        name = frame.partition("/")[0] if frame.startswith("0x") else \
-            short_function(frame)
+        name = frame.partition("/")[0] if frame.startswith("0x") else short_function(frame)
         if not shown or shown[-1] != name:
             shown.append(name)
     return tuple(shown)
@@ -596,15 +625,15 @@ def bare_name(name: str) -> str:
     return name.lstrip("_")
 
 
-def report_outside(samples: list[Outside], top: int, chains: int,
-                   chain_of: list[str], hz: int) -> None:
+def report_outside(
+    samples: list[Outside], top: int, chains: int, chain_of: list[str], hz: int
+) -> None:
     """Outside-guest samples by wait and by host call chain."""
     total = sum(sample.count for sample in samples) or 1
     seconds = f", {total / hz:.2f} carrier seconds" if hz else ""
     by_wait: collections.Counter[str] = collections.Counter()
     by_chain: collections.Counter[tuple[str, ...]] = collections.Counter()
-    waits_of: dict[str, collections.Counter[str]] = \
-        collections.defaultdict(collections.Counter)
+    waits_of: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     for sample in samples:
         by_wait[sample.wait] += sample.count
         chain = shown_chain(sample.frames) or ("[no frames]",)
@@ -619,25 +648,24 @@ def report_outside(samples: list[Outside], top: int, chains: int,
         by_innermost[chain[0]] += count
     if chain_of:
         wanted = {bare_name(name) for name in chain_of}
-        innermost = [name for name, _ in by_innermost.most_common()
-                     if bare_name(name) in wanted]
+        innermost = [name for name, _ in by_innermost.most_common() if bare_name(name) in wanted]
     else:
         innermost = [name for name, _ in by_innermost.most_common(top)]
     print("\noutside guest code by host call chain (innermost first):")
     for name in innermost:
-        mix = ", ".join(f"{wait} {100 * count / by_innermost[name]:.0f}%"
-                        for wait, count in waits_of[name].most_common())
+        mix = ", ".join(
+            f"{wait} {100 * count / by_innermost[name]:.0f}%"
+            for wait, count in waits_of[name].most_common()
+        )
         print(f"  {100 * by_innermost[name] / total:6.2f}%  {name}  [{mix}]")
-        callers = collections.Counter({chain[1:]: count
-                                       for chain, count in by_chain.items()
-                                       if chain[0] == name})
+        callers = collections.Counter(
+            {chain[1:]: count for chain, count in by_chain.items() if chain[0] == name}
+        )
         for chain, count in callers.most_common(chains):
-            print(f"    {100 * count / total:6.2f}%  "
-                  f"{' < '.join(chain) or '[no callers]'}")
+            print(f"    {100 * count / total:6.2f}%  {' < '.join(chain) or '[no callers]'}")
 
 
-def guest_path_index(arguments: list[pathlib.Path], elves: list[Elf]
-                     ) -> dict[str, Elf]:
+def guest_path_index(arguments: list[pathlib.Path], elves: list[Elf]) -> dict[str, Elf]:
     """Each ELF by its path below the directory it was found in, as a guest
     path (/system/lib64/libc.so), and by its file name."""
     index: dict[str, Elf] = {}
@@ -657,28 +685,35 @@ def main() -> int:
     parser.add_argument("elves", type=pathlib.Path, nargs="+")
     parser.add_argument("--top", type=int, default=30)
     parser.add_argument("--min-words", type=int, default=4)
-    parser.add_argument("--thread", type=lambda value: int(value, 16),
-                        help="only samples run under this TPIDR_EL0")
-    parser.add_argument("--space", type=int,
-                        help="only samples of this address space")
-    parser.add_argument("--window", metavar="START:END",
-                        help="only samples taken between these seconds of the "
-                        "run (either may be empty)")
-    parser.add_argument("--aot-blob", type=pathlib.Path,
-                        help="the blob.bin of the AOT framework the run used")
-    parser.add_argument("--kernel-elf", type=pathlib.Path,
-                        help="the guest kernel ELF the run used")
-    parser.add_argument("--baseline", type=pathlib.Path,
-                        help="an earlier dump of the same run to subtract")
-    parser.add_argument("--json", type=pathlib.Path,
-                        help="write the attributed counts here")
-    parser.add_argument("--chain-of", action="append", default=[],
-                        metavar="FUNCTION",
-                        help="show the call chains of samples outside guest "
-                        "code whose innermost frame is FUNCTION (repeatable; "
-                        "default: the most sampled ones)")
-    parser.add_argument("--chains", type=int, default=5,
-                        help="call chains shown per innermost function")
+    parser.add_argument(
+        "--thread", type=lambda value: int(value, 16), help="only samples run under this TPIDR_EL0"
+    )
+    parser.add_argument("--space", type=int, help="only samples of this address space")
+    parser.add_argument(
+        "--window",
+        metavar="START:END",
+        help="only samples taken between these seconds of the run (either may be empty)",
+    )
+    parser.add_argument(
+        "--aot-blob", type=pathlib.Path, help="the blob.bin of the AOT framework the run used"
+    )
+    parser.add_argument("--kernel-elf", type=pathlib.Path, help="the guest kernel ELF the run used")
+    parser.add_argument(
+        "--baseline", type=pathlib.Path, help="an earlier dump of the same run to subtract"
+    )
+    parser.add_argument("--json", type=pathlib.Path, help="write the attributed counts here")
+    parser.add_argument(
+        "--chain-of",
+        action="append",
+        default=[],
+        metavar="FUNCTION",
+        help="show the call chains of samples outside guest "
+        "code whose innermost frame is FUNCTION (repeatable; "
+        "default: the most sampled ones)",
+    )
+    parser.add_argument(
+        "--chains", type=int, default=5, help="call chains shown per innermost function"
+    )
     arguments = parser.parse_args()
 
     profile = read_profile(arguments.samples)
@@ -693,9 +728,11 @@ def main() -> int:
 
     def wanted(thread: int, space: int, bucket: int) -> bool:
         seconds = bucket * bucket_ms / 1000
-        return ((arguments.thread is None or thread == arguments.thread) and
-                (arguments.space is None or space == arguments.space) and
-                low <= seconds < high)
+        return (
+            (arguments.thread is None or thread == arguments.thread)
+            and (arguments.space is None or space == arguments.space)
+            and low <= seconds < high
+        )
 
     by_thread: collections.Counter[int] = collections.Counter()
     for block in profile.blocks:
@@ -703,37 +740,48 @@ def main() -> int:
     for sample in profile.aot:
         by_thread[sample.thread] += sample.count
     all_threads = sum(by_thread.values()) or 1
-    profile.blocks = [block for block in profile.blocks
-                      if wanted(block.thread, block.space, block.bucket)]
-    aot_samples = [sample for sample in profile.aot
-                   if wanted(sample.thread, sample.space, sample.bucket)]
-    host_samples = [sample for sample in profile.origins if sample.space and
-                    wanted(sample.thread, sample.space, sample.bucket)]
+    profile.blocks = [
+        block for block in profile.blocks if wanted(block.thread, block.space, block.bucket)
+    ]
+    aot_samples = [
+        sample for sample in profile.aot if wanted(sample.thread, sample.space, sample.bucket)
+    ]
+    host_samples = [
+        sample
+        for sample in profile.origins
+        if sample.space and wanted(sample.thread, sample.space, sample.bucket)
+    ]
     # Samples outside guest code have no thread or space; a window still
     # applies to them, and a --thread or --space report leaves them out.
-    outside_samples = [sample for sample in profile.origins
-                       if not sample.space and arguments.thread is None and
-                       arguments.space is None and wanted(0, 0, sample.bucket)]
-    chain_samples = [sample for sample in profile.outside
-                     if arguments.thread is None and arguments.space is None
-                     and wanted(0, 0, sample.bucket)]
+    outside_samples = [
+        sample
+        for sample in profile.origins
+        if not sample.space
+        and arguments.thread is None
+        and arguments.space is None
+        and wanted(0, 0, sample.bucket)
+    ]
+    chain_samples = [
+        sample
+        for sample in profile.outside
+        if arguments.thread is None and arguments.space is None and wanted(0, 0, sample.bucket)
+    ]
     elves = [elf for elf in map(read_elf, elf_files(arguments.elves)) if elf]
     located = locate(profile.blocks, elves, arguments.min_words)
     if arguments.kernel_elf is not None:
         kernel = read_elf(arguments.kernel_elf)
         if kernel is None:
             parser.error(f"{arguments.kernel_elf} is not a 64-bit ELF")
-        raw = {sample.place for sample in profile.origins
-               if str(sample.place).startswith("0x")}
-        raw |= {frame for sample in profile.outside for frame in sample.frames
-                if frame.startswith("0x")}
+        raw = {sample.place for sample in profile.origins if str(sample.place).startswith("0x")}
+        raw |= {
+            frame for sample in profile.outside for frame in sample.frames if frame.startswith("0x")
+        }
         names = kernel_names(kernel, raw)
         for sample in profile.origins:
             if sample.place in names:
                 sample.place = names[sample.place]
         for sample in profile.outside:
-            sample.frames = tuple(names.get(frame, frame)
-                                  for frame in sample.frames)
+            sample.frames = tuple(names.get(frame, frame) for frame in sample.frames)
 
     counts: collections.Counter[Attribution] = collections.Counter()
     for index, block in enumerate(profile.blocks):
@@ -743,12 +791,12 @@ def main() -> int:
             name = symbol_for(elf, address).split("+")[0]
         else:
             library, name = "[unmatched]", f"{block.address:#x}"
-        counts[Attribution("gadgets", library, name, block.thread,
-                           block.space, block.bucket)] += block.count
+        counts[Attribution("gadgets", library, name, block.thread, block.space, block.bucket)] += (
+            block.count
+        )
     if aot_samples:
         if arguments.aot_blob is None:
-            parser.error("the profile has AOT samples: name the run's blob "
-                         "with --aot-blob")
+            parser.error("the profile has AOT samples: name the run's blob with --aot-blob")
         blob = AotBlob(arguments.aot_blob)
         by_path = guest_path_index(arguments.elves, elves)
         places: dict[int, tuple[str, str]] = {}
@@ -756,33 +804,39 @@ def main() -> int:
             if sample.place not in places:
                 library = blob.library_at(sample.place)
                 if library is None:
-                    where = ("[entry]", "[entry]") \
-                        if sample.place < (blob.starts or [0])[0] \
+                    where = (
+                        ("[entry]", "[entry]")
+                        if sample.place < (blob.starts or [0])[0]
                         else ("[outside units]", "[outside units]")
+                    )
                 else:
-                    elf = by_path.get(library.path) or by_path.get(
-                        library.path.rpartition("/")[2])
-                    where = (library.path,
-                             blob.function_at(library, sample.place, elf))
+                    elf = by_path.get(library.path) or by_path.get(library.path.rpartition("/")[2])
+                    where = (library.path, blob.function_at(library, sample.place, elf))
                 places[sample.place] = where
             library_name, name = places[sample.place]
-            counts[Attribution("aot", library_name, name, sample.thread,
-                               sample.space, sample.bucket)] += sample.count
+            counts[
+                Attribution("aot", library_name, name, sample.thread, sample.space, sample.bucket)
+            ] += sample.count
     for sample in host_samples:
-        counts[Attribution("host", "[host]", str(sample.place), sample.thread,
-                           sample.space, sample.bucket)] += sample.count
+        counts[
+            Attribution(
+                "host", "[host]", str(sample.place), sample.thread, sample.space, sample.bucket
+            )
+        ] += sample.count
     outside: collections.Counter[Attribution] = collections.Counter()
     for sample in outside_samples:
-        outside[Attribution("outside", "[host]", str(sample.place), 0, 0,
-                            sample.bucket)] += sample.count
+        outside[Attribution("outside", "[host]", str(sample.place), 0, 0, sample.bucket)] += (
+            sample.count
+        )
 
     total = sum(counts.values()) or 1
     by_kind: collections.Counter[str] = collections.Counter()
     by_library: collections.Counter[tuple[str, str]] = collections.Counter()
     by_symbol: collections.Counter[tuple[str, str]] = collections.Counter()
     by_space: collections.Counter[int] = collections.Counter()
-    space_libraries: dict[int, collections.Counter[str]] = \
-        collections.defaultdict(collections.Counter)
+    space_libraries: dict[int, collections.Counter[str]] = collections.defaultdict(
+        collections.Counter
+    )
     for attribution, count in counts.items():
         by_kind[attribution.kind] += count
         by_library[(attribution.library, attribution.kind)] += count
@@ -790,12 +844,13 @@ def main() -> int:
         by_space[attribution.space] += count
         if attribution.kind != "host":
             space_libraries[attribution.space][attribution.library] += count
-    unmatched = sum(count for (library, _), count in by_library.items()
-                    if library == "[unmatched]")
+    unmatched = sum(count for (library, _), count in by_library.items() if library == "[unmatched]")
 
     print(f"{profile.header}")
-    print(f"guest samples {total}, located in {len(elves)} ELF files: "
-          f"{100 * (total - unmatched) / total:.1f}%")
+    print(
+        f"guest samples {total}, located in {len(elves)} ELF files: "
+        f"{100 * (total - unmatched) / total:.1f}%"
+    )
     print("\nby kind:")
     for kind, count in by_kind.most_common():
         print(f"  {100 * count / total:6.2f}%  {kind}")
@@ -804,8 +859,9 @@ def main() -> int:
         print(f"  {100 * count / all_threads:6.2f}%  {thread:#x}")
     print("\nby address space (top libraries):")
     for space, count in by_space.most_common(arguments.top):
-        top = ", ".join(library.rpartition("/")[2] for library, _ in
-                        space_libraries[space].most_common(3))
+        top = ", ".join(
+            library.rpartition("/")[2] for library, _ in space_libraries[space].most_common(3)
+        )
         print(f"  {100 * count / total:6.2f}%  {space}  {top}")
     print("\nby library:")
     for (library, kind), count in by_library.most_common(arguments.top):
@@ -815,8 +871,7 @@ def main() -> int:
         print(f"  {100 * count / total:6.2f}%  {name}  [{library}]")
     if outside:
         outside_total = sum(outside.values())
-        print(f"\noutside guest code (guest kernel and idle carriers), "
-              f"{outside_total} samples:")
+        print(f"\noutside guest code (guest kernel and idle carriers), {outside_total} samples:")
         by_name: collections.Counter[str] = collections.Counter()
         for attribution, count in outside.items():
             by_name[attribution.function] += count
@@ -825,33 +880,44 @@ def main() -> int:
     else:
         host_total = sum(count for count, _ in profile.host) or 1
         print(f"\nhost samples {host_total}:")
-        for count, name in profile.host[:arguments.top]:
+        for count, name in profile.host[: arguments.top]:
             print(f"  {100 * count / host_total:6.2f}%  {name}")
     if chain_samples:
-        report_outside(chain_samples, min(arguments.top, 8), arguments.chains,
-                       arguments.chain_of, profile.field("hz"))
+        report_outside(
+            chain_samples,
+            min(arguments.top, 8),
+            arguments.chains,
+            arguments.chain_of,
+            profile.field("hz"),
+        )
     if arguments.json is not None:
         waits: collections.Counter[str] = collections.Counter()
         chains: collections.Counter[tuple] = collections.Counter()
         for sample in chain_samples:
             waits[sample.wait] += sample.count
-            chains[(sample.wait, shown_chain(sample.frames),
-                    sample.bucket)] += sample.count
-        arguments.json.write_text(json.dumps({
-            "header": profile.header,
-            "bucket_ms": bucket_ms,
-            "start_unix_ns": profile.field("start_unix_ns"),
-            "fields": ["kind", "library", "function", "thread", "space",
-                       "bucket", "count"],
-            "rows": [[a.kind, a.library, a.function, a.thread, a.space,
-                      a.bucket, count]
-                     for a, count in (counts + outside).items()],
-            "hz": profile.field("hz"),
-            "waits": dict(waits.most_common()),
-            "chain_fields": ["wait", "frames", "bucket", "count"],
-            "chains": [[wait, list(frames), bucket, count]
-                       for (wait, frames, bucket), count in chains.items()],
-        }) + "\n")
+            chains[(sample.wait, shown_chain(sample.frames), sample.bucket)] += sample.count
+        arguments.json.write_text(
+            json.dumps(
+                {
+                    "header": profile.header,
+                    "bucket_ms": bucket_ms,
+                    "start_unix_ns": profile.field("start_unix_ns"),
+                    "fields": ["kind", "library", "function", "thread", "space", "bucket", "count"],
+                    "rows": [
+                        [a.kind, a.library, a.function, a.thread, a.space, a.bucket, count]
+                        for a, count in (counts + outside).items()
+                    ],
+                    "hz": profile.field("hz"),
+                    "waits": dict(waits.most_common()),
+                    "chain_fields": ["wait", "frames", "bucket", "count"],
+                    "chains": [
+                        [wait, list(frames), bucket, count]
+                        for (wait, frames, bucket), count in chains.items()
+                    ],
+                }
+            )
+            + "\n"
+        )
     return 0
 
 

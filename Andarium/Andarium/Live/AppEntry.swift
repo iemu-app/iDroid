@@ -12,10 +12,14 @@ import UIKit
 /// environment (`Andarium/README.md#automation`).
 struct AppEntry {
     var overrides: LaunchOverrides
+    #if !NO_JIT
     private let jitDisplayFrame = JitDisplayFrame()
+    #endif
 
     @MainActor func attachJitDisplay(to window: UIWindow) {
+        #if !NO_JIT
         jitDisplayFrame.window = window
+        #endif
     }
     /// Whether this launch is the person's own, the only kind that announces
     /// the release notes with the ribbon and keeps their record. A launch
@@ -102,9 +106,11 @@ struct AppEntry {
     static func fromArguments(
         environment: [String: String], defaults: UserDefaults, store: VirtualMachineStore?
     ) -> AppEntry {
-        var entry = entry(for: resolve(
-            environment: environment, defaults: defaults, store: store,
-            processorCount: GuestProcessorLimit.vCPUs(physicalProcessorCount: ProcessInfo.processInfo.activeProcessorCount)))
+        var entry = entry(
+            for: resolve(
+                environment: environment, defaults: defaults, store: store,
+                processorCount: GuestProcessorLimit.vCPUs(
+                    physicalProcessorCount: ProcessInfo.processInfo.activeProcessorCount)))
         entry.defaults = defaults
         return entry
     }
@@ -121,7 +127,8 @@ struct AppEntry {
     /// before any model exists.
     nonisolated static func hubLocation() -> AndroidAppsHub.Location {
         // A query the system runs reaches here on any thread; the launch is read once, on the main thread.
-        let target = Thread.isMainThread
+        let target =
+            Thread.isMainThread
             ? MainActor.assumeIsolated { processResolution().target }
             : DispatchQueue.main.sync { MainActor.assumeIsolated { processResolution().target } }
         return hubLocation(for: target)
@@ -226,9 +233,12 @@ struct AppEntry {
     /// `freeSpace` is the space a run watches: the application's own reading
     /// (`freeStorageBytes`) unless a test supplies another.
     /// `environment` is the launch's unless a test supplies another.
+    /// `packagedKernel` is the release of the kernel the application carries
+    /// unless a test states another.
     func makeModel(
         freeSpace: @escaping @Sendable () -> UInt64 = { AppEntry.freeStorageBytes() },
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        packagedKernel: String? = AppEntry.packagedKernel
     ) -> AppModel {
         let launch = overrides
         let bundle = Bundle.main
@@ -251,10 +261,12 @@ struct AppEntry {
         if let systemFolder {
             do {
                 let manifest = try Data(contentsOf: systemFolder.appendingPathComponent(SystemFolder.manifest))
-                system = try SystemInfo(manifest: manifest, appVersion: version)
+                system = try SystemInfo(manifest: manifest, appVersion: version, packagedKernel: packagedKernel)
                 carried = try SystemFolder.release(in: systemFolder)
             } catch {
-                problem = String(localized: "This copy of \(AppName.display) does not carry a usable system: \(error.localizedDescription)")
+                problem = String(
+                    localized:
+                        "This copy of \(AppName.display) does not carry a usable system: \(error.localizedDescription)")
             }
         } else {
             problem = String(localized: "This copy of \(AppName.display) does not carry a system.")
@@ -270,10 +282,12 @@ struct AppEntry {
         }
         let storage = TwoDiskStorage(
             locations: locations,
-            release: carried?.identity ?? ReleaseIdentity(
-                releaseID: "unavailable", buildFingerprint: "unavailable", buildNumber: BuildNumber.oldest, securityPatch: "",
-                systemDiskSHA256: String(repeating: "0", count: 64)
-            ),
+            release: carried?.identity
+                ?? ReleaseIdentity(
+                    releaseID: "unavailable", buildFingerprint: "unavailable", buildNumber: BuildNumber.oldest,
+                    securityPatch: "",
+                    systemDiskSHA256: String(repeating: "0", count: 64)
+                ),
             releaseDirectory: systemFolder ?? locations.directory
         )
         // What the last process left half done in the snapshots (a restore, a
@@ -289,7 +303,10 @@ struct AppEntry {
         do {
             guest = try storage.load()
         } catch {
-            problem = problem ?? String(localized: "The virtual machine\u{2019}s settings could not be read: \(error.localizedDescription)")
+            problem =
+                problem
+                ?? String(
+                    localized: "The virtual machine\u{2019}s settings could not be read: \(error.localizedDescription)")
         }
         // A stored memory size above the bound of its vCPU count comes down to
         // it; a size the launch states stays as stated.
@@ -302,18 +319,22 @@ struct AppEntry {
         model.machines = makeSwitcher(for: model)
         // An iPhone's guest follows the device's orientation; a harness launch
         // may state it for another device.
-        model.followsDeviceOrientation = launch.followsDeviceOrientation
+        model.followsDeviceOrientation =
+            launch.followsDeviceOrientation
             ?? (UIDevice.current.userInterfaceIdiom == .phone)
         // Which screens the guest's display can cover, for the shape Android is
         // told of (`DeviceScreens`).
         model.hardwareModel = DeviceScreens.modelIdentifier(
             machine: Self.hardwareMachine(), environment: ProcessInfo.processInfo.environment)
-        #if !targetEnvironment(simulator)
+        #if !targetEnvironment(simulator) && !NO_JIT
         // A build on an iPhone or an iPad, Debug or Release, can run the guest
         // on the JIT engine when a debugger prepares its memory; the iPad app
-        // on a Mac or a Vision Pro cannot, and the Simulator is not here.
+        // on a Mac or a Vision Pro cannot, the Simulator is not here, and a
+        // build without the JIT (`NO_JIT`) has no debugger to call.
         model.jitAvailable = JitStatus.available(simulator: false, host: model.padAppHost)
-        if model.jitAvailable { model.stikDebug = .live }
+        // A build whose gate counts no attached debugger as serving (Debug
+        // without `ANDARIUM_JIT_DEBUGGER=1`) is offered no call to make.
+        if model.jitAvailable { model.stikDebug = JitDebugger().offering(.live) }
         #endif
         // The resolution is the person's choice where they made one (a Retina
         // mode an earlier version stored is none), else the choice nearest 1.5
@@ -331,7 +352,8 @@ struct AppEntry {
         // (and carries over what the earlier switch stored), unless the launch
         // is a harness's and decides for its run alone
         // (`ScreenAreaPreference.launch`).
-        let area = ScreenAreaPreference().launch(automated: !Self.isPersonsLaunch(overrides: launch, environment: environment))
+        let area = ScreenAreaPreference().launch(
+            automated: !Self.isPersonsLaunch(overrides: launch, environment: environment))
         model.screenArea = launch.screenArea ?? area.area
         model.screenAreaDecidedByLaunch = !area.keepsChanges
         model.session.showStats = stats.showOnScreen
@@ -353,9 +375,9 @@ struct AppEntry {
             stated: HeatLimitLaunch.stated(in: environment))
         model.heatLimitOn = heat.isOn
         model.heatLimitDecidedByLaunch = !heat.keepsChanges
-        // Home's "120 Hz" is the person's last choice, off at first, unless the
-        // launch is a harness's and decides for its run alone
-        // (`HighRefreshPreference`).
+        // The Display sheet's "120 Hz" is the person's last choice, off at
+        // first, unless the launch is a harness's and decides for its run
+        // alone (`HighRefreshPreference`).
         let refresh = HighRefreshPreference().launch(
             automated: !launch.isEmpty || ThermalOverride.stated(in: environment) != nil,
             stated: HighRefreshLaunch.stated(in: environment))
@@ -400,7 +422,8 @@ struct AppEntry {
         ExitReports.shared.start(keepingIn: installDirectory)
         if carried != nil {
             // A harness launch of an isolated instance may state the free space.
-            let watched = launch.instance == nil
+            let watched =
+                launch.instance == nil
                 ? freeSpace : Self.harnessFreeSpace(in: locations.directory, fallback: freeSpace)
             if launch.instance != nil {
                 Self.answerSpaceScreenFromHarness(model: model, directory: locations.directory)
@@ -422,18 +445,20 @@ struct AppEntry {
             // "Start in safe mode" is offered only where the start can ask for
             // it: KernelSU's switch has a safe mode of its own, and Magisk's
             // needs an image that turns the argument on.
-            model.rootSafeModeAvailable = carried?.root?.kernelSU != nil
+            model.rootSafeModeAvailable =
+                carried?.root?.kernelSU != nil
                 || (carried?.root != nil && carried?.bootOptions.safeMode == true)
             runtime.bluetoothOffered = carried?.bootOptions.bluetooth == true
             // A release that names `edges` takes the screen's shape at boot: the start tells it (`AppModel.edgesToldAtBoot`).
             model.releaseTakesEdgesAtBoot = carried?.bootOptions.edges == true
             // The boot that told it and did not reach Android's completion is remembered across a relaunch.
-            model.edgesBootMarker = model.releaseTakesEdgesAtBoot
+            model.edgesBootMarker =
+                model.releaseTakesEdgesAtBoot
                 ? PauseMarker(url: recordsDirectory.appendingPathComponent("edges-boot.json")) : nil
             // Home shows the Bluetooth row only in a build that has it, for a release that names it, in a launch that
             // offers Bluetooth LE (`AppModel.bluetoothOffered`).
             model.bluetoothReleaseOffers = BluetoothFeature.offered(byRelease: runtime.bluetoothOffered)
-            // Home shows the Clipboard row only for a release that names it (`AppModel.clipboardOffered`).
+            // Only a release that names the clipboard gives a run its bridge (`AppModel.clipboardOffered`).
             runtime.clipboardOffered = carried?.bootOptions.clipboard == true
             runtime.speechOffered = system.supportsHostSpeech
             if Self.isPersonsLaunch(overrides: launch, environment: environment) {
@@ -458,6 +483,7 @@ struct AppEntry {
             model.location?.refresh()
             model.camera?.refresh()
             model.bluetooth?.refresh()
+            #if !NO_JIT
             // A guest the launch is about to make is the one the debugger
             // prepares for once the first screen has rendered.
             let offered = Self.launchGuest(launch, on: model)
@@ -468,7 +494,9 @@ struct AppEntry {
                 guard let model, model.phase == .home else { return }
                 model.prepareJitIfAttached(replacingGuest: launch.erase)
             }
+            #endif
         }
+        stateUpdateSource(on: model)
         announceWhatsNew(
             on: model, hasGuest: guest != nil, vCPUs: guest?.cores ?? host.processorCount)
         model.appUpdate = makeAppUpdate(on: model)
@@ -513,8 +541,10 @@ struct AppEntry {
         let heat = HeatLimitPreference().launch(automated: true, stated: HeatLimitLaunch.stated(in: environment))
         model.heatLimitOn = heat.isOn
         model.heatLimitDecidedByLaunch = true
-        model.highRefreshOn = HighRefreshPreference().launch(
-            automated: true, stated: HighRefreshLaunch.stated(in: environment)).isOn
+        model.highRefreshOn =
+            HighRefreshPreference().launch(
+                automated: true, stated: HighRefreshLaunch.stated(in: environment)
+            ).isOn
         model.highRefreshDecidedByLaunch = true
         model.sideKeysIdleOpacity = SideKeysPreference().launch(automated: true).idleOpacity
         model.sideKeysIdleOpacityDecidedByLaunch = true
@@ -529,7 +559,8 @@ struct AppEntry {
         // against a stand-in for the guest's HAL, which says what Android
         // would be told in the probe's log.
         let thermalStated = ThermalOverride.stated(in: environment) != nil
-        let hal = thermalStated
+        let hal =
+            thermalStated
             ? ThermalProbeHal { [weak probe] severity in
                 DispatchQueue.main.async { MainActor.assumeIsolated { probe?.record("heat told \(severity)") } }
             } : nil
@@ -611,6 +642,10 @@ struct AppEntry {
         (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap { Int($0) }
     }
 
+    /// The release of the kernel inside the runtime framework this build
+    /// embeds, read once: nil where it cannot be read.
+    nonisolated static let packagedKernel = PackagedKernel.release(inFrameworks: Bundle.main.privateFrameworksURL)
+
     private static func appVersion(_ bundle: Bundle) -> String {
         let short = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
@@ -621,9 +656,10 @@ struct AppEntry {
     /// shared with darwinfs, so any path would do). A harness launch's
     /// isolated `instance` lives beside it.
     nonisolated static func guestDirectory(instance: String? = nil) -> URL {
-        let library = (try? FileManager.default.url(
-            for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )) ?? FileManager.default.temporaryDirectory
+        let library =
+            (try? FileManager.default.url(
+                for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+            )) ?? FileManager.default.temporaryDirectory
         if let instance {
             return library.appendingPathComponent("TestGuests", isDirectory: true)
                 .appendingPathComponent(instance, isDirectory: true)
@@ -638,9 +674,10 @@ struct AppEntry {
         if instance != nil {
             return guestDirectory(instance: instance).appendingPathComponent("Shared storage", isDirectory: true)
         }
-        return (try? FileManager.default.url(
-            for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )) ?? guestDirectory().appendingPathComponent("Shared storage", isDirectory: true)
+        return
+            (try? FileManager.default.url(
+                for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+            )) ?? guestDirectory().appendingPathComponent("Shared storage", isDirectory: true)
     }
 
     /// `Library/Application Support/`, for the application's own small files.
@@ -787,7 +824,7 @@ enum DisplayOptionsStore {
 
     static func load(from defaults: UserDefaults = .standard) -> DisplayOptions {
         guard let data = defaults.data(forKey: key),
-              let options = try? JSONDecoder().decode(DisplayOptions.self, from: data)
+            let options = try? JSONDecoder().decode(DisplayOptions.self, from: data)
         else { return DisplayOptions() }
         return options
     }
@@ -844,10 +881,11 @@ enum SystemFolder {
             manifest: Data(contentsOf: folder.appendingPathComponent(manifest)), layout: layoutData
         )
         guard let object = try JSONSerialization.jsonObject(with: layoutData) as? [String: Any],
-              let system = object["system_disk"] as? [String: Any],
-              let declared = (system["size_bytes"] as? NSNumber)?.uint64Value, declared > 0
+            let system = object["system_disk"] as? [String: Any],
+            let declared = (system["size_bytes"] as? NSNumber)?.uint64Value, declared > 0
         else { throw Problem.missing("the system disk's size in \(layout)") }
-        let actual = UInt64((try? folder.appendingPathComponent(systemDisk).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let actual = UInt64(
+            (try? folder.appendingPathComponent(systemDisk).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         guard actual == declared else { throw Problem.sizeDiffers(declared: declared, actual: actual) }
         let manifestData = try Data(contentsOf: folder.appendingPathComponent(manifest))
         return Release(

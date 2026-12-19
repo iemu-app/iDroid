@@ -16,6 +16,7 @@ The contract is darwin/device/block/README.md.
 """
 
 from __future__ import annotations
+
 # Standalone runners must not leave source-adjacent bytecode caches.
 __import__("sys").dont_write_bytecode = True
 
@@ -38,9 +39,7 @@ SECTOR = 512
 # The guest names its disks in the order of the arguments: the root filesystem
 # is ubd0 and the system disk ubd1.
 SYSTEM_DEVICE = "ubdb"
-GPT_WARNING = re.compile(
-    r"GPT:|Alternate GPT|Primary GPT|invalid partition|corrupt", re.IGNORECASE
-)
+GPT_WARNING = re.compile(r"GPT:|Alternate GPT|Primary GPT|invalid partition|corrupt", re.IGNORECASE)
 
 
 class Failures:
@@ -53,9 +52,7 @@ class Failures:
 
     def raise_if_any(self, boot: str) -> None:
         if self.lines:
-            raise RuntimeError(
-                f"{boot}: " + "; ".join(self.lines)
-            )
+            raise RuntimeError(f"{boot}: " + "; ".join(self.lines))
 
 
 def tool(disk_tool: pathlib.Path, *arguments: object) -> subprocess.CompletedProcess:
@@ -126,8 +123,7 @@ def check_system_disk(guest: Guest, layout: dict, failures: Failures) -> None:
     found = partitions_of(guest, SYSTEM_DEVICE)
     failures.expect(
         set(found) == set(expected),
-        f"the system disk's partitions are {sorted(found)}, "
-        f"expected {sorted(expected)}",
+        f"the system disk's partitions are {sorted(found)}, expected {sorted(expected)}",
     )
     for name, partition in expected.items():
         if name not in found:
@@ -143,20 +139,19 @@ def check_system_disk(guest: Guest, layout: dict, failures: Failures) -> None:
             f"head -c {partition['size_bytes']} /dev/{node} | sha256sum", 60
         ).split()[0]
         failures.expect(digest == partition["sha256"], f"{name} hashes to {digest}")
-        stray = guest.check_command(
-            f"tail -c +{image + 1} /dev/{node} | tr -d '\\0' | wc -c", 60
-        ).strip().splitlines()[-1]
+        stray = (
+            guest.check_command(f"tail -c +{image + 1} /dev/{node} | tr -d '\\0' | wc -c", 60)
+            .strip()
+            .splitlines()[-1]
+        )
         failures.expect(stray == "0", f"{name} has {stray} nonzero bytes of padding")
     node = found.get("system", ("", 0, 0))[0]
     if node:
         written = guest.run_command(
-            f"dd if=/dev/zero of=/dev/{node} bs=4096 count=1 conv=notrunc "
-            "oflag=direct",
+            f"dd if=/dev/zero of=/dev/{node} bs=4096 count=1 conv=notrunc oflag=direct",
             30,
         )
-        failures.expect(
-            written.return_code != 0, "a write to the system disk succeeded"
-        )
+        failures.expect(written.return_code != 0, "a write to the system disk succeeded")
 
 
 def boot(
@@ -180,9 +175,7 @@ def power_off(guest: Guest, label: str) -> None:
     if not guest.shutdown(60):
         raise RuntimeError(f"{label}: the guest did not power off")
     if guest.return_code != 0:
-        raise RuntimeError(
-            f"{label}: the emulator exited with status {guest.return_code}"
-        )
+        raise RuntimeError(f"{label}: the emulator exited with status {guest.return_code}")
 
 
 def main() -> int:
@@ -201,9 +194,13 @@ def main() -> int:
         root = pathlib.Path(scratch).resolve()
         subprocess.run(
             [
-                sys.executable, "-B", str(FIXTURE),
-                "--android-root", str(arguments.android_root.resolve()),
-                "--output", str(root / "fixture"),
+                sys.executable,
+                "-B",
+                str(FIXTURE),
+                "--android-root",
+                str(arguments.android_root.resolve()),
+                "--output",
+                str(root / "fixture"),
             ],
             check=True,
             stdin=subprocess.DEVNULL,

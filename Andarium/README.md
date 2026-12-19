@@ -29,7 +29,8 @@ views both targets build in `../GuestHost/UI`.
 
 `Andarium.xcodeproj/project.xcproj` uses Xcode 27's JSON format; run
 `xcrun xcprojformatter --update Andarium/Andarium.xcodeproj` after any hand
-edit. All configurations inherit from `Config/Andarium.xcconfig`, which
+edit. All configurations inherit from `Config/Andarium.xcconfig` (Release from
+`Config/Release.xcconfig`, which AltStore includes), which
 includes `../GuestHost/Config/Signing.xcconfig`; the signing team stays in the
 ignored `Signing.local.xcconfig`
 ([`GuestHost/README.md`](../GuestHost/README.md#signing)).
@@ -74,7 +75,9 @@ is `NO` in `Config/Info.plist`.
   stay fixed.
 - **iPad:** full-screen or windowed, host drives rotation (Android stays at
   rotation 0, display follows the scene, sensor axes follow interface
-  orientation via `MotionMount` / `SessionOrientationPolicy`).
+  orientation via `MotionMount` / `SessionOrientationPolicy`). Home draws one
+  column, or two where its space is wider than tall (`HomeArrangement`); a
+  sheet, an alert or the keyboard over it never changes that.
 - **Folding iPhone:** cover display behaves as an iPhone; inner display behaves
   as an iPad, splitting Home/sheets around the hinge when bent and using a
   laptop deck pose when bent sideways (`FoldLayout.swift`, `FoldSceneReader`).
@@ -168,7 +171,7 @@ Simulator destinations and Mac Designed-for-iPad derived-data rules.
 
 ### Configurations
 
-Both Debug and Release support launch automation variables, harness console
+Debug, Release and AltStore support launch automation variables, harness console
 reports, and copy-mode document picking (`Shared/CopyDocumentPicker.swift`,
 enforced by the "Check document pickers" build phase running
 [`scripts/check-document-pickers.py`](scripts/check-document-pickers.py),
@@ -182,7 +185,23 @@ Release is used by Archive (`xcodebuild -project Andarium/Andarium.xcodeproj
 [`scripts/app-icon.py`](scripts/app-icon.py) generates (`--verify` compares
 it; `andarium-app-icon`); the same script writes
 `Shared/AppMarkGeometry.swift`, from which `AppMark` draws the icon in the
-app's own screens. On Release install/archive actions, two gates run:
+app's own screens.
+
+AltStore, for the AltStore PAL marketplace, is archived by the
+`AndariumAltStore` scheme. `Config/AltStore.xcconfig` includes Release and
+differs in these ways only: the bundle identifier is Release's with `.pal`
+appended, the `ALTSTORE` and `NO_JIT` conditions leave out `JitDebugger`, the
+StikDebug link, every JIT surface of the app (Home's row and card, the boot
+question, the Stats tag) and the `stikdebug` scheme of `Info.plist`, the files
+that hold the JIT's words (`JIT.xcstrings`, `WhatsNewJIT.xcstrings`,
+`WhatsNewJIT.json`) are not in the bundle, there is no update notice (so no
+`altstore` or `sidestore` scheme), What's New lists no entry about a feature
+the build lacks, and every feedback report names the configuration and the
+install source `AltStore PAL` without the picker. The runtime frameworks are
+Release's: the JIT engine inside them, GuestHostCore's `Jit/` sources and the
+loader's JIT entry points remain, and nothing in the application turns JIT on.
+
+On Release and AltStore install/archive actions, two gates run:
 
 - [`scripts/check-embedded-artifacts.py`](../scripts/check-embedded-artifacts.py)
   verifies the accepted Android release, kernel (neutral `kernarium@kernarium`
@@ -217,7 +236,7 @@ request to Open-Meteo.
 
 ### Send feedback
 
-Compiled in under `FEEDBACK_MAIL` (Debug and Release) only when ignored
+Compiled in under `FEEDBACK_MAIL` (every configuration) only when ignored
 `Config/Feedback.local.xcconfig` (copied from `.example`) sets
 `FEEDBACK_RECEIVER` into `Info.plist` (tests/captures pass
 `FEEDBACK_ADDRESS=feedback@example.com` on the `xcodebuild` command line;
@@ -234,23 +253,25 @@ retained after the sheet closes.
 
 ### Follow developer on X
 
-Compiled in under `FOLLOW_X` in Release builds only when ignored
+Compiled in under `FOLLOW_X` in Release and AltStore builds only when ignored
 `Config/Developer.local.xcconfig` sets `DEVELOPER_X_HANDLE` (handle only, never
 a URL) and ignored `Config/Local/x-logo.svg` is present (neither is tracked;
 build and archive gates verify both). Debug tests/captures enable it with
-`FOLLOW_X_HANDLE=example_handle` (using `XLogoGlyph.xcassets`, or
-`FOLLOW_X_LOGO_SOURCE=local`). Passive `openURL` row in Info with no tracking,
-badge or stored state (`Shared/FollowX/`, `FollowX` string table).
+`FOLLOW_X_HANDLE=example_handle` (drawing the stand-in cross of
+`XLogoGlyph.xcassets`, or the maker's logo with `FOLLOW_X_LOGO_SOURCE=local`).
+Passive `openURL` row in Info with no tracking, badge or stored state
+(`Shared/FollowX/`, `FollowX` string table).
 
 ### Update notice
 
 Uses [GuestHost's Update notice](../GuestHost/README.md#update-notice).
-Compiled in under `UPDATE_NOTICE` in Release builds only when ignored
-`GuestHost/Config/Update.local.xcconfig` names a host (Debug tests pass
-`UPDATE_SOURCE_HOST` / `UPDATE_SOURCE_PATH`; `AndariumPreview` uses a mock
+Compiled in under `UPDATE_NOTICE` in Release builds only (AltStore has none)
+when ignored `GuestHost/Config/Update.local.xcconfig` names a host (Debug tests
+pass `UPDATE_SOURCE_HOST` / `UPDATE_SOURCE_PATH`; `AndariumPreview` uses a mock
 file). Adds `altstore` and `sidestore` to `LSApplicationQueriesSchemes` (every
-build declares `stikdebug`), checks at most once daily on Home when idle and
-never during runs, tests, or Low Data Mode (`Live/AppUpdateLaunch.swift`).
+build declares `stikdebug` but AltStore), checks at most once daily on Home when
+idle and never during runs, tests, or Low Data Mode
+(`Live/AppUpdateLaunch.swift`).
 
 ### Home toolbar menu
 
@@ -393,7 +414,14 @@ controls are gated on runtime `Capabilities`.
   `Localization/WhatsNew.xcstrings` (`WhatsNewRules`, `WhatsNewStore`); a note
   names the application as `%@`. Home
   shows a launch-limited ribbon for eligible device/feature entries up to the
-  current build, suppressed in harness/test launches.
+  current build, suppressed in harness/test launches. An entry names the
+  feature it is about in its `requirement`; Info's history and the ribbon leave
+  out an entry about a feature the build lacks (`WhatsNewFeature.decidedByBuild`:
+  the JIT, the update notice, and text to speech, which the Android release
+  carries as `SystemInfo.supportsHostSpeech`). The notes about the JIT are an
+  addition file, `Shared/WhatsNewJIT.json` (`WhatsNewAddition`), with its own
+  table, which the AltStore configuration leaves out; its entries join a
+  release or take the place of one of its entries.
 
 ## Runtime
 
@@ -454,22 +482,33 @@ show the end screen and require reopening the app.
   vsock 5557 (`HapticsProtocol`) while foregrounded; controlled by the
   per-guest Haptics switch or `ANDARIUM_HAPTICS=0` (neither governs game
   controller rumble).
-- **Clipboard.** Copies text between Android and the device's pasteboard over
-  vsock 5562 (`ClipboardProtocol`, state machine `ClipboardHost`, run glue
-  `ClipboardSync`). The per-guest Clipboard switch on Home and a release that
-  offers it fix the run's capability at start. Android's copies are written
-  while the app is in front. A sensitive one is written with iOS's local-only
-  and two-minute expiry options: the app requests that handling, and what
-  another device of the same account receives is iOS's to decide. The device's
-  pasteboard is read only where the person pastes: Cmd-V on a hardware
-  keyboard or Settings' system Paste control. A paste that cannot be made and a
-  tap of the control that went through each show a short notice. The link's
-  deadlines and its retry run only while the guest can be asked, in front or
-  kept running behind the screen for media (`PauseController.guestCanBeAsked`,
-  followed by `ClipboardSync`). Each resume gives a deadline its whole time
-  again and retries a waiting connection at once, so a pause does not end a
-  stream that survives it. Android's own autosuspend raises no signal and is
-  not covered.
+- **Clipboard.** Sends text copied on the device to Android over vsock 5562
+  (`ClipboardProtocol`, state machine `ClipboardHost`, run glue
+  `ClipboardSync`), in every run of a release that offers the clipboard.
+  Automatic sync is not offered (`ClipboardFeature`): Home has no Clipboard
+  switch, and the text Android reports is dropped on arrival, never written to
+  the device. Where sync is offered, the per-guest switch decides at start
+  whether Android's copies are written while the app is in front, a sensitive
+  one with iOS's local-only and two-minute expiry options (the app requests
+  that handling, and what another device of the same account receives is iOS's
+  to decide). The device's pasteboard is read only where the person pastes:
+  the system Paste control on a card over the session, which offers each new
+  copy made on the device (found from the pasteboard's change count and
+  whether it holds text, never by reading it; a copy made before the run is
+  not offered). The card goes after 8 seconds (not while VoiceOver or Switch
+  Control runs), on a tap or a close, when the next copy brings its own, or
+  when the app leaves the front. iOS pastes without a prompt only from an
+  opaque, uncovered control, so nothing over or around the card fades, covers
+  or scales it, and an offer closes open side keys. A card for whose control
+  iOS reports no size goes, as iOS draws that control blank. A paste that cannot be made and a tap of the control that went
+  through each show a short notice. Command-V is not claimed: keys go to
+  Android as typed.
+  The link's deadlines and its retry run only while the guest can be asked, in
+  front or kept running behind the screen for media
+  (`PauseController.guestCanBeAsked`, followed by `ClipboardSync`). Each
+  resume gives a deadline its whole time again and retries a waiting
+  connection at once, so a pause does not end a stream that survives it.
+  Android's own autosuspend raises no signal and is not covered.
 - **Speech.** An Android release that offers speech protocol version 1 can
   render speech with installed host voices over vsock 5564. The app sends the
   synthesized samples back to Android for playback. Speech has no app
@@ -483,9 +522,9 @@ show the end screen and require reopening the app.
 - **Heat and 120 Hz.** Reports only iOS `critical` thermal state over vsock
   5559 (`ThermalProtocol`, hysteresis in `ThermalPolicy`) to cap guest frame
   rate unless Settings' "When hot" is set to Full frame rate
-  (`HeatLimitPreference`, `ANDARIUM_HEAT_LIMIT`). Home offers "120 Hz"
-  (`HighRefreshPreference`, `ANDARIUM_HIGH_REFRESH`) on `>= 100 Hz` screens
-  whose boot size fits EDID
+  (`HeatLimitPreference`, `ANDARIUM_HEAT_LIMIT`). The Display sheet offers
+  "120 Hz" (`HighRefreshPreference`, `ANDARIUM_HIGH_REFRESH`) on `>= 100 Hz`
+  screens, at the resolution ticked, where the boot size fits EDID
   ([Display refresh rate](../Kernarium/README.md#display-refresh-rate)),
   throttling to 60 Hz (`MODERATE`) in Low Power Mode or on `< 100 Hz` displays.
 - **Game controllers.** Foreground-only HID relay over vsock 5558
@@ -592,9 +631,11 @@ show the end screen and require reopening the app.
   screen is read as the nearest one. Native host allocations share the iOS
   process memory limit.
 - **JIT and AOT.** On iPhone/iPad (never Simulator, Mac, or Vision Pro), Home's
-  JIT status prepares executable memory when StikDebug attaches (or via
+  JIT status (absent from the AltStore configuration) prepares executable memory
+  when StikDebug attaches (or via
   `stikdebug://enable-jit`, `Jit.swift`, `JitDebugger.swift`; Debug builds
-  require `ANDARIUM_JIT_DEBUGGER=1` and Release builds honor `=0` for Xcode),
+  require `ANDARIUM_JIT_DEBUGGER=1` and Release builds honor `=0` for Xcode;
+  a build whose launch counts no attached debugger offers no "Turn on JIT"),
   falling back to gadgets when unprepared; JIT cold code runs slower on
   startup/app launches than gadgets
   ([cold code](../darwin/cpu/arm64/jit/README.md#cold-code)). A start by a
@@ -716,8 +757,9 @@ show the end screen and require reopening the app.
   `NetworkAccessWatcher` (`NWPathMonitor`) surfaces iOS cellular/Wi-Fi denials
   and informs the runtime; system memory-pressure levels show no app notice.
   In-session notices use opaque high-contrast cards (`Shared/NoticeBacking.swift`).
-  `PreviousSession`, `ExitReports` (MetricKit), and `StallRecord` +
-  `GuestProcFiles` attach bounded, identifier-masked records to bug reports.
+  `PreviousSession`, `ExitReports` (MetricKit), `StallRecord`,
+  `GraphicsWaitRecord` and `GuestProcFiles` attach bounded, identifier-masked
+  records to bug reports.
 
 ## Android operations
 
@@ -834,27 +876,54 @@ embedded) and their digest is verified at archive time.
 ## Languages
 
 Supported in English, Simplified Chinese, Traditional Chinese (Taiwan),
-Japanese and Spanish (Spain) via String Catalogs (`Localization/`,
+Japanese, Spanish (Spain) and Arabic via String Catalogs (`Localization/`,
 `AndariumCore`, and conditional `JIT`, `Feedback`, `FollowX` tables excluded
 when their feature is absent). The language set belongs to the application:
-`scripts/localization.py` holds Andarium's catalogs and project to these five
-(a sixth language, or a catalog the script does not list, fails the check), and
+`scripts/localization.py` holds Andarium's catalogs and project to these six
+(a seventh language, or a catalog the script does not list, fails the check), and
 another application's catalogs keep their own; the shared GuestHostCore catalog
-follows Andarium's five. A text that names the application takes the name as
+follows Andarium's six. A text that names the application takes the name as
 an argument (`AppName.display`) and never writes it.
 Terminology rules: "virtual machine" = 虚拟机 / 虛擬機器 / 仮想マシン /
-máquina virtual; "profile" = 环境 / 環境 / プロファイル / perfil (not 配置文件,
-設定檔 or 个人资料, which read as a settings file or as personal data);
+máquina virtual / الجهاز الافتراضي; "profile" = 环境 / 環境 / プロファイル /
+perfil / بيئة (not 配置文件, 設定檔 or 个人资料, which read as a settings file
+or as personal data, nor ملف شخصي);
 Simplified Chinese uses 存储空间 for guest storage (keeping
 Apple's 储存空间 for iOS Settings), uses 你, omits spaces around Latin text, and
 keeps spaces before numeric units; Spanish uses the informal tú and says ordenador
-and instantánea (snapshot); Apple's capability names (Increased Memory Limit,
+and instantánea (snapshot); Arabic is Modern Standard Arabic in the words of
+Apple's own iOS, addresses no one by gender (a verbal noun or an impersonal
+form, never a command), has the six plural categories and a count in words
+for zero, one and two, writes Western digits and « » quotes, starts a line
+that opens with Latin, a digit or an argument with a right-to-left mark and
+isolates every `%@` with U+2068 and U+2069 (a Latin name with its argument,
+"iOS %@", as one piece) so names, versions and paths read in order, and keeps
+a number with its Latin unit by a no-break space (U+00A0, which the check
+requires); Apple's capability names (Increased Memory Limit,
 Extended Virtual Addressing), the unit "dpi" and the label "Root" stay English
 in every language (`required` in `Localization/english-only.json`; the check
 fails a value that translates them, or holds one only inside a longer word);
 logs, bug reports and technical identifiers stay English.
 Cards/alerts and the failure screen's headline and text pass
 `String.keepingTogether` (`LineBreaksTests`).
+
+Right-to-left languages mirror the interface (navigation, rows, chevrons,
+menus, progress), but not the Android picture and its touch mapping, nor the
+side keys and fold hinge, whose sides are physical edges of the device. A view
+that belongs to the guest applies `physicalSides()` (`PhysicalLayout.swift`) and
+sets its text back to the reading direction with `readingDirection(_:)`; a
+graph with time (`Sparkline`) runs left to right, and a license text and the
+details block of a feedback mail start at the left. The ruler (`GuestRuler`)
+mirrors as a slider does: its values rise from right to left, and its drawing,
+drag, taps and VoiceOver's adjust agree; the rail of a profile tree
+(`RailCanvas`) stands where the text starts. A symbol that points the way
+(`chevron.forward`, `arrow.up.forward`) follows the language; `chevron.right`
+and `arrow.up.right` do not. A line the code builds from Arabic words and a
+figure with its Latin unit goes through `MixedDirectionText.line`, which
+isolates each piece and starts the line right to left in such a language and
+changes nothing in another.
+`RightToLeftUITests` compares the Android picture, the side keys, the ruler and
+the profiles' rails in English and Arabic.
 
 Validation gate: `scripts/localization.py check` and, after building `Andarium`
 and `AndariumPreview` with `SWIFT_EMIT_LOC_STRINGS=YES
@@ -878,7 +947,9 @@ runner and the JIT debugger refuse an Andarium launch that names none
 (`ANDARIUM_GUEST_INSTANCE`), and so does the UI automation script's `launch`
 unless it says `--ordinary-vm`. The device
 [Android runner](../tests/perf/run_ios_device_android.py) pairs with the
-[JIT debugger](../tests/integration/support/ios_jit_debugger.py).
+[JIT debugger](../tests/integration/support/ios_jit_debugger.py). With
+`--authorized-adb` the runner also supports release runtimes when the named
+test guest already trusts the shared adb server's key.
 
 On Apple silicon Macs, launch via `xcodebuild test -scheme Andarium -destination
 'platform=macOS,variant=Designed for iPad'

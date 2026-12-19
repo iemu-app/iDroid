@@ -20,13 +20,16 @@ runners' ``--haptics``) leaves the person's own Haptics switch in charge.
 """
 
 from __future__ import annotations
+
 # Imported support must not leave source-adjacent bytecode caches.
 __import__("sys").dont_write_bytecode = True
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 import pathlib
+import plistlib  # noqa: E402
 import re
+from xml.parsers.expat import ExpatError  # noqa: E402
 
 import aot_start
 import ios_device
@@ -53,7 +56,11 @@ APPLICATION_ACTIVE_LINE = "Andarium: application active"
 APPLICATION_INACTIVE_LINE = "Andarium: application inactive"
 # Only the automation runtime reads the authorization setting, so its name in
 # the Android runtime's binary identifies that build.
-AUTOMATION_SYMBOL = b"KERNARIUM_ANDROID_ADB_AUTH"
+ADB_AUTH_SETTING = "KERNARIUM_ANDROID_ADB_AUTH"
+AUTOMATION_SYMBOL = ADB_AUTH_SETTING.encode()
+# "1", and nothing else, erases the test guest before its start
+# (LaunchOverrides in Andarium/AndariumCore/Sources/AndariumCore/Launch.swift).
+ERASE_SETTING = "ANDARIUM_ERASE"
 ANDROID_RUNTIME_FRAMEWORKS = ("KRuntime_Android_6_18_4K",)
 # Limits.runtimeMemoryRangeMiB caps requests at 1 TiB. The device may offer
 # less, in which case Andarium refuses an explicit size above its ceiling.
@@ -105,11 +112,23 @@ def require_automation_app(app: pathlib.Path) -> None:
             )
 
 
+def require_launched_identifier(app: pathlib.Path) -> None:
+    """Refuse an application the run would not launch: one of another
+    identifier installs beside the one the runner launches, and the run would
+    measure that one."""
+    try:
+        with (app / "Info.plist").open("rb") as stream:
+            identifier = plistlib.load(stream).get("CFBundleIdentifier")
+    except (OSError, ValueError, ExpatError, AttributeError) as error:
+        raise AndariumError(f"cannot read the Info.plist of {app}: {error}") from None
+    if identifier != BUNDLE_ID:
+        raise AndariumError(f"{app} is {identifier!r}, but the runner launches {BUNDLE_ID!r}")
+
+
 def application_is_active(transcript: str) -> bool:
     """Whether the console's last word on focus is that it is active (or it
     has said nothing, as a launch that never lost focus does)."""
-    return (transcript.rfind(APPLICATION_INACTIVE_LINE)
-            <= transcript.rfind(APPLICATION_ACTIVE_LINE))
+    return transcript.rfind(APPLICATION_INACTIVE_LINE) <= transcript.rfind(APPLICATION_ACTIVE_LINE)
 
 
 def require_adb_authorization_off(transcript: str) -> None:
@@ -128,8 +147,9 @@ def aot_asked(settings: Mapping[str, str]) -> bool | None:
     return aot_start.asked(settings.get(AOT_SETTING))
 
 
-def aot_record(settings: Mapping[str, str], transcript: str, final: bool = True,
-               booted: str = "") -> dict[str, object]:
+def aot_record(
+    settings: Mapping[str, str], transcript: str, final: bool = True, booted: str = ""
+) -> dict[str, object]:
     """What a run asked of the ahead-of-time component and what the console
     says it got at each start (a restart is another start), so that every
     result records whether it was entered. `final` is for a console that will
@@ -168,12 +188,13 @@ def launches_andarium(bundle_id: str, process_name: str) -> bool:
     """Whether a launch is Andarium's: it names Andarium's identifier, or what
     it launches is Andarium.app, which a copy signed under another identifier
     still is. The case of either name does not matter."""
-    return (bundle_id.casefold() == BUNDLE_ID.casefold()
-            or process_name.casefold() == APPLICATION.process_name.casefold())
+    return (
+        bundle_id.casefold() == BUNDLE_ID.casefold()
+        or process_name.casefold() == APPLICATION.process_name.casefold()
+    )
 
 
-def require_test_instance(
-        settings: Mapping[str, str], option: str) -> None:
+def require_test_instance(settings: Mapping[str, str], option: str) -> None:
     """Refuse a harness launch that names no test guest, ``option`` being how
     the caller's tool states a setting: such a launch opens the device's
     ordinary virtual machine."""
@@ -181,7 +202,8 @@ def require_test_instance(
         raise AndariumError(
             "a harness launch of Andarium uses a test guest, never the "
             f"ordinary virtual machine: give {option} {INSTANCE_SETTING}=NAME "
-            "(1 to 64 letters, digits, - or _)")
+            "(1 to 64 letters, digits, - or _)"
+        )
 
 
 def settings_for(
@@ -194,6 +216,7 @@ def settings_for(
     host_port: int,
     haptics: bool = False,
     jit_debugger: bool = False,
+    adb_authorized: bool = False,
     extra: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The application settings for one run, without the child prefix.
@@ -205,6 +228,11 @@ def settings_for(
     The runtime's authorization setting is off because nobody is at the
     screen to answer the prompt; the guest's adbd listens on ``host_port`` of
     the device's loopback alone, where the guest's host sockets put it.
+    ``adb_authorized`` says the guest's data already trusts the adb server's
+    key (the prompt was answered once with "Always allow"): the launch then
+    states no authorization setting, which is how a release runtime, the only
+    one a published package carries, is started. An erase would remove that
+    trust, so the two are refused together.
     An automated run keeps the phone silent: the guest's haptics are off for
     it (``HAPTICS_SETTING``) unless ``haptics`` says the run tests them.
     """
@@ -213,8 +241,7 @@ def settings_for(
     low, high = MEMORY_MIB_RANGE
     if not low <= memory_mib <= high or memory_mib % MEMORY_MIB_STEP:
         raise AndariumError(
-            f"guest memory is {low} to {high} MiB in "
-            f"{MEMORY_MIB_STEP} MiB steps, not {memory_mib}"
+            f"guest memory is {low} to {high} MiB in {MEMORY_MIB_STEP} MiB steps, not {memory_mib}"
         )
     if cpus < 1:
         raise AndariumError(f"not a vCPU count: {cpus}")
@@ -224,8 +251,9 @@ def settings_for(
         "KERNARIUM_GUEST_MEMORY_MIB": str(memory_mib),
         "KERNARIUM_EXECUTION_ENGINE": engine,
         "KERNARIUM_ANDROID_ADB_TCP": str(validate_port(host_port)),
-        "KERNARIUM_ANDROID_ADB_AUTH": "0",
     }
+    if not adb_authorized:
+        settings[ADB_AUTH_SETTING] = "0"
     if engine == "jit":
         # A device's engine is Andarium's JIT setting: the JIT where a debugger
         # prepared its memory and the gadgets otherwise, so the runtime's own
@@ -238,18 +266,24 @@ def settings_for(
         # attached; the application tells an attached debugger to leave.
         settings[JIT_SETTING] = "0"
     if erase:
-        settings["ANDARIUM_ERASE"] = "1"
+        settings[ERASE_SETTING] = "1"
     if not haptics:
         settings[HAPTICS_SETTING] = HAPTICS_OFF
     for name, value in (extra or {}).items():
         if SETTING_NAME.fullmatch(name) is None:
             raise AndariumError(f"not an application setting: {name!r}")
         if name == HAPTICS_SETTING:
-            raise AndariumError(
-                f"{name} is the runner's haptics option, not a setting")
+            raise AndariumError(f"{name} is the runner's haptics option, not a setting")
+        if name == ADB_AUTH_SETTING:
+            raise AndariumError(f"{name} is the runner's authorized-adb option, not a setting")
         if name in settings:
             raise AndariumError(f"{name} is set by the runner's own options")
         settings[name] = value
+    if adb_authorized and settings.get(ERASE_SETTING) == "1":
+        raise AndariumError(
+            f"--authorized-adb cannot erase the test guest (--erase or {ERASE_SETTING}=1): "
+            "the erase removes the trust the run relies on"
+        )
     if jit_debugger:
         settings.setdefault(JIT_DEBUGGER_SETTING, "1")
     return settings
@@ -293,8 +327,6 @@ def thermal_record(transcript: str) -> dict[str, object]:
     return {
         "start": row(first.get("start")),
         "finish": row(finishes[-1] if finishes else None),
-        "changes": [
-            row(sample) for sample in samples if sample.phase == "change"
-        ],
+        "changes": [row(sample) for sample in samples if sample.phase == "change"],
         "complete": "start" in first and bool(finishes),
     }

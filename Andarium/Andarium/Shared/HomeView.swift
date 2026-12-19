@@ -13,6 +13,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     /// The notes zoom out of the ribbon and back into it.
     @Namespace private var whatsNewZoom
     let hints: ScreenHints
@@ -21,19 +22,18 @@ struct HomeView: View {
         @Bindable var model = model
         NavigationStack {
             GeometryReader { geo in
-                let wide = geo.size.width >= 700
+                let arrangement = HomeArrangement(size: geo.size)
+                let wide = arrangement != .narrow
                 Group {
                     if let fold = model.fold, let pages = HomePages(fold, frame: geo.frame(in: .global)) {
                         pagesLayout(pages)
                     } else {
                         ScrollViewReader { proxy in
                             ScrollView {
-                                if wide && geo.size.width > geo.size.height {
-                                    wideLayout
-                                } else if wide {
-                                    tallLayout
-                                } else {
-                                    narrowLayout
+                                switch arrangement {
+                                case .wide: wideLayout
+                                case .tall: tallLayout
+                                case .narrow: narrowLayout
                                 }
                             }
                             .onAppear {
@@ -44,6 +44,10 @@ struct HomeView: View {
                     }
                 }
             }
+            // Home has no field of its own, so a keyboard that a sheet or an
+            // alert brings up (docked or floating) neither shortens the space
+            // the arrangement is chosen from nor lifts Start.
+            .ignoresSafeArea(.keyboard)
             .background(Color(.systemGroupedBackground))
             // The control under the JIT status comes and goes with the wait:
             // the rows below it slide instead of jumping.
@@ -178,11 +182,23 @@ struct HomeView: View {
             }
         }
         if pages.upright {
+            // The fold is the display's own: the left page is `pages.first` wide in every language. A language
+            // that reads right to left puts the page read first on the right, so the pages swap places.
+            let reversed = layoutDirection == .rightToLeft
             HStack(spacing: 0) {
-                first.frame(width: pages.first)
+                if reversed {
+                    second.readingDirection(layoutDirection).frame(width: pages.first)
+                } else {
+                    first.frame(width: pages.first)
+                }
                 Color.clear.frame(width: pages.gap)
-                second.frame(width: pages.second)
+                if reversed {
+                    first.readingDirection(layoutDirection).frame(width: pages.second)
+                } else {
+                    second.frame(width: pages.second)
+                }
             }
+            .physicalSides()
         } else {
             VStack(spacing: 0) {
                 first.frame(height: pages.first)
@@ -259,7 +275,7 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Performance (120 Hz and JIT), right below Virtual machine, and Background
+    /// Performance (JIT), right below Virtual machine, and Background
     /// (what Android does when Andarium is left) below it.
     @ViewBuilder
     private var developmentSections: some View {
@@ -470,9 +486,11 @@ struct StartButton: View {
         .opacity(blocked ? 0.4 : 1)
         .disabled(blocked)
         .accessibilityIdentifier("home-start")
+        #if !NO_JIT
         // Home's call to StikDebug is waiting for a debugger: Start comes back
         // when it ends, and the JIT row says where the wait stands.
         .accessibilityHint(model.jitCoordinator.startWaitsForStikDebug ? JitStatusLook.waitingHint : "")
+        #endif
     }
 
     private var blocked: Bool {

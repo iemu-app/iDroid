@@ -9,6 +9,7 @@
 #include "../shared_backing.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
@@ -34,10 +35,24 @@
 namespace uml::memory {
 namespace {
 
+struct HostPageGeometry final {
+	std::uintptr_t size;
+	unsigned shift;
+};
+
+[[nodiscard]] const HostPageGeometry &host_page_geometry() noexcept
+{
+	/* The host page size is a power of two, as the slot masks also require. */
+	static const auto geometry = [] {
+		const auto size = static_cast<std::uintptr_t>(getpagesize());
+		return HostPageGeometry{size, static_cast<unsigned>(std::countr_zero(size))};
+	}();
+	return geometry;
+}
+
 [[nodiscard]] std::uintptr_t host_page_size() noexcept
 {
-	static const auto size = static_cast<std::uintptr_t>(getpagesize());
-	return size;
+	return host_page_geometry().size;
 }
 
 [[nodiscard]] std::uintptr_t host_slot_for(std::uintptr_t address) noexcept
@@ -752,6 +767,18 @@ NativeAddressSpace::NativeAddressSpace() noexcept
 {
 }
 
+NativeAddressSpace::WriterGuard::WriterGuard(NativeAddressSpace &space)
+	: space_{space}
+{
+	space_.slot_mutex_.lock();
+	space_.direct_sync_cache_.advance();
+}
+
+NativeAddressSpace::WriterGuard::~WriterGuard()
+{
+	space_.slot_mutex_.unlock();
+}
+
 int NativeAddressSpace::map_direct(
 	std::uintptr_t address, int fd, std::uint64_t offset,
 	std::uint64_t length, int protection)
@@ -762,7 +789,7 @@ int NativeAddressSpace::map_direct(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	auto *registry = registry_or_enomem(host_ownership_registry());
@@ -832,8 +859,6 @@ int NativeAddressSpace::map_direct(
 			for (const auto rollback : inserted)
 				direct_slots_.erase(rollback);
 			rollback_direct_metadata();
-		} else {
-			mark_direct_bits_locked(first, end, true);
 		}
 		return result;
 	} catch (...) {
@@ -847,7 +872,7 @@ int NativeAddressSpace::map_direct(
 int NativeAddressSpace::protect_direct(
 	std::uintptr_t address, std::uint64_t length, int protection)
 {
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	auto *registry = registry_or_enomem(host_ownership_registry());
@@ -874,7 +899,7 @@ int NativeAddressSpace::unmap_direct(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	auto *registry = host_ownership_registry();
@@ -909,7 +934,7 @@ int NativeAddressSpace::unmap_direct(
 int NativeAddressSpace::flush_direct(
 	std::uintptr_t address, std::uint64_t length)
 {
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	auto *registry = registry_or_enomem(host_ownership_registry());
@@ -919,34 +944,36 @@ int NativeAddressSpace::flush_direct(
 		ownership_id_, address, length);
 }
 
-int NativeAddressSpace::sync_direct(
-	std::uintptr_t address, std::uint64_t length)
+bool NativeAddressSpace::cached_direct_range(
+	std::uintptr_t address, std::uint64_t length) const noexcept
 {
-	std::lock_guard lock{mutex_};
-	if (refuse_retired_locked())
-		return -1;
-	return sync_direct_locked(address, length);
+	const auto &page = host_page_geometry();
+	const auto mask = page.size - 1;
+	return length != 0 && length <= page.size - (address & mask) &&
+		direct_sync_cache_.contains(address & ~mask, page.shift);
 }
 
 int NativeAddressSpace::sync_direct_unless_shadow(
-	std::uintptr_t address, std::uint64_t length)
+	std::uintptr_t address, std::uint64_t length) const
 {
 	/* A retirement after the load below is one this answer precedes: the
 	 * slot was direct, with no shadow, before it. */
 	if (!retired_.load(std::memory_order_acquire) &&
 	    direct_without_shadow(address, length))
 		return 0;
-	std::lock_guard lock{mutex_};
+	if (cached_direct_range(address, length))
+		return 0;
+	return ReaderGuard::read<&NativeAddressSpace::sync_direct_locked>(*this,
+		address, length);
+}
+
+int NativeAddressSpace::sync_direct_locked(
+	std::uintptr_t address, std::uint64_t length) const
+{
 	if (refuse_retired_locked())
 		return -1;
 	if (contains_shadow_locked(address, length))
 		return 1;
-	return sync_direct_locked(address, length);
-}
-
-int NativeAddressSpace::sync_direct_locked(
-	std::uintptr_t address, std::uint64_t length)
-{
 	/* Direct mappings are MAP_SHARED, so there is no shadow buffer to refill.
 	 * Validation still prevents a foreign domain from treating another run's
 	 * high mapping as its own. A slot this space maps directly is its own in
@@ -960,8 +987,15 @@ int NativeAddressSpace::sync_direct_locked(
 	auto slot = first;
 	while (slot < end && direct_slots_.contains(slot))
 		slot += host_page_size();
-	if (slot == end)
+	if (slot == end) {
+		if (end - first == host_page_size()) {
+			direct_sync_cache_.remember(first, host_page_geometry().shift);
+			/* From now on the slot answers without the lock, until a
+			 * writer clears its bit. */
+			mark_direct_bits_locked(first, end, true);
+		}
 		return 0;
+	}
 	auto *registry = registry_or_enomem(host_ownership_registry());
 	if (registry == nullptr)
 		return -1;
@@ -969,9 +1003,15 @@ int NativeAddressSpace::sync_direct_locked(
 }
 
 int NativeAddressSpace::retry_direct(
-	std::uintptr_t address, bool execute, bool write)
+	std::uintptr_t address, bool execute, bool write) const
 {
-	std::lock_guard lock{mutex_};
+	return ReaderGuard::read<&NativeAddressSpace::retry_direct_locked>(*this,
+		address, execute, write);
+}
+
+int NativeAddressSpace::retry_direct_locked(
+	std::uintptr_t address, bool execute, bool write) const
+{
 	if (refuse_retired_locked())
 		return -1;
 	auto *registry = registry_or_enomem(host_ownership_registry());
@@ -1046,7 +1086,7 @@ void NativeAddressSpace::prepare_direct_bits_locked() noexcept
 }
 
 void NativeAddressSpace::mark_direct_bits_locked(
-	std::uintptr_t first, std::uintptr_t end, bool direct) noexcept
+	std::uintptr_t first, std::uintptr_t end, bool direct) const noexcept
 {
 	auto *const bits = direct_bits_.load(std::memory_order_relaxed);
 	if (bits == nullptr)
@@ -1078,8 +1118,8 @@ bool NativeAddressSpace::needs_shadow(
 bool NativeAddressSpace::contains_shadow(
 	std::uintptr_t address, std::uint64_t length) const
 {
-	std::lock_guard lock{mutex_};
-	return contains_shadow_locked(address, length);
+	return ReaderGuard::read<&NativeAddressSpace::contains_shadow_locked>(
+		*this, address, length);
 }
 
 bool NativeAddressSpace::contains_shadow_locked(
@@ -1169,7 +1209,7 @@ int NativeAddressSpace::convert_direct_slot_to_shadow_locked(
 	if (registry == nullptr)
 		return -1;
 	/* Before the slot first changes: a caller that finds the bit clear waits
-	 * for the conversion on mutex_ and sees the shadow it makes. */
+	 * for the conversion on the slot mutex and sees the shadow it makes. */
 	mark_direct_bits_locked(slot, slot + host_page_size(), false);
 
 	/* A temporary, fully populated host page lets vm_remap replace the
@@ -1182,9 +1222,9 @@ int NativeAddressSpace::convert_direct_slot_to_shadow_locked(
 	 * snapshot and the remap would reach the backing but not the shadow
 	 * built from the snapshot, and the native view would lose it. The slot
 	 * is read-only for that interval instead: such a store faults, and its
-	 * retry waits on mutex_ until the shadow is published or the slot is
-	 * restored. This call's own stack, from its deepest callee up to its
-	 * frame, must not be in the slot, or it would fault the same way. */
+	 * retry waits on the slot mutex until publication or restoration.
+	 * This call's own stack, from its deepest callee up to its frame,
+	 * must not be in the slot, or it would fault the same way. */
 	const int direct_protection = direct->second.protection;
 	const bool writable = (direct_protection & PROT_WRITE) != 0;
 	if (writable) {
@@ -1335,8 +1375,8 @@ int NativeAddressSpace::convert_shadow_slot_to_direct_locked(
 		return -1;
 
 	/* Freeze the shadow while its writes are published: a store another
-	 * carrier makes meanwhile faults, and its retry waits on mutex_ for the
-	 * shared page. This call's own stack must not be in the slot, or it would
+	 * carrier makes meanwhile faults and retries under the slot mutex
+	 * once the shared page is ready. This call's own stack must not be in the slot, or it would
 	 * fault the same way; the caller then keeps the shadow. The stack is in
 	 * the slot when the slot holds any address from the lowest this call
 	 * and the functions it calls can reach up to this frame. */
@@ -1816,7 +1856,7 @@ int NativeAddressSpace::map(
 	BackingIdentity identity{};
 	if (identify_backing(fd, identity) < 0)
 		return -1;
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	/* Linux can repeat one 4 KiB PTE from an already-published, contiguous
@@ -2145,7 +2185,7 @@ int NativeAddressSpace::publish_backing(
 	BackingIdentity identity{};
 	if (identify_backing(fd, identity) < 0)
 		return -1;
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	/* Keep every potentially throwing bookkeeping operation ahead of the first
@@ -2232,7 +2272,7 @@ int NativeAddressSpace::protect(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	DirectTransitionGuard transitions{*this,
@@ -2319,7 +2359,7 @@ int NativeAddressSpace::unmap(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	DirectTransitionGuard transitions{*this,
@@ -2372,7 +2412,7 @@ int NativeAddressSpace::flush(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	const auto first = slot_for(address);
@@ -2392,7 +2432,7 @@ int NativeAddressSpace::refresh(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	std::vector<std::uintptr_t> pages;
@@ -2433,7 +2473,7 @@ int NativeAddressSpace::reload_from_backing(
 		errno = EINVAL;
 		return -1;
 	}
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
 	std::vector<std::uintptr_t> pages;
@@ -2461,9 +2501,15 @@ int NativeAddressSpace::reload_from_backing(
 }
 
 int NativeAddressSpace::retry(
-	std::uintptr_t address, bool execute, bool write)
+	std::uintptr_t address, bool execute, bool write) const
 {
-	std::lock_guard lock{mutex_};
+	return ReaderGuard::read<&NativeAddressSpace::retry_locked>(*this,
+		address, execute, write);
+}
+
+int NativeAddressSpace::retry_locked(
+	std::uintptr_t address, bool execute, bool write) const
+{
 	if (refuse_retired_locked())
 		return -1;
 	const auto page = address & ~(guest_page_size - 1);
@@ -2485,14 +2531,23 @@ int NativeAddressSpace::retry(
 #if UML_MEMORY_ALLOCATION_TESTING
 std::size_t NativeAddressSpace::mapping_count_for_testing() const noexcept
 {
-	std::lock_guard lock{mutex_};
+	return ReaderGuard::read<&NativeAddressSpace::mapping_count_locked>(*this);
+}
+
+std::size_t NativeAddressSpace::mapping_count_locked() const noexcept
+{
 	return retired_.load(std::memory_order_acquire) ? 0 : mappings_.size();
 }
 
 std::size_t
 NativeAddressSpace::materialized_slot_count_for_testing() const noexcept
 {
-	std::lock_guard lock{mutex_};
+	return ReaderGuard::read<&NativeAddressSpace::materialized_slot_count_locked>(
+		*this);
+}
+
+std::size_t NativeAddressSpace::materialized_slot_count_locked() const noexcept
+{
 	return retired_.load(std::memory_order_acquire) ? 0 :
 		materialized_slots_.size();
 }
@@ -2500,7 +2555,12 @@ NativeAddressSpace::materialized_slot_count_for_testing() const noexcept
 std::size_t NativeAddressSpace::direct_mapping_count_for_testing() const
 	noexcept
 {
-	std::lock_guard lock{mutex_};
+	return ReaderGuard::read<&NativeAddressSpace::direct_mapping_count_locked>(
+		*this);
+}
+
+std::size_t NativeAddressSpace::direct_mapping_count_locked() const noexcept
+{
 	return retired_.load(std::memory_order_acquire) ? 0 :
 		direct_slots_.size();
 }
@@ -2533,7 +2593,7 @@ NativeAddressSpace::~NativeAddressSpace()
 
 void NativeAddressSpace::retire() noexcept
 {
-	std::lock_guard lock{mutex_};
+	WriterGuard lock{*this};
 	if (retired_.exchange(true, std::memory_order_acq_rel))
 		return;
 	/* A shadow of a descriptor's backing is published, because the backing
@@ -2571,9 +2631,15 @@ void NativeAddressSpace::retire() noexcept
 
 namespace {
 
+struct NativeSpaceResolution final {
+	std::uint64_t domain{};
+	std::uint64_t retirement_sequence{};
+	std::shared_ptr<NativeAddressSpace> space;
+};
+
 class NativeAddressSpaceRegistry final {
 public:
-	[[nodiscard]] std::shared_ptr<NativeAddressSpace> current() noexcept
+	[[nodiscard]] NativeSpaceResolution current() noexcept
 	{
 		for (;;) {
 			const auto retirement_sequence = domain_retirement_sequence();
@@ -2590,7 +2656,8 @@ public:
 						if (domain_retirement_sequence() !=
 						    retirement_sequence)
 							continue;
-						return found->second;
+						return {domain, retirement_sequence,
+							found->second};
 					}
 				}
 				std::lock_guard lock{mutex_};
@@ -2598,7 +2665,7 @@ public:
 					continue;
 				if (const auto found = spaces_.find(domain);
 				    found != spaces_.end())
-					return found->second;
+					return {domain, retirement_sequence, found->second};
 				auto space = std::make_shared<NativeAddressSpace>();
 				/* The shared retirement sequence advances before retire() acquires
 				 * mutex_. A delayed resolver therefore cannot publish an old domain;
@@ -2606,7 +2673,7 @@ public:
 				if (domain_retirement_sequence() != retirement_sequence)
 					continue;
 				spaces_.emplace(domain, space);
-				return space;
+				return {domain, retirement_sequence, std::move(space)};
 			} catch (const std::bad_alloc &) {
 				errno = ENOMEM;
 				return {};
@@ -2679,9 +2746,7 @@ void retire_native_domain(std::uint64_t domain) noexcept
 		registry->retire(domain);
 }
 
-} // namespace
-
-std::shared_ptr<NativeAddressSpace> native_address_space() noexcept
+NativeSpaceResolution resolve_native_address_space() noexcept
 {
 	try {
 		errno = 0;
@@ -2696,6 +2761,29 @@ std::shared_ptr<NativeAddressSpace> native_address_space() noexcept
 		errno = EIO;
 		return {};
 	}
+}
+
+} // namespace
+
+std::shared_ptr<NativeAddressSpace> native_address_space() noexcept
+{
+	return resolve_native_address_space().space;
+}
+
+NativeAddressSpace *borrow_native_address_space() noexcept
+{
+	static thread_local NativeSpaceResolution cache;
+	const auto sequence = domain_retirement_sequence();
+	std::uint64_t domain;
+	if (!resolve_current_domain(domain)) {
+		cache = {};
+		errno = ESRCH;
+		return nullptr;
+	}
+	if (!cache.space || cache.domain != domain ||
+	    cache.retirement_sequence != sequence)
+		cache = resolve_native_address_space();
+	return cache.space.get();
 }
 
 #if UML_MEMORY_ALLOCATION_TESTING

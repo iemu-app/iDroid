@@ -27,34 +27,46 @@
             "state" : "translated",
             "value" : "請關閉%@，再使用universal script從StikDebug打開。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يلزم إغلاق ⁨%@⁩ ثم فتحه من StikDebug باستخدام universal script."
+          }
         }
       }
     },
-    "JIT is experimental: faster at heavy work, but apps may start more slowly. 32-bit apps run much slower with JIT." : {
-      "comment" : "The note beneath the JIT status on Home, in the footer style, shown in every state of the status: JIT is experimental; it is faster at heavy work, but apps may start more slowly with it, and 32-bit apps run much slower with it. JIT is a name and stays as it is.",
+    "JIT is experimental: faster at heavy work, but apps may start more slowly." : {
+      "comment" : "The note beneath the JIT status on Home, in the footer style, shown in every state of the status: JIT is experimental; it is faster at heavy work, but apps may start more slowly with it. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏JIT تجريبي: أسرع في المهام الثقيلة، لكن قد يستغرق بدء التطبيقات وقتًا أطول."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT es experimental. Acelera las tareas exigentes, aunque las apps pueden tardar más en abrirse. Las apps de 32 bits funcionan mucho más lento con JIT."
+            "value" : "JIT es experimental. Acelera las tareas exigentes, aunque las apps pueden tardar más en abrirse."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JITは実験的な機能です。負荷の高い処理は速くなりますが、アプリの起動が遅くなることがあります。32ビットアプリはJITを使うと大幅に遅くなります。"
+            "value" : "JITは実験的な機能です。負荷の高い処理は速くなりますが、アプリの起動が遅くなることがあります。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT为实验性功能：繁重任务运行更快，但应用启动可能更慢。32位应用在使用JIT时会慢得多。"
+            "value" : "JIT为实验性功能：繁重任务运行更快，但应用启动可能更慢。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "JIT為實驗性功能：繁重工作執行更快，但應用程式啟動可能較慢。32位元應用程式在使用JIT時會慢得多。"
+            "value" : "JIT為實驗性功能：繁重工作執行更快，但應用程式啟動可能較慢。"
           }
         }
       }
@@ -62,6 +74,12 @@
     "JIT is off" : {
       "comment" : "Home's JIT status: the next start runs without JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏JIT معطّل"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -91,6 +109,12 @@
     "JIT is on" : {
       "comment" : "Home's JIT status: the next start runs on JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏JIT مفعّل"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -120,6 +144,12 @@
     "JIT off" : {
       "comment" : "VoiceOver, in Settings' CPU row after its title and on the statistics capsule after the CPU figure: this session runs without JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏JIT معطّل"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -149,6 +179,12 @@
     "JIT on" : {
       "comment" : "VoiceOver, in Settings' CPU row after its title and on the statistics capsule after the CPU figure: this session runs on JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏JIT مفعّل"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -175,9 +211,50 @@
         }
       }
     },
+    "Opens once JIT is ready." : {
+      "comment" : "The text of the card that holds a request to open an Android app while Home's call to StikDebug waits for a debugger: the app opens once JIT is ready. JIT is a name and stays as it is.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتم الفتح عند جاهزية JIT."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abrirá cuando JIT esté listo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JITの準備ができたら開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JIT准备就绪后打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JIT準備就緒後打開。"
+          }
+        }
+      }
+    },
     "Opens the JIT notes on GitHub." : {
       "comment" : "VoiceOver hint of Home's JIT status while JIT is off: the row opens the project's wiki page about JIT. JIT and GitHub are names.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفتح ملاحظات JIT على GitHub."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -207,6 +284,12 @@
     "Preparing JIT" : {
       "comment" : "Home's JIT status, and the detail of the system step on the boot screen, while StikDebug prepares JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ تحضير JIT"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -259,6 +342,12 @@
             "state" : "translated",
             "value" : "未使用JIT啟動：StikDebug完成準備後，CPU或記憶體已更改。請再次從StikDebug打開%@。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم البدء بدون JIT: تغيّر CPU أو الذاكرة بعد أن حضّره StikDebug. يمكن فتح ⁨%@⁩ من StikDebug مرة أخرى."
+          }
         }
       }
     },
@@ -287,6 +376,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未使用JIT啟動：此版本的%@無法使用JIT。"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم البدء بدون JIT: لا يمكن لهذه النسخة من ⁨%@⁩ استخدامه."
           }
         }
       }
@@ -317,6 +412,12 @@
             "state" : "translated",
             "value" : "JIT準備完成後，CPU或記憶體已更改。要使用JIT，請再次從StikDebug打開%@。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تغيير CPU أو الذاكرة بعد تحضير JIT. يمكن فتح ⁨%@⁩ من StikDebug مرة أخرى لاستخدامه."
+          }
         }
       }
     },
@@ -345,6 +446,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CPU或記憶體已更改。請關閉%@，再從StikDebug打開。"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تغيير CPU أو الذاكرة. يلزم إغلاق ⁨%@⁩ ثم فتحه من StikDebug."
           }
         }
       }
@@ -375,6 +482,12 @@
             "state" : "translated",
             "value" : "此%@無法使用JIT。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لهذه النسخة من ⁨%@⁩ استخدام JIT."
+          }
         }
       }
     },
@@ -404,12 +517,24 @@
             "state" : "translated",
             "value" : "Para usar JIT, abre %@ desde StikDebug."
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لاستخدام JIT، يمكن فتح ⁨%@⁩ من StikDebug."
+          }
         }
       }
     },
     "Runs slower without JIT." : {
       "comment" : "VoiceOver hint of the button that starts Android without JIT: what the person gives up. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأداء أبطأ بدون JIT."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -439,6 +564,12 @@
     "Start without JIT" : {
       "comment" : "The button of the boot screen's JIT question that starts Android without JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدء بدون JIT"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -468,6 +599,12 @@
     "Start without JIT?" : {
       "comment" : "The title of the boot screen's question, asked when the person turned JIT on and this start cannot use it. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدء بدون JIT؟"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -497,6 +634,12 @@
     "StikDebug could not prepare JIT." : {
       "comment" : "Why the boot screen asks about JIT: the debugger answered but JIT could not be prepared. StikDebug and JIT are names and stay as they are.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر على StikDebug تحضير JIT."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -526,6 +669,12 @@
     "StikDebug did not respond. Try again." : {
       "comment" : "Under JIT is off on Home, after Turn on JIT got no answer from StikDebug in time or StikDebug could not be opened. StikDebug is another project's name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يستجب StikDebug. يُرجى إعادة المحاولة."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -555,6 +704,12 @@
     "StikDebug disconnected before JIT was ready." : {
       "comment" : "Why the boot screen asks about JIT: the debugger left before it prepared JIT. StikDebug and JIT are names and stay as they are.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقطع اتصال StikDebug قبل أن يصبح JIT جاهزًا."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -584,6 +739,12 @@
     "The CPU or memory changed after JIT was prepared." : {
       "comment" : "Why the boot screen asks about JIT: the virtual machine's CPU or memory no longer fits the prepared JIT. JIT is a name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تغيير CPU أو الذاكرة بعد تحضير JIT."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -613,6 +774,12 @@
     "Turn on JIT" : {
       "comment" : "The button under JIT is off on Home that opens StikDebug, which then turns JIT on for Andarium. JIT and StikDebug are names and stay as they are.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تشغيل JIT"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -642,6 +809,12 @@
     "Waiting for StikDebug" : {
       "comment" : "Home's JIT status after the person tapped Turn on JIT, while StikDebug is opened and attaches. StikDebug is another project's name and stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بانتظار StikDebug"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",

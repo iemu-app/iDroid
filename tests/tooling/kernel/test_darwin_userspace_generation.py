@@ -18,6 +18,7 @@ also runs that mutation of the loop and requires it to fail.
 A line's loop is run. A slice's loop needs its x86 sysdep headers, which the
 fixture does not stand in for, so only the order of its calls is checked.
 """
+
 __import__("sys").dont_write_bytecode = True
 
 from pathlib import Path
@@ -50,7 +51,11 @@ FILES = (
 )
 # Upstream headers the sources include and the fixture's os.h stands in for.
 UPSTREAM_HEADERS = (
-    "as-layout.h", "kern_util.h", "longjmp.h", "skas.h", "smp.h",
+    "as-layout.h",
+    "kern_util.h",
+    "longjmp.h",
+    "skas.h",
+    "smp.h",
 )
 
 
@@ -69,12 +74,19 @@ def check_call_order(source, label):
     prepares the entry, and every fault retry goes through the helper that does."""
     start = source.index("void userspace(")
     loop = source[start:]
-    order = ('fatal_userspace(registers, "interrupt registration"', "activate_generation(registers, mm_id);",
-             "begin_guest_step(registers)", "darwin_ipi_guest_begin();", "darwin_uml_enter_guest(")
+    order = (
+        'fatal_userspace(registers, "interrupt registration"',
+        "activate_generation(registers, mm_id);",
+        "begin_guest_step(registers)",
+        "darwin_ipi_guest_begin();",
+        "darwin_uml_enter_guest(",
+    )
     positions = [loop.find(call) for call in order]
     if -1 in positions or positions != sorted(positions):
-        sys.exit(f"{label}: the loop does not activate between the interrupt registration and the entry's "
-                 f"preparation: {positions}")
+        sys.exit(
+            f"{label}: the loop does not activate between the interrupt registration and the entry's "
+            f"preparation: {positions}"
+        )
     retries = re.findall(r"darwin_uml_vm_retry_fault\(\s*[^)\s]", source)
     if len(retries) != 1 or source.count("activate_generation(registers, mm_id);") != 2:
         sys.exit(f"{label}: a fault retry bypasses retry_guest_fault()")
@@ -89,16 +101,43 @@ def run_loop(checkout, fixtures, label):
         for name in UPSTREAM_HEADERS:
             (include / name).parent.mkdir(parents=True, exist_ok=True)
             (include / name).write_text("#include <os.h>\n")
-        search = [f"-I{fixtures}", f"-I{include}", f"-I{work}/arch/um/os-Darwin",
-                  f"-I{work}/arch/um/include/shared", f"-I{work}/arch/arm64/um/shared"]
+        search = [
+            f"-I{fixtures}",
+            f"-I{include}",
+            f"-I{work}/arch/um/os-Darwin",
+            f"-I{work}/arch/um/include/shared",
+            f"-I{work}/arch/arm64/um/shared",
+        ]
         source = work / "arch/um/os-Darwin/skas/process.c"
 
         def build(path, name):
             process = work / f"{name}.o"
-            run("cc", "-std=gnu11", "-Wall", "-Werror", "-D_GNU_SOURCE", "-DUML_HOST_DARWIN", *search,
-                "-c", str(path), "-o", str(process))
-            run("c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-DUML_HOST_DARWIN", *search,
-                str(fixtures / "driver.cpp"), str(process), "-o", str(work / name))
+            run(
+                "cc",
+                "-std=gnu11",
+                "-Wall",
+                "-Werror",
+                "-D_GNU_SOURCE",
+                "-DUML_HOST_DARWIN",
+                *search,
+                "-c",
+                str(path),
+                "-o",
+                str(process),
+            )
+            run(
+                "c++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-DUML_HOST_DARWIN",
+                *search,
+                str(fixtures / "driver.cpp"),
+                str(process),
+                "-o",
+                str(work / name),
+            )
             return work / name
 
         run(str(build(source, "check")))
@@ -108,8 +147,15 @@ def run_loop(checkout, fixtures, label):
         if text.count(per_entry) != 1:
             sys.exit(f"{label}: the loop no longer reads the task's mm at the top of each entry")
         cached = source.with_name("process_cached_mm.c")
-        cached.write_text(text.replace(per_entry, "\tstruct mm_id *mm_id = current_mm_id();\n\tfor (;;) {\n"))
-        if subprocess.run([str(build(cached, "check_cached_mm"))], stdout=subprocess.DEVNULL, timeout=120).returncode == 0:
+        cached.write_text(
+            text.replace(per_entry, "\tstruct mm_id *mm_id = current_mm_id();\n\tfor (;;) {\n")
+        )
+        if (
+            subprocess.run(
+                [str(build(cached, "check_cached_mm"))], stdout=subprocess.DEVNULL, timeout=120
+            ).returncode
+            == 0
+        ):
             sys.exit(f"{label}: a loop that caches the task's mm passes the test")
         check_call_order(text, label)
 

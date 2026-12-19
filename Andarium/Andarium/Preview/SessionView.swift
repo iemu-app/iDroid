@@ -10,6 +10,9 @@ import UIKit
 /// as one small group.
 struct SessionView: View {
     @Environment(AppModel.self) private var model
+    /// The direction text reads in; the mock guest's own picture takes none
+    /// (`physicalSides()`).
+    @Environment(\.layoutDirection) private var readingDirection
     let mode: StartMode
 
     @State private var settings = false
@@ -71,9 +74,13 @@ struct SessionView: View {
                         .offset(x: plan.guest.minX - origin.x, y: plan.guest.minY - origin.y)
                     FoldSessionOverlay(
                         plan: plan, mode: mode, lit: screen != .off, actions: keyActions,
-                        keysLeading: model.sessionPreset.leftEdge)
+                        keysLeading: model.sessionPreset.leftEdge
+                    )
+                    .readingDirection(readingDirection)
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                // The plan's frames are the screen's own.
+                .physicalSides()
             }
             .ignoresSafeArea()
         } else {
@@ -114,6 +121,13 @@ struct SessionView: View {
 
     @ViewBuilder
     private var guest: some View {
+        guestPicture
+            // Android's picture is drawn left to right in every language.
+            .physicalSides()
+    }
+
+    @ViewBuilder
+    private var guestPicture: some View {
         ZStack {
             switch screen {
             case .home:

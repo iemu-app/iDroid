@@ -27,8 +27,7 @@ FILESYSTEM_SIZES = {
     "odm": 4097,
 }
 COMMAND_LINE = (
-    "console=ttyS0 androidboot.hardware=kernarium "
-    "androidboot.boot_devices=uml-blkdev.0\n"
+    "console=ttyS0 androidboot.hardware=kernarium androidboot.boot_devices=uml-blkdev.0\n"
 )
 
 
@@ -67,10 +66,16 @@ def main() -> None:
     release_guest = output / "release/guest"
     subprocess.run(
         [
-            sys.executable, "-B", str(tool), "assemble",
-            "--policy", str(root / "support/image/disk-policy.json"),
-            "--images-dir", str(images),
-            "--output-dir", str(release_guest),
+            sys.executable,
+            "-B",
+            str(tool),
+            "assemble",
+            "--policy",
+            str(root / "support/image/disk-policy.json"),
+            "--images-dir",
+            str(images),
+            "--output-dir",
+            str(release_guest),
         ],
         check=True,
         stdout=subprocess.DEVNULL,

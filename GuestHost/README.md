@@ -1,8 +1,8 @@
 # GuestHost
 
 GuestHost is the iOS source shared by [Kernarium](../Kernarium/README.md),
-[Andarium](../Andarium/README.md) and [Deckarium](../Deckarium/README.md):
-hosting a guest on a Kernarium runtime framework, presenting its display,
+[Andarium](../Andarium/README.md) and Deckarium (its own repository, checked
+out at the ignored `Deckarium/`): hosting a guest on a Kernarium runtime framework, presenting its display,
 routing input, managing shader caches, the JIT's executable-memory request, and
 handling shared lifecycle and storage rules.
 
@@ -24,6 +24,8 @@ answer and status, the call to StikDebug (`StikDebugLive.swift`) with its
 bounded wait, the debugger gate, and the coordinator that prepares the memory
 off the main thread and decides what a start does). Each application supplies
 its console prefix and engine name. Each application owns its JIT display text.
+A build that defines `NO_JIT` (Andarium's AltStore configuration) leaves out the
+call to StikDebug and the display frame wait; the package's `Jit/` sources stay.
 The coordinator also owns the start's question and the remembered choice.
 Andarium and Deckarium wait for a frame of the presenting window before launch
 preparation and again after publishing the preparing state. Each wait has a

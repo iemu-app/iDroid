@@ -19,6 +19,7 @@
 #include "memory_pressure_response.hpp"
 #include "native_kernel_layout.hpp"
 #include "session_record.hpp"
+#include "graphics_wait_watch.hpp"
 #include "stall_watch.hpp"
 #include "start_refusal.hpp"
 #include "start_descriptors.hpp"
@@ -480,9 +481,13 @@ private:
 struct KernelEntryState final {
 	AotChoiceScope &choice;
 	StartDescriptors &descriptors;
+	std::optional<::uml::runtime::ActiveRunRouteScope> &route;
+	::uml::runtime::Context &runtime;
+	void *network;
 
 	void enter() noexcept
 	{
+		route.emplace(runtime, network);
 		choice.keep();
 		descriptors.release_to_kernel();
 	}
@@ -740,7 +745,6 @@ public:
 		 * A start that fails after it and before its guest runs puts the
 		 * session's choice back (AotChoiceScope). */
 		AotChoiceScope choice_scope;
-		[[maybe_unused]] KernelEntryState kernel_entry{choice_scope, descriptors};
 		if (!prepared.informational) {
 			::uml::runtime::AotRelease release{
 				.id = prepared.aot_release_id,
@@ -978,12 +982,12 @@ public:
 		network_context_.set_guest_sockets(guest_sockets.get());
 		uml::network::GuestSockets::publish(guest_sockets);
 		network_context_.set_host_directories(host_directories.get());
-		/* One opaque route publishes CPU and network endpoints under one lock.
-		 * Its intrusive storage and commit are allocation-free. */
-		::uml::runtime::ActiveRunRouteScope route_scope{
-			runtime_, &network_context_,
-			::uml::runtime::ActiveRunRouteScope::DeferredPublication{}};
-		route_scope.commit();
+		/* One opaque route publishes CPU and network endpoints under one lock,
+		 * emplaced at kernel entry after every fallible preparation step. Its
+		 * inline storage, publication and retirement are allocation-free. */
+		std::optional<::uml::runtime::ActiveRunRouteScope> route_scope;
+		[[maybe_unused]] KernelEntryState kernel_entry{choice_scope,
+			descriptors, route_scope, runtime_, &network_context_};
 
 		/* An informational run prints and returns: it ran no guest, so it
 		 * has no end to record. */
@@ -991,6 +995,7 @@ public:
 		/* Declared after the recorder, so that it ends first and records an
 		 * event in progress before the session ends. */
 		std::unique_ptr<::uml::runtime::StallWatch> stall_watch;
+		std::unique_ptr<::uml::runtime::GraphicsWaitWatch> graphics_wait_watch;
 		/* Ends before the watch: its trim reaches this handle. A test variant
 		 * never listens to the system, whose real events would reach the
 		 * guest consoles the tests count. */
@@ -1007,6 +1012,8 @@ public:
 					prepared.session_record_path, arguments);
 				run_end_recorder.emplace(*this);
 				stall_watch = ::uml::runtime::start_stall_watch();
+				graphics_wait_watch =
+					::uml::runtime::start_graphics_wait_watch();
 			}
 			/* The kernel's own process state is the run's to restore, as
 			 * the loader restores it around a real kernel. */
@@ -1026,6 +1033,8 @@ public:
 				prepared.session_record_path, arguments);
 			run_end_recorder.emplace(*this);
 			stall_watch = ::uml::runtime::start_stall_watch();
+			graphics_wait_watch =
+				::uml::runtime::start_graphics_wait_watch();
 #if !UML_EMULATOR_TESTING
 			memory_pressure = ::uml::runtime::start_memory_pressure_response(
 				&Emulator::trim_for_memory_pressure_of, this);

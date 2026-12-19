@@ -8,6 +8,7 @@ checked-out kernel submodule's driver and compiled, in C, against the small
 kernel stand-in in ubd-hold/; driver.cpp scripts the host's answers to them.
 No guest runs, so the test fills no volume.
 """
+
 __import__("sys").dont_write_bytecode = True
 
 from pathlib import Path
@@ -81,14 +82,33 @@ def main():
             source.write_text(
                 '#include "kernel.h"\n'
                 "static bool darwin_ubd_stopped;\n"
-                "static wait_queue_head_t darwin_ubd_hold_wq;\n\n"
-                + text + TAIL,
-                encoding="utf-8")
-            run("cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", f"-I{fixtures}",
-                "-c", str(source), "-o", str(work / "ubd_hold.o"))
-            run("c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", f"-I{fixtures}",
-                str(fixtures / "driver.cpp"), str(work / "ubd_hold.o"),
-                "-o", str(work / "check"))
+                "static wait_queue_head_t darwin_ubd_hold_wq;\n\n" + text + TAIL,
+                encoding="utf-8",
+            )
+            run(
+                "cc",
+                "-std=gnu11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{fixtures}",
+                "-c",
+                str(source),
+                "-o",
+                str(work / "ubd_hold.o"),
+            )
+            run(
+                "c++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{fixtures}",
+                str(fixtures / "driver.cpp"),
+                str(work / "ubd_hold.o"),
+                "-o",
+                str(work / "check"),
+            )
             run(str(work / "check"))
 
 

@@ -3,12 +3,19 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <os/os_sync_wait_on_address.h>
+#include <thread>
 
+/* Under ThreadSanitizer the shared mutexes describe themselves to it as
+ * mutexes. A test defines UML_WORD_SHARED_MUTEX_TSAN as 0 to leave that out,
+ * so that only a lock's own atomic orderings order what it protects. */
+#ifndef UML_WORD_SHARED_MUTEX_TSAN
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
 #define UML_WORD_SHARED_MUTEX_TSAN 1
+#endif
 #endif
 #endif
 #ifndef UML_WORD_SHARED_MUTEX_TSAN
@@ -20,6 +27,24 @@
 #endif
 
 namespace uml::memory {
+
+/* How a waiter for a shared mutex spends its turn. The holder is normally gone
+ * within a few hundred nanoseconds. Past a short spin it has been preempted, or
+ * it is applying a large batch, and the core is better given away than burned.
+ * A writer can also wait out a reader that holds the lock for as long as a vCPU
+ * stays in its guest; that wait sleeps between its looks. */
+inline void shared_mutex_backoff(unsigned attempt) noexcept
+{
+	if (attempt < 64) {
+		__asm__ volatile("isb");
+		return;
+	}
+	if (attempt < 4096) {
+		std::this_thread::yield();
+		return;
+	}
+	std::this_thread::sleep_for(std::chrono::microseconds{100});
+}
 
 /* A reader-writer lock for a table that vCPU threads read on a hot path and
  * that is held, on either side, for a lookup or an insertion.
@@ -212,9 +237,7 @@ private:
 	void wait(std::uint64_t observed, unsigned attempt) noexcept
 	{
 		if (attempt < spins) {
-#if defined(__aarch64__)
 			__asm__ volatile("isb");
-#endif
 			return;
 		}
 		if ((observed & sleepers) == 0) {

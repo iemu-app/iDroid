@@ -62,27 +62,19 @@ struct NoGoogleNoticeScreenTests {
 
     // MARK: Finding what is on screen
 
-    private func node(in root: NSObject, depth: Int = 0, where match: (NSObject) -> Bool) -> NSObject? {
-        if match(root) { return root }
-        guard depth < 64 else { return nil }
-        var children = (root.accessibilityElements ?? []).compactMap { $0 as? NSObject }
-        if let view = root as? UIView { children += view.subviews }
-        for child in children {
-            if let found = node(in: child, depth: depth + 1, where: match) { return found }
-        }
-        return nil
-    }
-
+    /// The first node whose label starts with `prefix`.
     private func labelled(_ prefix: String, in root: NSObject) -> NSObject? {
-        node(in: root) { $0.accessibilityLabel?.hasPrefix(prefix) == true }
+        ScreenTree.first(in: root) { $0.accessibilityLabel?.hasPrefix(prefix) == true }
     }
 
     private func button(_ prefix: String, in root: NSObject) -> NSObject? {
-        node(in: root) { $0.accessibilityLabel?.hasPrefix(prefix) == true && $0.accessibilityTraits.contains(.button) }
+        ScreenTree.first(in: root) {
+            $0.accessibilityLabel?.hasPrefix(prefix) == true && $0.accessibilityTraits.contains(.button)
+        }
     }
 
     private func button(exactly label: String, in root: NSObject) -> NSObject? {
-        node(in: root) { $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button) }
+        ScreenTree.button(labelled: label, in: root)
     }
 
     private func eventually(_ condition: () -> Bool, seconds: Double = 8) async -> Bool {
@@ -218,7 +210,7 @@ struct NoGoogleNoticeScreenTests {
 
     /// The notice names Google in Latin letters and in no other way, in every language, and says why in the
     /// owner's words.
-    @Test(arguments: ["en", "ja", "zh-Hans", "zh-Hant", "es"])
+    @Test(arguments: ["en", "ja", "zh-Hans", "zh-Hant", "es", "ar"])
     func theNoticeSaysItsWordsInEachLanguage(language: String) {
         func text(_ key: String.LocalizationValue, table: String? = nil) -> String {
             String(localized: LocalizedStringResource(key, table: table, locale: Locale(identifier: language), bundle: .main))
@@ -238,7 +230,10 @@ struct NoGoogleNoticeScreenTests {
         } else {
             #expect(title != "No Google apps" && body != Self.body, "\(language) says it in English")
             #expect(title.contains("Google"), "\(language): the title does not name Google")
-            #expect(body.hasPrefix("Google"), "\(language): the text does not name Google")
+            // Arabic puts a verb before the name.
+            #expect(
+                language == "ar" ? body.contains("Google") : body.hasPrefix("Google"),
+                "\(language): the text does not name Google")
         }
         #if FEEDBACK_MAIL
         let question = text("Missing Google apps?", table: "Feedback")

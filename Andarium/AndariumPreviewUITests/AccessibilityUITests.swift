@@ -34,6 +34,21 @@ enum SessionKeys {
         default: return .unstated
         }
     }
+
+    /// Why the Duo's display is not the one the harness states, or nil: a Duo boots on its cover, and a pose
+    /// stated without posing the Simulator would read the cover's rail as keys that start open.
+    static func poseMismatch(in app: XCUIApplication) -> String? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4", let stated = environment["ANDARIUM_FOLD_POSE"]
+        else { return nil }
+        let window = app.windows.firstMatch
+        guard window.exists else { return nil }
+        let size = window.frame.size
+        let onCover = min(size.width, size.height) < 600
+        guard onCover != (stated == "cover") else { return nil }
+        return "the harness states \(stated) but the app is on the \(onCover ? "cover" : "inner display") "
+            + "(\(Int(size.width)) by \(Int(size.height)) points): the Simulator was not put in that pose"
+    }
 }
 
 extension XCTestCase {
@@ -43,14 +58,22 @@ extension XCTestCase {
     /// Both are read in one pass each time, so that closed keys that vanish between two reads are not taken
     /// for a rail.
     @MainActor
-    func sessionKeys(in app: XCUIApplication, timeout: TimeInterval = 90, file: StaticString = #filePath, line: UInt = #line) -> SessionKeys? {
+    func sessionKeys(
+        in app: XCUIApplication, timeout: TimeInterval = 90, file: StaticString = #filePath, line: UInt = #line
+    ) -> SessionKeys? {
         let closed = app.descendants(matching: .any)["side-keys"]
         let power = app.descendants(matching: .any)["side-keys-power"]
         let expected = SessionKeys.expected
+        if let mismatch = SessionKeys.poseMismatch(in: app) {
+            XCTFail(mismatch, file: file, line: line)
+            return nil
+        }
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if closed.exists {
-                XCTAssertNotEqual(expected, .alwaysOpen, "the keys are closed where this pose holds them in an open rail", file: file, line: line)
+                XCTAssertNotEqual(
+                    expected, .alwaysOpen, "the keys are closed where this pose holds them in an open rail", file: file,
+                    line: line)
                 return .closed(closed)
             }
             if power.exists {
@@ -89,7 +112,8 @@ extension XCTestCase {
         if !follows(10) {
             var load = [Double](repeating: 0, count: 1)
             getloadavg(&load, 1)
-            let name = "Retry: the tap did not turn the switch to \(value) within 10 s (host load \(Int(load[0]))); tapping once more"
+            let name =
+                "Retry: the tap did not turn the switch to \(value) within 10 s (host load \(Int(load[0]))); tapping once more"
             print("TESTRETRY \(name)")
             XCTContext.runActivity(named: name) { _ in
                 if current() == before {
@@ -115,18 +139,19 @@ final class AccessibilityUITests: XCTestCase {
         ("specs", "home-start"), ("welcome-entitlements", "home-start"), ("home-entitlements", ""), ("home", ""),
         ("home-new", ""), ("home-update", ""), ("home-update-failed", ""),
         ("home-blocked", ""), ("home-ended", ""), ("home-memory-warning", ""), ("home-mic-denied", ""),
-        ("home-performance", ""), ("home-jit-active", ""),
+        ("home-performance", ""), ("home-display-120-on", ""), ("home-jit-active", ""),
         ("home-bluetooth-on", ""), ("home-bluetooth-denied", ""), ("home-bluetooth-restricted", ""),
         ("home-bluetooth-unavailable", ""), ("home-bluetooth-alert", ""), ("home-bluetooth-restricted-alert", ""),
         ("home-bluetooth-not-offered", ""),
-        ("specs-low-space", "home-start"), ("system-edit", ""), ("display-sheet", ""), ("info", ""),
-        ("info-acknowledgements", ""), ("info-license", ""), ("boot", ""), ("boot-first", ""),
+        ("specs-low-space", "home-start"), ("system-edit", ""), ("display-sheet", ""), ("display-sheet-120", ""),
+        ("info", ""), ("info-acknowledgements", ""), ("info-license", ""), ("boot", ""), ("boot-first", ""),
         ("session", "side-keys|side-keys-power"), ("session-open", "side-keys-power"), ("session-stats", ""),
         ("session-graphics-notice", ""), ("session-edges-notice", ""), ("session-location-off", "location-notice"),
         ("session-location-not-allowed", "location-notice"), ("session-location-services-off", "location-notice"),
         ("session-location-on", "location-notice-on"), ("settings", "Settings"), ("settings-side-keys", "Settings"),
         ("settings-accessibility", "settings-talkback"), ("settings-adb", "Settings"),
-        ("settings-port-forwarding", "settings-port-forwarding"), ("settings-port-forwarding-page", "portForwarding-all"),
+        ("settings-port-forwarding", "settings-port-forwarding"),
+        ("settings-port-forwarding-page", "portForwarding-all"),
         ("settings-adb-no-address", "Settings"), ("settings-permissions", "settings-permission-camera"),
         ("install-done", ""), ("install-failed", ""), ("space-pause", "space-pause"),
         ("space-pause-running", "space-pause"), ("failed", ""), ("failed-memory", ""),
@@ -161,7 +186,8 @@ final class AccessibilityUITests: XCTestCase {
     /// flick reaches by its speed alone, and the Simulator often loses that speed.
     @MainActor
     private func swipeListUp(in app: XCUIApplication) {
-        guard let list = app.collectionViews.allElementsBoundByIndex.last ?? app.tables.allElementsBoundByIndex.last else {
+        guard let list = app.collectionViews.allElementsBoundByIndex.last ?? app.tables.allElementsBoundByIndex.last
+        else {
             app.swipeUp()
             return
         }
@@ -219,7 +245,10 @@ final class AccessibilityUITests: XCTestCase {
         }
         // The screens of the Bluetooth row run with Bluetooth LE available (`-bluetoothLE on`, as the application's
         // `ANDARIUM_BLUETOOTH_LE=on`): without it Home has no row to audit.
-        let cases: [(String, String, [String])] = Self.screens.map { ($0.name, $0.ready, $0.name.hasPrefix("home-bluetooth") ? ["-bluetoothLE", "on"] : [String]()) }
+        let cases: [(String, String, [String])] =
+            Self.screens.map {
+                ($0.name, $0.ready, $0.name.hasPrefix("home-bluetooth") ? ["-bluetoothLE", "on"] : [String]())
+            }
             + [("session", "screen-reader-card", ["-voiceOver", "YES"])]
             + engineCases
             // Port forwarding's other pages: a forward's, the add sheet and the empty page.
@@ -241,7 +270,8 @@ final class AccessibilityUITests: XCTestCase {
                 // `a|b`: whichever of the identifiers the display shows.
                 let identifiers = ready.split(separator: "|").map(String.init)
                 let shown = app.descendants(matching: .any)
-                    .matching(NSPredicate(format: "identifier IN %@ OR label IN %@", identifiers, identifiers)).firstMatch
+                    .matching(NSPredicate(format: "identifier IN %@ OR label IN %@", identifiers, identifiers))
+                    .firstMatch
                 XCTAssertTrue(shown.waitForExistence(timeout: 20), "\(screen) has no \(ready)")
             }
             try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait]) { issue in
@@ -451,8 +481,10 @@ final class AccessibilityUITests: XCTestCase {
         let turnOn = app.buttons["screen-reader-card-turn-on"]
         XCTAssertTrue(turnOn.waitForExistence(timeout: 20), "no card asks")
         let card = app.descendants(matching: .any)["screen-reader-card"]
-        XCTAssertTrue(card.staticTexts["Turn on your Android screen reader?"].exists, "the card does not offer the reader")
-        XCTAssertFalse(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "TalkBack")).firstMatch.exists)
+        XCTAssertTrue(
+            card.staticTexts["Turn on your Android screen reader?"].exists, "the card does not offer the reader")
+        XCTAssertFalse(
+            card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "TalkBack")).firstMatch.exists)
         XCTAssertTrue(card.staticTexts["An Android screen reader can."].exists)
         turnOn.tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: turnOn)
@@ -486,25 +518,31 @@ final class AccessibilityUITests: XCTestCase {
             // A column or a row on no edge: the way back names none.
             let wayBack = "To come back to VoiceOver, touch the side keys."
             let app = launch("session", "-voiceOver", "YES")
-            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", wayBack))
-                .firstMatch.waitForExistence(timeout: 20), "the card does not give the way back without an edge")
+            XCTAssertTrue(
+                app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", wayBack))
+                    .firstMatch.waitForExistence(timeout: 20), "the card does not give the way back without an edge")
             return
         }
         var app = launch("session", "-voiceOver", "YES")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "side keys on the right edge"))
-            .firstMatch.waitForExistence(timeout: 20), "the card does not name the right edge")
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "side keys on the right edge"))
+                .firstMatch.waitForExistence(timeout: 20), "the card does not name the right edge")
         app = launch("session-closed-left", "-voiceOver", "YES")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "side keys on the left edge"))
-            .firstMatch.waitForExistence(timeout: 20), "the card does not name the left edge")
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "side keys on the left edge"))
+                .firstMatch.waitForExistence(timeout: 20), "the card does not name the left edge")
     }
 
     /// The footer under the switch is one sentence and gives no way back.
     @MainActor
     func testTheFooterSaysWhatTheScreenReaderReplaces() {
         let app = launch("settings-accessibility")
-        XCTAssertTrue(footer(in: app, saying: "replaces VoiceOver on Android\u{2019}s screen.").exists, "the footer is not the sentence")
-        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "side keys")).firstMatch.exists,
-                       "the footer still gives the way back")
+        XCTAssertTrue(
+            footer(in: app, saying: "replaces VoiceOver on Android\u{2019}s screen.").exists,
+            "the footer is not the sentence")
+        XCTAssertFalse(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "side keys")).firstMatch.exists,
+            "the footer still gives the way back")
     }
 
     /// Turning the screen reader off is the person's answer: the card that asks

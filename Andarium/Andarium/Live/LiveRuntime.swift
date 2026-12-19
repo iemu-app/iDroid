@@ -215,10 +215,12 @@ final class LiveRuntime: RuntimeDriver {
     /// The run's clipboard bridge, the host's half: nil in a run without the capability. It is made at the run's start
     /// and ends with the run.
     private(set) var clipboard: ClipboardSync?
-    /// How a run makes its bridge, given the way to hand a key to Android; a test supplies its own.
-    var makeClipboard: @MainActor (_ deliver: @escaping (UInt32, Bool) -> Void) -> ClipboardSync = {
-        ClipboardSync(capability: true, deliver: $0)
-    }
+    /// How a run makes its bridge, given whether Android's copies reach this device and the way to hand a key to
+    /// Android; a test supplies its own.
+    var makeClipboard:
+        @MainActor (_ receivesAndroidCopies: Bool, _ deliver: @escaping (UInt32, Bool) -> Void) -> ClipboardSync = {
+            ClipboardSync(capability: true, receivesAndroidCopies: $0, deliver: $1)
+        }
     #if ANDARIUM_BLUETOOTH
     /// The run's Bluetooth: what the run asked for, the controller's identity, the session that owns the radio and the
     /// stream to the guest's HAL.
@@ -418,8 +420,10 @@ final class LiveRuntime: RuntimeDriver {
     private var thermalObserver: NSObjectProtocol?
     /// The sink of the run's console; a test sets its own.
     var console: ConsoleSink?
+    #if !NO_JIT
     /// The debugger side of the JIT, as the launch's environment sets it.
     private let jitDebugger: JitDebugger
+    #endif
     #if DEBUG
     /// The engine the last launch stated to the runtime (a test reads it).
     private(set) var statedEngine: StartEngine?
@@ -432,7 +436,9 @@ final class LiveRuntime: RuntimeDriver {
         keyboardMouse: KeyboardMouse? = nil, thermalOpener: (any GuestStreamOpener)? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
+        #if !NO_JIT
         self.jitDebugger = JitDebugger(environment: environment)
+        #endif
         #if ANDARIUM_BLUETOOTH && DEBUG
         bluetoothReportConsole = BluetoothReportConsole(period: BluetoothReportLaunch.stated(in: environment))
         #endif
@@ -910,6 +916,7 @@ final class LiveRuntime: RuntimeDriver {
         }
     }
 
+    #if !NO_JIT
     func jitDebuggerAttached() -> Bool {
         #if DEBUG
         if let jitAttachedOverride { return jitAttachedOverride() }
@@ -927,6 +934,13 @@ final class LiveRuntime: RuntimeDriver {
         #endif
         return await jitDebugger.prepare(wanted: wanted, shape: shape, flavor: Self.androidFlavor)
     }
+    #else
+    // A build without the JIT has no debugger: nothing is attached, no prepared
+    // memory holds a guest, and a request is never made (`jitAvailable` stays false).
+    func jitDebuggerAttached() -> Bool { false }
+    func jitMemoryFits(_ shape: JitShape) -> Bool { false }
+    func prepareJit(wanted: Bool, shape: JitShape) async -> JitAnswer { .disabled }
+    #endif
 
     private func preparingDisk(_ fraction: Double) {
         guard preparing, let model else { return }
@@ -1116,9 +1130,12 @@ final class LiveRuntime: RuntimeDriver {
         #else
         let bluetoothRequested = false
         #endif
-        // The run's clipboard capability is fixed here, from the stored switch and the release, and every boot of the run carries it.
-        let clipboardRequested = ClipboardStart.capability(switchOn: run.guest.clipboard, releaseOffers: clipboardOffered)
-        beginClipboard(requested: clipboardRequested)
+        // The run's clipboard capability is fixed here, from the release, and every boot of the run carries it. What the
+        // switch decides, whether Android's copies reach this device, is fixed here too.
+        let clipboardRequested = clipboardOffered
+        beginClipboard(
+            requested: clipboardRequested,
+            receivesAndroidCopies: model?.clipboardReceivesAndroidCopies(switchOn: run.guest.clipboard) == true)
         beginSpeech()
         let hostFeatures = Self.hostFeatures(
             hapticsAvailable: hapticsAvailable, followsDeviceOrientation: model?.followsDeviceOrientation == true,
@@ -1332,9 +1349,9 @@ final class LiveRuntime: RuntimeDriver {
     /// device orientation to follow, where the guest follows it, a magnetic
     /// field, on a device that can give one, a 120 Hz display, where the
     /// person asked for it and the screen can show it, Bluetooth, where the
-    /// run asked for it (`BluetoothStart`), and the clipboard, where the run
-    /// copies text (`ClipboardStart`): a run states it once, and every boot of
-    /// the run carries it alike.
+    /// run asked for it (`BluetoothStart`), and the clipboard, where the
+    /// release offers it: a run states it once, and every boot of the run
+    /// carries it alike.
     nonisolated static func hostFeatures(
         hapticsAvailable: Bool, followsDeviceOrientation: Bool = false, compassAvailable: Bool = false,
         highRefresh: Bool = false, bluetooth: Bool = false, clipboard: Bool = false
@@ -2420,40 +2437,40 @@ final class LiveRuntime: RuntimeDriver {
 
     // MARK: Clipboard
 
-    /// The run begins: its bridge exists when the run has the capability, whatever the run's mode, and not otherwise. The
-    /// keyboard's keys go through it from now on, and Settings offers the Paste control.
-    private func beginClipboard(requested: Bool) {
+    /// The run begins: its bridge exists when the run has the capability, whatever the run's mode, and not otherwise.
+    /// The session offers the Paste control for a copy made on this device. The keyboard's keys go to Android as they
+    /// are: the bridge's key gate (`GuestKeyGate`) is not installed.
+    private func beginClipboard(requested: Bool, receivesAndroidCopies: Bool) {
         endClipboard()
         guard requested else { return }
-        let sync = makeClipboard { [keyboardMouse] usage, pressed in
+        let sync = makeClipboard(receivesAndroidCopies) { [keyboardMouse] usage, pressed in
             // What Android is to see: not through the gate again.
             keyboardMouse.hardwareKey(usage: usage, pressed: pressed)
         }
         clipboard = sync
-        keyboardMouse.input.gate = sync
         model?.clipboardPaste = sync
-        // A paste that fails, and a tap of the control that went through, are said over the session.
+        // A paste that fails, and a tap of the control that went through, are said over the session; a copy on this
+        // device is offered on a card (not while Settings covers it), which the end of its time or the bridge ends.
         sync.pasteFailed = { [weak model] in model?.clipboardPasteFailed() }
         sync.pasteConfirmed = { [weak model] in model?.clipboardPasteSent() }
+        if let model { sync.offer(on: model) }
         // H0a, before Android boots.
         sync.guestWillStart()
         sync.setGuestPaused(!pause.guestCanBeAsked)
         // The run starts with the application in front and the display holding the keys, which no edge will say again.
         if active { sync.didBecomeActive() }
-        sync.gateResponderChanged(view?.isFirstResponder == true)
     }
 
-    /// The run is over: the guest has stopped, the keys go straight to the guest again, and the connection and the
-    /// Paste control are gone.
+    /// The run is over: the guest has stopped, and the connection and the Paste control are gone.
     private func endClipboard() {
         guard let sync = clipboard else { return }
         // The end of a run says nothing of a paste it took away.
         sync.pasteFailed = nil
         sync.pasteConfirmed = nil
+        sync.stopOffering()
         model?.endClipboardNotice()
-        // H5, and the keys the bridge held are let go before the gate leaves.
+        // H5.
         sync.guestDidStop()
-        keyboardMouse.input.gate = nil
         model?.clipboardPaste = nil
         sync.stop()
         clipboard = nil

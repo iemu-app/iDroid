@@ -116,6 +116,7 @@ test's header holds the mechanics.
 | `guest-v4l2-encode` | `UML_V4L2_ENCODE_PROBE_BINARY` | the Virtio video encoder |
 | `guest-v4l2-mmap-capture` | `UML_V4L2_MMAP_CAPTURE_PROBE_BINARY` | blob-backed capture buffer allocation on an idle guest |
 | `guest-futex-atomic` | `UML_FUTEX_PROBE_BINARY` | futex contract in the [common kernel README](../kernel/common/README.md) |
+| `guest-pauth-gadgets`, `guest-pauth-jit` (and their `-no-tbi` variants) | `UML_TEST_ARM64_PAUTH` | [disabled-address-key PAuth](../kernel/common/README.md), compat controls, and the PAC masks for each data TBI setting |
 | `guest-gbm-dmabuf` | `UML_GBM_DMABUF_PROBE_BINARY` | virtio-gpu dma-buf contract |
 | `guest-drm-vblank` | `UML_DRM_FLIP_PROBE_BINARY` | Virtio-GPU vblank pacing across idle gaps |
 | `guest-aarch32-kernel` | built from `tests/integration/aarch32/` | kernel AArch32 task support (needs `python3`, `as`, `ld` in rootfs) |
@@ -152,7 +153,10 @@ Integration needs four local inputs: the accepted kernel bundle under
 `.build/kernel/artifacts`, the accepted boot base archive under `.build/rootfs`
 ([boot ramdisk](../tools/rootfs/boot-ramdisk/README.md)), the verified
 dependency prefix, and the unified `rootfs.erofs` image. It needs no kernel
-checkout or compiler.
+checkout or compiler. Configuring the tree stops unless `UML_INTEGRATION_ROOTFS`
+has the size `tools/rootfs/manifest.json` pins, so a derived image such as a
+desktop set-up variant cannot run the guest rows;
+`tools/rootfs/verify.py --image` authenticates an image by digest.
 
 ```sh
 cmake --workflow --preset check-integration
@@ -286,13 +290,18 @@ xcodebuild test -project Andarium/Andarium.xcodeproj -scheme Andarium \
 
 - Enable accessibility in the Simulator first (`xcrun simctl spawn <udid>
   defaults write com.apple.Accessibility ApplicationAccessibilityEnabled -bool
-  true`; cleared on reboot), or accessibility-tree suites fail.
+  true`; cleared on reboot and by a UI test run), or accessibility-tree suites
+  fail.
 - `AndariumTests` runs suites serially over one key window (`HostWindow.take()`);
   `AndariumUITests` requires `-parallel-testing-enabled NO`. The Test action
   pins English.
-- Gates run `AndariumTests` on iOS 26 and iOS 27 Simulators and an iPhone Duo
-  Simulator (plus `AndariumPreviewUITests` on iPhone Duo for fold layout; an
-  external harness sets `TEST_RUNNER_ANDARIUM_FOLD_POSE`). `AndariumUITests`
+- A change's gate runs the suites that own the changed files; the whole app
+  test matrix runs on `main`, before every archive and daily.
+- The matrix runs `AndariumTests` on iOS 26 and iOS 27 Simulators and an iPhone
+  Duo Simulator (plus `AndariumPreviewUITests` on iPhone Duo for fold layout;
+  an external harness puts the Simulator in a pose and states it in
+  `TEST_RUNNER_ANDARIUM_FOLD_POSE`, and the suite fails a statement the
+  window contradicts; a Duo starts on its cover). `AndariumUITests`
   runs on iPad and iPhone Simulators; `NoGoogleNoticeUITests` boots a real
   Simulator guest and needs the packaged Simulator Android runtime and staged
   system image ([Build](../Andarium/README.md#build)).
@@ -318,8 +327,9 @@ xcodebuild test -project Andarium/Andarium.xcodeproj -scheme Andarium \
   feedback, acknowledgements, local xcconfig ignores, the shared `GuestHost/UI`
   folder's membership in each application and preview target, Send
   feedback/Bluetooth settings, the generated app icon (`andarium-app-icon`),
-  copy-mode document pickers, Release archive
-  checks (`andarium-release-archive`), and the iOS JIT debugger
+  the AltStore configuration (`andarium-altstore-configuration`), copy-mode
+  document pickers, Release archive checks (`andarium-release-archive`), and
+  the iOS JIT debugger
   (`run_ios_device_android.py --engine jit` is the device JIT lane).
 
 ### UI automation on a device
@@ -403,17 +413,20 @@ reporting with no `avc` denial.
 
 ### Deckarium
 
-`deckarium-core` checks the JIT card and gamepad layout in the Swift package.
+The Deckarium repository, checked out at the ignored `Deckarium/`, registers its
+tests here when it is present. `deckarium-core` checks the JIT card and gamepad
+layout in the Swift package.
 `deckarium-localization` checks the String Catalog's Japanese and Chinese text
 and the project's language list.
 `kernarium-image-boot` and `image-data-disk` check the runtime's image boot
 request and its data disk. `rootfs-steam-data-disk-golden` checks the disk
 fixtures against the image producer.
 
-[Deckarium](../Deckarium/README.md#targets) owns the hosted application tests
+Deckarium (`Deckarium/docs/README.md#targets`) owns the hosted application tests
 and the runtime-free Preview UI tests. Run each scheme's test action on a
 Simulator dedicated to the run. The hosted scheme needs the packaged x86-64
-runtime and graphics frameworks.
+runtime and graphics frameworks, and the Simulator's accessibility enabled as
+for [Andarium](#andarium): its tests read SwiftUI's accessibility tree.
 
 ```sh
 xcodebuild -project Deckarium/Deckarium.xcodeproj -scheme Deckarium \
@@ -452,9 +465,11 @@ cannot hold has focused tests whose headers say what they check
 `SIGILL` is a correctness blocker in every suite.
 
 - **Ahead-of-time code.** `arm64-aot-differential` and `arm64-aot-reporter`
-  register only when configured with `UML_AOT_IMAGE`, `UML_AOT_FSCK_EROFS`, and
-  `UML_AOT_DIAGNOSTICS`, which no checked-in preset sets (a local user preset
-  does); an ordinary `check-unit` does not test AOT differential execution.
+  register with `UML_AOT_DIAGNOSTICS` and either `UML_AOT_TEST_FIXTURES` for
+  the synthetic unit libraries or `UML_AOT_IMAGE` with `UML_AOT_FSCK_EROFS`
+  for a release image.
+  `arm64-aot-code-synchronize` checks IC IVAU fault and retry through the
+  shared AOT entry loop on both engines in the image-free macOS unit build.
   Opt-in `aot-guest-workloads` and
   `aot-guest-workloads-jit` (`tests/integration/aot/run_aot_guest.py`) compare
   an Android guest with `DARWIN_UML_AOT=0` vs `1` across covered library
@@ -524,11 +539,9 @@ Qualify a release candidate on its image across every engine that runs Android
   (`--bypass-low-target-sdk-block`, no `--abi`). On a 64-bit-only image an app
   whose native libraries are all 32-bit fails to install with
   `INSTALL_FAILED_NO_MATCHING_ABIS`.
-- **CTS.** Bionic, binder, OS, JNI, seccomp, and ASLR modules, plus their
-  32-bit and ABI-override runs on an image with 32-bit applications (triage
-  `armeabi-v7a`-only failures). Qualify
-  `CtsUiRenderingTestCases` on the iPad gadget engine rather than a loaded Mac
-  ([G289](optimization-history.md#ios-graphics-and-later-gadget-work)).
+- **CTS.** An Andarium release is cut only after the
+  [Android CTS campaign](#android-cts-campaign) passed on the Android release it
+  embeds; its `armeabi-v7a` rows apply to an image with 32-bit applications.
 - **Alignment.** Engine probe from `/data/local/tmp` on both engines raises
   `SIGBUS` on misaligned `LDM`, `STM`, `LDRD`, `STRD`, and `VLDM`.
 - **Cost and storage.** ABBA cold/warm boot time, `MemAvailable`, zygote
@@ -546,13 +559,12 @@ Qualify a release candidate on its image across every engine that runs Android
   client ([Keyboard and mouse](../android/lineage-24/README.md#keyboard-and-mouse)).
 - **Cameras (`--camera=synthetic`, `androidboot.product.vendor.sku`).**
   `android-camera`, `android-camera-restart`, `android-camera-video-lost`,
-  `VtsAidlHalCameraProvider_TargetTest`, and sharded `CtsCameraTestCases` (plus
-  RAW rerun over saved calibration), `CtsCameraApi25TestCases`,
-  `CtsMediaRecorderTestCases`, camera parts of `CtsAppOpsTestCases` and
-  `CtsPermissionTestCases`, and `CtsSensorPrivacyTestCases` (blocked session
-  run without side keys, or hardware toggle fails reminder tests by design).
-  Verify no `hal_camera_default` denials and a non-vacuous `p0030` symbol
-  check on built `libgooglecamerahwl_impl.so`
+  `VtsAidlHalCameraProvider_TargetTest`, and the CTS campaign's camera modules
+  on a test device (`CtsCameraTestCases` with a RAW rerun over saved
+  calibration; the blocked `CtsSensorPrivacyTestCases` session runs without
+  side keys, or the hardware toggle fails reminder tests by design). Verify no
+  `hal_camera_default` denials and a non-vacuous `p0030` symbol check on built
+  `libgooglecamerahwl_impl.so`
   ([Camera](../android/lineage-24/README.md#camera)). The `android-camera`
   runner drives LineageOS's Aperture, which the image no longer carries, so its
   live steps need that application installed on the guest.
@@ -560,6 +572,37 @@ Qualify a release candidate on its image across every engine that runs Android
   the `tests/integration/android/camera2` probe built from the candidate's tree
   (a preview beside YUV_420_888 analysis, every repeating target fed, no camera
   layer reported to the host as decoded video).
+
+### Android CTS campaign
+
+`tests/integration/android/run_android_cts_campaign.py` (`--help`) runs it; the
+opt-in `android-cts-campaign` test runs its Mac modules.
+`tests/integration/android/cts/modules.tsv` lists the modules in run order, with
+the suite package they are for and where each runs: general modules on Macs,
+modules that need hardware a Mac guest does not have (the camera modules) on a
+test device. A release is qualified with every row of the list except the
+`unverified` ones, which have never run to a verdict.
+
+- The release boots with its ahead-of-time component, as a product runs it.
+- A module runs only in its place. `--place device:camera` runs the device rows
+  on one connected test device, a fresh test guest at a time on the installed
+  Andarium build, under the device lease and at thermal state nominal; a guest
+  serves a bounded time and the rest of its row continues in a new one. The run
+  needs a lease command and a thermal command, and gives the device nothing more
+  once the lease is lost. A Mac folder and a device folder merge into the release
+  verdict. A row the device cannot take (lease, locked, too warm, a system
+  alert, a camera that is not shared, a report store without free slots) is
+  reported NOT RUN with the reason, and the release is INCOMPLETE, as it is while
+  a test guest is left on the device. The device report options and the
+  report-slot exit status are those of the other device runners.
+- A failure that `cts/known-failures.tsv` does not excuse runs alone twice; if it
+  fails both times, the campaign fails. A failure any attempt saw is one,
+  whatever a retry showed. A guest `SIGILL` fails the campaign at once.
+- Only the tracked list excuses a failure, and no tool writes it: adding an entry
+  is an explicit decision, committed with its reason. An entry whose test passes
+  is reported for removal.
+- A campaign passes only when every module of the release set, and every single
+  test a row names, has results.
 
 ### Opt-in Android guest suites
 

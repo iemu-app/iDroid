@@ -39,10 +39,10 @@ struct EmulatorSettingsView: View {
         let availableRootfsFilenames = RootfsImage.availableFilenames(
             in: documentsDirectory
         )
-        self.rootfsFilenames = availableRootfsFilenames.contains(
-            loaded.rootfsFilename
-        ) ? availableRootfsFilenames : [loaded.rootfsFilename] +
-            availableRootfsFilenames
+        self.rootfsFilenames =
+            availableRootfsFilenames.contains(
+                loaded.rootfsFilename
+            ) ? availableRootfsFilenames : [loaded.rootfsFilename] + availableRootfsFilenames
         _configuration = State(initialValue: loaded)
         let background = BackgroundSettings(defaults: defaults)
         _backgroundMode = State(
@@ -54,8 +54,7 @@ struct EmulatorSettingsView: View {
     /// chose it keeps showing as chosen.
     private var offeredBackgroundModes: [BackgroundMode] {
         BackgroundMode.allCases.filter {
-            $0 != .pictureInPicture || $0 == backgroundMode ||
-                GuestPictureInPicture.isSupported
+            $0 != .pictureInPicture || $0 == backgroundMode || GuestPictureInPicture.isSupported
         }
     }
 
@@ -73,10 +72,9 @@ struct EmulatorSettingsView: View {
                     .accessibilityIdentifier("autoResizeGuestToggle")
 
                     Text(
-                        "When off, the guest keeps its resolution and is " +
-                            "fitted to the view. A resolution set in the " +
-                            "guest pauses automatic resizing until the " +
-                            "guest restarts."
+                        "When off, the guest keeps its resolution and is "
+                            + "fitted to the view. A resolution set in the "
+                            + "guest pauses automatic resizing until the " + "guest restarts."
                     )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -104,13 +102,11 @@ struct EmulatorSettingsView: View {
                         .accessibilityIdentifier("guestMemoryStepper")
                     }
 
-                    if maximumGuestMemoryMiB > 0, maximumGuestMemoryMiB <
-                        EmulatorConfiguration.guestMemoryCeilingMiB {
+                    if maximumGuestMemoryMiB > 0, maximumGuestMemoryMiB < EmulatorConfiguration.guestMemoryCeilingMiB {
                         Text(
-                            "With \(configuration.vCPUCount) \(configuration.vCPUCount == 1 ? "vCPU" : "vCPUs"), " +
-                                "guest RAM can be at most " +
-                                "\(maximumGuestMemoryMiB) MiB. More " +
-                                "vCPUs lower it."
+                            "With \(configuration.vCPUCount) \(configuration.vCPUCount == 1 ? "vCPU" : "vCPUs"), "
+                                + "guest RAM can be at most " + "\(maximumGuestMemoryMiB) MiB. More "
+                                + "vCPUs lower it."
                         )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -171,8 +167,7 @@ struct EmulatorSettingsView: View {
                     .accessibilityIdentifier("rootfsPicker")
 
                     Text(
-                        "EROFS images and .\(GuestBundle.pathExtension) " +
-                        "guest bundles are loaded from Documents."
+                        "EROFS images and .\(GuestBundle.pathExtension) " + "guest bundles are loaded from Documents."
                     )
                 }
 

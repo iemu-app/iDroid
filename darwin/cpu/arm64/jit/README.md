@@ -67,11 +67,13 @@ than one query takes, a ring that has moved on) every link of the address space
 goes, and each block is looked up and validated again before it chains.
 
 In a linked tier, an AArch32 block is stored with the link records that fit,
-its own first, and runs unlinked
-where it has none. An exit whose target has no record leaves for the
-dispatcher, and an indirect branch without a site never trains. The missing
-records are never made later: a record is an address that generated code holds,
-and it leaves with the cache, which a full arena recycles.
+its own first, and runs unlinked where it has none. An exit whose target has no
+record leaves for the dispatcher, and an indirect branch without a site never
+trains. The missing records are never made later: a record is an address that
+generated code holds, and it leaves with the cache. A full arena recycles the
+cache, and so do warm entries into blocks left without a record of their own,
+once a fixed number of them since the last clear, so that the code running then
+gets records again; the session record counts both.
 
 ## Top-byte ignore
 
@@ -161,7 +163,12 @@ dispatch retires at most 4,096 instructions whatever a unit holds, and the
 ahead-of-time step returns at a back-edge's target. A unit that overflows the
 builder it is lowered into (its words, fixups or stub records) is lowered again
 from a shorter prefix, down to one word. The words after the prefix start
-subsequent units.
+subsequent units. The scan decodes each word once and leaves the result as a plan
+on the compile's stack (`v2/v2_plan.hpp`), whose primary decodes the lowering
+reuses; a unit lowered from its plan is the unit its words lower to alone. That
+the words are the ones the plan decoded is the caller's to keep: the lowering
+checks the lengths and the tracking, not the words, and fails on a mismatch. The
+cold path of a memory run that shares one probe decodes its members again.
 
 **Links.** The dispatcher links a unit's direct exits to the units they lead to,
 patching only `nop` to `b` words through the arena's writer and only between
@@ -189,10 +196,12 @@ A fused FEAT_MOPS triple ends its unit at the epilogue. In a linked,
 non-streaming dispatch a shared thunk checks the live operands before
 entering the memory bridge. Zero length needs no translation. Other lengths
 require untagged operands contained in one guest page each and cached read
-and write permissions. The memory bridge uses the terminal helper's store
-serialization and resumes at the unit's ordinary outgoing link. A declined
-triple runs from its prologue through the terminal helper. An independently
-entered epilogue uses the operands and flags left by prior execution.
+and write permissions. The memory bridge stores the chunk as the unit's native
+stores run, without the lock the terminal helper takes, and only while the
+dispatch's store publication is direct; it then resumes at the unit's
+ordinary outgoing link. A declined triple runs from its prologue through the
+terminal helper. An independently entered epilogue uses the operands and flags
+left by prior execution.
 
 **Floating-point environment.** The refill is C++ and runs under the host's FP
 environment, so its bridge saves what the unit has live and no more: the whole
@@ -253,6 +262,11 @@ the executor's execution context (`Tlb::execution_context`), which the executor
 sets when it makes the context for a generation and clears before it drops one,
 as the gadget engine does: the page is resolved in the generation's own state
 while the context is entered, not through the calling thread's address space.
+
+Beside its direct-mapped table the TLB keeps one displaced read translation,
+the read entry that the last read fill replaced, so that two pages sharing an
+entry do not walk on every access. A read of that page may be served from it, a
+store never is, and every flush, discard and range invalidation drops it.
 
 ## Streaming mode
 
@@ -364,7 +378,10 @@ debugger that skips a page fails the preparation. It is the build for a phone
 measurement and holds no test hook. `scripts/check-no-aot-diagnostics.py`
 refuses it in every package that does not name it
 (`package-ios-frameworks.sh --jit-measurement`), the Andarium archive and the
-XCFrameworks included.
+XCFrameworks included. The unit tree tests the counters
+(`arm64-jit-measurement-executor`) on measured copies of the JIT and executor
+objects, `uml_arm64_jit_measured` and `uml_arm64_jit_measured_executor`,
+whatever its own `UML_JIT_MEASUREMENT` is; the product objects are unchanged.
 
 The final measurement reports A64 entries and patch-table insertion refusals
 for each SVCR mode. A refusal is counted even

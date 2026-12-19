@@ -30,7 +30,8 @@ MODIFIER = "Andarium/Andarium/Shared/InterfaceFeedback.swift"
 DIRECT = re.compile(
     r"\.sensoryFeedback\(|UI(?:Impact|Selection|Notification)FeedbackGenerator"
     r"|UIFeedbackGenerator|AudioServicesPlay(?:System|Alert)Sound"
-    r"|kSystemSoundID_Vibrate")
+    r"|kSystemSoundID_Vibrate"
+)
 COMMENT = re.compile(r"//.*$", re.MULTILINE)
 INTERFACE_CALL = re.compile(r"\.interfaceFeedback\(")
 # The sites that exist: each plays through the modifier.
@@ -63,9 +64,7 @@ class InterfaceFeedbackSources(unittest.TestCase):
         ]
         self.assertEqual(found, [])
 
-    def test_the_modifier_asks_the_model_whether_the_launch_silences_it(
-        self
-    ) -> None:
+    def test_the_modifier_asks_the_model_whether_the_launch_silences_it(self) -> None:
         source = code(self.root / MODIFIER)
         self.assertIn(".sensoryFeedback(", source)
         self.assertIn("interfaceFeedbackPlays", source)
@@ -73,9 +72,7 @@ class InterfaceFeedbackSources(unittest.TestCase):
     def test_the_known_sites_play_through_the_modifier(self) -> None:
         for relative, count in SITES.items():
             with self.subTest(file=relative):
-                self.assertEqual(
-                    len(INTERFACE_CALL.findall(code(self.root / relative))),
-                    count)
+                self.assertEqual(len(INTERFACE_CALL.findall(code(self.root / relative))), count)
 
     def test_each_ruler_attaches_feedback(self) -> None:
         source = code(self.root / "Andarium/Andarium/Shared/Ruler.swift")
@@ -85,7 +82,9 @@ class InterfaceFeedbackSources(unittest.TestCase):
             with self.subTest(view=view):
                 declaration = re.search(rf"(?ms)^struct {view}: View \{{(.*?)^}}", source)
                 self.assertIsNotNone(declaration, f"{view} declaration not found")
-                self.assertRegex(declaration[1], "(?ms)" + attachment, f"{view} has no ruler feedback attachment")
+                self.assertRegex(
+                    declaration[1], "(?ms)" + attachment, f"{view} has no ruler feedback attachment"
+                )
 
 
 if __name__ == "__main__":

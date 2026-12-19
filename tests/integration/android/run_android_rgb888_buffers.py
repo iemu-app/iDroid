@@ -36,6 +36,7 @@ a deadline and the launcher is stopped through its own process on any exit.
 """
 
 from __future__ import annotations
+
 # Standalone runners must not leave source-adjacent bytecode caches.
 __import__("sys").dont_write_bytecode = True
 
@@ -66,12 +67,31 @@ TOOL_SECONDS = 900
 
 SIZES = ((240, 400), (241, 400), (240, 320))
 # The checks of each size, in the order the tool prints them, and the checks that stand alone.
-SIZE_CHECKS = ("supported", "allocated", "described", "texture-format", "framebuffer-texture",
-               "framebuffer-renderbuffer", "alpha-clear", "shared-storage", "alpha-sampled", "upload", "copy",
-               "lock-refused")
-GLOBAL_CHECKS = ("gpu-cpu-refused", "cpu-only-unsupported", "overlay-allocates", "vulkan-query-refused",
-                 "vulkan-properties-refused", "vulkan-import-fails", "vulkan-controls-accepted",
-                 "vulkan-query-subset", "vulkan-properties-sampled")
+SIZE_CHECKS = (
+    "supported",
+    "allocated",
+    "described",
+    "texture-format",
+    "framebuffer-texture",
+    "framebuffer-renderbuffer",
+    "alpha-clear",
+    "shared-storage",
+    "alpha-sampled",
+    "upload",
+    "copy",
+    "lock-refused",
+)
+GLOBAL_CHECKS = (
+    "gpu-cpu-refused",
+    "cpu-only-unsupported",
+    "overlay-allocates",
+    "vulkan-query-refused",
+    "vulkan-properties-refused",
+    "vulkan-import-fails",
+    "vulkan-controls-accepted",
+    "vulkan-query-subset",
+    "vulkan-properties-sampled",
+)
 
 EXIT_LINE = re.compile(re.escape(EXIT_MARKER) + r"(\d+)")
 CHECK_LINE = re.compile(r"^(PASS|FAIL) ([a-z][a-z0-9-]*)(?:: (.+))?$")
@@ -125,14 +145,18 @@ def parse(output: str) -> Report:
         final = FINAL_LINE.match(line)
         if final:
             if pending_notes:
-                raise Failure(f"line {number}: notes without a check before the last line: {pending_notes!r}")
+                raise Failure(
+                    f"line {number}: notes without a check before the last line: {pending_notes!r}"
+                )
             report.final = (final.group(1), int(final.group(2)), int(final.group(3)))
             continue
         check = CHECK_LINE.match(line)
         if check:
             if check.group(1) == "FAIL" and not check.group(3):
                 raise Failure(f"line {number}: a failed check without a reason: {line!r}")
-            report.checks.append(Check(check.group(2), check.group(1), check.group(3) or "", pending_notes))
+            report.checks.append(
+                Check(check.group(2), check.group(1), check.group(3) or "", pending_notes)
+            )
             pending_notes = []
             continue
         raise Failure(f"line {number} is none of the tool's lines: {line!r}")
@@ -142,11 +166,16 @@ def parse(output: str) -> Report:
     return report
 
 
-def evaluate(report: Report) -> list[str]:
-    """What is wrong with a report; nothing when it is a proof."""
+def evaluate(report: Report, required: list[str] | None = None) -> list[str]:
+    """What is wrong with a report; nothing when it is a proof of the `required` checks."""
+    required = required_checks() if required is None else required
     if report.final is None:
         stopped = ["the tool printed no last line (it did not finish)"]
-        return stopped + [f"its last note: {report.stray_notes[-1]}"] if report.stray_notes else stopped
+        return (
+            stopped + [f"its last note: {report.stray_notes[-1]}"]
+            if report.stray_notes
+            else stopped
+        )
     problems: list[str] = []
     verdict, total, failed = report.final
     if report.exit_status is None:
@@ -163,27 +192,38 @@ def evaluate(report: Report) -> list[str]:
     for name, count in seen.items():
         if count > 1:
             problems.append(f"{name} was printed {count} times")
-    for name in required_checks():
+    for name in required:
         if name not in seen:
             problems.append(f"the check {name} has no line")
-    unknown = sorted(set(seen) - set(required_checks()))
+    unknown = sorted(set(seen) - set(required))
     if unknown:
         problems.append("checks the runner does not know: " + ", ".join(unknown))
-    if len(report.checks) != total or sum(1 for check in report.checks if check.verdict != "PASS") != failed:
-        problems.append(f"the last line counts {total} checks and {failed} failed, the lines hold "
-                        f"{len(report.checks)} and {sum(1 for check in report.checks if check.verdict != 'PASS')}")
+    if (
+        len(report.checks) != total
+        or sum(1 for check in report.checks if check.verdict != "PASS") != failed
+    ):
+        problems.append(
+            f"the last line counts {total} checks and {failed} failed, the lines hold "
+            f"{len(report.checks)} and {sum(1 for check in report.checks if check.verdict != 'PASS')}"
+        )
     return problems
 
 
-def summary(report: Report) -> str:
-    lines = [f"{check.verdict} {check.name}" + (f": {check.why}" if check.why else "") for check in report.checks]
+def summary(report: Report, required: list[str] | None = None) -> str:
+    required = required_checks() if required is None else required
+    lines = [
+        f"{check.verdict} {check.name}" + (f": {check.why}" if check.why else "")
+        for check in report.checks
+    ]
     passed = sum(1 for check in report.checks if check.verdict == "PASS")
-    lines.append(f"{passed} of {len(report.checks)} checks passed ({len(required_checks())} required)")
+    lines.append(f"{passed} of {len(report.checks)} checks passed ({len(required)} required)")
     return "\n".join(lines)
 
 
-def run_tool(device: guest_proc.Device) -> Report:
-    result = device.run("-s", device.serial, "shell", f"{TOOL}; echo {EXIT_MARKER}$?", timeout=TOOL_SECONDS)
+def run_tool(device: guest_proc.Device, tool: str = TOOL) -> Report:
+    result = device.run(
+        "-s", device.serial, "shell", f"{tool}; echo {EXIT_MARKER}$?", timeout=TOOL_SECONDS
+    )
     print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
     if result.stderr.strip():
         print("stderr:\n" + result.stderr.strip(), file=sys.stderr)
@@ -202,61 +242,101 @@ def check(device: guest_proc.Device) -> None:
         raise Failure("; ".join(problems))
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--release", type=pathlib.Path, help="release directory (default: the accepted release)")
+def build_parser(
+    default_port: int = DEFAULT_ADB_PORT, description: str | None = None
+) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=description or __doc__.splitlines()[0])
+    parser.add_argument(
+        "--release", type=pathlib.Path, help="release directory (default: the accepted release)"
+    )
     parser.add_argument("--serial", help="a running guest (host:port); no guest is launched")
     parser.add_argument("--adb", default="adb")
-    parser.add_argument("--emulator", type=pathlib.Path, help="the Android macOS executable (the launcher's default)")
-    parser.add_argument("--adb-port", type=int,
-                        default=slot_ports.slot_port(slot_ports.ADB_OFFSET, DEFAULT_ADB_PORT),
-                        help="loopback port the launcher forwards adbd to (default: the guest slot's first port)")
+    parser.add_argument(
+        "--emulator",
+        type=pathlib.Path,
+        help="the Android macOS executable (the launcher's default)",
+    )
+    parser.add_argument(
+        "--adb-port",
+        type=int,
+        default=slot_ports.slot_port(slot_ports.ADB_OFFSET, default_port),
+        help="loopback port the launcher forwards adbd to (default: the guest slot's first port)",
+    )
     parser.add_argument("--cpus", type=int, default=4)
     parser.add_argument("--boot-timeout", type=int, default=900)
     return parser
 
 
-def main() -> int:
-    options = build_parser().parse_args()
+def main(run_check=check, parser=build_parser, prefix: str = "android-rgb888-buffers-") -> int:
+    """Boot the guest (unless --serial names one) and hold `run_check` on it."""
+    options = parser().parse_args()
     adb = shutil.which(options.adb) or options.adb
     guest: subprocess.Popen | None = None
     for name in guest_proc.TERMINATION_SIGNALS:
         signal.signal(name, guest_proc.terminate_on_signal)
-    with tempfile.TemporaryDirectory(prefix="android-rgb888-buffers-") as scratch_name:
+    with tempfile.TemporaryDirectory(prefix=prefix) as scratch_name:
         scratch = pathlib.Path(scratch_name)
         serial = options.serial or f"127.0.0.1:{options.adb_port}"
         log_path = scratch / "launcher.log"
         try:
             if not options.serial:
-                launch = [sys.executable, str(guest_proc.LAUNCHER), "--instance", str(scratch / "instance"),
-                          "--adb", adb, "--adb-port", str(options.adb_port), "--display", "offscreen",
-                          "--cpus", str(options.cpus), "--boot-timeout", str(options.boot_timeout),
-                          "--audio-output", "null"]
+                launch = [
+                    sys.executable,
+                    str(guest_proc.LAUNCHER),
+                    "--instance",
+                    str(scratch / "instance"),
+                    "--adb",
+                    adb,
+                    "--adb-port",
+                    str(options.adb_port),
+                    "--display",
+                    "offscreen",
+                    "--cpus",
+                    str(options.cpus),
+                    "--boot-timeout",
+                    str(options.boot_timeout),
+                    "--audio-output",
+                    "null",
+                ]
                 if options.release:
                     launch += ["--release", str(options.release)]
                 if options.emulator:
                     launch += ["--emulator", str(options.emulator)]
                 with open(log_path, "wb") as log:
-                    guest = subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                    guest = subprocess.Popen(
+                        launch,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                    )
             device = guest_proc.Device(adb, serial)
             guest_proc.wait_booted(device, options.boot_timeout, guest)
-            check(device)
+            run_check(device)
             print("PASS")
             return 0
         except (Failure, subprocess.TimeoutExpired, OSError) as problem:
             print(f"FAIL: {problem!r}", file=sys.stderr)
             if log_path.is_file():
-                print("launcher log tail:\n" + "\n".join(log_path.read_text(errors="replace").splitlines()[-30:]),
-                      file=sys.stderr)
+                print(
+                    "launcher log tail:\n"
+                    + "\n".join(log_path.read_text(errors="replace").splitlines()[-30:]),
+                    file=sys.stderr,
+                )
             return 1
         finally:
             for name in guest_proc.TERMINATION_SIGNALS:
                 signal.signal(name, signal.SIG_IGN)
             if guest is not None:
                 guest_proc.stop_launcher(guest)
-                subprocess.run([adb, "disconnect", serial], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=30, check=False)
+                subprocess.run(
+                    [adb, "disconnect", serial],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                )
 
 
 if __name__ == "__main__":

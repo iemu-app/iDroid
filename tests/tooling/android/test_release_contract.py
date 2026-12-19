@@ -18,8 +18,6 @@ from pathlib import Path
 import seeds_fixture
 
 
-
-
 def fail(message: str) -> None:
     raise SystemExit(f"android release contract fixture: {message}")
 
@@ -41,7 +39,8 @@ def check_display_edges_property(android_root: Path) -> None:
     import zipfile  # noqa: PLC0415
 
     specification = importlib.util.spec_from_file_location(
-        "publish_release", android_root / "tools/publish-release.py")
+        "publish_release", android_root / "tools/publish-release.py"
+    )
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
 
@@ -59,24 +58,38 @@ def check_display_edges_property(android_root: Path) -> None:
     if module.display_edges_version(archive({"SYSTEM/build.prop": "ro.build.id=X\n"})) is not None:
         fail("an image with no system_ext properties records a display edges version")
     if module.display_edges_version(archive({properties: "ro.other=1\n"})) is not None:
-        fail("an image whose system_ext properties omit the helper's records a display edges version")
-    if module.display_edges_version(archive({"SYSTEM_EXT/build.prop": "ro.kernarium.display_edges=1\n"})) is not None:
+        fail(
+            "an image whose system_ext properties omit the helper's records a display edges version"
+        )
+    if (
+        module.display_edges_version(
+            archive({"SYSTEM_EXT/build.prop": "ro.kernarium.display_edges=1\n"})
+        )
+        is not None
+    ):
         fail("the publisher reads a system_ext property file that the build does not install")
     for text, version in (("1", 1), ("9", 9)):
         found = module.display_edges_version(
-            archive({properties: f"ro.other=1\nro.kernarium.display_edges={text}\n", helper: "apk"}))
+            archive({properties: f"ro.other=1\nro.kernarium.display_edges={text}\n", helper: "apk"})
+        )
         if found != version:
             fail(f"display edges version {text} was read as {found}")
     for text in ("0", "10", "", "x", "1 ", "01", "-1"):
         expect_failure(
             lambda text=text: module.display_edges_version(
-                archive({properties: f"ro.kernarium.display_edges={text}\n"})),
-            f"the image property {text!r}")
+                archive({properties: f"ro.kernarium.display_edges={text}\n"})
+            ),
+            f"the image property {text!r}",
+        )
     # An image that carries the helper and names no version is not published without one.
-    expect_failure(lambda: module.display_edges_version(archive({helper: "apk"})),
-                   "an image with the helper and no system_ext properties")
-    expect_failure(lambda: module.display_edges_version(archive({helper: "apk", properties: "ro.other=1\n"})),
-                   "an image with the helper and properties that omit its version")
+    expect_failure(
+        lambda: module.display_edges_version(archive({helper: "apk"})),
+        "an image with the helper and no system_ext properties",
+    )
+    expect_failure(
+        lambda: module.display_edges_version(archive({helper: "apk", properties: "ro.other=1\n"})),
+        "an image with the helper and properties that omit its version",
+    )
 
 
 def check_display_edges_boot_property(android_root: Path) -> None:
@@ -87,7 +100,8 @@ def check_display_edges_boot_property(android_root: Path) -> None:
     import zipfile  # noqa: PLC0415
 
     specification = importlib.util.spec_from_file_location(
-        "publish_release", android_root / "tools/publish-release.py")
+        "publish_release", android_root / "tools/publish-release.py"
+    )
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
 
@@ -103,29 +117,46 @@ def check_display_edges_boot_property(android_root: Path) -> None:
         fail("an image with no system_ext properties names the boot option edges")
     if module.display_edges_boot(archive({properties: "ro.kernarium.display_edges=1\n"}), 1):
         fail("an image that does not set the boot property names the boot option edges")
-    if module.display_edges_boot(archive({"SYSTEM_EXT/build.prop": "ro.kernarium.display_edges_boot=1\n"}), 1):
+    if module.display_edges_boot(
+        archive({"SYSTEM_EXT/build.prop": "ro.kernarium.display_edges_boot=1\n"}), 1
+    ):
         fail("the publisher reads a system_ext property file that the build does not install")
     if not module.display_edges_boot(
-            archive({properties: "ro.kernarium.display_edges=1\nro.kernarium.display_edges_boot=1\n"}), 1):
+        archive({properties: "ro.kernarium.display_edges=1\nro.kernarium.display_edges_boot=1\n"}),
+        1,
+    ):
         fail("an image that sets the boot property does not name the boot option edges")
     for text in ("0", "2", "", "x", "1 ", "01", "-1", "true"):
         expect_failure(
             lambda text=text: module.display_edges_boot(
-                archive({properties: f"ro.kernarium.display_edges_boot={text}\n"}), 1),
-            f"the image property {text!r}")
+                archive({properties: f"ro.kernarium.display_edges_boot={text}\n"}), 1
+            ),
+            f"the image property {text!r}",
+        )
     expect_failure(
-        lambda: module.display_edges_boot(archive({properties: "ro.kernarium.display_edges_boot=1\n"}), None),
-        "an image that takes the boot shape and carries no helper")
+        lambda: module.display_edges_boot(
+            archive({properties: "ro.kernarium.display_edges_boot=1\n"}), None
+        ),
+        "an image that takes the boot shape and carries no helper",
+    )
     # What the manifest names: the option comes with the others, in the order the release_common table gives.
-    from_release = importlib.util.spec_from_file_location("release_common", android_root / "tools/release_common.py")
+    from_release = importlib.util.spec_from_file_location(
+        "release_common", android_root / "tools/release_common.py"
+    )
     common = importlib.util.module_from_spec(from_release)
     from_release.loader.exec_module(common)
-    if common.boot_options_of(["SYSTEM/build.prop"], {"ro.kernarium.display_edges_boot": "1"}) != ["edges"]:
+    if common.boot_options_of(["SYSTEM/build.prop"], {"ro.kernarium.display_edges_boot": "1"}) != [
+        "edges"
+    ]:
         fail("the boot property alone does not name edges")
-    if common.boot_options_of(["SYSTEM/build.prop"], {"ro.kernarium.display_edges_boot": "0"}) != []:
+    if (
+        common.boot_options_of(["SYSTEM/build.prop"], {"ro.kernarium.display_edges_boot": "0"})
+        != []
+    ):
         fail("a boot property that is not 1 names a boot option")
-    if common.boot_options_of(["SYSTEM_EXT/etc/init/kernarium_safe_mode.rc"],
-                              {"ro.kernarium.display_edges_boot": "1"}) != ["safe_mode", "edges"]:
+    if common.boot_options_of(
+        ["SYSTEM_EXT/etc/init/kernarium_safe_mode.rc"], {"ro.kernarium.display_edges_boot": "1"}
+    ) != ["safe_mode", "edges"]:
         fail("the boot options are not in the table's order")
 
 
@@ -139,7 +170,8 @@ def check_optional_bridge_properties(android_root: Path) -> None:
     import release_common  # noqa: PLC0415
 
     specification = importlib.util.spec_from_file_location(
-        "publish_release_media", android_root / "tools/publish-release.py")
+        "publish_release_media", android_root / "tools/publish-release.py"
+    )
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
 
@@ -155,45 +187,70 @@ def check_optional_bridge_properties(android_root: Path) -> None:
     # r29 and the images before the tool: no system_ext properties, or the display edges one only.
     if module.media_bridge_version(archive({"SYSTEM/build.prop": "ro.build.id=X\n"})) is not None:
         fail("an image with no system_ext properties records a media bridge version")
-    if module.media_bridge_version(archive({properties: "ro.kernarium.display_edges=1\n"})) is not None:
+    if (
+        module.media_bridge_version(archive({properties: "ro.kernarium.display_edges=1\n"}))
+        is not None
+    ):
         fail("an image whose system_ext properties omit the tool's records a media bridge version")
-    if module.media_bridge_version(archive({
-            "SYSTEM_EXT/build.prop": "ro.kernarium.media_bridge=1\n"})) is not None:
+    if (
+        module.media_bridge_version(
+            archive({"SYSTEM_EXT/build.prop": "ro.kernarium.media_bridge=1\n"})
+        )
+        is not None
+    ):
         fail("the publisher reads a system_ext property file that the build does not install")
     for text, version in (("1", 1), ("9", 9)):
         found = module.media_bridge_version(
-            archive({properties: f"ro.other=1\nro.kernarium.media_bridge={text}\n", tool: "script"}))
+            archive({properties: f"ro.other=1\nro.kernarium.media_bridge={text}\n", tool: "script"})
+        )
         if found != version:
             fail(f"media bridge version {text} was read as {found}")
     for text in ("0", "10", "", "x", "1 ", "01", "-1"):
         expect_failure(
             lambda text=text: module.media_bridge_version(
-                archive({properties: f"ro.kernarium.media_bridge={text}\n"})),
-            f"the image property {text!r}")
-    expect_failure(lambda: module.media_bridge_version(archive({tool: "script"})),
-                   "an image with the tool and no system_ext properties")
-    expect_failure(lambda: module.media_bridge_version(archive({tool: "script", properties: "ro.other=1\n"})),
-                   "an image with the tool and properties that omit its version")
+                archive({properties: f"ro.kernarium.media_bridge={text}\n"})
+            ),
+            f"the image property {text!r}",
+        )
+    expect_failure(
+        lambda: module.media_bridge_version(archive({tool: "script"})),
+        "an image with the tool and no system_ext properties",
+    )
+    expect_failure(
+        lambda: module.media_bridge_version(archive({tool: "script", properties: "ro.other=1\n"})),
+        "an image with the tool and properties that omit its version",
+    )
     # The two versions are independent: an image with one and not the other records only that one.
     both = archive({properties: "ro.kernarium.display_edges=1\nro.kernarium.media_bridge=1\n"})
     if module.display_edges_version(both) != 1 or module.media_bridge_version(both) != 1:
         fail("an image with both properties does not record both versions")
     only_edges = archive({properties: "ro.kernarium.display_edges=1\n"})
-    if module.display_edges_version(only_edges) != 1 or module.media_bridge_version(only_edges) is not None:
+    if (
+        module.display_edges_version(only_edges) != 1
+        or module.media_bridge_version(only_edges) is not None
+    ):
         fail("an image with only the display edges property records a media bridge version")
 
     relay = "SYSTEM_EXT/bin/kernarium_speech_relay"
     if module.speech_version(only_edges) is not None:
         fail("an image without a speech property records a speech version")
     init = "SYSTEM_EXT/etc/init/kernarium_speech.rc"
-    with archive({properties: "ro.kernarium.speech=1\n", relay: "binary", init: "profile"}) as target:
+    with archive(
+        {properties: "ro.kernarium.speech=1\n", relay: "binary", init: "profile"}
+    ) as target:
         if module.speech_version(target) != 1 or module.media_bridge_version(target) is not None:
             fail("the speech property must publish its own protocol version")
-    for entries in ({relay: "binary"}, {init: "profile"}, {properties: "ro.kernarium.speech=1\n"},
-                    {properties: "ro.kernarium.speech=1\n", relay: "binary"},
-                    {properties: "ro.kernarium.speech=10\n", relay: "binary", init: "profile"}):
+    for entries in (
+        {relay: "binary"},
+        {init: "profile"},
+        {properties: "ro.kernarium.speech=1\n"},
+        {properties: "ro.kernarium.speech=1\n", relay: "binary"},
+        {properties: "ro.kernarium.speech=10\n", relay: "binary", init: "profile"},
+    ):
         with archive(entries) as target:
-            expect_failure(lambda: module.speech_version(target), "a speech relay without a valid version")
+            expect_failure(
+                lambda: module.speech_version(target), "a speech relay without a valid version"
+            )
 
     # The tail of SYSTEM_EXT/etc/build.prop appears verbatim in recovery's prop.default.
     property_bytes = b"""ro.kernarium.display_edges=1
@@ -204,14 +261,21 @@ ro.audio.ihaladaptervendorextension_enabled=true
 # end of file
 """
     recovery = "RECOVERY/RAMDISK/prop.default"
-    packaged = {recovery: property_bytes + b"#\n", properties: property_bytes,
-                relay: "binary", init: "profile"}
+    packaged = {
+        recovery: property_bytes + b"#\n",
+        properties: property_bytes,
+        relay: "binary",
+        init: "profile",
+    }
     with archive(packaged) as target:
         if module.speech_version(target) != 1:
             fail("the packaged normal and recovery properties do not publish speech version 1")
         print("PASS speech profile with packaged system_ext and recovery properties")
         with patch.object(release_common, "SPEECH_RECOVERY_PROPERTIES_ENTRY", ""):
-            expect_failure(lambda: module.speech_version(target), "the recovery copy counted as a second assignment")
+            expect_failure(
+                lambda: module.speech_version(target),
+                "the recovery copy counted as a second assignment",
+            )
         print("PASS rejected mutant: count recovery as a second normal-boot assignment")
 
     assignment = b"ro.kernarium.speech=1\n"
@@ -219,7 +283,10 @@ ro.audio.ihaladaptervendorextension_enabled=true
         ("recovery-only assignment", {recovery: packaged[recovery]}),
         ("duplicate system_ext assignment", {**packaged, properties: property_bytes + assignment}),
         ("duplicate recovery assignment", {**packaged, recovery: property_bytes + assignment}),
-        ("different recovery value", {**packaged, recovery: property_bytes.replace(assignment, b"ro.kernarium.speech=0\n")}),
+        (
+            "different recovery value",
+            {**packaged, recovery: property_bytes.replace(assignment, b"ro.kernarium.speech=0\n")},
+        ),
         ("duplicate product assignment", {**packaged, "PRODUCT/etc/build.prop": assignment}),
     ):
         with archive(entries) as target:
@@ -233,7 +300,8 @@ def embedded_artifact_check(root: Path):
     import importlib.util  # noqa: PLC0415
 
     specification = importlib.util.spec_from_file_location(
-        "check_embedded_artifacts", root / "scripts/check-embedded-artifacts.py")
+        "check_embedded_artifacts", root / "scripts/check-embedded-artifacts.py"
+    )
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -246,29 +314,40 @@ def check_accepted_inputs(root: Path, recorded: dict[str, str], listed: list[str
     the accepted descriptor is not edited to hide an input it never had."""
     checker = embedded_artifact_check(root)
     if sorted(set(recorded) - set(listed)):
-        fail("tracked acceptance descriptor names input paths the list does not: "
-             + ", ".join(sorted(set(recorded) - set(listed))))
+        fail(
+            "tracked acceptance descriptor names input paths the list does not: "
+            + ", ".join(sorted(set(recorded) - set(listed)))
+        )
     # What each path is now equals what the release recorded, so the only
     # findings left are the paths the release never had.
     current = {path: recorded.get(path, "f" * 40) for path in listed}
     findings = checker.input_findings(recorded, listed, current)
     added = sorted(set(listed) - set(recorded))
     if [path for path, what, _ in findings] != added or any(
-            what != checker.NEW_INPUT for _, what, _ in findings):
-        fail("the list and the accepted descriptor differ in more than the inputs "
-             "the embedded-artifact check reports as pending")
+        what != checker.NEW_INPUT for _, what, _ in findings
+    ):
+        fail(
+            "the list and the accepted descriptor differ in more than the inputs "
+            "the embedded-artifact check reports as pending"
+        )
 
 
-def check_unexplained_differences_still_fail(root: Path, recorded: dict[str, str], listed: list[str]) -> None:
+def check_unexplained_differences_still_fail(
+    root: Path, recorded: dict[str, str], listed: list[str]
+) -> None:
     """Rows that must stay refused: an input the descriptor names and the list
     dropped, and a recorded tree that is not an object ID."""
     some = sorted(recorded)[0]
     expect_failure(
         lambda: check_accepted_inputs(root, recorded, [path for path in listed if path != some]),
-        "an accepted input the list no longer names")
+        "an accepted input the list no longer names",
+    )
     expect_failure(
-        lambda: check_accepted_inputs(root, {**recorded, "android/lineage-24/removed-since": "a" * 40}, listed),
-        "an accepted path that is not on the list")
+        lambda: check_accepted_inputs(
+            root, {**recorded, "android/lineage-24/removed-since": "a" * 40}, listed
+        ),
+        "an accepted path that is not on the list",
+    )
     checker = embedded_artifact_check(root)
     moved = checker.input_findings(recorded, listed, {path: "e" * 40 for path in listed})
     if not moved or all(what == checker.NEW_INPUT for _, what, _ in moved):
@@ -277,24 +356,27 @@ def check_unexplained_differences_still_fail(root: Path, recorded: dict[str, str
 
 def read_routes(projects_path: Path, android_root: Path, provenance) -> list[dict]:
     lines = [
-        line for line in projects_path.read_text(encoding="utf-8").splitlines()
+        line
+        for line in projects_path.read_text(encoding="utf-8").splitlines()
         if line and not line.startswith("#")
     ]
     reader = csv.DictReader(lines, delimiter="\t")
     routes = []
     for row in reader:
         patch_count, series_digest = provenance(android_root / row["series_dir"])
-        routes.append({
-            "route_id": row["route_id"],
-            "manifest_remote": row["manifest_remote"],
-            "manifest_project": row["manifest_project"],
-            "checkout_path": row["checkout_path"],
-            "base_commit": row["base_commit"],
-            "base_tree": row["base_tree"],
-            "final_tree": row["final_tree"],
-            "patch_count": patch_count,
-            "series_manifest_sha256": series_digest,
-        })
+        routes.append(
+            {
+                "route_id": row["route_id"],
+                "manifest_remote": row["manifest_remote"],
+                "manifest_project": row["manifest_project"],
+                "checkout_path": row["checkout_path"],
+                "base_commit": row["base_commit"],
+                "base_tree": row["base_tree"],
+                "final_tree": row["final_tree"],
+                "patch_count": patch_count,
+                "series_manifest_sha256": series_digest,
+            }
+        )
     return routes
 
 
@@ -346,9 +428,7 @@ def main() -> None:
     def provenance(*directories: Path) -> tuple[int, str]:
         return series_provenance(root, *directories)
 
-    schema = json.loads(
-        (android_root / "support/release/release-manifest.schema.json").read_text()
-    )
+    schema = json.loads((android_root / "support/release/release-manifest.schema.json").read_text())
     if schema.get("properties", {}).get("product_family", {}).get("const") != PRODUCT_FAMILY:
         fail("release schema does not pin the Android product family")
     if schema["properties"]["schema_version"]["enum"] != list(SCHEMA_VERSIONS):
@@ -427,12 +507,8 @@ def main() -> None:
             "manifest_tree": aosp["LINEAGE24_MANIFEST_TREE"],
             "aosp_tag": aosp["LINEAGE24_AOSP_TAG"],
             "base_manifest_sha256": aosp["LINEAGE24_BASE_MANIFEST_SHA256"],
-            "projects_manifest_sha256": sha256_path(
-                android_root / "patches/projects.tsv"
-            ),
-            "routes": read_routes(
-                android_root / "patches/projects.tsv", android_root, provenance
-            ),
+            "projects_manifest_sha256": sha256_path(android_root / "patches/projects.tsv"),
+            "routes": read_routes(android_root / "patches/projects.tsv", android_root, provenance),
         },
         "kernel": {
             "family": KERNEL_FAMILY,
@@ -480,12 +556,14 @@ def main() -> None:
             path = release_root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"x")
-            manifest["inventory"].append({
-                "path": relative,
-                "role": role,
-                "format": file_format,
-                "size": 1,
-            })
+            manifest["inventory"].append(
+                {
+                    "path": relative,
+                    "role": role,
+                    "format": file_format,
+                    "size": 1,
+                }
+            )
 
         manifest_path = release_root / "release-manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
@@ -494,10 +572,12 @@ def main() -> None:
         rendered = parse_env(acceptance)
         if rendered != acceptance_values(manifest) or set(rendered) != ACCEPTANCE_KEYS:
             fail("the rendered descriptor does not repeat the manifest")
-        if rendered["LINEAGE24_ACCEPTED_SCHEMA"] != str(SCHEMA_VERSION) or not acceptance.read_text().startswith(
-            "# SPDX-License-Identifier: GPL-2.0-or-later\n"
-        ):
-            fail(f"the rendered descriptor is not a schema {SCHEMA_VERSION} descriptor with its header")
+        if rendered["LINEAGE24_ACCEPTED_SCHEMA"] != str(
+            SCHEMA_VERSION
+        ) or not acceptance.read_text().startswith("# SPDX-License-Identifier: GPL-2.0-or-later\n"):
+            fail(
+                f"the rendered descriptor is not a schema {SCHEMA_VERSION} descriptor with its header"
+            )
         for path, tree in manifest["outer"]["input_trees"].items():
             if f"{path}={tree}" not in rendered[INPUT_TREES_KEY].split(" "):
                 fail(f"the rendered descriptor omits the input tree of {path}")
@@ -544,7 +624,10 @@ def main() -> None:
             fail(f"--print-acceptance failed: {print_acceptance.stderr.strip()}")
         if print_acceptance.stdout != render_acceptance(manifest):
             fail("--print-acceptance wrote more than the descriptor to standard output")
-        if "verified in process" not in print_acceptance.stderr or "verified in a tool" not in print_acceptance.stderr:
+        if (
+            "verified in process" not in print_acceptance.stderr
+            or "verified in a tool" not in print_acceptance.stderr
+        ):
             fail("--print-acceptance lost the verifiers' report")
 
         historical = copy.deepcopy(manifest)
@@ -554,9 +637,7 @@ def main() -> None:
         historical["kernel"]["abi_version"] = 7
         historical["kernel"]["abi_fingerprint"] = "0x0123456789abcdef"
         historical_manifest = temporary_root / "historical-release-manifest.json"
-        historical_manifest.write_text(
-            json.dumps(historical, indent=2, sort_keys=True) + "\n"
-        )
+        historical_manifest.write_text(json.dumps(historical, indent=2, sort_keys=True) + "\n")
         manifest_path.write_bytes(historical_manifest.read_bytes())
         historical_acceptance = temporary_root / "historical-accepted-release.env"
         historical_acceptance.write_text(
@@ -583,9 +664,7 @@ def main() -> None:
             lambda: verify_release(release_root, android_root, semantic=False),
             "a historical release without its acceptance descriptor",
         )
-        manifest_path.write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n"
-        )
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
         # A schema 6 release predates the input trees: it stays valid as history
         # under a schema 6 descriptor, and is never the tracked tree's own release.
@@ -618,20 +697,31 @@ def main() -> None:
             f"a schema {SCHEMA_VERSION} release against a schema 6 descriptor",
         )
         for label, edit in (
-            ("a schema 6 release that records input trees",
-             lambda value: value.update(schema_version=LEGACY_SCHEMA_VERSION)),
-            (f"a schema {SCHEMA_VERSION} release without input trees",
-             lambda value: value["outer"].pop("input_trees")),
-            ("no input trees",
-             lambda value: value["outer"].update(input_trees={})),
-            ("a short object ID",
-             lambda value: value["outer"]["input_trees"].update(
-                 {"android/lineage-24/overlay": "abc"})),
-            ("an input path that is not normalized",
-             lambda value: value["outer"]["input_trees"].update({"../escape": "a" * 40})),
-            ("an object ID in capitals",
-             lambda value: value["outer"]["input_trees"].update(
-                 {"android/lineage-24/overlay": "A" * 40})),
+            (
+                "a schema 6 release that records input trees",
+                lambda value: value.update(schema_version=LEGACY_SCHEMA_VERSION),
+            ),
+            (
+                f"a schema {SCHEMA_VERSION} release without input trees",
+                lambda value: value["outer"].pop("input_trees"),
+            ),
+            ("no input trees", lambda value: value["outer"].update(input_trees={})),
+            (
+                "a short object ID",
+                lambda value: value["outer"]["input_trees"].update(
+                    {"android/lineage-24/overlay": "abc"}
+                ),
+            ),
+            (
+                "an input path that is not normalized",
+                lambda value: value["outer"]["input_trees"].update({"../escape": "a" * 40}),
+            ),
+            (
+                "an object ID in capitals",
+                lambda value: value["outer"]["input_trees"].update(
+                    {"android/lineage-24/overlay": "A" * 40}
+                ),
+            ),
         ):
             broken = copy.deepcopy(manifest)
             edit(broken)
@@ -672,20 +762,31 @@ def main() -> None:
         kernelsu_acceptance = temporary_root / "kernelsu-accepted-release.env"
         kernelsu_acceptance.write_text(render_acceptance(kernelsu))
         rendered = parse_env(kernelsu_acceptance)
-        if set(rendered) != ACCEPTANCE_KEYS or rendered[ROOT_RECORD_KEY] in ("none", parse_env(acceptance)[ROOT_RECORD_KEY]):
+        if set(rendered) != ACCEPTANCE_KEYS or rendered[ROOT_RECORD_KEY] in (
+            "none",
+            parse_env(acceptance)[ROOT_RECORD_KEY],
+        ):
             fail("a KernelSU release's descriptor does not bind its root record")
-        verify_release(release_root, android_root, acceptance_path=kernelsu_acceptance, semantic=False)
+        verify_release(
+            release_root, android_root, acceptance_path=kernelsu_acceptance, semantic=False
+        )
         verify_release(release_root, android_root, semantic=False)
         expect_failure(
-            lambda: verify_release(release_root, android_root, acceptance_path=acceptance, semantic=False),
+            lambda: verify_release(
+                release_root, android_root, acceptance_path=acceptance, semantic=False
+            ),
             "a KernelSU release against a rootless descriptor",
         )
-        for schema, label in ((ROOT_SCHEMA, "a schema 8 release with a KernelSU root record"),
-                              (KERNELSU_SCHEMA, "a schema 9 release with the empty KernelSU root record")):
+        for schema, label in (
+            (ROOT_SCHEMA, "a schema 8 release with a KernelSU root record"),
+            (KERNELSU_SCHEMA, "a schema 9 release with the empty KernelSU root record"),
+        ):
             older = copy.deepcopy(kernelsu)
             older["schema_version"] = schema
             manifest_path.write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
-            expect_failure(lambda: verify_release(release_root, android_root, semantic=False), label)
+            expect_failure(
+                lambda: verify_release(release_root, android_root, semantic=False), label
+            )
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
         # A release may carry seeds: seeds/seeds.json, which the manifest binds by
@@ -696,54 +797,94 @@ def main() -> None:
         seeds_fixture.seeds_directory(release_root / "seeds")
         seeded = copy.deepcopy(manifest)
         seeded["seeds"] = seeds_fixture.record(release_root / "seeds")
-        seeded["inventory"] = sorted(seeded["inventory"] + [{
-            "path": f"seeds/{name}", "role": role, "format": "json",
-            "size": (release_root / "seeds" / name).stat().st_size}
-            for name, role in (("seeds.json", "seed-manifest"), ("notices.json", "seed-notices"))],
-            key=lambda entry: entry["path"])
+        seeded["inventory"] = sorted(
+            seeded["inventory"]
+            + [
+                {
+                    "path": f"seeds/{name}",
+                    "role": role,
+                    "format": "json",
+                    "size": (release_root / "seeds" / name).stat().st_size,
+                }
+                for name, role in (
+                    ("seeds.json", "seed-manifest"),
+                    ("notices.json", "seed-notices"),
+                )
+            ],
+            key=lambda entry: entry["path"],
+        )
         manifest_path.write_text(json.dumps(seeded, indent=2, sort_keys=True) + "\n")
         seeded_acceptance = temporary_root / "seeded-accepted-release.env"
         seeded_acceptance.write_text(render_acceptance(seeded))
-        if parse_env(seeded_acceptance)[SEEDS_RECORD_ACCEPTANCE_KEY] != seeds_record_digest(seeded["seeds"]):
+        if parse_env(seeded_acceptance)[SEEDS_RECORD_ACCEPTANCE_KEY] != seeds_record_digest(
+            seeded["seeds"]
+        ):
             fail("a release's descriptor does not bind its seeds")
-        verify_release(release_root, android_root, acceptance_path=seeded_acceptance, semantic=False)
+        verify_release(
+            release_root, android_root, acceptance_path=seeded_acceptance, semantic=False
+        )
         verify_release(release_root, android_root, semantic=False)
         expect_failure(
-            lambda: verify_release(release_root, android_root, acceptance_path=acceptance, semantic=False),
+            lambda: verify_release(
+                release_root, android_root, acceptance_path=acceptance, semantic=False
+            ),
             "a release with seeds against a descriptor without them",
         )
         seed_file = next((release_root / "seeds/files").rglob("base.apk"))
         original = seed_file.read_bytes()
         for label, change, undo in (
-            ("a file below seeds/files that seeds.json does not declare",
-             lambda: (release_root / "seeds/files/app/stray").write_bytes(b"x"),
-             lambda: (release_root / "seeds/files/app/stray").unlink()),
-            ("a seed file of another size", lambda: seed_file.write_bytes(original + b"x"),
-             lambda: seed_file.write_bytes(original)),
-            ("a missing seed file", lambda: seed_file.unlink(), lambda: seed_file.write_bytes(original)),
-            ("a seeds.json that is not the one the manifest binds",
-             lambda: (release_root / "seeds/seeds.json").write_text(
-                 (release_root / "seeds/seeds.json").read_text() + " "),
-             lambda: (release_root / "seeds/seeds.json").write_text(
-                 (release_root / "seeds/seeds.json").read_text()[:-1])),
-            ("a notices.json that is not the one the manifest binds",
-             lambda: (release_root / "seeds/notices.json").write_text(
-                 (release_root / "seeds/notices.json").read_text() + " "),
-             lambda: (release_root / "seeds/notices.json").write_text(
-                 (release_root / "seeds/notices.json").read_text()[:-1])),
+            (
+                "a file below seeds/files that seeds.json does not declare",
+                lambda: (release_root / "seeds/files/app/stray").write_bytes(b"x"),
+                lambda: (release_root / "seeds/files/app/stray").unlink(),
+            ),
+            (
+                "a seed file of another size",
+                lambda: seed_file.write_bytes(original + b"x"),
+                lambda: seed_file.write_bytes(original),
+            ),
+            (
+                "a missing seed file",
+                lambda: seed_file.unlink(),
+                lambda: seed_file.write_bytes(original),
+            ),
+            (
+                "a seeds.json that is not the one the manifest binds",
+                lambda: (release_root / "seeds/seeds.json").write_text(
+                    (release_root / "seeds/seeds.json").read_text() + " "
+                ),
+                lambda: (release_root / "seeds/seeds.json").write_text(
+                    (release_root / "seeds/seeds.json").read_text()[:-1]
+                ),
+            ),
+            (
+                "a notices.json that is not the one the manifest binds",
+                lambda: (release_root / "seeds/notices.json").write_text(
+                    (release_root / "seeds/notices.json").read_text() + " "
+                ),
+                lambda: (release_root / "seeds/notices.json").write_text(
+                    (release_root / "seeds/notices.json").read_text()[:-1]
+                ),
+            ),
         ):
             change()
-            expect_failure(lambda: verify_release(release_root, android_root, semantic=False), label)
+            expect_failure(
+                lambda: verify_release(release_root, android_root, semantic=False), label
+            )
             undo()
         verify_release(release_root, android_root, semantic=False)
         older = copy.deepcopy(seeded)
         older["schema_version"] = KERNELSU_SCHEMA
         manifest_path.write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
-        expect_failure(lambda: verify_release(release_root, android_root, semantic=False),
-                       "a schema 9 release with seeds")
+        expect_failure(
+            lambda: verify_release(release_root, android_root, semantic=False),
+            "a schema 9 release with seeds",
+        )
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        expect_failure(lambda: verify_release(release_root, android_root, semantic=False),
-                       "a seeds/ the manifest records no seeds for")
+        expect_failure(
+            lambda: verify_release(release_root, android_root, semantic=False),
+            "a seeds/ the manifest records no seeds for",
+        )
         shutil.rmtree(release_root / "seeds")
         verify_release(release_root, android_root, semantic=False)
 
@@ -762,9 +903,7 @@ def main() -> None:
                 ),
                 label,
             )
-        manifest_path.write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n"
-        )
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
         extra = release_root / "support/undeclared"
         extra.write_bytes(b"x")
@@ -809,7 +948,10 @@ def main() -> None:
         # and a userdebug build keeps it, as it is never re-signed.
         if set(OTA_CERTIFICATE_MEMBERS) != set(BUILD_VARIANTS):
             fail("the variants with an OTA certificate member are not the build variants")
-        if "testkey.x509.pem" != OTA_CERTIFICATE_MEMBERS["userdebug"] or OTA_CERTIFICATE_BUILD_MEMBER != "testkey.x509.pem":
+        if (
+            "testkey.x509.pem" != OTA_CERTIFICATE_MEMBERS["userdebug"]
+            or OTA_CERTIFICATE_BUILD_MEMBER != "testkey.x509.pem"
+        ):
             fail("a userdebug build's otacerts.zip member is not the test certificate's file name")
         if signed_ota_certificate_member("user") != "keys/releasekey.x509.pem":
             fail("a user build's otacerts.zip member is not the release certificate's")
@@ -827,8 +969,10 @@ def main() -> None:
             "a diagnostics build checked as signed",
         )
         for variant, label in (
-            (next(name for name in BUILD_VARIANTS if name != tracked_variant),
-             "a build variant other than the tracked one"),
+            (
+                next(name for name in BUILD_VARIANTS if name != tracked_variant),
+                "a build variant other than the tracked one",
+            ),
             ("userdebug", "a diagnostics build in a release manifest"),
             ("eng", "an unsupported build variant"),
         ):
@@ -928,7 +1072,12 @@ def main() -> None:
         manifest_path.write_text(json.dumps(manifest))
         verify_release(release_root, android_root, semantic=False)
         # "bluetooth" is a boot option too (the image carries the HAL for it), alone or with the other.
-        for options in (["bluetooth"], ["safe_mode", "bluetooth"], ["edges"], ["safe_mode", "bluetooth", "edges"]):
+        for options in (
+            ["bluetooth"],
+            ["safe_mode", "bluetooth"],
+            ["edges"],
+            ["safe_mode", "bluetooth", "edges"],
+        ):
             manifest["android"]["boot_options"] = options
             manifest_path.write_text(json.dumps(manifest))
             verify_release(release_root, android_root, semantic=False)
@@ -1001,8 +1150,10 @@ def main() -> None:
             if type(version) is int and 1 <= version <= 9:
                 verify_release(release_root, android_root, semantic=False)
             else:
-                expect_failure(lambda: verify_release(release_root, android_root, semantic=False),
-                               f"invalid speech protocol version {version!r}")
+                expect_failure(
+                    lambda: verify_release(release_root, android_root, semantic=False),
+                    f"invalid speech protocol version {version!r}",
+                )
         manifest_path.write_text(json.dumps(original))
         # An unknown key of the Android section is still refused.
         manifest = copy.deepcopy(original)

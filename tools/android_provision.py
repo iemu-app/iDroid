@@ -201,7 +201,9 @@ def await_wizard_bound(
                 # An empty answer is a shell that failed, not a HOME that is not the wizard.
                 seen = "HOME unresolved"
         if clock() >= deadline:
-            raise ProvisionError(f"the setup wizard was not bound within {limit_seconds:g} s of the helper starting: {seen}")
+            raise ProvisionError(
+                f"the setup wizard was not bound within {limit_seconds:g} s of the helper starting: {seen}"
+            )
         sleep(0.5)
 
 
@@ -274,7 +276,9 @@ def settle(
         elif now - since >= stable_seconds:
             return
         sleep(1)
-    raise ProvisionError(f"adbd did not settle within {limit_seconds:g} s (last process {last or 'none'!r})")
+    raise ProvisionError(
+        f"adbd did not settle within {limit_seconds:g} s (last process {last or 'none'!r})"
+    )
 
 
 def _tolerant(shell: Shell) -> Shell:
@@ -326,7 +330,9 @@ def provision(
             installed, unread = wizard_installed(shell), "its package list did not read"
         if installed is None:
             if clock() >= deadline:
-                raise ProvisionError(f"the guest's shell did not answer within {REACH_LIMIT_SECONDS} s ({unread})")
+                raise ProvisionError(
+                    f"the guest's shell did not answer within {REACH_LIMIT_SECONDS} s ({unread})"
+                )
             sleep(2)
             continue
         if not installed:
@@ -341,7 +347,9 @@ def provision(
             # adbd restarted under the commands: ask again whether they took.
             continue
         if not is_provisioned(shell):
-            raise ProvisionError(f"the guest is not provisioned after the commands: {_state(shell)}")
+            raise ProvisionError(
+                f"the guest is not provisioned after the commands: {_state(shell)}"
+            )
         break
     if changed:
         release_wizard(shell, sleep=sleep, clock=clock)
@@ -356,8 +364,12 @@ def adb_shell(adb: str, serial: str, *, timeout: int = 60) -> Shell:
     def run(command: str) -> str:
         result = subprocess.run(
             [adb, "-s", serial, "shell", command],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, timeout=timeout, check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=timeout,
+            check=False,
         )
         return result.stdout.replace("\r", "")
 

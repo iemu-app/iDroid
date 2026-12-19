@@ -159,7 +159,8 @@ final class AppModel {
             if lifecycle.phase != oldValue.phase {
                 // The notice belongs to the boot screen: any other screen has
                 // no start under way to call slow.
-                if case .booting = lifecycle.phase {} else {
+                if case .booting = lifecycle.phase {
+                } else {
                     if case .booting = oldValue.phase { driver?.bootScreenClosed() }
                     slowStart.finish()
                     confirmingStop = false
@@ -322,7 +323,8 @@ final class AppModel {
         let scale = statedNativeScale ?? nativeScale
         if screenNativeScale != scale { screenNativeScale = scale }
         if let rate = statedMaximumFramesPerSecond ?? maximumFramesPerSecond,
-           screenMaximumFramesPerSecond != rate {
+            screenMaximumFramesPerSecond != rate
+        {
             screenMaximumFramesPerSecond = rate
         }
     }
@@ -533,7 +535,7 @@ final class AppModel {
     var needForArea: EdgesNeed? {
         if let need = areaNeed { return need }
         guard let last = lastSettledNeed, let screen,
-              last.displayClass == screen.edgesClass(bottomDeferred: sessionDefersBottomEdge, area: areaInForce)
+            last.displayClass == screen.edgesClass(bottomDeferred: sessionDefersBottomEdge, area: areaInForce)
         else { return nil }
         return last
     }
@@ -586,7 +588,8 @@ final class AppModel {
     /// folding display's plan places them itself (`SessionPlan.hud`).
     var hudLift: CGFloat {
         guard sessionPlan == nil, guestAreaKind == .whole, let screen, screen.fillsScreen,
-              let layout = needForArea?.layout else { return 0 }
+            let layout = needForArea?.layout
+        else { return 0 }
         return layout.hudLift
     }
 
@@ -641,12 +644,14 @@ final class AppModel {
     /// size, which the guest's framework applies only where it is its display's own.
     func edgesToldAtBoot(for mode: StartMode) -> EdgesPayload? {
         guard releaseTakesEdgesAtBoot, mode == .normal, displayEdges >= 1, let need = edgesNeed,
-              need.layout != nil, need.payload.body != nil
+            need.layout != nil, need.payload.body != nil
         else { return nil }
         // A window keeps the safe rectangle the system draws, and takes its corners after boot.
         if let screen, !screen.fillsScreen { return nil }
         if edgesBootMarker?.consume() == true {
-            print("Andarium: the last start told Android the screen's shape at boot and ended before Android was up: this start tells none")
+            print(
+                "Andarium: the last start told Android the screen's shape at boot and ended before Android was up: this start tells none"
+            )
             return nil
         }
         return need.payload
@@ -695,9 +700,13 @@ final class AppModel {
             if FoldReportWait.awaitsHinge(screen) { bound = max(bound, hingeReportBound) }
             if waited >= bound {
                 if FoldReportWait.awaitsHinge(screen) {
-                    print("Andarium: the hinge did not report within \(Self.milliseconds(waited)) ms: this start is made from the scene as it is")
+                    print(
+                        "Andarium: the hinge did not report within \(Self.milliseconds(waited)) ms: this start is made from the scene as it is"
+                    )
                 } else {
-                    print("Andarium: the scene was not read within \(Self.milliseconds(waited)) ms: this start tells Android nothing at boot")
+                    print(
+                        "Andarium: the scene was not read within \(Self.milliseconds(waited)) ms: this start tells Android nothing at boot"
+                    )
                 }
                 return
             }
@@ -726,10 +735,11 @@ final class AppModel {
     /// changed since the start, tells nothing, and the guest starts as it does without it.
     func edgesBootTelling(width: Int, height: Int) -> (payload: EdgesPayload, value: String)? {
         guard edgesLink.outcome == .boot, let held = edgesLink.held, let need = edgesNeed, need.payload == held,
-              let layout = need.layout,
-              let expected = GuestDisplayLayout(scale: resolution, points: layout.guest.size, nativeScale: screenNativeScale),
-              expected.width == width, expected.height == height,
-              let value = EdgesBootValue.value(for: held, width: width, height: height)
+            let layout = need.layout,
+            let expected = GuestDisplayLayout(
+                scale: resolution, points: layout.guest.size, nativeScale: screenNativeScale),
+            expected.width == width, expected.height == height,
+            let value = EdgesBootValue.value(for: held, width: width, height: height)
         else { return nil }
         return (held, value)
     }
@@ -901,12 +911,14 @@ final class AppModel {
         runEngine = engine
         runOnJit = jitAvailable ? engine == .jit : nil
     }
+    #if !NO_JIT
     /// The row's look for that state, where a runtime that cannot prepare
     /// JIT memory says so (it has nothing to be mended by).
     var jitLook: JitStatusLook {
         let state = jitStatus.state
         return state == .failed && jitCoordinator.preparationUnsupported ? .unsupported : state.look
     }
+    #endif
     /// Reads whether a debugger that serves the request is attached now. The
     /// preview and a test without a driver play one through `jit` itself.
     func refreshJit() { jitCoordinator.refresh() }
@@ -1034,7 +1046,9 @@ final class AppModel {
         get { alerts.first }
         set {
             guard let newValue else { return alerts = [] }
-            guard !alerts.contains(where: { $0.title == newValue.title && $0.message == newValue.message }) else { return }
+            guard !alerts.contains(where: { $0.title == newValue.title && $0.message == newValue.message }) else {
+                return
+            }
             alerts.append(newValue)
             if alerts.count == 1, !alertWaits { closeSheets() }
         }
@@ -1158,12 +1172,16 @@ final class AppModel {
     /// feedback says where it stands, only then.
     var bluetoothOffered: Bool { bluetoothLE.isOn && bluetoothReleaseOffers }
     /// The release this copy carries names the clipboard
-    /// (`ReleaseBootOptions.clipboard`): Home offers the Clipboard row only
-    /// then. The device application reads it from the staged release; a
-    /// preview screen sets it.
+    /// (`ReleaseBootOptions.clipboard`): only then has a run the bridge, and
+    /// Home a Clipboard row. The device application reads it from the staged
+    /// release; a preview screen sets it.
     var clipboardOffered = false
-    /// The run's clipboard, for the Paste control in Settings: set while a run
-    /// has the capability (`ClipboardStart`), and nil otherwise.
+    /// `ClipboardFeature`'s two values, which tests state otherwise.
+    var clipboardSyncOffered = ClipboardFeature.automaticSyncOffered
+    var clipboardCopiesWithoutSync = ClipboardFeature.androidCopiesWithoutSync
+    /// The run's clipboard, for the Paste control on the offer's card: set while
+    /// a run has the capability (a release that offers the clipboard), and nil
+    /// otherwise.
     var clipboardPaste: (any ClipboardPasting)?
     /// The alert that asks before a safe start is up (`Model+Root.swift`).
     var rootSafeStartAlertShowing = false
@@ -1363,7 +1381,11 @@ final class AppModel {
     @ObservationIgnored var locationNoticeWake: Task<Void, Never>?
     /// The notice over the session about a paste (`ClipboardNotice.swift`), or nil.
     var clipboardNotice: ClipboardNotice?
-    /// Waits out the time the clipboard notice stays; a test paces it by hand.
+    /// The card over the session that offers a copy made on this device to Android (`ClipboardOffer.swift`), or nil.
+    var clipboardOffer: ClipboardOffer?
+    @ObservationIgnored var clipboardOfferNumber = 0
+    @ObservationIgnored var clipboardOfferExpiry: Task<Void, Never>?
+    /// Waits out the time the clipboard notice and the offer stay; a test paces it by hand.
     @ObservationIgnored var clipboardNoticeSleep: @MainActor (Duration) async -> Void = { duration in
         try? await Task.sleep(for: duration)
     }
@@ -1415,6 +1437,8 @@ final class AppModel {
     var adbWatchInterval = Duration.seconds(2)
     /// Whether VoiceOver is running; a test answers for it.
     @ObservationIgnored var voiceOverRunning: @MainActor () -> Bool = { UIAccessibility.isVoiceOverRunning }
+    /// Whether Switch Control is running; a test answers for it.
+    @ObservationIgnored var switchControlRunning: @MainActor () -> Bool = { UIAccessibility.isSwitchControlRunning }
     /// What VoiceOver is told of its own accord; a test collects it.
     @ObservationIgnored var announcer: @MainActor (_ text: String, _ queued: Bool, _ highPriority: Bool) -> Void = {
         VoiceOver.announce($0, queued: $1, priority: $2 ? .high : nil)
@@ -1423,9 +1447,10 @@ final class AppModel {
     /// speech of the element it lands on after the screen change would cut a
     /// queued or default announcement off), and tells whether the sentence was
     /// spoken to its end; a test collects the words and reports the end itself.
-    @ObservationIgnored var runStartAnnouncer: @MainActor (String, @escaping @MainActor @Sendable (Bool) -> Void) -> Void = {
-        VoiceOver.announce($0, priority: .high, finished: $1)
-    }
+    @ObservationIgnored var runStartAnnouncer:
+        @MainActor (String, @escaping @MainActor @Sendable (Bool) -> Void) -> Void = {
+            VoiceOver.announce($0, priority: .high, finished: $1)
+        }
     /// How long the card and the display wait for that sentence's end before
     /// they go on without it, where VoiceOver never reports one. The sentence
     /// takes about seven seconds at VoiceOver's default rate; the bound leaves
@@ -1536,14 +1561,17 @@ final class AppModel {
     var hostOffersHighRefresh: Bool {
         host.idiom != .mac && padAppHost.hasHomeScreen
     }
-    /// Whether Home offers "120 Hz": the screen shows at least 100 frames a
-    /// second, the host is an iPhone or an iPad, and the display the next
-    /// start gives the guest is a size whose 120 Hz mode the EDID can state (a
-    /// 12.9- or 13-inch iPad Pro at its native size is not, and is offered the
-    /// setting again at a smaller resolution).
-    var highRefreshOffered: Bool {
+    /// Whether "120 Hz" is on offer: the screen shows at least 100 frames a
+    /// second, the host is an iPhone or an iPad, and the display the next start
+    /// gives the guest is a size whose 120 Hz mode the EDID can state (a 12.9-
+    /// or 13-inch iPad Pro at its native size is not). Home's Display row and
+    /// its Change button read it for the size that is saved; the Display sheet
+    /// asks for the size its ticked choices give.
+    var highRefreshOffered: Bool { highRefreshOffered(displaySize: nextDisplaySize) }
+    /// The same for a display of a known size: the size a start boots at.
+    func highRefreshOffered(displaySize: (width: Int, height: Int)?) -> Bool {
         HighRefresh.isOffered(
-            maximumFramesPerSecond: screenMaximumFramesPerSecond, displaySize: nextDisplaySize,
+            maximumFramesPerSecond: screenMaximumFramesPerSecond, displaySize: displaySize,
             hostIsMacOrVision: !hostOffersHighRefresh)
     }
     /// The size in pixels of the display the next start lays out, once Home has
@@ -1551,7 +1579,7 @@ final class AppModel {
     private var nextDisplaySize: (width: Int, height: Int)? {
         resolutionLayout.map { ($0.width, $0.height) }
     }
-    /// Home's "120 Hz" in Performance: whether the next Android start asks
+    /// The Display sheet's "120 Hz": whether the next Android start asks
     /// for a 120 Hz display. Off is the default. Kept for the install
     /// (`HighRefreshPreference`).
     var highRefreshOn = false
@@ -1576,8 +1604,8 @@ final class AppModel {
     /// granted it, which no change of the setting alters until Android next
     /// starts. False until the runtime has said.
     private(set) var runHasHighRefresh = false
-    /// Home's "120 Hz". It applies at the next start (Home shows only while no
-    /// guest runs).
+    /// The Display sheet's "120 Hz". It applies at the next start (the sheet
+    /// opens from Home, which shows only while no guest runs).
     func setHighRefresh(_ on: Bool) {
         guard on != highRefreshOn else { return }
         highRefreshOn = on
@@ -1641,9 +1669,32 @@ final class AppModel {
             case .addToHomeScreen: hostOffersAddToHomeScreen
             case .sendFeedback: offersSendFeedback
             case .screenArea: offersScreenArea
+            case .jit: offersJit
+            case .updateNotice: offersUpdateNotice
+            case .hostSpeech: offersHostSpeech
             }
         }
     }
+
+    /// The Android release offers the speech engine that speaks with this
+    /// device's voices, which the notes about it say (`WhatsNewFeature.hostSpeech`).
+    var offersHostSpeech: Bool { system.supportsHostSpeech }
+
+    /// The JIT is in this build, which Home's status and the notes about it
+    /// say (`WhatsNewFeature.jit`): not the AltStore configuration's (`NO_JIT`).
+    var offersJit: Bool {
+        #if NO_JIT
+        false
+        #else
+        true
+        #endif
+    }
+
+    /// The build names an update source, so Home can show the update notice
+    /// and the notes about it say so (`WhatsNewFeature.updateNotice`). The
+    /// launch states it from the build's Info (`AppEntry`); every entry is
+    /// listed until it has.
+    var offersUpdateNotice = true
 
     /// Send feedback is in this build and names a receiver: what an entry of
     /// the notes about it asks (`WhatsNewFeature.sendFeedback`).
@@ -1940,7 +1991,9 @@ final class AppModel {
             // The data is what the update started from: its apps may differ.
             androidApps.invalidated()
         } catch {
-            alert = AppAlert(title: String(localized: "The virtual machine could not be restored"), message: error.localizedDescription)
+            alert = AppAlert(
+                title: String(localized: "The virtual machine could not be restored"),
+                message: error.localizedDescription)
         }
         refreshPlan()
     }
@@ -1957,7 +2010,9 @@ final class AppModel {
             return
         }
         runBusy(
-            BusyState(title: String(localized: "Erasing virtual machine"), detail: String(localized: "Deleting everything the virtual machine stored."), progress: 0),
+            BusyState(
+                title: String(localized: "Erasing virtual machine"),
+                detail: String(localized: "Deleting everything the virtual machine stored."), progress: 0),
             failure: String(localized: "The virtual machine could not be erased")
         ) { progress in
             // The answer of a port forwarding request out of the last run is
@@ -2004,14 +2059,17 @@ final class AppModel {
             plan = .firstStart
             return
         }
-        busy = BusyState(title: String(localized: "Erasing virtual machine"), detail: String(localized: "Shutting down Android."), progress: nil)
+        busy = BusyState(
+            title: String(localized: "Erasing virtual machine"), detail: String(localized: "Shutting down Android."),
+            progress: nil)
         Task { [weak self] in
             do {
                 try await driver.powerOffGuest()
             } catch {
                 guard let self else { return }
                 self.busy = nil
-                self.alert = AppAlert(title: String(localized: "Android could not be shut down"), message: error.localizedDescription)
+                self.alert = AppAlert(
+                    title: String(localized: "Android could not be shut down"), message: error.localizedDescription)
                 return
             }
             guard let self else { return }
@@ -2057,7 +2115,9 @@ final class AppModel {
             guestErased(prefill: prefill)
             refreshPlan()
         } catch {
-            alert = AppAlert(title: String(localized: "The virtual machine could not be erased"), message: error.localizedDescription)
+            alert = AppAlert(
+                title: String(localized: "The virtual machine could not be erased"), message: error.localizedDescription
+            )
         }
         busy = nil
     }
@@ -2308,7 +2368,8 @@ final class AppModel {
     func refreshUsbDebugging() async {
         // A guest paused for space is not asked: a connection waits for it.
         guard capabilities.adbOverNetwork, let driver, case .running(.normal) = phase,
-              spacePause == nil, !readingUsbDebugging else { return }
+            spacePause == nil, !readingUsbDebugging
+        else { return }
         readingUsbDebugging = true
         defer { readingUsbDebugging = false }
         let current = session
@@ -2322,7 +2383,8 @@ final class AppModel {
     /// it is, it stays up for the run.
     func refreshStorage() async {
         guard let driver, case .running(.normal) = phase, spacePause == nil, !readingStorage,
-              session.storageReady != true else { return }
+            session.storageReady != true
+        else { return }
         readingStorage = true
         defer { readingStorage = false }
         let current = session
@@ -2508,10 +2570,11 @@ final class AppModel {
     /// A normal session of a runtime that can make a bug report, with the
     /// guest's one adb channel free.
     var canCreateBugReport: Bool {
-        capabilities.bugReport && fileBrowser?.busy != true && {
-            if case .running(.normal) = phase { return true }
-            return false
-        }()
+        capabilities.bugReport && fileBrowser?.busy != true
+            && {
+                if case .running(.normal) = phase { return true }
+                return false
+            }()
     }
 
     /// What making a bug report does, whoever asks for it: Android's report,
@@ -2521,12 +2584,14 @@ final class AppModel {
         let location = locationReportEntry()
         let bluetooth = driver?.bluetoothReportEntry()
         let entitlements = EntitlementReport.entry(host.memoryEntitlements)
-        return { [driver, diagnosticsDirectory, metricKitDirectory, diagnosticsContainers, plays = playsBugReport] update in
-            let file = if let driver, !plays {
-                try await driver.createBugReport(update: update)
-            } else {
-                try await Self.playBugReport(update)
-            }
+        return {
+            [driver, diagnosticsDirectory, metricKitDirectory, diagnosticsContainers, plays = playsBugReport] update in
+            let file =
+                if let driver, !plays {
+                    try await driver.createBugReport(update: update)
+                } else {
+                    try await Self.playBugReport(update)
+                }
             // The host's records and the guest's counters travel inside
             // Android's own report.
             if let diagnosticsDirectory {
@@ -2621,7 +2686,8 @@ final class AppModel {
         guard busy == nil else { return }
         guard fileBrowser?.busy != true else {
             alert = AppAlert(
-                title: Self.installFailure, message: String(localized: "Wait for the file transfer to finish, then install the app."))
+                title: Self.installFailure,
+                message: String(localized: "Wait for the file transfer to finish, then install the app."))
             return
         }
         let name = url.lastPathComponent
@@ -2641,7 +2707,7 @@ final class AppModel {
             busy = ended(title: Self.installFailure, detail: refusal.message, failed: true)
             return
         }
-        let detail = size > 0 ? "\(name) \u{00B7} \(Formats.size(bytes: size))" : name
+        let detail = size > 0 ? MixedDirectionText.line([name, Formats.size(bytes: size)]) : name
         runOperation(
             BusyState(title: String(localized: "Installing app"), detail: detail, progress: 0),
             failure: Self.installFailure,
@@ -2679,7 +2745,8 @@ final class AppModel {
     /// attempt reads the file and checks the room afresh.
     private func installAskingAboutLegacyApps(
         detail: String,
-        attempt: (_ bypassLowTargetSdkBlock: Bool, _ update: @escaping @Sendable (BusyUpdate) -> Void) async throws -> ApkInstallOutcome
+        attempt: (_ bypassLowTargetSdkBlock: Bool, _ update: @escaping @Sendable (BusyUpdate) -> Void) async throws ->
+            ApkInstallOutcome
     ) async throws -> ApkInstallOutcome {
         let epoch = operationEpoch
         var flow = LegacyInstallFlow()
@@ -2726,7 +2793,8 @@ final class AppModel {
                 // itself, so these are the same words. A later route to
                 // `.failed` for another cause needs words of its own: these
                 // would name the wrong one.
-                case .failed: throw AdbFailure(message: PackageInstallMessages.message(forCode: PackageInstallAnswer.tooOldCode))
+                case .failed:
+                    throw AdbFailure(message: PackageInstallMessages.message(forCode: PackageInstallAnswer.tooOldCode))
                 }
             }
         }
@@ -2778,7 +2846,8 @@ final class AppModel {
     /// What one attempt of the preview's install does instead of
     /// `playInstall`, for a preview that plays how the install can end.
     @ObservationIgnored
-    var previewInstallAttempt: (@Sendable (_ bypassLowTargetSdkBlock: Bool, _ update: @Sendable (BusyUpdate) -> Void) async throws -> Void)?
+    var previewInstallAttempt:
+        (@Sendable (_ bypassLowTargetSdkBlock: Bool, _ update: @Sendable (BusyUpdate) -> Void) async throws -> Void)?
     /// How the preview's install ends; an install ends as installed by default.
     @ObservationIgnored
     var previewInstallOutcome = ApkInstallOutcome.installed
@@ -2835,7 +2904,9 @@ final class AppModel {
             try await Task.sleep(for: .milliseconds(100))
             update(BusyUpdate(progress: Double(step) / 20 * 0.8))
         }
-        update(BusyUpdate(detail: String(localized: "The virtual machine is installing the app\u{2026}"), cancellable: false))
+        update(
+            BusyUpdate(
+                detail: String(localized: "The virtual machine is installing the app\u{2026}"), cancellable: false))
         try await Task.sleep(for: .milliseconds(1200))
     }
 
@@ -2875,9 +2946,10 @@ final class AppModel {
             // on or in its safe mode (`Guest.rootStart`). Nothing of it is
             // saved: what a boot used is the runtime's record of that boot
             // (`SessionRecord.ramdisk`, `.kernelSU`).
-            let asked = guest?.rootStart(
-                mode: mode, releaseRoot: rootAvailable ? rootKind : nil, withoutRootOnce: withoutRoot,
-                safeModeOnce: safeMode) ?? .off
+            let asked =
+                guest?.rootStart(
+                    mode: mode, releaseRoot: rootAvailable ? rootKind : nil, withoutRootOnce: withoutRoot,
+                    safeModeOnce: safeMode) ?? .off
             let rooted = asked != .off
             let reading = clock()
             slowStart.begin(at: reading, kind: kind, firstBootPending: bootStartedUnfinished, rooted: rooted)
@@ -2945,7 +3017,8 @@ final class AppModel {
         // without a message: Home already says what the guest waits for.
         case .unfinishedUpdate, .blocked: break
         case .needsNewerChip:
-            alert = AppAlert(title: DeviceRequirement.title, message: DeviceRequirement.explanation(deviceName: host.name))
+            alert = AppAlert(
+                title: DeviceRequirement.title, message: DeviceRequirement.explanation(deviceName: host.name))
         case .noGuest: break
         case .relaunchRequired: break
         }
@@ -3207,7 +3280,9 @@ final class AppModel {
             runEnded(RunEnd(result: 0, stoppedByUser: true, beforeRuntime: true), uptimeSeconds: nil)
         }
         jitRowFocusPending = true
+        #if !NO_JIT
         announce(jitLook.spoken)
+        #endif
     }
 
     /// Android's data was erased, by the answer to its rescue or, in the
@@ -3252,19 +3327,29 @@ final class AppModel {
         return true
     }
 
+    /// Whether Home has the Clipboard row: a release that offers the clipboard,
+    /// in a version that offers automatic sync.
+    var clipboardRowShown: Bool { clipboardOffered && clipboardSyncOffered }
+
     /// The Clipboard switch as the screens show it: the guest's choice, which
-    /// is off until the person turns it on, and only where the release offers
-    /// it.
-    var clipboardShownOn: Bool { clipboardOffered && choices.clipboard }
+    /// is off until the person turns it on, and only where the row is shown.
+    var clipboardShownOn: Bool { clipboardRowShown && choices.clipboard }
+
+    /// Whether a run with the switch `switchOn` writes Android's copies to this
+    /// device (`ClipboardFeature`).
+    func clipboardReceivesAndroidCopies(switchOn: Bool) -> Bool {
+        ClipboardFeature.receivesAndroidCopies(
+            switchOn: switchOn, syncOffered: clipboardSyncOffered, withoutSync: clipboardCopiesWithoutSync)
+    }
 
     /// The Clipboard switch. It exists on Home, so it can only change between
-    /// runs, and the start reads it (`ClipboardStart`). It asks iOS for nothing:
+    /// runs, and the start reads it (`LiveRuntime`). It asks iOS for nothing:
     /// the pasteboard is read only where the person pastes.
     func setClipboard(_ on: Bool) {
-        // With no release that offers it nothing draws the row, and what the
-        // guest stored stays as it is for the release that offers it. Before a
-        // guest exists it is the choice Start sets one up with (`choices`).
-        guard clipboardOffered else { return }
+        // Where nothing draws the row, what the guest stored stays as it is for
+        // the version and release that draw it. Before a guest exists it is the
+        // choice Start sets one up with (`choices`).
+        guard clipboardRowShown else { return }
         choices.clipboard = on
         persistNow()
     }
@@ -4127,13 +4212,17 @@ extension AppModel: JitCoordinatorHost {
     var jitHomeShowingWithGuest: Bool { phase == .home && guest != nil }
     var jitApplicationActive: Bool { applicationActive }
     func jitAnnounceTimeout() {
+        #if !NO_JIT
         announce(JitStatusLook.timedOut.spoken)
+        #endif
         androidAppsStikDebugWaitEnded()
     }
     /// The wait ended because a debugger attached and a preparation began (or
     /// it was prepared already): Start is back, and the row says where JIT is.
     func jitAnnounceWaitEnded() {
+        #if !NO_JIT
         announce(jitLook.spoken)
+        #endif
         androidAppsStikDebugWaitEnded()
     }
     /// The wait ended with nothing to say (the JIT stopped being offered, the

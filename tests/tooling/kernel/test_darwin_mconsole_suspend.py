@@ -13,6 +13,7 @@ the interrupt stamps before it queues, that the suspend claims
 suspend_request before it asks whether a wake overtook it and before it
 enters the PM core, and that the wake records itself through the helper.
 """
+
 __import__("sys").dont_write_bytecode = True
 
 from pathlib import Path
@@ -58,8 +59,6 @@ def run(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True, timeout=60)
 
 
-
-
 def before(lines, first, second):
     """Whether the first line is present and comes before the second."""
     firsts = [i for i, text in enumerate(lines) if first in text]
@@ -68,11 +67,11 @@ def before(lines, first, second):
 
 
 def call_order(lines):
-    if not before(lines, "mconsole_stamp_request(&new->request);",
-                  "list_add(&new->list, &mc_requests);"):
+    if not before(
+        lines, "mconsole_stamp_request(&new->request);", "list_add(&new->list, &mc_requests);"
+    ):
         raise SystemExit("the interrupt must stamp a request before it queues it")
-    if not before(lines, "cmpxchg(&suspend_request, NULL, req)",
-                  "mconsole_overtaken(req)"):
+    if not before(lines, "cmpxchg(&suspend_request, NULL, req)", "mconsole_overtaken(req)"):
         raise SystemExit("a suspend must claim suspend_request before it reads the wakes")
     if not before(lines, "mconsole_overtaken(req)", "error = pm_suspend(PM_SUSPEND_MEM);"):
         raise SystemExit("a suspend must ask whether a wake overtook it before the PM core")
@@ -91,11 +90,30 @@ def main():
             work = Path(temporary)
             source = work / "mconsole_suspend.c"
             source.write_text('#include "kernel.h"\n' + text + TAIL, encoding="utf-8")
-            run("cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", f"-I{fixtures}",
-                "-c", str(source), "-o", str(work / "mconsole_suspend.o"))
-            run("c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", f"-I{fixtures}",
-                str(fixtures / "driver.cpp"), str(work / "mconsole_suspend.o"),
-                "-o", str(work / "check"))
+            run(
+                "cc",
+                "-std=gnu11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{fixtures}",
+                "-c",
+                str(source),
+                "-o",
+                str(work / "mconsole_suspend.o"),
+            )
+            run(
+                "c++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{fixtures}",
+                str(fixtures / "driver.cpp"),
+                str(work / "mconsole_suspend.o"),
+                "-o",
+                str(work / "check"),
+            )
             run(str(work / "check"))
 
 

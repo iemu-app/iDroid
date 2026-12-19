@@ -27,8 +27,9 @@ An emulator archive is self-contained: CMake merges object libraries rather
 than linking static archives, and `scripts/build-xcframework.sh` rejects
 undefined first-party symbols or exported `uml_emulator_` symbols outside
 `darwin/api/include/uml`. Assembly-visible CPU and TLB layout lives in
-`darwin/cpu/arm64/layout/assembly_offsets.h`; test-only hooks stay in
-test/support targets.
+`darwin/cpu/arm64/layout/assembly_offsets.h`, and the offsets that are no input
+of the AOT artifact in `darwin/cpu/arm64/layout/tlb_victim.h`; test-only hooks
+stay in test/support targets.
 
 ## Runtime ownership
 
@@ -146,6 +147,10 @@ caches; arm64 JIT and FEXCore reach executable memory solely through it,
 enforced by target engine kinds and `architecture-audit`. The sole exception is
 Mesa llvmpipe's LLVM JIT, under Mesa's OpenGL and its lavapipe Vulkan driver,
 in the iOS Simulator product (rejected in macOS and iOS device packaging). On macOS, JIT memory allocates from a near-image window.
+
+The [x86-64 JIT cache class](../darwin/cpu/x86_64/jit/README.md)
+funds its process store and per-carrier scratch. The iOS device reserves
+that charge before deriving the prepared native geometry.
 
 On physical iOS devices (`UML_IOS_DEBUGGER_JIT`), where `MAP_JIT` is
 unavailable without a debugger launch, `cpu/jit_memory/executable_memory.cpp`
@@ -394,6 +399,7 @@ Launchers own in-process guest endpoints during boot construction and give
 them to the emulator with each run attempt. The emulator transfers them at
 kernel entry and closes them on earlier refusal. A restart retry retires the
 refused attempt's services and constructs fresh endpoints.
+In-process services report startup waits every 30 seconds on a best-effort basis.
 
 **Idle transport and request gate.** In-process transports block while idle
 (`device/vhost_user/in_process_vhost_user_service.hpp`), waking only on guest
@@ -478,9 +484,12 @@ the runtime reuses its descriptor for the next session. Fixed slots carry
 periodic memory/run-figures checkpoints, storage settle counts, camera
 presentation/still failures,
 numeric-only user-network counters ([`../darwin/README.md`](../darwin/README.md)),
-and vCPU stall events from `uml-stall-watch` (`runtime/stall_watch.hpp`), which
+vCPU stall events from `uml-stall-watch` (`runtime/stall_watch.hpp`), which
 sleeps with no wakeups while all carriers are idle and calls no frameworks on
-the watch thread.
+the watch thread, and long graphics waits from `uml-gpu-watch`
+(`runtime/graphics_wait_watch.hpp`), which sleeps with no wakeups while the
+graphics queue is idle and reads only the figures the GPU service publishes
+(`platform/graphics_wait_figures.hpp`) and the service thread's stack.
 
 **Restarts and background holds.** Because iOS cannot re-exec or respawn, a
 restarting guest reboots in-process under a boot-loop guard

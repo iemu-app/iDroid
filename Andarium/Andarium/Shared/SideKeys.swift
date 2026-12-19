@@ -64,6 +64,9 @@ struct SideKeysOverlay: View {
     /// tip wants to show.
     @State private var tipShown = false
     @Environment(AppModel.self) private var model: AppModel?
+    /// The direction text reads in, which the keys' own layout does not take
+    /// (`physicalSides()`) but the tip's words do.
+    @Environment(\.layoutDirection) private var readingDirection
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -146,6 +149,9 @@ struct SideKeysOverlay: View {
         }
         .ignoresSafeArea(.keyboard)
         .interfaceFeedback(.impact(weight: .light), trigger: keyPresses)
+        // The keys are Android's: on the screen's own left or right edge in
+        // every language, so `leading` here is the left.
+        .physicalSides()
         .onAppear { publishEdge() }
         .onChange(of: leading) { publishEdge() }
         .onChange(of: open) { _, isOpen in
@@ -238,7 +244,9 @@ struct SideKeysOverlay: View {
                     ) {
                         SideKeysTipCard(
                             tip: tip, maxHeight: SideKeysTipCard.maxHeight(in: size.height),
-                            width: SideKeysTipCard.width(in: size.width))
+                            width: SideKeysTipCard.width(in: size.width)
+                        )
+                        .readingDirection(readingDirection)
                     }
                     .task {
                         for await shows in tip.shouldDisplayUpdates { tipShown = shows }
@@ -594,6 +602,7 @@ struct KeyRail: View {
         .foregroundStyle(.primary)
         .environment(\.colorScheme, .dark)
         .interfaceFeedback(.impact(weight: .light), trigger: keyPresses)
+        .physicalSides()
     }
 
     private func pressed(_ action: () -> Void) {
@@ -640,6 +649,7 @@ struct KeyDeck: View {
         .foregroundStyle(.primary)
         .environment(\.colorScheme, .dark)
         .interfaceFeedback(.impact(weight: .light), trigger: keyPresses)
+        .physicalSides()
     }
 
     private func pressed(_ action: () -> Void) {

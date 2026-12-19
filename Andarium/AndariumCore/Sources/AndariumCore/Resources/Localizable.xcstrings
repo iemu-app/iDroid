@@ -3,6 +3,12 @@
   "strings" : {
     "%@ port %@ could not be opened." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر فتح المنفذ ⁨%2$@⁩ (⁨%1$@⁩)."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -37,6 +43,12 @@
     },
     "%@ port %@ is already in use on this device." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المنفذ ⁨%2$@⁩ (⁨%1$@⁩) مستخدم بالفعل على هذا الجهاز."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -71,6 +83,48 @@
     },
     "%lld not working" : {
       "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا منافذ متعطلة"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "منفذ واحد لا يعمل"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "منفذان لا يعملان"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "‏%lld منافذ لا تعمل"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "‏%lld منفذًا لا يعمل"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "‏%lld منفذ لا يعمل"
+                }
+              }
+            }
+          }
+        },
         "es" : {
           "variations" : {
             "plural" : {
@@ -111,6 +165,48 @@
     },
     "%lld on" : {
       "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا منافذ قيد التشغيل"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "منفذ واحد قيد التشغيل"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "منفذان قيد التشغيل"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "‏%lld منافذ قيد التشغيل"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "‏%lld منفذًا قيد التشغيل"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "‏%lld منفذ قيد التشغيل"
+                }
+              }
+            }
+          }
+        },
         "es" : {
           "variations" : {
             "plural" : {
@@ -151,6 +247,48 @@
     },
     "%lld vCPUs" : {
       "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vCPU"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vCPU"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vCPU"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vCPU"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vCPU"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld vCPU"
+                }
+              }
+            }
+          }
+        },
         "en" : {
           "variations" : {
             "plural" : {
@@ -228,6 +366,12 @@
     "A file of the virtual machine was not removed." : {
       "comment" : "Text of a refused removal of a file of the virtual machine: a programming error, never expected to be shown.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تتم إزالة أحد ملفات الجهاز الافتراضي."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -256,6 +400,12 @@
     },
     "Above %@, games may run out of graphics memory." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند تجاوز ⁨%@⁩، قد تنفد ذاكرة الرسومات أثناء الألعاب."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -308,6 +458,12 @@
             "state" : "translated",
             "value" : "%@已當機"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعطل ⁨%@⁩"
+          }
         }
       }
     },
@@ -336,6 +492,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android執行期間，%@已結束。"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهى ⁨%@⁩ أثناء تشغيل Android."
           }
         }
       }
@@ -366,6 +528,12 @@
             "state" : "translated",
             "value" : "Android執行期間，%@因自身錯誤而停止。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف ⁨%@⁩ بسبب خطأ فيه أثناء تشغيل Android."
+          }
         }
       }
     },
@@ -395,11 +563,23 @@
             "state" : "translated",
             "value" : "%@意外停止"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف ⁨%@⁩ بشكل غير متوقع"
+          }
         }
       }
     },
     "Android can’t install an app from a single .apk file of %@ or more." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لـ Android تثبيت تطبيق من ملف ‎.apk واحد بحجم ⁨%@⁩ أو أكثر."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -428,6 +608,12 @@
     },
     "Android can’t install an app with a part of %@ or more." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لـ Android تثبيت تطبيق يحتوي على جزء بحجم ⁨%@⁩ أو أكثر."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -457,6 +643,12 @@
     "Android could not resume" : {
       "comment" : "Title of Home's card after a start that could not bring back the memory Android saved when it was paused.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر استئناف Android"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -486,6 +678,12 @@
     "Android gets less memory, and iOS may close Andarium more often. A free Apple Account can keep this capability." : {
       "comment" : "The text of Home's notice that this copy of Andarium was installed without Increased Memory Limit. \"this capability\" is the capability named in the title.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحصل Android على ذاكرة أقل، وقد يغلق iOS تطبيق Andarium بشكل متكرر أكثر. يمكن لحساب Apple المجاني الاحتفاظ بهذه الإمكانية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -515,6 +713,12 @@
     "Android kept to the safe area" : {
       "comment" : "Title of the session notice: Android did not take the whole screen of the device and kept to the area the system keeps safe. Android is the virtual machine's system.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بقي Android ضمن المنطقة الآمنة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -544,6 +748,12 @@
     "Android may be partly covered" : {
       "comment" : "Title of the session notice for the option that extends Android to the bottom of the screen: Android could not be told where the screen's corners and the bar at the bottom are, so some of its content may sit under them. Android is the virtual machine's system.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد يكون Android مغطى جزئيًا"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -572,6 +782,12 @@
     },
     "Android ran out of graphics memory" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نفدت ذاكرة الرسومات في Android"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -601,6 +817,12 @@
     "Android stopped" : {
       "comment" : "Title of Home's card after Android's kernel ended the session by itself, or after a stop with no known cause.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف Android"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -630,6 +852,12 @@
     "Android stopped on a kernel error." : {
       "comment" : "Home's card after Android's kernel stopped on an error of its own.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف Android بسبب خطأ في النواة."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -659,6 +887,12 @@
     "Android stopped unexpectedly." : {
       "comment" : "Home's card after a stop with no known cause.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف Android بشكل غير متوقع."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -688,6 +922,12 @@
     "Android stopped with a kernel panic." : {
       "comment" : "Home's card after a kernel panic that left no message.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف Android بسبب خطأ فادح في النواة."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -717,6 +957,12 @@
     "Android stopped with a kernel panic: %@." : {
       "comment" : "Home's card after a kernel panic. The argument is the kernel's own message, in English, which stays as it is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف Android بسبب خطأ فادح في النواة: ⁨%@⁩."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -746,6 +992,12 @@
     "Android used almost all the memory iOS allows. A smaller size is safer." : {
       "comment" : "Home's card after iOS ended Andarium because the memory it used came near the limit.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدم Android تقريبًا كل الذاكرة التي يسمح بها iOS. الحجم الأصغر أكثر أمانًا."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -775,6 +1027,12 @@
     "Android’s kernel crashed" : {
       "comment" : "Title of Home's card after Android's kernel stopped on an error of its own.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعطلت نواة Android"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -827,12 +1085,24 @@
             "state" : "translated",
             "value" : "Android的核心結束了%@。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهت نواة Android في ⁨%@⁩."
+          }
         }
       }
     },
     "Android’s kernel panicked" : {
       "comment" : "Title of Home's card after Android's kernel panicked, the Linux kernel's own fatal error.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدث خطأ فادح في نواة Android"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -862,6 +1132,12 @@
     "Android’s memory could not be restored, so it starts again from boot." : {
       "comment" : "Home's card after a start that could not bring back the memory Android saved when it was paused.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذرت استعادة ذاكرة Android، لذا سيبدأ من التمهيد مرة أخرى."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -891,6 +1167,12 @@
     "arm64, %lld KiB pages" : {
       "comment" : "The architecture row of the Info sheet: the CPU architecture, then the size of a memory page, as in arm64, 4 KiB pages.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏arm64، صفحات بحجم ⁨%lld KiB⁩"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -919,6 +1201,12 @@
     },
     "Dismiss" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استبعاد"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -947,6 +1235,12 @@
     },
     "Enter a port from 1 to 65535." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يلزم إدخال رقم منفذ من 1 إلى 65535."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -976,6 +1270,12 @@
     "Erase Virtual Machine" : {
       "comment" : "Destructive button of that alert: it erases the virtual machine.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مسح الجهاز الافتراضي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1005,6 +1305,12 @@
     "Found in Settings while the virtual machine runs" : {
       "comment" : "Where a feature is found: in the Settings sheet that opens while the virtual machine runs.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متوفر في الإعدادات أثناء تشغيل الجهاز الافتراضي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1033,6 +1339,12 @@
     },
     "Frame rate lowered while this device is hot" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم خفض معدل الإطارات أثناء ارتفاع حرارة هذا الجهاز"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1062,6 +1374,12 @@
     "How to fix" : {
       "comment" : "The button of Home's notice about a missing capability; it opens the project's notes on sideloading.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيفية الإصلاح"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1091,6 +1409,12 @@
     "If an app looks broken, swipe it away in Recents and open it again." : {
       "comment" : "Recents is Android's list of recent apps inside the virtual machine; use the virtual machine's own name for it.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا ظهر تطبيق بشكل غير سليم، يمكن إغلاقه بالسحب في التطبيقات الحديثة ثم فتحه من جديد."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1143,6 +1467,12 @@
             "state" : "translated",
             "value" : "iOS結束了%@"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أنهى iOS تطبيق ⁨%@⁩"
+          }
         }
       }
     },
@@ -1171,12 +1501,24 @@
             "state" : "translated",
             "value" : "超過%2$@時，iOS很可能會關閉%1$@。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من المرجح أن يغلق iOS تطبيق ⁨%1$@⁩ عند تجاوز ⁨%2$@⁩."
+          }
         }
       }
     },
     "Installed without %@" : {
       "comment" : "The title of Home's notice that this copy of Andarium was installed without one of the two capabilities its memory needs. The argument is Apple's English name of the capability, kept in every language.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التثبيت بدون ⁨%@⁩"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1205,6 +1547,12 @@
     },
     "iOS does not let apps use %@ port %@." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يسمح iOS للتطبيقات باستخدام المنفذ ⁨%2$@⁩ (⁨%1$@⁩)."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -1263,12 +1611,24 @@
             "state" : "translated",
             "value" : "iOS可能會關閉%1$@。請使用「虛擬機器」下的「編輯」將記憶體降至%2$@或更低。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد يغلق iOS تطبيق ⁨%1$@⁩. يمكن خفض الذاكرة إلى ⁨%2$@⁩ أو أقل عبر «تعديل» ضمن «الجهاز الافتراضي»."
+          }
         }
       }
     },
     "it could not start (%@)" : {
       "comment" : "A clause of the line the end screen offers to copy, after \"Virtual machine ended:\". %@ is the reason, in English.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر البدء (⁨%@⁩)"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1298,6 +1658,12 @@
     "it could not start (installed without %@)" : {
       "comment" : "A clause of the line the end screen offers to copy, after \"Virtual machine ended:\", where the start was refused for memory and this copy of Andarium was installed without a capability its memory needs. %@ is Apple's English name of the capability, kept in every language. The clause's subject is this copy of Andarium.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر البدء (تم التثبيت بدون ⁨%@⁩)"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1326,6 +1692,12 @@
     },
     "it could not start (this device could not give it %@ of memory)" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر البدء (لم يتمكن هذا الجهاز من تخصيص ⁨%@⁩ من الذاكرة له)"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1355,6 +1727,12 @@
     "It couldn’t take the whole screen this time. Restart Android to try again." : {
       "comment" : "The sentence of the session notice that Android kept to the safe area: the whole-screen option could not be applied in this run.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر على Android استخدام الشاشة بالكامل هذه المرة. يمكن إعادة تشغيل Android للمحاولة من جديد."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1407,12 +1785,24 @@
             "state" : "translated",
             "value" : "它上次是以較新版本的%@啟動。請安裝較新的版本，或清除虛擬機器以重新開始。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تشغيله آخر مرة بإصدار أحدث من ⁨%@⁩. يمكن تثبيت إصدار أحدث، أو مسح الجهاز الافتراضي للبدء من جديد."
+          }
         }
       }
     },
     "it was stopped from the boot screen" : {
       "comment" : "A clause of the line the end screen offers to copy, after \"Virtual machine ended:\".",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إيقافه من شاشة التمهيد"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1465,11 +1855,23 @@
             "state" : "translated",
             "value" : "其資料需要較新版本的%@。請清除虛擬機器，以便用此版本重新開始。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تتطلب بياناته إصدارًا أحدث من ⁨%@⁩. يمكن مسح الجهاز الافتراضي للبدء من جديد بهذا الإصدار."
+          }
         }
       }
     },
     "Its files don’t match this app version. Erase the virtual machine to start over." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتطابق ملفاته مع هذا الإصدار من التطبيق. يمكن مسح الجهاز الافتراضي للبدء من جديد."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1499,6 +1901,12 @@
     "list.join" : {
       "comment" : "Joins two parts of a spoken list: a comma and a space in English, the language's own comma in Chinese and Japanese.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏⁨%1$@⁩، ⁨%2$@⁩"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1533,6 +1941,12 @@
     },
     "Needs an A14 chip or later" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتطلب شريحة A14 أو أحدث"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1561,6 +1975,12 @@
     },
     "None" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا شيء"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1590,6 +2010,12 @@
     "Not Now" : {
       "comment" : "Button that closes the alert and changes nothing.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس الآن"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1618,6 +2044,12 @@
     },
     "Off" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إيقاف"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1647,6 +2079,12 @@
     "Opens the sideloading notes on GitHub." : {
       "comment" : "The VoiceOver hint of the How to fix button.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يفتح ملاحظات التثبيت الجانبي على GitHub."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1676,6 +2114,12 @@
     "Parts may sit under the corners or the bottom bar. Restart Android to try again." : {
       "comment" : "The sentence of the session notice that Android may be partly covered: Android could not be told the screen's corners and the bar at the bottom in this run.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد تقع بعض الأجزاء تحت الزوايا أو الشريط السفلي. يمكن إعادة تشغيل Android للمحاولة من جديد."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1704,6 +2148,12 @@
     },
     "Port %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المنفذ ⁨%@⁩"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1732,6 +2182,12 @@
     },
     "Port 5555 is reserved for ADB over network." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المنفذ 5555 محجوز لـ ADB عبر الشبكة."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1761,6 +2217,12 @@
     "Repair" : {
       "comment" : "Button of that alert: it keeps the data and writes new settings.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إصلاح"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1790,6 +2252,12 @@
     "Repairing virtual machine" : {
       "comment" : "Title of the busy overlay while Repair writes new settings.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ إصلاح الجهاز الافتراضي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1819,6 +2287,12 @@
     "runtime result %lld" : {
       "comment" : "A clause of the line the end screen offers to copy, after \"Virtual machine ended:\". %lld is the number the runtime returned.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نتيجة وقت التشغيل ⁨%lld⁩"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1848,6 +2322,12 @@
     "sentence.join" : {
       "comment" : "Joins two whole sentences: a space in English, none in Chinese and Japanese.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏⁨%1$@⁩ ⁨%2$@⁩"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1882,6 +2362,12 @@
     },
     "TCP" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TCP"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1910,6 +2396,12 @@
     },
     "TCP %@ → %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TCP %@ → %@"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -1944,6 +2436,12 @@
     },
     "TCP and UDP" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏TCP وUDP"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1972,6 +2470,12 @@
     },
     "TCP and UDP, port %@ to port %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏TCP وUDP، من المنفذ ⁨%1$@⁩ إلى المنفذ ⁨%2$@⁩"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -2006,6 +2510,12 @@
     },
     "TCP+UDP %@ → %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TCP+UDP %@ → %@"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -2040,6 +2550,12 @@
     },
     "TCP, port %@ to port %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏TCP، من المنفذ ⁨%1$@⁩ إلى المنفذ ⁨%2$@⁩"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -2074,6 +2590,12 @@
     },
     "The virtual machine cannot start from %@: its name has a space, comma, colon or quotation mark." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن بدء الجهاز الافتراضي من ⁨%@⁩: يحتوي اسمه على مسافة أو فاصلة أو نقطتين رأسيتين أو علامة اقتباس."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2125,12 +2647,24 @@
             "state" : "translated",
             "value" : "虛擬機器的可用空間不足，無法安裝此應用程式（需要%1$@，可用%2$@）。請在虛擬機器中或在「設定」>「一般」>「%3$@儲存空間」中釋出空間，然後再試一次。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد مساحة متوفرة كافية في الجهاز الافتراضي لتثبيت هذا التطبيق (يلزم ⁨%1$@⁩ والمتوفر ⁨%2$@⁩). يمكن تحرير بعض المساحة في الجهاز الافتراضي، أو من الإعدادات › عام › مساحة تخزين ⁨%3$@⁩، ثم إعادة المحاولة."
+          }
         }
       }
     },
     "The virtual machine could not be repaired" : {
       "comment" : "Title of the alert when Repair fails.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر إصلاح الجهاز الافتراضي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2160,6 +2694,12 @@
     "The virtual machine couldn’t get %@ of memory. See How to fix to install Andarium again with this capability. Or close Andarium in the App Switcher, reopen it and lower memory with Edit under Virtual machine." : {
       "comment" : "The text of the end screen when the virtual machine could not start with the memory it has because this copy of Andarium was installed without a capability its memory needs, and a smaller memory is offered. The title above it, \"Installed without ...\", names the capability; \"this capability\" is that one. \"How to fix\" is the label of the button below it, and is translated as that button is. %@ is the memory, such as 2.5 GiB.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتمكن الجهاز الافتراضي من الحصول على ⁨%@⁩ من الذاكرة. يمكن الاطلاع على «كيفية الإصلاح» لإعادة تثبيت Andarium بهذه الإمكانية. أو يمكن إغلاق Andarium من مُبدِّل التطبيقات، ثم فتحه من جديد وخفض الذاكرة من «تعديل» ضمن «الجهاز الافتراضي»."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2189,6 +2729,12 @@
     "The virtual machine couldn’t get enough memory to start. See How to fix to install Andarium again with this capability." : {
       "comment" : "The text of the end screen when the virtual machine could not start because this copy of Andarium was installed without a capability its memory needs, and no smaller memory is offered. The title above it, \"Installed without ...\", names the capability; \"this capability\" is that one. \"How to fix\" is the label of the button below it, and is translated as that button is.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتمكن الجهاز الافتراضي من الحصول على ذاكرة كافية للبدء. يمكن الاطلاع على «كيفية الإصلاح» لإعادة تثبيت Andarium بهذه الإمكانية."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2218,6 +2764,12 @@
     "the virtual machine kept restarting" : {
       "comment" : "A clause of the line the end screen offers to copy, after \"Virtual machine ended:\".",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استمر الجهاز الافتراضي في إعادة التشغيل"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2247,6 +2799,12 @@
     "The virtual machine needs Metal 4, which this %@ doesn’t have." : {
       "comment" : "%@ is the device name: iPhone, iPad or Mac.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج الجهاز الافتراضي إلى Metal 4، وهو غير متوفر على هذا الـ ⁨%@⁩."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2276,6 +2834,12 @@
     "The virtual machine's data is here, but its settings are missing. Repair keeps the data and writes new settings." : {
       "comment" : "Body of that alert. Repair is the name of its first button.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بيانات الجهاز الافتراضي موجودة هنا، لكن إعداداته مفقودة. «إصلاح» يحتفظ بالبيانات ويكتب إعدادات جديدة."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2305,6 +2869,12 @@
     "The virtual machine's files can't be read as they are, so new settings were not written. Nothing was changed." : {
       "comment" : "Body of the alert when Repair cannot read the virtual machine's files as they are. Nothing was changed.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن قراءة ملفات الجهاز الافتراضي كما هي، لذا لم تتم كتابة إعدادات جديدة. لم يتم تغيير أي شيء."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2334,6 +2904,12 @@
     "The virtual machine's folder can't be read right now. Nothing was changed." : {
       "comment" : "Body of that alert. Nothing was changed.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن قراءة مجلد الجهاز الافتراضي حاليًا. لم يتم تغيير أي شيء."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2362,6 +2938,12 @@
     },
     "There is not enough free storage to set up the virtual machine." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا توجد مساحة تخزين كافية لإعداد الجهاز الافتراضي."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2391,6 +2973,12 @@
     "There isn’t enough free space on this %@ to install this app (%@ needed, %@ available). Free up space in Settings › General › %@ Storage and try again." : {
       "comment" : "The first argument is the device name, the second the size the install needs, the third the size available and the fourth the device name again; the English reads them in another order.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج التثبيت إلى ⁨%2$@⁩ من المساحة المتوفرة، والمتوفر على هذا الـ ⁨%1$@⁩ هو ⁨%3$@⁩. يمكن تحرير مساحة من الإعدادات › عام › مساحة تخزين ⁨%4$@⁩."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2448,11 +3036,23 @@
             "state" : "translated",
             "value" : "此%@拷貝不含系統。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتضمن هذه النسخة من ⁨%@⁩ نظامًا."
+          }
         }
       }
     },
     "There’s no app in this file. Choose an .apk, .apks, .xapk or .apkm file." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوجد تطبيق في هذا الملف. يمكن اختيار ملف بصيغة ‎.apk أو ‎.apks أو ‎.xapk أو ‎.apkm."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2481,6 +3081,12 @@
     },
     "This app isn’t made for ARM processors. Choose an ARM version of it." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا التطبيق غير مصمم لمعالجات ARM. يلزم اختيار إصدار ARM منه."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2509,6 +3115,12 @@
     },
     "This bundle is only for publishing. Choose an .apk, .apks, .xapk or .apkm file." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه الحزمة مخصصة للنشر فقط. يمكن اختيار ملف بصيغة ‎.apk أو ‎.apks أو ‎.xapk أو ‎.apkm."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2538,6 +3150,12 @@
     "This device has no room for the virtual machine without it. Enabling it needs a paid Apple Developer account." : {
       "comment" : "The text of Home's notice that this copy of Andarium was installed without Extended Virtual Addressing, shown only where the device's address space holds no virtual machine at all. \"it\" is the capability named in the title.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوجد متسع للجهاز الافتراضي على هذا الجهاز بدون هذه الإمكانية. يتطلب تفعيلها حسابًا مدفوعًا في Apple Developer."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2566,6 +3184,12 @@
     },
     "This file is damaged or encrypted. Download it again or choose another." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الملف تالف أو مشفر. يمكن تنزيله مرة أخرى أو اختيار ملف آخر."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2594,6 +3218,12 @@
     },
     "This file is damaged or its parts don’t match. Download it again or choose another." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الملف تالف أو أجزاؤه غير متطابقة. يمكن تنزيله مرة أخرى أو اختيار ملف آخر."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2622,6 +3252,12 @@
     },
     "This file is encrypted. Choose one that isn’t." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الملف مشفر. يمكن اختيار ملف غير مشفر."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2650,6 +3286,12 @@
     },
     "This isn’t an app. Choose a file that ends in .apk, .apks, .xapk or .apkm." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا ليس تطبيقًا. يمكن اختيار ملف امتداده ‎.apk أو ‎.apks أو ‎.xapk أو ‎.apkm."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2678,6 +3320,12 @@
     },
     "This virtual machine cannot start" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن بدء هذا الجهاز الافتراضي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2729,12 +3377,24 @@
             "state" : "translated",
             "value" : "此虛擬機器將資料儲存在磁碟映像檔中，此App版本已無法打開。請清除虛擬機器並重新設定。"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحفظ هذا الجهاز الافتراضي بياناته في صورة قرص لم يعد هذا الإصدار من التطبيق يفتحها. يمكن مسح الجهاز الافتراضي ثم إعداده من جديد."
+          }
         }
       }
     },
     "This virtual machine was made by an earlier version and can't be started by this one. Erase it to set up a new one, or copy it off first with the Files app." : {
       "comment" : "Body of that alert. Files is the name of Apple's app; it is how the person copies the virtual machine out.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم إنشاء هذا الجهاز الافتراضي بإصدار سابق ولا يمكن لهذا الإصدار بدؤه. يمكن مسحه لإعداد جهاز جديد، أو نسخه أولًا إلى مكان آخر عبر تطبيق «الملفات»."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2764,6 +3424,12 @@
     "This virtual machine's settings are already here." : {
       "comment" : "Body of the alert when Repair finds the settings already there.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعدادات هذا الجهاز الافتراضي موجودة بالفعل."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2793,6 +3459,12 @@
     "Try Again" : {
       "comment" : "Button of that alert: it reads the folder again.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة المحاولة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2821,6 +3493,12 @@
     },
     "UDP" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UDP"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2849,6 +3527,12 @@
     },
     "UDP %@ → %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UDP %@ → %@"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -2883,6 +3567,12 @@
     },
     "UDP, port %@ to port %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏UDP، من المنفذ ⁨%1$@⁩ إلى المنفذ ⁨%2$@⁩"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -2918,6 +3608,12 @@
     "Virtual machine ended: %@" : {
       "comment" : "The line of the report the end screen offers to copy that says why the run ended. %@ is a clause such as \"it was stopped from the boot screen\".",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهى تشغيل الجهاز الافتراضي: ⁨%@⁩"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2947,6 +3643,12 @@
     "Virtual machine ended: %@ after %@" : {
       "comment" : "The same line when the run's length is known. %1$@ is the clause, %2$@ the time the run lasted, such as 3:17.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهى تشغيل الجهاز الافتراضي: ⁨%@⁩ بعد ⁨%@⁩"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -2976,6 +3678,12 @@
     "Virtual Machine Folder Unreadable" : {
       "comment" : "Title of the alert at Set Up when the virtual machine's folder cannot be read.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذرت قراءة مجلد الجهاز الافتراضي"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3005,6 +3713,12 @@
     "Virtual Machine from an Earlier Version" : {
       "comment" : "Title of the alert at Set Up when the folder holds a virtual machine made by the first release.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جهاز افتراضي من إصدار سابق"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3033,6 +3747,12 @@
     },
     "Virtual machine memory is high" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ذاكرة الجهاز الافتراضي مرتفعة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3062,6 +3782,12 @@
     "Virtual Machine Settings Missing" : {
       "comment" : "Title of the alert at Set Up when the virtual machine's data is in its folder and its settings are missing.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعدادات الجهاز الافتراضي مفقودة"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3091,6 +3817,12 @@
     "VRAM" : {
       "comment" : "Graphics memory of the virtual machine (video RAM).",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VRAM"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3119,6 +3851,12 @@
     },
     "VRAM is graphics memory, separate from the virtual machine’s RAM." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏VRAM هي ذاكرة الرسومات، وهي منفصلة عن ذاكرة RAM الخاصة بالجهاز الافتراضي."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3171,6 +3909,12 @@
             "state" : "translated",
             "value" : "此裝置正在顯示快速查看"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏«نظرة سريعة» مفتوحة على هذا الجهاز"
+          }
         }
       }
     },
@@ -3199,6 +3943,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此裝置正在顯示相機"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكاميرا مفتوحة على هذا الجهاز"
           }
         }
       }
@@ -3229,11 +3979,23 @@
             "state" : "translated",
             "value" : "此裝置正在顯示照片選擇器"
           }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "منتقي الصور مفتوح على هذا الجهاز"
+          }
         }
       }
     },
     "Waiting for Android to resume." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في انتظار استئناف Android."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3263,6 +4025,12 @@
     "Writing new settings for the virtual machine's data." : {
       "comment" : "Detail line of the busy overlay while Repair writes new settings.",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ كتابة إعدادات جديدة لبيانات الجهاز الافتراضي."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3291,6 +4059,12 @@
     },
     "You can have up to 16 forwards." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الحد الأقصى هو 16 إعادة توجيه."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3319,6 +4093,12 @@
     },
     "“%@” already forwards UDP to port %@ in Android." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«⁨%1$@⁩» يعيد توجيه UDP بالفعل إلى المنفذ ⁨%2$@⁩ في Android."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",
@@ -3353,6 +4133,12 @@
     },
     "“%@” already uses %@ port %@ on this device." : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«⁨%1$@⁩» يستخدم المنفذ ⁨%3$@⁩ (⁨%2$@⁩) بالفعل على هذا الجهاز."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "new",

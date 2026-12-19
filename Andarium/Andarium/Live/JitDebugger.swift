@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#if !NO_JIT
+
 import AndariumCore
 import Foundation
 import GuestHostCore
@@ -39,6 +41,23 @@ nonisolated struct JitDebugger: Sendable {
         #endif
     }
 
+    /// The way Home reaches StikDebug in this build: `link` where an attached
+    /// debugger counts as serving, none where it never would, so that the
+    /// call is not offered where it could only time out.
+    static func offering(
+        _ link: StikDebugLink, in environment: [String: String], debugBuild: Bool
+    ) -> StikDebugLink? {
+        JitDebuggerGate(setting: servesSetting).offering(link, in: environment, debugBuild: debugBuild)
+    }
+
+    func offering(_ link: StikDebugLink) -> StikDebugLink? {
+        #if DEBUG
+        Self.offering(link, in: environment, debugBuild: true)
+        #else
+        Self.offering(link, in: environment, debugBuild: false)
+        #endif
+    }
+
     /// A servicing debugger is attached now.
     func attached() -> Bool {
         serves && kernarium_runtime_loader_debugger_attached() != 0
@@ -71,3 +90,5 @@ nonisolated struct JitDebugger: Sendable {
         }.value
     }
 }
+
+#endif

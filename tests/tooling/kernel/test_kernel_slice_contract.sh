@@ -73,7 +73,7 @@ expect_diagnostic 'run git submodule update --init kernel/mainline-6.18/slices/x
 CHECKOUT="$TEST_ROOT/linux"
 mkdir -p "$CHECKOUT"
 git init -q "$CHECKOUT"
-printf '%s\n' 'VERSION = 6' > "$CHECKOUT/Makefile"
+printf '%s\n' 'VERSION = 6' >"$CHECKOUT/Makefile"
 git -C "$CHECKOUT" add Makefile
 git -C "$CHECKOUT" commit -qm 'fixture kernel'
 CHECKOUT_TREE=$(git -C "$CHECKOUT" rev-parse 'HEAD^{tree}')
@@ -81,7 +81,7 @@ rmdir "$FIXTURE_LINE/linux"
 ln -s "$CHECKOUT" "$FIXTURE_LINE/linux"
 # Linux must be checked out on a case-sensitive filesystem; where the scratch
 # directory is not one, that refusal is the case under test.
-: > "$TEST_ROOT/case-probe"
+: >"$TEST_ROOT/case-probe"
 if [ -e "$TEST_ROOT/CASE-PROBE" ]; then
 	expect_diagnostic 'is on a case-insensitive filesystem; check it out on a case-sensitive volume' \
 		env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-arm64"
@@ -89,7 +89,7 @@ if [ -e "$TEST_ROOT/CASE-PROBE" ]; then
 else
 	expect_diagnostic "arm64 source tree is $CHECKOUT_TREE; kernel/mainline-6.18/source.env records" \
 		env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-arm64"
-	printf '%s\n' extra > "$CHECKOUT/untracked"
+	printf '%s\n' extra >"$CHECKOUT/untracked"
 	expect_diagnostic 'kernel source working tree is dirty' \
 		env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-arm64"
 	rm "$CHECKOUT/untracked"
@@ -100,17 +100,17 @@ fi
 # submodule's place for every slice; it holds one absolute assignment.
 CONF="$FIXTURE_LINE/source-location.conf"
 if [ "$CASE_SENSITIVE" -eq 1 ]; then
-	printf '%s\n' '# another checkout' "UML_KERNEL_SOURCE_DIR=$CHECKOUT" > "$CONF"
+	printf '%s\n' '# another checkout' "UML_KERNEL_SOURCE_DIR=$CHECKOUT" >"$CONF"
 	expect_diagnostic "x86_64 source tree is $CHECKOUT_TREE; kernel/mainline-6.18/slices/x86_64/source.env records" \
 		env UML_KERNEL_JOBS=1 "$BUILD" --slice x86_64 --build "$TEST_ROOT/build-x86_64"
 fi
-printf '%s\n' 'UML_KERNEL_SOURCE_DIR=relative/linux' > "$CONF"
+printf '%s\n' 'UML_KERNEL_SOURCE_DIR=relative/linux' >"$CONF"
 expect_diagnostic 'must set UML_KERNEL_SOURCE_DIR to an unquoted absolute path' \
 	env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-arm64"
-printf '%s\n' "UML_KERNEL_SOURCE_DIR=$CHECKOUT" "UML_KERNEL_SOURCE_DIR=$CHECKOUT" > "$CONF"
+printf '%s\n' "UML_KERNEL_SOURCE_DIR=$CHECKOUT" "UML_KERNEL_SOURCE_DIR=$CHECKOUT" >"$CONF"
 expect_diagnostic 'must hold exactly one UML_KERNEL_SOURCE_DIR assignment' \
 	env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-arm64"
-printf '%s\n' "UML_KERNEL_SOURCE_DIR=$TEST_ROOT/absent" > "$CONF"
+printf '%s\n' "UML_KERNEL_SOURCE_DIR=$TEST_ROOT/absent" >"$CONF"
 expect_diagnostic "configured Linux source is missing: $TEST_ROOT/absent" \
 	env UML_KERNEL_JOBS=1 "$BUILD" --build "$TEST_ROOT/build-arm64"
 

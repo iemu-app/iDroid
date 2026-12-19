@@ -5,6 +5,7 @@
 The backend is built from each checked-out kernel submodule, so every commit
 that changes it is tested too.
 """
+
 __import__("sys").dont_write_bytecode = True
 
 from pathlib import Path
@@ -32,8 +33,30 @@ def main():
             work = Path(temporary)
             kernel_checkouts.copy(checkout, work, FILES)
             source = work / FILES[0]
-            run("cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", f"-I{fixtures}", "-c", str(source), "-o", str(work / "irq.o"))
-            run("c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", f"-I{source.parent}", str(fixtures / "driver.cpp"), str(work / "irq.o"), "-o", str(work / "check"))
+            run(
+                "cc",
+                "-std=gnu11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{fixtures}",
+                "-c",
+                str(source),
+                "-o",
+                str(work / "irq.o"),
+            )
+            run(
+                "c++",
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                f"-I{source.parent}",
+                str(fixtures / "driver.cpp"),
+                str(work / "irq.o"),
+                "-o",
+                str(work / "check"),
+            )
             run(str(work / "check"))
 
 
