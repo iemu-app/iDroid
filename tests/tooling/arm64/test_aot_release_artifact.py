@@ -777,9 +777,13 @@ class ArtifactTests(unittest.TestCase):
         self.rewrite_description(lambda d: (d.update(schema=2), d["blob"].update(sha256="zz")))
         self.refuses("blob is malformed")
         self.rewrite_description(
-            lambda d: (d["blob"].update(sha256="00" * 32), d["libraries"].pop("partial"))
+            lambda d: (d["blob"].update(sha256="00" * 32), d["libraries"].pop("seed"))
         )
         self.refuses("libraries are malformed")
+        self.rewrite_description(
+            lambda d: (d["libraries"].update(seed=[]), d["release"].pop(R.SEEDS_KEY))
+        )
+        self.refuses("release is malformed")
 
     def test_repeated_json_key_is_refused(self) -> None:
         text = (self.artifact / "artifact.json").read_text()
@@ -901,6 +905,7 @@ class ArtifactTests(unittest.TestCase):
                 f"tools/aot/coverage/{path.rsplit('/', 1)[-1]}.txt",
                 R.generator_paths(R.repository_root()),
             )
+        self.assertEqual(lists["seed"], ["/data/app/*/*/lib/arm64/*.so"])
 
     def test_a_partial_library_is_listed_and_its_list_is_an_input(self) -> None:
         listing = self.tree / "tools/aot/libraries.txt"
@@ -928,6 +933,7 @@ class ArtifactTests(unittest.TestCase):
             lists["boot"],
             self.tree,
             lists["partial"],
+            lists["seed"],
         )
         self.assertEqual(description["libraries"], lists)
         self.check(release=self.release)
@@ -957,7 +963,7 @@ class QualificationTests(unittest.TestCase):
                 mock.patch.object(
                     R,
                     "library_lists",
-                    return_value={"library": [name], "boot": [], "partial": []},
+                    return_value={"library": [name], "boot": [], "partial": [], "seed": []},
                 ),
             ):
                 R.build(release, fsck, artifact, jobs=1)
@@ -1000,6 +1006,181 @@ class QualificationTests(unittest.TestCase):
                         with self.assertRaisesRegex(R.ArtifactError, "regenerated"):
                             R.describe(artifact, release=release, fsck_erofs=fsck, jobs=1)
 
+
+def add_seeds(release: pathlib.Path, files: dict[str, bytes]) -> str:
+    """Give a release seeds: seeds.json naming `files` (paths under /data), the
+    files, their notices and the manifest's record; returns the seeds'
+    manifest digest."""
+    entries = []
+    for path, data in sorted(files.items()):
+        host = release / "seeds/files" / path
+        host.parent.mkdir(parents=True, exist_ok=True)
+        host.write_bytes(data)
+        entries.append(
+            {
+                "path": path,
+                "type": "file",
+                "sha256": R.hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+            }
+        )
+    write_json(
+        release / "seeds/seeds.json",
+        {"format": 1, "seeds": [{"name": "org.example.seed", "entries": entries}]},
+    )
+    text = "GNU GENERAL PUBLIC LICENSE\nVersion 3\n"
+    key = R.hashlib.sha256(text.encode()).hexdigest()
+    write_json(
+        release / "seeds/notices.json",
+        {
+            "format": 1,
+            "texts": {key: text},
+            "seeds": [
+                {
+                    "name": "org.example.seed",
+                    "title": "Seed",
+                    "copyright": "C",
+                    "license": "GPL-3.0-or-later",
+                    "text": key,
+                    "source": "the seed's source",
+                }
+            ],
+        },
+    )
+    digest = R.sha256_file(release / "seeds/seeds.json")
+    manifest = json.loads((release / "release-manifest.json").read_text())
+    manifest["seeds"] = {
+        "manifest_sha256": digest,
+        "notices_sha256": R.sha256_file(release / "seeds/notices.json"),
+    }
+    write_json(release / "release-manifest.json", manifest)
+    return digest
+
+
+class SeedTests(unittest.TestCase):
+    """The seeds' files, which the guest finds in /data: the artifact binds the
+    release's seeds, the list names them by pattern, and the rewrite takes each
+    distinct one once."""
+
+    def setUp(self) -> None:
+        self.scratch = pathlib.Path(tempfile.mkdtemp(prefix="aot-seeds."))
+        self.addCleanup(shutil.rmtree, self.scratch, True)
+        self.tree = make_tree(self.scratch / "tree")
+        self.release = make_release(self.scratch / "release")
+
+    def test_the_artifact_binds_the_releases_seeds(self) -> None:
+        self.assertEqual(R.release_identity(self.release)[R.SEEDS_KEY], "none")
+        digest = add_seeds(self.release, {"app/a/lib.so": b"\x7fELF a"})
+        self.assertEqual(R.release_identity(self.release)[R.SEEDS_KEY], digest)
+        artifact = self.scratch / "artifact"
+        description = make_artifact(artifact, self.tree, self.release)
+        self.assertEqual(description["release"][R.SEEDS_KEY], digest)
+        self.assertEqual(description["libraries"]["seed"], [])
+        R.verify(artifact, repo=self.tree, release=self.release)
+        # Other seeds are another release.
+        add_seeds(self.release, {"app/a/lib.so": b"\x7fELF b"})
+        with self.assertRaisesRegex(
+            R.ArtifactError, "seeds_manifest_sha256|release_manifest_sha256"
+        ):
+            R.verify(artifact, repo=self.tree, release=self.release)
+        # A manifest that records seeds the release does not hold names nothing.
+        (self.release / "seeds/seeds.json").unlink()
+        with self.assertRaisesRegex(R.ArtifactError, "disagree on whether it has seeds"):
+            R.release_identity(self.release)
+
+    def test_the_list_names_seeds_under_data_only(self) -> None:
+        listed = self.tree / "tools/aot/libraries.txt"
+        listed.write_text(listed.read_text() + "seed /data/app/*/*/lib/arm64/*.so\n")
+        self.assertEqual(R.library_lists(self.tree)["seed"], ["/data/app/*/*/lib/arm64/*.so"])
+        for line in ("seed /system/lib64/libz.so", "library /data/app/x/lib.so"):
+            listed.write_text(f"{line}\n")
+            with self.assertRaisesRegex(R.ArtifactError, "unrecognised line"):
+                R.library_lists(self.tree)
+
+    def test_the_rewrite_reads_the_seeds_the_release_keeps(self) -> None:
+        # With seeds, the release's files are mounted at /data for the
+        # rewriter, which takes the mount from the seeds' directory, and the
+        # seed patterns go with them.
+        add_seeds(self.release, {"app/a/lib.so": b"\x7fELF a"})
+        listed = self.tree / "tools/aot/libraries.txt"
+        listed.write_text(listed.read_text() + "seed /data/app/*/lib.so\n")
+        lists = R.library_lists(self.tree)
+        ran = []
+        fsck, work = pathlib.Path("fsck.erofs"), self.scratch / "work"
+        with mock.patch.object(R, "_run", side_effect=ran.append):
+            root, mounts = R._extract_sources(self.release, fsck, work, self.tree, lists, True)
+            self.assertEqual(mounts[R.SEEDS_MOUNT], self.release / "seeds/files")
+            self.assertIn("--seeds", ran[-1])
+            R._rewrite_release(
+                root,
+                mounts,
+                self.scratch / "out",
+                self.tree,
+                R.release_identity(self.release),
+                lists,
+                0,
+            )
+        command = ran[-1]
+        self.assertNotIn(f"{R.SEEDS_MOUNT}={self.release / 'seeds/files'}", command)
+        at = command.index("--seeds")
+        self.assertEqual(
+            command[at + 1 : at + 4], [str(self.release / "seeds"), "--seed", "/data/app/*/lib.so"]
+        )
+        self.assertIn("--library", command)
+        # Without seeds the release's /data is not read.
+        ran.clear()
+        with mock.patch.object(R, "_run", side_effect=ran.append):
+            _, mounts = R._extract_sources(self.release, fsck, work, self.tree, lists)
+        self.assertNotIn(R.SEEDS_MOUNT, mounts)
+
+    def test_the_rewrite_takes_each_distinct_seed_file_once(self) -> None:
+        add_seeds(
+            self.release,
+            {
+                "app/~~a/a-x/lib/arm64/liba.so": b"not code",
+                "app/~~b/b-x/lib/arm64/libb.so": b"\x7fELF same",
+                "app/~~c/c-x/lib/arm64/libc.so": b"\x7fELF same",
+                "adb/ksud": b"\x7fELF ksud",
+            },
+        )
+        executable = {b"\x7fELF same", b"\x7fELF ksud"}
+
+        class Elf:
+            def __init__(self, data: bytes) -> None:
+                self.data = data
+
+            def has_executable_segment(self) -> bool:
+                return self.data in executable
+
+        with mock.patch.object(rewrite.elf64, "Elf", Elf):
+            named, skipped, owners = rewrite.expand_seeds(
+                self.release / "seeds",
+                ["/data/app/*/*/lib/arm64/*.so", "/data/adb/ksud"],
+                {R.hashlib.sha256(b"\x7fELF ksud").hexdigest()},
+            )
+        self.assertEqual(named, ["/data/app/~~b/b-x/lib/arm64/libb.so"])
+        self.assertEqual(
+            sorted(skipped),
+            [
+                "/data/adb/ksud",
+                "/data/app/~~a/a-x/lib/arm64/liba.so",
+                "/data/app/~~c/c-x/lib/arm64/libc.so",
+            ],
+        )
+        self.assertEqual(owners, {"/data/app/~~b/b-x/lib/arm64/libb.so": "org.example.seed"})
+        with self.assertRaises(SystemExit):
+            rewrite.expand_seeds(self.release / "seeds", ["/system/lib64/libz.so"], set())
+        # The licence of a seed file is the notice the release acknowledges its seed by.
+        entries = rewrite.seed_notices(self.release / "seeds", owners)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["labels"], ["GPL-3.0-or-later"])
+        self.assertEqual(entries[0]["seed"], "org.example.seed")
+        self.assertEqual(
+            entries[0]["notices"][0]["text"], "GNU GENERAL PUBLIC LICENSE\nVersion 3\n"
+        )
+        self.assertIn("the seed's source", entries[0]["notices"][1]["text"])
+        with self.assertRaises(rewrite.licences.NoticeError):
+            rewrite.seed_notices(self.release / "seeds", {"/data/x.so": "org.example.other"})
 
 
 if __name__ == "__main__":

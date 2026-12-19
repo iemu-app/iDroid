@@ -42,6 +42,17 @@ layout at build time.
   `android/lineage-24/tools/boot-image-methods.py` compiles the boot image's
   profile-only jars for the methods they name; make both again when the code
   a boot runs changes.
+- A `seed` entry is a pattern over the guest paths of the release's
+  [seeds](../../docs/android-seeds.md), the files the host places in `/data`,
+  each component of which may hold a `*`: every matching seed file with
+  executable code is rewritten whole, read where the release keeps it
+  (`seeds/files`), unless a listed library or an earlier match has the same
+  bytes. `licences.json` records the licence and notice the release
+  acknowledges the file's seed by (`seeds/notices.json`), and `artifact.json`
+  binds the release's seeds (`seeds_manifest_sha256`). The list names the
+  seeds' native libraries only: a seed's odex is compiled `speed`, too large
+  to rewrite whole, and a method list named by file name cannot tell one
+  seed's `base.odex` from another's.
 - Both engines require host `FEAT_DotProd` and `FEAT_SHA512` for the
   accepted AOT artifact.
 - The blob magic identifies incompatible changes to the layout or host

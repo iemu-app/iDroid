@@ -751,7 +751,18 @@ class LibraryListTests(unittest.TestCase):
         for kind, path in entries:
             parts = pathlib.PurePosixPath(path.strip()).parts
             with self.subTest(path):
-                self.assertNotIn("lib", parts)
+                if kind == "seed":
+                    # An application's own libraries are below lib/<ISA>: a
+                    # seed's are lib/arm64 alone (docs/android-seeds.md).
+                    self.assertTrue(
+                        all(
+                            parts[index + 1] == "arm64"
+                            for index, part in enumerate(parts)
+                            if part == "lib"
+                        )
+                    )
+                else:
+                    self.assertNotIn("lib", parts)
                 self.assertNotIn("arm", parts)
                 self.assertFalse(parts[-1].endswith("32"))
                 self.assertNotEqual(parts[-2:], ("bootstrap", "linker"))

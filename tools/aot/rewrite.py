@@ -20,6 +20,7 @@ __import__("sys").dont_write_bytecode = True
 import argparse
 import collections
 import dataclasses
+import fnmatch
 import hashlib
 import itertools
 import json
@@ -3185,6 +3186,76 @@ def take_partial(root: pathlib.Path, mounts: dict[str, pathlib.Path],
     return keep
 
 
+# Where the guest finds the release's seeds (docs/android-seeds.md): the host
+# places them in /data, and the release keeps them under seeds/files.
+SEEDS_MOUNT = "/data"
+
+
+def expand_seeds(seeds_dir: pathlib.Path, patterns: list[str],
+                 taken: set[str]) -> tuple[list[str], list[str], dict[str, str]]:
+    """The seed files the patterns name, the matches skipped, and each named
+    file's seed. A pattern is a guest path under /data whose components may
+    hold a `*`; it names every regular file of the seeds it matches that has
+    executable code, in path order. A file whose bytes another library of the
+    blob already has (`taken`, SHA-256 digests) or an earlier match has is
+    skipped: one copy binds every other by its pages."""
+    document = json.loads((seeds_dir / "seeds.json").read_text())
+    owners = {}
+    for seed in document["seeds"]:
+        for entry in seed["entries"]:
+            if entry["type"] == "file":
+                owners[f"{SEEDS_MOUNT}/{entry['path']}"] = (seed["name"],
+                                                           entry["sha256"])
+    named: list[str] = []
+    skipped: list[str] = []
+    seen = set(taken)
+    for pattern in patterns:
+        parts = pattern.split("/")
+        if not pattern.startswith(SEEDS_MOUNT + "/"):
+            raise SystemExit(f"rewrite.py: {pattern}: a seed pattern names "
+                             f"a path under {SEEDS_MOUNT}")
+        matches = sorted(path for path in owners
+                         if len(path.split("/")) == len(parts) and all(
+                             fnmatch.fnmatchcase(part, want) for part, want
+                             in zip(path.split("/"), parts)))
+        for path in matches:
+            if path in named or path in skipped:
+                continue
+            digest = owners[path][1]
+            host = seeds_dir / "files" / path[len(SEEDS_MOUNT) + 1:]
+            data = host.read_bytes()
+            if digest in seen or data[:4] != b"\x7fELF" or \
+                    not elf64.Elf(data).has_executable_segment():
+                skipped.append(path)
+                continue
+            seen.add(digest)
+            named.append(path)
+    return named, skipped, {path: owners[path][0] for path in named}
+
+
+def seed_notices(seeds_dir: pathlib.Path, owners: dict[str, str]
+                 ) -> list[dict]:
+    """The licence entry of each seed file the blob holds: the license and the
+    notice text the release acknowledges its seed by (seeds/notices.json), and
+    where a copyleft seed's source is."""
+    document = json.loads((seeds_dir / "notices.json").read_text())
+    by_name = {notice["name"]: notice for notice in document["seeds"]}
+    entries = []
+    for path, name in owners.items():
+        notice = by_name.get(name)
+        if notice is None or notice["text"] not in document["texts"]:
+            raise licences.NoticeError(
+                f"{path}: the release acknowledges no notice for its seed {name}")
+        texts = [{"id": notice["text"], "text": document["texts"][notice["text"]]}]
+        if notice.get("source"):
+            source = f"Source code of {notice['title']}: {notice['source']}."
+            texts.append({"id": hashlib.sha256(source.encode()).hexdigest(),
+                          "text": source})
+        entries.append({"path": path, "labels": [notice["license"]],
+                        "notices": texts, "seed": name})
+    return entries
+
+
 def build_unit(job: tuple) -> dict:
     """One library to its self-contained unit (runs in a worker process)."""
     index, name, file_path, count_retired = job[:4]
@@ -3432,6 +3503,14 @@ def main(argv: list[str] | None = None) -> int:
                         "methods its list (tools/aot/coverage/<file name>.txt)"
                         " names only; it may be a file a --library pattern "
                         "matched; repeatable")
+    parser.add_argument("--seeds", type=pathlib.Path,
+                        help="a release's seeds directory (seeds.json, "
+                        "notices.json and files/), whose files the guest "
+                        "finds in /data")
+    parser.add_argument("--seed", action="append", default=[],
+                        help="a pattern over the guest paths of the seeds' "
+                        "files, each component of which may hold a *, "
+                        "rewritten whole; repeatable")
     parser.add_argument("--generated", action="append", default=[],
                         metavar="GUESTPATH=FILE",
                         help="a library generated for the tests (tools/aot/"
@@ -3468,10 +3547,14 @@ def main(argv: list[str] | None = None) -> int:
             not arguments.generated:
         parser.error("at least one --library, --partial or --generated input "
                      "is required")
+    if arguments.seed and arguments.seeds is None:
+        parser.error("--seed needs --seeds")
     mounts: dict[str, pathlib.Path] = {}
     for item in arguments.mount:
         guest, _, directory = item.partition("=")
         mounts[guest.rstrip("/")] = pathlib.Path(directory)
+    if arguments.seeds is not None:
+        mounts[SEEDS_MOUNT] = arguments.seeds / "files"
     count = arguments.count_retired
     if arguments.count_runs and not count:
         parser.error("--count-runs needs --count-retired")
@@ -3489,6 +3572,15 @@ def main(argv: list[str] | None = None) -> int:
     keep = take_partial(arguments.root, mounts, arguments.partial,
                         arguments.library, set(named))
     arguments.library += list(keep)
+    seed_owners: dict[str, str] = {}
+    if arguments.seed:
+        taken = {hashlib.sha256(resolve_library(
+            arguments.root, mounts, path).read_bytes()).hexdigest()
+                 for path in arguments.library}
+        seeds, unused, seed_owners = expand_seeds(
+            arguments.seeds, arguments.seed, taken)
+        arguments.library += seeds
+        skipped += unused
     jobs = [(index, path, str(resolve_library(arguments.root, mounts, path)),
              count, runs, tags, path in arguments.i8mm_dispatched,
              keep.get(path))
@@ -3521,10 +3613,16 @@ def main(argv: list[str] | None = None) -> int:
         system_sha256=arguments.system_partition_sha256)
     manifest["skipped"] = skipped
     arguments.out.mkdir(parents=True, exist_ok=True)
-    # The notice of each library as the image states it: generated output
-    # beside the framework, never tracked.
+    # The notice of each library as the image states it, and of each seed
+    # file as the release acknowledges its seed (the image's notice does not
+    # list seeds): generated output beside the framework, never tracked.
     try:
-        notices = licences.record(arguments.root, mounts, arguments.library)
+        notices = licences.record(arguments.root, mounts, [
+            path for path in arguments.library if path not in seed_owners])
+        if seed_owners:
+            notices += seed_notices(arguments.seeds, {
+                path: seed_owners[path] for path in arguments.library
+                if path in seed_owners})
     except licences.NoticeError as error:
         print(f"rewrite.py: {error}", file=sys.stderr)
         return 1
