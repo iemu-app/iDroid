@@ -34,7 +34,7 @@ struct SpeechGuestProofTests {
         try #require(metadata["acceptance"] as? String == "unsigned-proof")
         let directory = AppEntry.guestDirectory(instance: "speech-proof")
         // The runner supplies a fresh instance and reaps it after the test.
-        try #require(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(InstanceFiles.dataDisk).path))
+        try #require(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(InstanceFiles.dataFolder).path))
 
         let entry = AppEntry.fromArguments()
         let model = entry.makeModel()
