@@ -27,9 +27,7 @@ package {
 // and kernarium_apps it is a Java tool started through app_process, so it is
 // installed on system_ext with its wrapper script. It has no service, no
 // component, no file, no socket, no property and no policy of its own: it holds
-// the shell user's MEDIA_CONTENT_CONTROL and nothing else. It is deliberately
-// not part of the display edges helper (overlay/edges), which holds a
-// privileged permission and a domain of its own.
+// the shell user's MEDIA_CONTENT_CONTROL and nothing else.
 java_binary {
     name: "kernarium_media",
     wrapper: "kernarium_media",

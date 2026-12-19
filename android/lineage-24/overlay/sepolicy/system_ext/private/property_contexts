@@ -31,9 +31,6 @@ sys.kernarium.reclaim_apps    u:object_r:kernarium_reclaim_apps_prop:s0 exact in
 # any other is future_pm_prop, which init does not set.
 pm.dexopt.after-install    u:object_r:exported_pm_prop:s0 exact string
 
-# The display edges helper's answer to the host (overlay/edges, kernarium_edges.te).
-sys.kernarium.edges.state    u:object_r:kernarium_edges_prop:s0 exact string
-
 # The shape of the host's screen at boot (overlay manager, route p0007; kernarium_edges_boot.te): the host's value and
 # what came of it.
 ro.boot.kernarium.edges    u:object_r:kernarium_edges_boot_prop:s0 exact string

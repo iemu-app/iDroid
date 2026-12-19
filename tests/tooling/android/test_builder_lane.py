@@ -1227,14 +1227,6 @@ def speech_apk_fixture(binary_xml, variant: str | None, *, page: bool) -> bytes:
     return package.getvalue()
 
 
-# The display edges helper (overlay/edges): its privileged application and the allowlist of its one privileged
-# permission.
-EDGES_APK_ENTRY = "SYSTEM_EXT/priv-app/KernariumEdges/KernariumEdges.apk"
-EDGES_ALLOWLIST_ENTRY = "SYSTEM_EXT/etc/permissions/privapp-permissions-android.kernarium.edges.xml"
-# Its exemption from battery saver, which SystemConfig reads from the partition's sysconfig directory.
-EDGES_POWER_SAVE_ENTRY = "SYSTEM_EXT/etc/sysconfig/power-save-android.kernarium.edges.xml"
-
-
 def relay_service_fixture(verifier: Path, variant: str | None) -> dict[str, bytes]:
     """The relays' files in a target-files fixture: the clipboard's stream relay and the speech relay with their
     init scripts, as overlay/clipboard and overlay/speech_relay build them. A variant breaks one thing, in the way
@@ -4767,21 +4759,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             archive.writestr(f"{artifact}.vdex", b"vdex")
                 for apk in plain_apks:
                     archive.writestr(apk, application_payload(apk))
-                # The display edges helper's allowlist is the tracked file.
-                archive.writestr(
-                    EDGES_ALLOWLIST_ENTRY,
-                    (
-                        verifier.parents[1]
-                        / "overlay/edges/privapp-permissions-android.kernarium.edges.xml"
-                    ).read_bytes(),
-                )
-                # And its exemption from battery saver.
-                archive.writestr(
-                    EDGES_POWER_SAVE_ENTRY,
-                    (
-                        verifier.parents[1] / "overlay/edges/power-save-android.kernarium.edges.xml"
-                    ).read_bytes(),
-                )
                 # The relays: the clipboard's and, with the speech profile, the speech relay.
                 for entry, payload in relay_service_fixture(
                     verifier, relay_service_variant
@@ -13337,49 +13314,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "speech-vsock-attribute",
                 {"speech_policy_variant": "vsock-attribute"},
                 "dedicated vsock_socket allow",
-            ),
-            (
-                "edges-helper-missing",
-                {"entries": {EDGES_APK_ENTRY: None}},
-                "required entries are missing: .*SYSTEM_EXT/priv-app/KernariumEdges/KernariumEdges.apk",
-            ),
-            (
-                "edges-allowlist-missing",
-                {"entries": {EDGES_ALLOWLIST_ENTRY: None}},
-                "required entries are missing: .*SYSTEM_EXT/etc/permissions/privapp-permissions-android.kernarium.edges.xml",
-            ),
-            (
-                "edges-power-save-missing",
-                {"entries": {EDGES_POWER_SAVE_ENTRY: None}},
-                "required entries are missing: .*SYSTEM_EXT/etc/sysconfig/power-save-android.kernarium.edges.xml",
-            ),
-            (
-                "edges-power-save-other-package",
-                {
-                    "entries": {
-                        EDGES_POWER_SAVE_ENTRY: b'<config><allow-in-power-save package="android.kernarium.other"/></config>'
-                    }
-                },
-                'is not one <allow-in-power-save package="android.kernarium.edges"/>',
-            ),
-            (
-                "edges-power-save-extra-entry",
-                {
-                    "entries": {
-                        EDGES_POWER_SAVE_ENTRY: b'<config><allow-in-power-save package="android.kernarium.edges"/>'
-                        b'<allow-in-power-save package="com.android.shell"/></config>'
-                    }
-                },
-                'is not one <allow-in-power-save package="android.kernarium.edges"/>',
-            ),
-            (
-                "edges-power-save-wrong-root",
-                {
-                    "entries": {
-                        EDGES_POWER_SAVE_ENTRY: b'<ruleset><allow-in-power-save package="android.kernarium.edges"/></ruleset>'
-                    }
-                },
-                "has the root element <ruleset>, not <config>",
             ),
             (
                 "icons-app-missing",

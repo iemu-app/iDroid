@@ -236,33 +236,17 @@ Android renders at the mode rate and steps down per content or thermal cap.
 
 ### Display edges
 
-To keep system bars and apps clear of host notches, camera islands, rounded
-corners, and home indicators, the host writes a shape request to global setting
-`kernarium_display_edges` and reads status from `sys.kernarium.edges.state`
-(images carrying the helper set `ro.kernarium.display_edges=1`, manifest flag
-`display_edges`; vectors in `tests/unit/andarium/fixtures/edges-golden.txt`).
-
-`KernariumEdges` (`overlay/edges/`, privileged `system_ext` app in domain
-`kernarium_edges`, exempted from battery saver) validates requests against the
-active display, applies them via fabricated `android` overlays (`edges_a` /
-`edges_b`), verifies display geometry, rolls back and quarantines failures, and
-rate-limits overlay churn (`EdgesEngine.java` and `EdgesJobService.java` own
-retry, recovery-timer, state-file, and rate-limit mechanics; force-stopping the
-app disables updates until the next boot). `p0007` makes `CutoutSpecification`
-treat malformed cutout paths as no cutout instead of crashing `system_server`,
-and syncs fabricated overlay files in `Idmap2Service` before enabling them.
-
 Images with `ro.kernarium.display_edges_boot=1`
 (manifest boot option `edges`) accept `androidboot.kernarium.edges=<value>`
 (`1/<W>x<H>/<top>/<bottom>/<rt>/<rb>/<pad>`), applied in
 `OverlayManagerService` (`p0007`) before the launcher starts with a crash-loop
 guard (`/data/system/kernarium_edges_boot`, status in
-`sys.kernarium.edges.boot`); `KernariumEdges` adopts the boot shape once
-settled, and `p0010` updates Launcher3 taskbar insets when a cutout changes.
-Launcher3 extends its swipe region by the cutout safe inset on the gesture edge,
-and SystemUI's back gesture ends above the bottom one (`p0007`).
-Tests: `android17-edges-helper` (`tests/tooling/android/test_edges_helper.py`)
-and `tests/integration/android/run_android_edges.py`.
+`sys.kernarium.edges.boot`), and `p0010` updates Launcher3 taskbar insets when
+a cutout changes. Launcher3 extends its swipe region by the cutout safe inset
+on the gesture edge, and SystemUI's back gesture ends above the bottom one
+(`p0007`). `p0007` also makes `CutoutSpecification` treat malformed cutout
+paths as no cutout instead of crashing `system_server`, and syncs fabricated
+overlay files in `Idmap2Service` before enabling them.
 
 ### Speech engine
 

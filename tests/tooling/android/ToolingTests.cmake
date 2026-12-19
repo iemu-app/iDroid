@@ -439,37 +439,6 @@ uml_add_tooling_test(
 )
 set_tests_properties(android17-app-shortcuts-runner PROPERTIES SKIP_RETURN_CODE 77)
 
-# The display edges helper: its manifest, allowlist, module and policy sources
-# against the contract (no exported component, two permissions, one property
-# only its domain sets, two overlay slots and five resources), its logic on a
-# plain JVM against the golden file that the host's tests read too and a fake
-# overlay manager, display and clock (grammar, shapes, containment, slots,
-# trial, budget, quarantine, and the engine killed at each step of a run), and
-# its Android glue compiled against stand-ins for the platform classes. It
-# skips (77) where the host has no JDK.
-uml_add_tooling_test(
-    NAME android17-edges-helper
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_edges_helper.py
-    LABELS android
-    TIMEOUT 300
-)
-set_tests_properties(android17-edges-helper PROPERTIES SKIP_RETURN_CODE 77)
-
-# The display edges runner without a guest: the golden file's reading, its model
-# of what a body requires against the cutout strings of the file, its comparison
-# (containment), its readers of the guest's dumps against dumps captured from an
-# Android 17 guest, the request and answer protocol over a scripted guest, the
-# catalogue of checks and the checks that a failure of an earlier one must not
-# break, and the parser probe's DEX read back with an independent reader.
-uml_add_tooling_test(
-    NAME android17-edges-runner
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_edges_runner.py
-    LABELS android
-    TIMEOUT 120
-)
-
 # The media bridge reader (android/lineage-24/overlay/media_bridge, the shell command kernarium_media that Andarium
 # runs to show Android's playing media on the iOS Lock Screen): its build file and wrapper, the product's and the
 # verifier's lines for it, that it has no policy and that its sources name nothing a reader of the media session must

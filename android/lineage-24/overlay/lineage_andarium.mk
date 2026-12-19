@@ -748,18 +748,10 @@ PRODUCT_PACKAGES += kernarium_gamepad
 PRODUCT_PACKAGES += TelephonyProvider
 PRODUCT_PACKAGES += kernarium_stream_relay
 
-# The host tells Android the shape of its screen (the cutouts and the rounded
-# corners) so that the system bars and the applications keep clear of them:
-# the host writes a request into a global setting, and KernariumEdges (edges/)
-# registers a fabricated overlay of the framework and answers in one property.
-# The product property marks an image that carries the helper, which the
-# release manifest records as display_edges.
-PRODUCT_PACKAGES += KernariumEdges
-PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.display_edges=1
-# The overlay manager of the framework (route p0007) also takes the shape the
-# host states at boot (androidboot.kernarium.edges), so that the system comes
-# up in its final area; the property marks an image that does, which the
-# release manifest records as the boot option "edges".
+# The overlay manager of the framework (route p0007) takes the shape of the
+# screen the host states at boot (androidboot.kernarium.edges), so that the
+# system comes up in its final area; the property marks an image that does,
+# which the release manifest records as the boot option "edges".
 PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.display_edges_boot=1
 
 # The host's voices speak for Android through this text-to-speech engine and its

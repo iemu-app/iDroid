@@ -217,9 +217,6 @@ ANDROID_KEYS = {
 }
 # Releases published after the ABI list was added carry it; earlier ones do not,
 # and still validate. The host shows it as the architectures the image enables.
-# `display_edges` is the version of the display edges protocol the image's helper
-# speaks (ro.kernarium.display_edges); an image without the helper records none,
-# and the host then keeps the safe area.
 # `media_bridge` is the version of the media bridge protocol the image's reader tool
 # speaks (ro.kernarium.media_bridge); an image without the tool records none, and the
 # host then does not offer Android's media on the Lock Screen.
@@ -227,8 +224,7 @@ ANDROID_KEYS = {
 # take beyond the ordinary one, which the publisher derives from the image. The
 # host offers an option only where the release names it.
 # Speech records the major version advertised by the image's speech relay.
-ANDROID_OPTIONAL_KEYS = {"abi_list", "display_edges", "media_bridge", "speech", "boot_options"}
-DISPLAY_EDGES_VERSIONS = range(1, 10)
+ANDROID_OPTIONAL_KEYS = {"abi_list", "media_bridge", "speech", "boot_options"}
 MEDIA_BRIDGE_VERSIONS = range(1, 10)
 SPEECH_VERSIONS = range(1, 10)
 ABI_NAME_RE = re.compile(r"[a-z0-9_]+(?:-[a-z0-9_]+)*")
@@ -450,14 +446,6 @@ def validate_manifest(value: object) -> dict:
                 or len(set(abi_list)) != len(abi_list)
             ):
                 fail("android.abi_list is not a list of distinct ABI names")
-        if "display_edges" in android:
-            version = android["display_edges"]
-            if (
-                isinstance(version, bool)
-                or not isinstance(version, int)
-                or version not in DISPLAY_EDGES_VERSIONS
-            ):
-                fail("android.display_edges is not an integer from 1 to 9")
         if "media_bridge" in android:
             version = android["media_bridge"]
             if (
