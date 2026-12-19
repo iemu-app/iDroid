@@ -120,6 +120,10 @@ public protocol BackgroundWindow: AnyObject {
 /// device (`RunSpace`). It stays paused until the person resumes it: a
 /// lifecycle edge never wakes it, and none writes its storage again, because
 /// writing it back would end the suspension.
+///
+/// The policy also says when the process's audio session is held active while
+/// no guest sound needs it (`audioSessionHold`), since an inactive session
+/// takes Andarium out of the device's Now Playing.
 @MainActor
 public final class PauseController {
     public enum Phase: Equatable, Sendable {
@@ -133,6 +137,18 @@ public final class PauseController {
         /// shows: its GPU is released, its page cache trimmed, and its vCPUs at
         /// background priority while no sound plays.
         case window
+    }
+
+    /// Why the process's audio session is held active while no guest sound
+    /// needs it: Andarium is still the device's Now Playing application for a
+    /// guest that runs, and an inactive session would take it out, with the
+    /// remote Play that would resume the guest's media.
+    public enum AudioSessionHold: String, Equatable, Sendable {
+        case off
+        /// The guest runs behind the edge for the window, armed or shown.
+        case window = "picture in picture"
+        /// The guest's media session, as Now Playing shows it, is paused.
+        case pausedMedia = "media paused"
     }
 
     /// What an edge's own work may take: the watchdog answers to the edge
@@ -168,6 +184,11 @@ public final class PauseController {
     /// Runs when the phase changed: the window is armed for as long as the
     /// guest is kept for it.
     public var onPhaseChange: (@MainActor () -> Void)?
+    /// Held while a guest runs, not paused, and either is kept for the window
+    /// or has its media session paused; `off` otherwise.
+    public private(set) var audioSessionHold = AudioSessionHold.off
+    /// Runs when `audioSessionHold` changed.
+    public var onAudioSessionHoldChange: (@MainActor (AudioSessionHold) -> Void)?
     /// The window the guest is kept running for; none keeps no guest.
     public weak var window: (any BackgroundWindow)?
     /// Whether the system says a call is connected now, asked at the edge; nil
@@ -186,6 +207,8 @@ public final class PauseController {
     private var composing = false
     /// Sound reaches the output, or Android's media plays.
     private var soundPlays = false
+    /// The guest's media session, as Now Playing shows it, is paused.
+    private var mediaPaused = false
     /// An audio interruption began and has not ended: no guest is kept for the
     /// window while it stands.
     private var interrupted = false
@@ -218,6 +241,7 @@ public final class PauseController {
     /// exists to pause; the runtime itself is only started in the foreground.
     public func guestDidStart() {
         guestRunning = true
+        syncAudioSessionHold()
     }
 
     public func guestDidEnd() {
@@ -238,6 +262,9 @@ public final class PauseController {
             guestPaused = false
             if resumesInFlight == 0 { runClock?.resume() }
         }
+        // So did its media session.
+        mediaPaused = false
+        syncAudioSessionHold()
     }
 
     /// Focus is lost but the process runs on: storage is written back and
@@ -388,6 +415,13 @@ public final class PauseController {
         syncThrottle()
     }
 
+    /// The guest's media session as Now Playing shows it, nil for none: a
+    /// paused one holds the audio session, so that its Play reaches Andarium.
+    public func mediaSessionChanged(_ state: HostServicesMessage.NowPlaying.State?) {
+        mediaPaused = state == .paused
+        syncAudioSessionHold()
+    }
+
     /// An audio interruption began (a call): a kept guest is paused, and none
     /// is kept until it ends.
     public func audioInterruptionBegan() {
@@ -418,6 +452,20 @@ public final class PauseController {
         setPhase(.paused)
     }
 
+    private func syncAudioSessionHold() {
+        let hold: AudioSessionHold
+        if !guestRunning || guestPaused {
+            hold = .off
+        } else if keepsGuestRunning {
+            hold = .window
+        } else {
+            hold = mediaPaused ? .pausedMedia : .off
+        }
+        guard hold != audioSessionHold else { return }
+        audioSessionHold = hold
+        onAudioSessionHoldChange?(hold)
+    }
+
     private func syncThrottle() {
         let throttled = phase == .window && !soundPlays
         guard throttled != isThrottled else { return }
@@ -446,11 +494,13 @@ public final class PauseController {
         effects.quiesceGuest(reason: "background", until: deadline)
         guestPaused = true
         runClock?.pause()
+        syncAudioSessionHold()
     }
 
     private func setPhase(_ next: Phase) {
         guard phase != next else { return }
         phase = next
+        syncAudioSessionHold()
         onPhaseChange?()
     }
 
@@ -478,6 +528,7 @@ public final class PauseController {
             effects.resumeGuest { [weak self] in self?.resumeFinished() }
         }
         setPhase(.foreground)
+        syncAudioSessionHold()
         disarmWhenSettled()
     }
 
@@ -492,6 +543,7 @@ public final class PauseController {
         space.begin()
         guestPaused = true
         runClock?.pause()
+        syncAudioSessionHold()
         return true
     }
 
@@ -513,6 +565,7 @@ public final class PauseController {
             // that would have suspended it did not, for a guest paused for
             // space.
             if !inForeground { suspendForBackground(until: nil) }
+            syncAudioSessionHold()
         }
         return outcome
     }
@@ -527,6 +580,7 @@ public final class PauseController {
         guard space.isPaused, inForeground else { return false }
         guestPaused = false
         resumesInFlight += 1
+        syncAudioSessionHold()
         return space.resume { [weak self] in
             self?.resumeFinished()
             finished()
@@ -542,6 +596,7 @@ public final class PauseController {
         effects.quiesceGuest(reason: "terminating", until: DispatchTime.now() + Self.edgeBudget)
         guestPaused = true
         runClock?.pause()
+        syncAudioSessionHold()
     }
 
     private func resumeFinished() {

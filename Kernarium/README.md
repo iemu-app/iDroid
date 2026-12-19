@@ -240,7 +240,9 @@ Kernarium attaches:
 - an absolute touchscreen and an evdev keyboard (Linux key codes 1 through
   127, plus Back and Home for Android's navigation keys);
 - Virtio-Sound playback and capture, which records silence unless the user
-  turns on Microphone;
+  turns on Microphone, on an audio session that the application may hold
+  active while no stream needs it (`set_audio_session_hold`, runtime API 55;
+  [the device](../darwin/device/audio/README.md));
 - an Android-only Virtio battery reflecting the Apple host's battery;
 - for a Linux guest, SLiRP networking from the verified iOS prefix, whose
   counts of DNS, DHCP and TCP set-up go into the session record; an Android

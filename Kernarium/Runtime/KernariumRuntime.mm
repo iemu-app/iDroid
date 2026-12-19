@@ -32,6 +32,7 @@
 #include "KernariumAdbAuthorization.hpp"
 #endif
 
+#include "audio/audio_session.hpp"
 #include "audio/in_process_service.hpp"
 #include "audio/microphone_switch.hpp"
 #include "platform/host_environment.hpp"
@@ -3918,6 +3919,12 @@ int runtimeSharedStorageChanged(const char* const* paths, uint32_t count)
     return result == UML_EMULATOR_OK ? 0 : -ENOMEM;
 }
 
+int runtimeSetAudioSessionHold(int on)
+{
+    uml::audio::session::hold(on != 0);
+    return 0;
+}
+
 /* The composer's port for a held display's layer lists. */
 constexpr std::uint32_t heldVideoLayersPort = 5564;
 
@@ -4468,6 +4475,7 @@ const kernarium_runtime_api runtimeApi {
     .set_camera_mode = runtimeSetCameraMode,
     .connect_guest_socket = runtimeConnectGuestSocket,
     .shared_storage_changed = runtimeSharedStorageChanged,
+    .set_audio_session_hold = runtimeSetAudioSessionHold,
 };
 
 } // namespace

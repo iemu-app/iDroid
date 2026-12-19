@@ -29,6 +29,14 @@ target_include_directories(uml_audio_session_category_tests PRIVATE
 uml_add_unit_test(NAME audio-session-category
     COMMAND uml_audio_session_category_tests LABELS audio)
 
+# So is when the application's hold keeps the session active and when it
+# deactivates it.
+add_executable(uml_audio_session_hold_tests session_hold_tests.cpp)
+target_include_directories(uml_audio_session_hold_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/darwin/device/audio)
+uml_add_unit_test(NAME audio-session-hold
+    COMMAND uml_audio_session_hold_tests LABELS audio)
+
 if(TARGET uml_audio_device)
     add_executable(uml_virtio_sound_tests virtio_sound_tests.cpp)
     target_include_directories(uml_virtio_sound_tests PRIVATE

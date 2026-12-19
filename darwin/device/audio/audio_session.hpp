@@ -19,12 +19,22 @@ enum class Client : std::uint8_t {
  * input (audio_session_category.hpp has the options and what they cost the
  * headset's output). The category is set only when the plan or the session's
  * reported settings changed. The session is deactivated when no client is
- * left.
+ * left, unless the application holds it (hold()).
  *
  * acquire() returns false if the system refuses the session; the client then
  * is not counted. macOS has no audio session, and both calls do nothing. */
 [[nodiscard]] bool acquire(Client client) noexcept;
 void release(Client client) noexcept;
+
+/* Holds the session active while no client needs it (`on`), or lets it go.
+ * The application holds it while it is still the system's Now Playing
+ * application for the guest: an inactive session drops the application from
+ * Now Playing, and remote commands, Play among them, no longer reach it. The
+ * hold activates nothing; clearing it deactivates a session it kept through
+ * the last client's release, unless a client has taken the session since
+ * (audio_session_hold.hpp). Each deactivation is logged. Does nothing on
+ * macOS. */
+void hold(bool on) noexcept;
 
 /* The IO cycle, in seconds, that `client` asks for while it holds the session
  * (0 asks for none). The session runs at the shortest cycle its clients ask

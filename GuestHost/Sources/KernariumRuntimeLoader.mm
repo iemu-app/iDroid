@@ -471,7 +471,8 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
         api->set_microphone_state_callback == nullptr ||
         api->set_camera_mode == nullptr ||
         api->connect_guest_socket == nullptr ||
-        api->shared_storage_changed == nullptr) {
+        api->shared_storage_changed == nullptr ||
+        api->set_audio_session_hold == nullptr) {
         std::fputs("Kernarium: runtime API validation failed\n", stderr);
         return false;
     }
@@ -1190,6 +1191,12 @@ extern "C" int kernarium_runtime_loader_shared_storage_changed(
     return runtime == nullptr ?
         -ENODEV :
         runtime->shared_storage_changed(paths, count);
+}
+
+extern "C" int kernarium_runtime_loader_set_audio_session_hold(int on)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -ENODEV : runtime->set_audio_session_hold(on);
 }
 
 extern "C" int kernarium_runtime_loader_set_camera_mode(uint32_t mode)
