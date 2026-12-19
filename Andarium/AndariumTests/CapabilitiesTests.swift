@@ -318,16 +318,13 @@ struct CapabilitiesFlowTests {
     // MARK: The order of the rows
 
     /// Location sits above Microphone, Camera follows Microphone, Bluetooth
-    /// follows Camera, Clipboard follows Bluetooth and Haptics comes last; the
-    /// section draws its rows in this order, which VoiceOver reads.
-    @Test func capabilitiesAreListedLocationMicrophoneCameraBluetoothClipboardHaptics() {
-        #expect(CapabilitiesSection.Row.allCases == [.location, .microphone, .camera, .bluetooth, .clipboard, .haptics])
+    /// follows Camera and Haptics comes last; the section draws its rows in
+    /// this order, which VoiceOver reads.
+    @Test func capabilitiesAreListedLocationMicrophoneCameraBluetoothHaptics() {
+        #expect(CapabilitiesSection.Row.allCases == [.location, .microphone, .camera, .bluetooth, .haptics])
         #expect(
             CapabilitiesSection.rows(hapticsAvailable: true, bluetoothOffered: true)
                 == [.location, .microphone, .camera, .bluetooth, .haptics])
-        #expect(
-            CapabilitiesSection.rows(hapticsAvailable: true, bluetoothOffered: true, clipboardOffered: true)
-                == [.location, .microphone, .camera, .bluetooth, .clipboard, .haptics])
     }
 
     /// An iPad, a Mac and the Simulator have no Taptic Engine: nothing to

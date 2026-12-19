@@ -253,8 +253,7 @@ struct SessionSettingsSheet: View {
     /// holds for any other: the change applies at the next start.
     private var permissions: some View {
         Section {
-            // Bluetooth and the clipboard are read when Android starts: they
-            // are Home's alone.
+            // Bluetooth is read when Android starts: it is Home's alone.
             ForEach(
                 CapabilitiesSection.rows(hapticsAvailable: model.hapticsAvailable, bluetoothOffered: false), id: \.self
             ) { row in
@@ -262,7 +261,7 @@ struct SessionSettingsSheet: View {
                 case .location: SettingsPermissionRow(state: model.permissionRow(.location))
                 case .microphone: SettingsPermissionRow(state: model.permissionRow(.microphone))
                 case .camera: SettingsPermissionRow(state: model.permissionRow(.camera))
-                case .bluetooth, .clipboard: EmptyView()
+                case .bluetooth: EmptyView()
                 case .haptics:
                     Toggle(isOn: Binding(get: { model.hapticsOn }, set: { model.setHaptics($0) })) {
                         HStack(spacing: 12) {

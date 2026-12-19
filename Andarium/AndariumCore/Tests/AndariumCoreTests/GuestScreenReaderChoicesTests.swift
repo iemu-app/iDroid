@@ -33,11 +33,10 @@ struct GuestScreenReaderChoicesTests {
     @Test func theChoicesSurviveAStoreAndLoadBesideTheOthers() throws {
         var original = guest()
         original.screenReader = ScreenReaderChoices(cardDeclined: true, lastReaders: [reader, second], notReaders: [menu])
-        original.clipboard = true
         let again = try JSONDecoder().decode(Guest.self, from: JSONEncoder().encode(original))
         #expect(again == original)
         #expect(again.screenReader.cardDeclined && again.screenReader.lastReaders == [reader, second])
-        #expect(again.screenReader.notReaders == [menu] && again.clipboard)
+        #expect(again.screenReader.notReaders == [menu])
         #expect(!again.bluetooth && again.camera == .ask)
         // One choice does not move the others.
         var declined = guest()

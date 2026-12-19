@@ -458,13 +458,10 @@ struct AppEntry {
             // Home shows the Bluetooth row only in a build that has it, for a release that names it, in a launch that
             // offers Bluetooth LE (`AppModel.bluetoothOffered`).
             model.bluetoothReleaseOffers = BluetoothFeature.offered(byRelease: runtime.bluetoothOffered)
-            // Only a release that names the clipboard gives a run its bridge (`AppModel.clipboardOffered`).
-            runtime.clipboardOffered = carried?.bootOptions.clipboard == true
             runtime.speechOffered = system.supportsHostSpeech
             if Self.isPersonsLaunch(overrides: launch, environment: environment) {
                 runtime.observeSpeechCheck(appVersion: version)
             }
-            model.clipboardOffered = runtime.clipboardOffered
             model.driver = runtime
             // A start with root that the last session's record shows ended
             // before Android booted was found before there was a driver.

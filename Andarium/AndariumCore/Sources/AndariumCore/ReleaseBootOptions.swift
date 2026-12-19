@@ -25,25 +25,18 @@ public struct ReleaseBootOptions: Equatable, Sendable {
     /// shape after boot, as before.
     public var edges: Bool
 
-    /// The release can start clipboard sync with androidboot.kernarium.clipboard=1.
-    public var clipboard: Bool
-
     /// The names in android.boot_options.
     public static let safeModeName = "safe_mode"
     public static let bluetoothName = "bluetooth"
     public static let edgesName = "edges"
-    public static let clipboardName = "clipboard"
 
     /// The most names a list holds.
     static let limit = 8
 
-    public init(
-        safeMode: Bool = false, bluetooth: Bool = false, edges: Bool = false, clipboard: Bool = false
-    ) {
+    public init(safeMode: Bool = false, bluetooth: Bool = false, edges: Bool = false) {
         self.safeMode = safeMode
         self.bluetooth = bluetooth
         self.edges = edges
-        self.clipboard = clipboard
     }
 
     /// The options the manifest's `android.boot_options` names. A name this
@@ -68,6 +61,6 @@ public struct ReleaseBootOptions: Equatable, Sendable {
         }
         self.init(
             safeMode: seen.contains(Self.safeModeName), bluetooth: seen.contains(Self.bluetoothName),
-            edges: seen.contains(Self.edgesName), clipboard: seen.contains(Self.clipboardName))
+            edges: seen.contains(Self.edgesName))
     }
 }

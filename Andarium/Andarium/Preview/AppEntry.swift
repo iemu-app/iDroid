@@ -214,7 +214,6 @@ struct AppEntry {
         "home-bluetooth-restricted": "capabilities", "home-bluetooth-unavailable": "capabilities",
         "home-bluetooth-alert": "capabilities", "home-bluetooth-restricted-alert": "capabilities",
         "home-bluetooth-not-offered": "capabilities",
-        "home-clipboard": "capabilities", "home-clipboard-on": "capabilities",
         "home-backup": "backup",
         "home-jit-off": "performance", "home-jit-preparing": "performance", "home-jit-active": "performance",
         "home-jit-reopen": "performance", "home-jit-failed": "performance",
@@ -346,11 +345,6 @@ struct AppEntry {
         model.bluetoothLE = bluetoothLE
         model.bluetoothReleaseOffers = BluetoothFeature.offered(byRelease: screen != "home-bluetooth-not-offered")
         model.bluetoothAccess = .notDetermined
-        // The mock release names the clipboard only on the screens of its row, which show it as a release that
-        // offers sync would.
-        model.clipboardOffered = ["home-clipboard", "home-clipboard-on"].contains(screen)
-        if model.clipboardOffered { model.clipboardSyncOffered = true }
-        if screen == "session-clipboard-offer" { model.clipboardPaste = PreviewClipboardPasting(model: model) }
         if voiceOver {
             model.voiceOverRunning = { true }
             // The Simulator's VoiceOver is off and reports no end of a sentence.
@@ -522,8 +516,6 @@ struct AppEntry {
             model.bluetoothAccess = .restricted
         case "home-bluetooth-unavailable":
             model.bluetoothAccess = .unavailable
-        case "home-clipboard-on":
-            model.guest?.clipboard = true
         case "busy-create":
             model.busy = BusyState(
                 title: String(localized: "Creating virtual machine"),
@@ -578,7 +570,7 @@ struct AppEntry {
             "session-graphics-notice", "session-edges-notice", "session-thermal-notice", "session-network-cellular",
             "session-network-wifi", "session-camera-notice", "session-camera-off-notice", "session-thermal-alert",
             "session-thermal-off", "session-location-off", "session-location-not-allowed",
-            "session-location-services-off", "session-location-on", "session-notices", "session-clipboard-offer":
+            "session-location-services-off", "session-location-on", "session-notices":
             model.session.showStats = screen == "session-stats"
             model.session.sideKeysOpen = ["session-open", "session-off", "session-left", "session-volume"].contains(
                 screen)
@@ -612,7 +604,6 @@ struct AppEntry {
             if screen == "session-location-not-allowed" { model.previewLocationNotice(.notAllowed) }
             if screen == "session-location-services-off" { model.previewLocationNotice(.servicesOff) }
             if screen == "session-location-on" { model.previewLocationConfirmation() }
-            if screen == "session-clipboard-offer" { model.previewClipboardOffer() }
             // A measuring run reads the screen reader card's words from the frames this writes.
             if voiceOver { Task { await NoticeReport.write(after: .seconds(1.5)) } }
         case "settings", "settings-medium", "settings-adb-off", "settings-adb-no-address", "settings-adb",

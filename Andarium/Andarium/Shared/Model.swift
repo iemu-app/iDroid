@@ -1177,18 +1177,6 @@ final class AppModel {
     /// the build and release have it. Home shows the Bluetooth row, and the
     /// feedback says where it stands, only then.
     var bluetoothOffered: Bool { bluetoothLE.isOn && bluetoothReleaseOffers }
-    /// The release this copy carries names the clipboard
-    /// (`ReleaseBootOptions.clipboard`): only then has a run the bridge, and
-    /// Home a Clipboard row. The device application reads it from the staged
-    /// release; a preview screen sets it.
-    var clipboardOffered = false
-    /// `ClipboardFeature`'s two values, which tests state otherwise.
-    var clipboardSyncOffered = ClipboardFeature.automaticSyncOffered
-    var clipboardCopiesWithoutSync = ClipboardFeature.androidCopiesWithoutSync
-    /// The run's clipboard, for the Paste control on the offer's card: set while
-    /// a run has the capability (a release that offers the clipboard), and nil
-    /// otherwise.
-    var clipboardPaste: (any ClipboardPasting)?
     /// The alert that asks before a safe start is up (`Model+Root.swift`).
     var rootSafeStartAlertShowing = false
     /// The boot of `bootRun` that the person started in safe mode: Android's
@@ -1385,19 +1373,6 @@ final class AppModel {
     /// The moment the notice judges time by; a test sets its own.
     @ObservationIgnored var locationNoticeClock: @MainActor () -> ContinuousClock.Instant = { .now }
     @ObservationIgnored var locationNoticeWake: Task<Void, Never>?
-    /// The notice over the session about a paste (`ClipboardNotice.swift`), or nil.
-    var clipboardNotice: ClipboardNotice?
-    /// The card over the session that offers a copy made on this device to Android (`ClipboardOffer.swift`), or nil.
-    var clipboardOffer: ClipboardOffer?
-    @ObservationIgnored var clipboardOfferNumber = 0
-    @ObservationIgnored var clipboardOfferExpiry: Task<Void, Never>?
-    /// Waits out the time the clipboard notice and the offer stay; a test paces it by hand.
-    @ObservationIgnored var clipboardNoticeSleep: @MainActor (Duration) async -> Void = { duration in
-        try? await Task.sleep(for: duration)
-    }
-    @ObservationIgnored var clipboardNoticeExpiry: Task<Void, Never>?
-    /// A confirmation that came while Settings was open, which shows when it closes.
-    @ObservationIgnored var heldClipboardNotice: ClipboardNotice?
     /// The question about a permission the person is being asked, if any.
     var permissionPrompt: PermissionPrompt?
     /// The person went to Settings to allow the microphone: when Andarium is
@@ -3087,7 +3062,6 @@ final class AppModel {
         cameraNotice.runEnded()
         session.cameraChangeWaits = false
         endLocationRun()
-        endClipboardNotice()
         // The boot that was told Android's shape is over: nothing it told stands. It counts as not completed for the
         // next start (`edgesBootMarker`), unless the host would not give the guest its memory: the guest never ran
         // it. A start that failed before the guest ran armed nothing, and leaves what an earlier boot owes alone.
@@ -3331,33 +3305,6 @@ final class AppModel {
     var interfaceFeedbackPlays: Bool {
         if hapticsSilencedByLaunch { return false }
         return true
-    }
-
-    /// Whether Home has the Clipboard row: a release that offers the clipboard,
-    /// in a version that offers automatic sync.
-    var clipboardRowShown: Bool { clipboardOffered && clipboardSyncOffered }
-
-    /// The Clipboard switch as the screens show it: the guest's choice, which
-    /// is off until the person turns it on, and only where the row is shown.
-    var clipboardShownOn: Bool { clipboardRowShown && choices.clipboard }
-
-    /// Whether a run with the switch `switchOn` writes Android's copies to this
-    /// device (`ClipboardFeature`).
-    func clipboardReceivesAndroidCopies(switchOn: Bool) -> Bool {
-        ClipboardFeature.receivesAndroidCopies(
-            switchOn: switchOn, syncOffered: clipboardSyncOffered, withoutSync: clipboardCopiesWithoutSync)
-    }
-
-    /// The Clipboard switch. It exists on Home, so it can only change between
-    /// runs, and the start reads it (`LiveRuntime`). It asks iOS for nothing:
-    /// the pasteboard is read only where the person pastes.
-    func setClipboard(_ on: Bool) {
-        // Where nothing draws the row, what the guest stored stays as it is for
-        // the version and release that draw it. Before a guest exists it is the
-        // choice Start sets one up with (`choices`).
-        guard clipboardRowShown else { return }
-        choices.clipboard = on
-        persistNow()
     }
 
     /// The Haptics switch. It asks for nothing and applies at once, in a run

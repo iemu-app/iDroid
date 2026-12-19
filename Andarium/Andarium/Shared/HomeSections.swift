@@ -507,8 +507,8 @@ struct ProfilesRow: View {
 
 /// What the guest may use of this device: the location, the microphone and the
 /// camera, each Off, Ask or On (`PermissionChoice`), in a build that has it and
-/// for a release that names it Bluetooth and the clipboard, which apply at the
-/// next start, and the haptics on a device that has them. Home and the
+/// for a release that names it Bluetooth, which applies at the next start, and
+/// the haptics on a device that has them. Home and the
 /// session's Settings show the same permission rows (`PermissionRowState`).
 /// Before a guest exists they are the choices Start sets it up with. The motion
 /// sensors are always the guest's where the device has them, so there is no
@@ -518,20 +518,18 @@ struct CapabilitiesSection: View {
 
     /// The rows, top to bottom; VoiceOver reads them in this order.
     enum Row: CaseIterable {
-        case location, microphone, camera, bluetooth, clipboard, haptics
+        case location, microphone, camera, bluetooth, haptics
     }
 
     /// The rows a device shows: Haptics only where there is a Taptic Engine
     /// to switch (an iPad, a Mac and the Simulator have none, and a switch
     /// that could do nothing is not shown), and Bluetooth only where it is
-    /// offered (`AppModel.bluetoothOffered`), and Clipboard only where the
-    /// version and the release offer it (`AppModel.clipboardRowShown`).
-    static func rows(hapticsAvailable: Bool, bluetoothOffered: Bool, clipboardOffered: Bool = false) -> [Row] {
+    /// offered (`AppModel.bluetoothOffered`).
+    static func rows(hapticsAvailable: Bool, bluetoothOffered: Bool) -> [Row] {
         Row.allCases.filter { row in
             switch row {
             case .haptics: hapticsAvailable
             case .bluetooth: bluetoothOffered
-            case .clipboard: clipboardOffered
             case .location, .microphone, .camera: true
             }
         }
@@ -539,9 +537,7 @@ struct CapabilitiesSection: View {
 
     var body: some View {
         HomeSection(title: "Permissions") {
-            let rows = Self.rows(
-                hapticsAvailable: model.hapticsAvailable, bluetoothOffered: model.bluetoothOffered,
-                clipboardOffered: model.clipboardRowShown)
+            let rows = Self.rows(hapticsAvailable: model.hapticsAvailable, bluetoothOffered: model.bluetoothOffered)
             ForEach(Array(rows.enumerated()), id: \.element) { index, row in
                 if index > 0 { RowDivider() }
                 switch row {
@@ -549,7 +545,6 @@ struct CapabilitiesSection: View {
                 case .microphone: PermissionRow(state: model.permissionRow(.microphone))
                 case .camera: PermissionRow(state: model.permissionRow(.camera))
                 case .bluetooth: BluetoothRow()
-                case .clipboard: ClipboardRow()
                 case .haptics: HapticsRow()
                 }
             }
@@ -727,28 +722,6 @@ struct BluetoothRow: View {
             .accessibilityIdentifier("home-bluetooth-switch")
         }
         .accessibilityHint(BluetoothWords.hint(for: access))
-    }
-}
-
-/// Text copied in Android and on this device, from the next start. The switch
-/// is read when the guest starts and never during a run, so it is on Home,
-/// which shows only while no guest runs. Drawn only where automatic sync is
-/// offered (`ClipboardFeature`).
-struct ClipboardRow: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        OptionRow(title: ClipboardWords.title, symbol: "doc.on.clipboard") {
-            Toggle(
-                ClipboardWords.title,
-                isOn: Binding(
-                    get: { model.clipboardShownOn },
-                    set: { model.setClipboard($0) }
-                )
-            )
-            .labelsHidden()
-            .accessibilityIdentifier("home-clipboard-switch")
-        }
     }
 }
 

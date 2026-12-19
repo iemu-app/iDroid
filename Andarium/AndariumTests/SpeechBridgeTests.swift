@@ -339,8 +339,7 @@ final class SpeechBridgeTests {
             locations: GuestLocations(directory: directory), release: release.identity, releaseDirectory: system)
         let host = HostDevice(
             name: "iPhone", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096]), freeStorageBytes: 41_000_000_000)
-        var configuration = Guest.fresh(on: host)
-        configuration.clipboard = true
+        let configuration = Guest.fresh(on: host)
         let model = AppModel(
             guest: configuration, host: host,
             system: SystemInfo(version: "17", release: "fixture", kernel: "Linux", architecture: "arm64",
@@ -353,9 +352,6 @@ final class SpeechBridgeTests {
         model.snapshotDriver = runtime
         runtime.speechOffered = model.system.supportsHostSpeech
         runtime.prepareFilesOverride = { _ in }
-        runtime.clipboardOffered = true
-        let clipboard = SyncRig()
-        runtime.makeClipboard = { clipboard.adopt(receivesAndroidCopies: $0, forward: $1) }
         var shellCommands: [String] = []
         runtime.runtimeShellOverride = { command, _ in
             if command == SpeechDefaultWrite.read || command == SpeechDefaultWrite.write {
@@ -388,9 +384,7 @@ final class SpeechBridgeTests {
                 #expect(second > first)
                 runtime.pause.guestDidEnd()
                 #expect(!bridge.connected)
-                #expect(clipboard.link.pauses.last == true)
                 runtime.pause.guestDidStart()
-                #expect(clipboard.link.pauses.last == false)
                 let third = try await pair(connect(guest))
                 #expect(third > second)
             } else {

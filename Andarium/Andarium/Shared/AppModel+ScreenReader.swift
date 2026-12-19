@@ -511,7 +511,6 @@ extension AppModel {
         reader.settingsOpen = max(0, reader.settingsOpen - 1)
         if reader === session.reader, reader.settingsOpen == 0 {
             evaluateScreenReaderCard()
-            releaseHeldClipboardNotice()
         }
     }
 }

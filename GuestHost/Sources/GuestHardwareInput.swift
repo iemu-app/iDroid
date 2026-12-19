@@ -38,8 +38,6 @@ final class GuestHardwareInput {
     static let discretePointsPerDetent: Double = 20
 
     weak var sink: (any GuestHardwareSink)?
-    /// Between the keys and the sink: the clipboard bridge, while the run has it.
-    weak var gate: (any GuestKeyGate)?
     private let clock: () -> Double
 
     private var keys = HardwareKeyboardState()
@@ -141,12 +139,9 @@ final class GuestHardwareInput {
 
     // MARK: Keys
 
-    /// A key went down. `alphaShift` is iOS's Caps Lock state. Answers whether
-    /// the press goes on up the responder chain (a V that a gate took, to run
-    /// the Cmd-V key command).
-    @discardableResult
-    func keyDown(usage: UInt32, alphaShift: Bool) -> Bool {
-        guard isActive, HardwareKeyboardState.usages.contains(usage) else { return false }
+    /// A key went down. `alphaShift` is iOS's Caps Lock state.
+    func keyDown(usage: UInt32, alphaShift: Bool) {
+        guard isActive, HardwareKeyboardState.usages.contains(usage) else { return }
         sink?.hardwareKeyboardUsed()
         let now = clock()
         if usage == HardwareKeyboardState.capsLockUsage {
@@ -156,25 +151,16 @@ final class GuestHardwareInput {
             sink?.hardwareKey(usage: HardwareKeyboardState.capsLockUsage, pressed: true)
             sink?.hardwareKey(usage: HardwareKeyboardState.capsLockUsage, pressed: false)
         }
-        return send(keys.press(usage), passing: usage)
+        send(keys.press(usage))
     }
 
-    /// A key came up. Answers whether the release goes on up the responder
-    /// chain, as its press did.
-    @discardableResult
-    func keyUp(usage: UInt32) -> Bool {
-        send(keys.release(usage), passing: usage)
+    func keyUp(usage: UInt32) {
+        send(keys.release(usage))
     }
 
-    /// Lifts every key that is down. A gate hears that no key is down, which
-    /// is what it needs to let go of what it holds.
+    /// Lifts every key that is down.
     func releaseKeys() {
-        let events = keys.releaseAll()
-        if let gate {
-            gate.gateKeysReleased()
-        } else {
-            send(events)
-        }
+        send(keys.releaseAll())
     }
 
     /// Android's Caps Lock light changed.
@@ -189,21 +175,6 @@ final class GuestHardwareInput {
 
     private func send(_ events: [HardwareKeyEvent]) {
         for event in events { sink?.hardwareKey(usage: event.usage, pressed: event.pressed) }
-    }
-
-    /// The events of one key through the gate, or to the sink. Answers what
-    /// the gate said of `usage`'s own event.
-    private func send(_ events: [HardwareKeyEvent], passing usage: UInt32) -> Bool {
-        guard let gate else {
-            send(events)
-            return false
-        }
-        var passes = false
-        for event in events {
-            let up = gate.gateKey(usage: event.usage, pressed: event.pressed)
-            if event.usage == usage { passes = up }
-        }
-        return passes
     }
 
     // MARK: Pointer

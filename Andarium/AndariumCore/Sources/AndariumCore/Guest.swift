@@ -36,11 +36,6 @@ public struct Guest: Equatable, Codable, Sendable {
     /// never during a run. Off for a new guest and for one stored before the
     /// switch existed.
     public var bluetooth: Bool
-    /// The person's choice to copy text between the guest's clipboard and this
-    /// device's, read when the guest starts and never during a run, and only
-    /// where automatic sync is offered (`ClipboardFeature`). Off for a new guest and for one stored before the
-    /// switch existed.
-    public var clipboard: Bool
     /// The person's choice to let the guest play its haptics (Android's
     /// vibrator and haptic feedback) on this device's Taptic Engine. On for
     /// a new guest and for one stored before the switch existed. A game
@@ -86,7 +81,7 @@ public struct Guest: Equatable, Codable, Sendable {
     /// A capacity an earlier version stored is not read, and a save drops it.
     private enum CodingKeys: String, CodingKey {
         case cores, memoryMiB, microphone
-        case includeInBackups, location, haptics, camera, root, background, bluetooth, clipboard
+        case includeInBackups, location, haptics, camera, root, background, bluetooth
         case portForwards, portForwardingOn, screenReader
         case sharedStorageInFiles, network
     }
@@ -95,7 +90,7 @@ public struct Guest: Equatable, Codable, Sendable {
         cores: Int, memoryMiB: Int, microphone: PermissionChoice = .ask, includeInBackups: Bool = false,
         location: PermissionChoice = .ask, haptics: Bool = true, camera: PermissionChoice = .ask,
         root: RootState = RootState(),
-        background: BackgroundMode = .default, bluetooth: Bool = false, clipboard: Bool = false,
+        background: BackgroundMode = .default, bluetooth: Bool = false,
         portForwards: [PortForward] = [], portForwardingOn: Bool = true, screenReader: ScreenReaderChoices = ScreenReaderChoices(),
         sharedStorageInFiles: Bool = false, network: GuestNetworkMode = .standard, usedBytes: UInt64 = 0
     ) {
@@ -104,7 +99,6 @@ public struct Guest: Equatable, Codable, Sendable {
         self.microphone = microphone
         self.location = location
         self.bluetooth = bluetooth
-        self.clipboard = clipboard
         self.haptics = haptics
         self.camera = camera
         self.root = root
@@ -125,7 +119,6 @@ public struct Guest: Equatable, Codable, Sendable {
         microphone = PermissionChoice.decode(.microphone, in: values)
         location = PermissionChoice.decode(.location, in: values)
         bluetooth = try values.decodeIfPresent(Bool.self, forKey: .bluetooth) ?? false
-        clipboard = try values.decodeIfPresent(Bool.self, forKey: .clipboard) ?? false
         includeInBackups = try values.decode(Bool.self, forKey: .includeInBackups)
         haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? true
         camera = PermissionChoice.decode(.camera, in: values)
