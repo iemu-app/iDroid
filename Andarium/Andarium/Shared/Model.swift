@@ -380,9 +380,15 @@ final class AppModel {
 
     /// The value of the boot argument that tells Android the shape of each
     /// screen its display can cover at `resolution` (`GuestDisplayCutout`), or
-    /// nil where there is none: on a Mac, Android's display is a window's.
+    /// nil where there is none: on a Mac, Android's display is a window's. A
+    /// release that carries the display edges helper (`displayEdges`) is told
+    /// the shape by the helper alone (`EdgesAreaRule`), so it gets no argument:
+    /// a second shape would stand beside the helper's, and the helper's check
+    /// of what Android applied would fail on it.
     func displayCutoutArgument(isMac: Bool) -> String? {
-        guard !isMac, let factor = resolution.resolved(nativeScale: screenNativeScale) else { return nil }
+        guard !isMac, displayEdges < 1, let factor = resolution.resolved(nativeScale: screenNativeScale) else {
+            return nil
+        }
         let screens = DeviceScreens.screens(model: hardwareModel, reading: screenReading)
         return GuestDisplayCutout.argument(GuestDisplayCutout.shapes(of: screens, scale: factor))
     }
